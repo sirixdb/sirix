@@ -17,16 +17,18 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Concurrency invariant harnesses | Eviction watermark safety, slot-allocation exclusivity, guard/close protocol, cache weight accounting and page-to-key cache ownership under contention | `RevisionEpochTrackerWatermarkSafetyTest`, `ShardedPageCacheInvariantStressTest` |
 | Damaged stores | What each read answers after one bit of one place of a store is flipped, by region of the file: refused, declined, a wrong answer, an endless loop, a large allocation. A tool that reports and asserts nothing; results in the [format freeze audit](FORMAT_FREEZE_AUDIT.md) | `sirix-core/src/test/java/io/sirix/fuzz/FormatDamageFuzz.java` |
 | Nothing is lost | Every revision of a random JSON or XML history equals a model outside the store after every commit, by the cursor and by each declared index, for four versioning types and restore windows 1, 2, 3 and 8; and again after a power loss at every write and sync | `StoredHistoryDifferentialTest`, `StoredXmlHistoryTest`, `ExactOrRefusedTest`, `StoredHistoryPowerLossTest` in the default lane. Longer: `./gradlew :sirix-core:test --tests 'io.sirix.durability.*' -Dsirix.history.seed=100 -Dsirix.history.count=3 -Dsirix.history.steps=12`, `-Dsirix.history.records=500`, and `--tests '*StoredHistoryPowerLossTest' -Dsirix.history.crashes=100000 -Dsirix.history.seed=11`. A failure names its seed. [Results](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) |
+| A damaged or exchanged page never answers | Each fragment that a read needs, the newest and the older ones of a chain, with a changed byte, replaced by another fragment of the same page and by a valid page of another place: every read ends with the corruption error (FMT-249) | `FragmentReplacementTest`, `OlderFragmentChecksumsReadTest` in the default lane. Longer: `-Dsirix.replacement.damages=12`. [Counts](FRAGMENT_CHECKSUMS.md#proof-that-nothing-is-lost) |
 | Crash recovery | Acknowledged revisions survive, visible revisions are complete, and derived indexes recover | `PowerLossSimulationTest`, `CrashRecoveryInjectionTest`, `DerivedIndexCrashRecoveryTest` in [durability.yml](../.github/workflows/durability.yml) |
 | Bitemporal soak | Long-running bitemporal workloads stay within the heap growth bound | `BitemporalSoakStressTest` in [stress.yml](../.github/workflows/stress.yml) |
 | Work-budget tests | A load or query does **no materially more work** than it should (leaves read, route taken, pages left pinned), where its answer would be identical either way | `sirix-query/src/test/java/io/sirix/query/budget/`, `sirix-core/.../index/projection/*WorkBudgetTest.java`; rules in `sirix-core/src/test/java/io/sirix/budget/README.md` |
 | Mutation testing (PIT) | The tests **assert** on behavior instead of merely executing it — a surviving mutant is a code change no test noticed | `:sirix-core:pitest`, `verification.yml` workflow |
-| REST authorization guards | Refused mutations through query entry points (execute/evaluate/serialize/paginate) and function calls preserve revision counts, pending edits, index catalogues, projection metadata and derived aggregate headers. Database-scoped roles use the full collection name; the permission contract is in the [OpenAPI specification](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) | `sirix-rest-api/src/test/kotlin/io/sirix/rest/**` (`QueryMutationAuthorizationTest`, `PermissionCheckingQueryTest`); `:sirix-rest-api:offlineTest` selects tests needing no Docker or Keycloak, and `gradle.yml`'s `TestRestApi` job gates `:sirix-rest-api:test` |
+| REST authorization guards | Engine-boundary query authorization and server-file refusal follow [REST-226](../spec/REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes); the user-facing permission contract is in the [OpenAPI specification](../bundles/sirix-rest-api/src/main/resources/openapi.yaml). Tests exercise unknown mutating functions, registered library functions against disposable fixtures and a local listener, and unchanged state after refused mutations | `sirix-rest-api/src/test/kotlin/io/sirix/rest/**` (`QueryRightsHttpTest`, `QueryMutationAuthorizationTest`, `PermissionCheckingQueryTest`; a failed request saves nothing, [REST-230](../spec/REST-api.md#rest-230--a-query-request-that-fails-saves-nothing): `FailedQueryRequestHttpTest`, `FailedQueryRequestProperty`; no successful change is lost, [REST-231](../spec/REST-api.md#rest-231--a-successful-change-is-in-the-newest-revision): `OverlappingUpdateHttpTest`, `OverlappingUpdateProperty`; what a failed request had saved, [REST-232](../spec/REST-api.md#rest-232--a-failed-request-that-has-saved-something-says-so): `UpdatingQueryAnswerHttpTest`), `sirix-query/.../function/QueryLibraryFileAccessTest.java`; `:sirix-rest-api:offlineTest` selects tests needing no Docker or Keycloak, and `gradle.yml`'s `TestRestApi` job gates `:sirix-rest-api:test` |
 | JUnit framework consistency | Query test classes do not mix standard JUnit 4 and Jupiter annotation markers, including inherited fixtures | `sirix-query/src/test/java/io/sirix/query/JUnitFrameworkConsistencyTest.java` (owns the guard's scope) |
 | Specification traceability | Which MUSTs no test cites, which citations lead nowhere, and which requirements only an opt-in lane verifies | [`spec_trace.py`](../spec/tools/spec_trace.py), [report-only CI job](#specification-traceability) |
 | Document references | Documents that cite code by line number, cite a symbol that does not exist, or link to nothing | [`doc_references.py`](../.github/scripts/doc_references.py), [blocking CI step](#document-references) |
 | Frozen format corpus | Inventory coverage of the 1.0 format and stores whose content, indexes and history a reader still answers as recorded | [Frozen format corpus](#frozen-format-corpus) |
 | First program | The copied example compiles and prints the expected history with Maven and Gradle, against its named release and this build; the build works with `sirix-query` alone and without logging overrides | [`first-program.sh`](../tests/examples/first-program.sh); `FirstProgram` in [gradle.yml](../.github/workflows/gradle.yml), selected for changes to core, query or the example's build inputs |
+| Public API manifest | The committed list of the public Java API is the one the compiled classes give, and no build breaks a frozen release | [`tools/api-manifest`](../tools/api-manifest), [Public API manifest](#public-api-manifest) |
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
@@ -295,7 +297,9 @@ PIT plugin's JaCoCo XML and uploads it as `coverage-pit-tooling`. The same lane 
 module's profiler tests and includes its JaCoCo XML and test results in `coverage-query`; Sonar
 requires that report alongside the engine reports. Sonar restores the PIT tooling report to
 `tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml`, the module's default
-import location, and requires it alongside the engine reports before analysis.
+import location, and requires it alongside the engine reports before analysis. The API manifest
+tool (`tools/api-manifest`) runs in the same lane and hands its report over the same way, as
+`coverage-api-manifest`.
 
 The independent `Python mutation tooling` job discovers all `test_*.py` suites under
 `.github/scripts/tests/` and `spec/tools/tests/`, covering mutation tooling, changelog/lesson
@@ -550,6 +554,11 @@ test asserts that ordering against the pinned release - and the lane configures 
 at all, so every mutant on a changed line is analysed and the changed-line counts are a complete
 measurement rather than a sample.
 [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns these rules.
+
+Inspect `report/uninstrumented.tsv` in each module's artifact directory for the class names and
+causes recorded by the lane's Java agent.
+[CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns the rules for
+the frame-operation limit, unmeasured changed lines and missing instrumentation evidence.
 
 The interceptor records what it removed in `census.jsonl`, beside the map - identity, class,
 source file and line, never a status. A record the reporter cannot read names the field at fault
@@ -1059,6 +1068,38 @@ python3 -B -m unittest discover -s .github/scripts/tests -p 'test_fail_before.py
 python3 .github/scripts/evidence_manifest.py check --base-sha "$(git rev-parse origin/main)"
 ```
 
+## Public API manifest
+
+`:sirix-api-manifest:test` runs in the `Test query, Kotlin, and PIT tooling` job. It reads the class
+files of `sirix-core` and `sirix-query` and fails when
+[`JAPI-stable-api-manifest.md`](../spec/JAPI-stable-api-manifest.md) differs from them, naming each
+type and member
+([JAPI-119](../spec/JAPI-java-api.md#japi-119--the-inventory-is-generated-from-the-compiled-classes)).
+After a change to a listed type, or a new public type in a package that users import from:
+
+1. Ask whether the member is meant to be public API. If the maintainer has decided, give it a tier in
+   [`JAPI-api-tiers.txt`](../spec/JAPI-api-tiers.txt), whose header explains the format. If not, leave
+   it out, and the manifest shows it as `undecided`, or propose a tier with the remark "proposed" and add
+   its price to the [list of proposals](../spec/JAPI-stable-api-manifest.md#proposed-tiers-japi-109).
+2. Run `./gradlew :sirix-api-manifest:updateApiManifest` and commit the result.
+
+A merge conflict in the generated part needs no reading: take either side and run the command again.
+
+The same test compares the build with each release frozen in `spec/api-baseline`
+([JAPI-120](../spec/JAPI-java-api.md#japi-120--freezing-a-release-and-comparing-later-ones-with-it)),
+with japicmp and the tiers of that release. There is none before 1.0, so it compares nothing. The
+maintainer freezes a release with
+
+```bash
+./gradlew :sirix-api-manifest:freezeApiBaseline -PapiBaseline=1.0.0
+```
+
+and commits `spec/api-baseline/1.0.0`. The command refuses while a declaration is undecided or a stable
+signature exposes a type without a tier. An approved break is one line of `approved.txt` in that
+directory: the line the check reports, ` -- ` and the reason. The PR mutation lane does not mutate
+`tools/`; mutate the tool with `:sirix-api-manifest:pitest` and the properties of
+[PR mutation testing](#pr-mutation-testing).
+
 ## DCO sign-off check
 
 `DCO sign-off` in [dco.yml](../.github/workflows/dco.yml) requires every commit of a pull request
@@ -1133,7 +1174,7 @@ allocation budgets: the dictionary read view, the HOT bound seek, the name-index
 recheck and the page envelope, with blocking compilation (`-Xbatch`) so warmup completes before
 their bounds are measured on slower ARM runners.
 
-The paired HOT sibling-read and unchanged-put budgets run in `zeroAllocationBudgetTest` instead:
+The XML load budget and the paired HOT sibling-read and unchanged-put budgets run in `zeroAllocationBudgetTest` instead:
 their exact arm equality must exclude one-off top-tier compile-request allocations as well as mocks.
 
 The exact-zero allocation budgets of [CONV-306](../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)
@@ -1244,8 +1285,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # Add -Dsirix.workBudget.print=true -i to print every captured counter table
 # The query test task also runs BitemporalLoaderBudgetTest in a clean JVM without a top-tier
 # compiler (CONV-306), via :sirix-query:bitemporalLoaderAllocationTest, and
-# StoredDateTimeAllocationBudgetTest the same way via :sirix-query:zeroAllocationBudgetTest; run
-# either task alone to isolate it. See CONV-306 for the lane each budget names and checks.
+# StoredDateTimeAllocationBudgetTest and GroupTableAllocationBudgetTest (QRY-206) the same way via
+# :sirix-query:zeroAllocationBudgetTest; run either task alone to isolate it. See CONV-306 for the lane each budget names and checks.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
 # The core test task runs the TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
@@ -1256,6 +1297,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest' \
   --tests 'io.sirix.query.TemporalAggregateBoundPresenceTest' \
+  --tests 'io.sirix.query.scan.WhereConditionWorkBudgetTest' \
   --tests 'io.sirix.query.bench.bitemporal.BitemporalTemporalAggregateTimestampTest' \
   --tests 'io.sirix.query.compiler.translator.BucketedSideReuseInterleavingTest' \
   --tests 'io.sirix.query.function.jn.temporal.ValidTimeAdmissionTest' \
@@ -1267,6 +1309,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
                            --tests 'io.sirix.page.*WorkBudgetTest' \
                            --tests 'io.sirix.index.interval.ValidTimeScanWorkTest' \
                            --tests 'io.sirix.access.trx.node.WriterCatalogueHandoffTest' \
+                           --tests 'io.sirix.access.trx.node.*AllocationBudgetTest' \
                            --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest' \
                            --tests 'io.sirix.index.projection.ProjectionOpenRowGroupTailTest' \
                            --tests 'io.sirix.index.projection.RecordKeySetPredicateTest'
@@ -1274,7 +1317,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # the standard core and query `test` tasks already depend on their respective forks.
 ./gradlew :sirix-core:zeroAllocationBudgetTest :sirix-core:topTierAllocationBudgetTest \
           :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-query:zeroAllocationBudgetTest \
-          :sirix-query:bitemporalLoaderAllocationTest
+          :sirix-query:bitemporalLoaderAllocationTest \
+          :sirix-rest-api:queryRightsAllocationBudgetTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'
 ./gradlew :sirix-rest-api:offlineTest --tests 'io.sirix.budget.*'

@@ -217,7 +217,7 @@ final class FailedWriteConformanceTest {
                      storage -> Stream.of(FaultedShape.values())
                                       .filter(shape -> storage != StorageType.IN_MEMORY || writesFilesInMemory(shape))
                                       .map(shape -> DynamicTest.dynamicTest(storage + " " + shape,
-                                          () -> sweep(shape, storage, Program.COMMITS, null))));
+                                          () -> sweepCommits(shape, storage))));
   }
 
   /**
@@ -359,6 +359,15 @@ final class FailedWriteConformanceTest {
   /** Recovery cannot truncate a file on Windows while a mapping of it may be live (TXN-705, note). */
   private static boolean recoverable(final StorageType storage) {
     return storage != StorageType.MEMORY_MAPPED || !OS.isWindows();
+  }
+
+  private void sweepCommits(final FaultedShape shape, final StorageType storage) throws IOException {
+    final Reference reference = reference(shape, storage, Program.COMMITS, new FaultyFileSystem(), null);
+    if (shape == FaultedShape.JSON_DERIVED) {
+      assertTrue(reference.trace().stream().anyMatch(line -> line.endsWith("WRITE 1.xml")),
+          "the first commit of the derived resource must be among the writes that fail");
+    }
+    sweep(shape, storage, Program.COMMITS, null, reference);
   }
 
   private void sweep(final FaultedShape shape, final StorageType storage, final Program program,
@@ -836,17 +845,18 @@ final class FailedWriteConformanceTest {
         final Path database = newDatabase(files, shape, StorageType.IN_MEMORY, null);
         String name = "creation";
         try {
-          boolean unknown = false;
+          boolean untilTheReopen = false;
           try (final Database<? extends ResourceSession<?, ?>> db = shape.open(database)) {
             files.arm(operation, fault);
             try {
               shape.createResource(db, storage);
             } catch (final RuntimeException failure) {
-              unknown = CommitOutcomeUnknownException.findIn(failure) != null;
+              untilTheReopen =
+                  CommitOutcomeUnknownException.findIn(failure) != null || isRefusedUntilTheReopen(failure);
             }
             name = files.fired() + ", " + fault;
             files.free();
-            if (!unknown && fault == Fault.REFUSED) {
+            if (!untilTheReopen && fault == Fault.REFUSED) {
               complete(shape, storage, db);
             }
           }
@@ -871,6 +881,16 @@ final class FailedWriteConformanceTest {
       }
     }
     assertEquals(List.of(), problems, () -> String.join("\n", problems));
+  }
+
+  /**
+   * The close of the new, empty resource could not force its files: no commit has begun, and the
+   * resource takes none before the database is opened again (TXN-705 clause 3).
+   */
+  private static boolean isRefusedUntilTheReopen(final RuntimeException failure) {
+    final String message = failure.getMessage();
+    return failure instanceof SirixIOException && message != null && message.contains("wrote nothing")
+        && message.contains("reopen the database");
   }
 
   /** What a caller does about a creation that failed: it creates what is missing. */

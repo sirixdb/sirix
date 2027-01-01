@@ -34,6 +34,7 @@ import io.sirix.service.InsertPosition;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.settings.VersioningType;
 import io.sirix.utils.LogWrapper;
+import com.sun.management.ThreadMXBean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
@@ -44,6 +45,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -760,6 +762,38 @@ public final class JacksonJsonShredderTest {
       final var expected = Files.readString(jsonPath, StandardCharsets.UTF_8);
       final var actual = writer.toString();
       assertEquals(expected, actual);
+    }
+  }
+
+  /** What a load of texts allocates does not depend on whether the first one is the longest. */
+  @Test
+  public void aTextAsLongAsTheOneBeforeTakesNoNewBuffer() throws Exception {
+    final int texts = 2_000;
+    final int length = 3_000;
+    loadedBytes("\u00E9".repeat(length), texts, length);
+    final long afterALongerOne = loadedBytes("\u00E9".repeat(length + 1), texts, length);
+    final long afterOneAsLong = loadedBytes("\u00E9".repeat(length), texts, length);
+    final long buffers = 3L * length * texts;
+    assertTrue(afterOneAsLong - afterALongerOne < buffers / 2,
+        () -> afterOneAsLong + " bytes allocated, against " + afterALongerOne);
+  }
+
+  /** Allocation of this thread for a load of {@code first} and {@code texts} texts behind it. */
+  private static long loadedBytes(final String first, final int texts, final int length) throws Exception {
+    JsonTestHelper.deleteEverything();
+    final String text = ",\"" + "\u00E9".repeat(length) + '"';
+    final String json = "[\"" + first + '"' + text.repeat(texts) + "]";
+    final ThreadMXBean counter = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile());
+    try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final var writer = session.beginNodeTrx();
+        final var parser = JacksonJsonShredder.createStringParser(json)) {
+      final var shredder = new JacksonJsonShredder.Builder(writer, parser, InsertPosition.AS_FIRST_CHILD).build();
+      final long before = counter.getCurrentThreadAllocatedBytes();
+      shredder.call();
+      final long allocated = counter.getCurrentThreadAllocatedBytes() - before;
+      writer.rollback();
+      return allocated;
     }
   }
 

@@ -22,12 +22,15 @@
 package io.sirix.axis;
 
 import io.sirix.api.NodeCursor;
+import io.sirix.node.NodeKind;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 /**
  * <p>
- * Iterate over all following nodes of kind ELEMENT or TEXT starting at a given node. Self is not
- * included.
+ * Iterate over all nodes that follow a given node in document order and are none of its
+ * descendants. An attribute and a namespace have no descendants and stand before the children of
+ * their element, so the axis begins with these children. Attributes and namespaces themselves are
+ * not on the axis.
  * </p>
  */
 public final class FollowingAxis extends AbstractAxis {
@@ -62,23 +65,15 @@ public final class FollowingAxis extends AbstractAxis {
 
   @Override
   protected long nextKey() {
-    // Assure, that following is not evaluated on an attribute or a namespace.
-    if (isFirst) {
-      switch (getCursor().getKind()) {
-        case ATTRIBUTE:
-        case NAMESPACE:
-          return done();
-        // $CASES-OMITTED$
-        default:
-      }
-    }
-
     final NodeCursor cursor = getCursor();
     final long currKey = cursor.getNodeKey();
 
-    if (isFirst) {
-      isFirst = false;
+    // An attribute or a namespace stands between its element and the element's children: these come
+    // first, then what follows the element (QRY-810).
+    final boolean descend = !isFirst || moveToOwner(cursor) && cursor.hasFirstChild();
+    isFirst = false;
 
+    if (!descend) {
       /*
        * The first following is either a right sibling, or the right sibling of the first ancestor that
        * has a right sibling. Note: ancestors and descendants are no following node!
@@ -162,5 +157,11 @@ public final class FollowingAxis extends AbstractAxis {
     }
 
     return done();
+  }
+
+  /** Moves from an attribute or a namespace to its element; the cursor stays on any other node. */
+  static boolean moveToOwner(final NodeCursor cursor) {
+    final NodeKind kind = cursor.getKind();
+    return (kind == NodeKind.ATTRIBUTE || kind == NodeKind.NAMESPACE) && cursor.moveToParent();
   }
 }

@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -25,8 +24,8 @@ import io.sirix.io.StorageType;
 import io.sirix.io.SharedArenas;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
 import io.sirix.settings.VersioningType;
+import io.sirix.page.ValuePage;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +46,12 @@ final class StreamingDictionaryOverflowRetentionTest {
    * bounds below to measure anything.
    */
   private static final int REQUIRED_GENERATIONS = 2;
+  /**
+   * TXN-314: the flush after a change can hold the page a later generation appended to; the next
+   * flush writes it, since nothing changed it in between. Then no record page of a generation may be
+   * left.
+   */
+  private static final int EPOCHS_UNTIL_RELEASED = 2;
   /**
    * Small enough that a generation closes every few epochs, large enough that the resident value to
    * id map of the whole load still fits the same per-column budget.
@@ -92,6 +97,7 @@ final class StreamingDictionaryOverflowRetentionTest {
     int epochs = 0;
     int generationsWritten = 0;
     boolean wroteThisEpoch = false;
+    int quietEpochs = 0;
     long pinnedAfterFinish = -1L;
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
@@ -100,7 +106,8 @@ final class StreamingDictionaryOverflowRetentionTest {
       transaction.insertObjectAsFirstChild();
       final StorageEngineWriter writer = transaction.getStorageEngineWriter();
       long durableRecords = 0L;
-      while (epochs < MINIMUM_EPOCHS || generationsWritten < REQUIRED_GENERATIONS || wroteThisEpoch) {
+      while (epochs < MINIMUM_EPOCHS || generationsWritten < REQUIRED_GENERATIONS
+          || quietEpochs < EPOCHS_UNTIL_RELEASED) {
         assertTrue(epochs < MAXIMUM_EPOCHS, "the budget stopped closing generations inside the loop: "
             + generationsWritten + " after " + epochs + " epochs");
         dictionary.bind(writer);
@@ -122,7 +129,10 @@ final class StreamingDictionaryOverflowRetentionTest {
         }
         final int residentRecordPages = residentRecordPages(writer);
         maxResidentRecordPages = Math.max(maxResidentRecordPages, residentRecordPages);
-        if (!wroteThisEpoch) {
+        quietEpochs = wroteThisEpoch
+            ? 0
+            : quietEpochs + 1;
+        if (quietEpochs >= EPOCHS_UNTIL_RELEASED) {
           maxResidentAfterAQuietEpoch = Math.max(maxResidentAfterAQuietEpoch, residentRecordPages);
         }
         final long activeBytes = Allocators.getInstance() instanceof FrameSlotAllocator allocator
@@ -176,8 +186,10 @@ final class StreamingDictionaryOverflowRetentionTest {
    * written.
    */
   private static long durableDictionaryRecords(final StorageEngineWriter writer) {
-    return writer.getNamePage(writer.getActualRevisionRootPage())
-                 .getMaxNodeKey(NamePage.projectionValueDictionaryOffset(DatabaseType.JSON));
+    final ValuePage page = writer.getValuePage(writer.getActualRevisionRootPage());
+    return page == null
+        ? 0
+        : page.getLargestKey(ValuePage.PROJECTION_VALUES);
   }
 
   private static int residentRecordPages(final StorageEngineWriter writer) {

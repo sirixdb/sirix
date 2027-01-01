@@ -22,6 +22,7 @@ import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.service.json.shredder.JsonShredder
 import io.vertx.core.Future
+import io.vertx.core.Promise
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.Authorization
 import io.vertx.ext.auth.authorization.AuthorizationProvider
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -114,6 +116,40 @@ class PermissionCheckingQueryTest {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /** REST-226: rights that cannot be loaded are a failure of their own, not the lack of a right. */
+    @ParameterizedTest
+    @ValueSource(strings = ["execute", "evaluate", "serialize", "paginate"])
+    fun aFailureToLoadTheRightsIsReportedAsThatFailure(mode: String) {
+        createDatabase(false)
+        val user = userWith("auth-view", "modify")
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        // The rights arrive after the query began to wait for them, as they do from a remote provider.
+        Mockito.`when`(authz.getAuthorizations(user)).thenAnswer {
+            val pending = Promise.promise<Void>()
+            Thread.ofVirtual().start {
+                Thread.sleep(50)
+                pending.fail(IllegalStateException("the provider is down"))
+            }
+            pending.future()
+        }
+        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
+            SirixQueryContext.createWithJsonStore(store).use { context ->
+                SirixCompileChain.createWithJsonStore(store).use { chain ->
+                    val failure = assertThrows(IllegalStateException::class.java) {
+                        run(mode, chain, context, "delete json jn:doc('auth','records')[0]",
+                            Mockito.mock(OAuth2Auth::class.java), authz, user)
+                    }
+                    assertEquals("the provider is down", failure.message)
+                }
+            }
+        }
+        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
+            store.lookup("auth")!!.database.beginResourceSession("records").use {
+                assertEquals(1, it.mostRecentRevisionNumber)
             }
         }
     }
@@ -268,6 +304,54 @@ class PermissionCheckingQueryTest {
         }
     }
 
+
+    /** REST-226: the request applies the changes of an evaluated query with its answer, whichever way that is written. */
+    @ParameterizedTest
+    @ValueSource(strings = ["evaluate", "serialize"])
+    fun aChangeOfAnEvaluatedQueryIsSavedWithTheAnswer(mode: String) {
+        val user = userWith("view", "modify")
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        Mockito.`when`(authz.getAuthorizations(user)).thenReturn(Future.succeededFuture())
+        val keycloak = Mockito.mock(OAuth2Auth::class.java)
+        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
+            fun answer(query: String): String = SirixQueryContext.createWithJsonStore(store).use { context ->
+                context.deferEvaluationUpdates()
+                SirixCompileChain.createWithJsonStore(store).use { chain ->
+                    run(mode, chain, context, query, keycloak, authz, user)
+                }
+            }
+            answer("jn:store('evaluated','r','[1,2]')")
+            assertEquals("", answer("bit:eval(\"delete json jn:doc('evaluated','r')[0]\")"))
+            assertEquals("[2]", answer("jn:doc('evaluated','r')"))
+        }
+    }
+
+    /** REST-209: an identity provider that cannot answer is a fault of the server, not a missing right. */
+    @Test
+    fun aFailedLookupOfTheRolesIsNoRefusal() {
+        createDatabase(false)
+        val user = userWith("modify")
+        val lookup = Promise.promise<Void>()
+        val outage = IllegalStateException("identity provider unreachable")
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        Mockito.`when`(authz.getAuthorizations(user)).thenAnswer {
+            Thread.ofVirtual().start {
+                Thread.sleep(50)
+                lookup.fail(outage)
+            }
+            lookup.future()
+        }
+        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
+            SirixQueryContext.createWithJsonStore(store).use { context ->
+                SirixCompileChain.createWithJsonStore(store).use { chain ->
+                    val query = PermissionCheckingQuery(chain, "append json 1 into jn:doc('auth','records')",
+                        Mockito.mock(OAuth2Auth::class.java), user, authz)
+                    val failure = assertThrows(IllegalStateException::class.java) { query.execute(context) }
+                    assertEquals(outage.message, failure.message)
+                }
+            }
+        }
+    }
 
     private fun numberField(writer: JsonNodeTrx, record: Long) {
         writer.moveTo(record)

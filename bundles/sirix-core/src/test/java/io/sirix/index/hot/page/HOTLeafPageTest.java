@@ -362,7 +362,7 @@ class HOTLeafPageTest {
     assertThrows(IllegalStateException.class, hotLeafPage::estimatedCanonicalCacheRetainedHeapBytes);
     reference.setPage(null);
 
-    reference.addPageFragment(new PageFragmentKeyImpl(1, 41L, 0L, 0L));
+    reference.addPageFragment(new PageFragmentKeyImpl(1, 41L));
     assertThrows(IllegalStateException.class, hotLeafPage::estimatedCanonicalCacheRetainedHeapBytes);
     reference.setPageFragments(List.of());
     assertEquals(hotLeafPage.estimatedRetainedHeapBytes(), hotLeafPage.estimatedCanonicalCacheRetainedHeapBytes());

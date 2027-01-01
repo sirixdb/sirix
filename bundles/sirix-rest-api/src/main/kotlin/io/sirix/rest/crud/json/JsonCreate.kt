@@ -4,12 +4,10 @@ import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import io.vertx.core.buffer.Buffer
-import io.vertx.core.parsetools.JsonParser
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.vertx.kotlin.coroutines.dispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
@@ -29,9 +27,12 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.ImportedResource
 import io.sirix.rest.crud.requestedCommitTimestamp
+import io.sirix.rest.crud.RequestDispatchers
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.JsonNumber
 import io.sirix.service.json.serialize.JsonSerializer
+import io.sirix.service.xml.shredder.XmlLoadOptions
+import io.sirix.rest.JsonBodyParser
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -78,7 +79,7 @@ class JsonCreate(
         // #endregion
         // Request is already paused by AbstractCreateHandler.shredder
 
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
@@ -168,7 +169,7 @@ class JsonCreate(
      * Imports one staged upload of `POST /{database}`. The reader streams the file, so an upload is
      * never held in memory as a whole.
      */
-    override fun insertUploadedResource(manager: JsonResourceSession, file: Path) {
+    override fun insertUploadedResource(manager: JsonResourceSession, file: Path, xmlOptions: XmlLoadOptions) {
         manager.beginNodeTrx().use { wtx ->
             JsonReader(Files.newBufferedReader(file)).use { reader ->
                 reader.setStrictness(Strictness.STRICT)
@@ -237,7 +238,7 @@ class JsonCreate(
             // Switch to Vert.x event loop to set up parser handlers synchronously
             // This is critical: handlers MUST be attached BEFORE request.resume()
             withContext(ctx.vertx().dispatcher()) {
-                val jsonParser = JsonParser.newParser(ctx.request())
+                val jsonParser = JsonBodyParser(ctx.request())
                 val shredder = KotlinJsonStreamingShredder(wtx, jsonParser, ctx.vertx(), ctx.request())
                 // call() sets up handlers synchronously and returns a Future
                 val future = shredder.call()

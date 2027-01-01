@@ -45,8 +45,9 @@ and all others stay.
 | 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `AbstractHOTIndexWriter`, `BitUnpackSimd`, `ChangeLogCensusMain`, five change-log tests, its study |
 | 1 | none to take: main has the part itself since #1692 |
 
-**Checksums and parent pages together.** The checksum of an older fragment and of an index child (M1, FMT-249) is stored in
-the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. Format the sources again afterwards. This order was tried on
+**Checksums and parent pages together.** The checksum of an index child (M1, FMT-249) is stored in the reference block of
+part 7, that of an older fragment behind the envelope of the page that follows it ([design](FRAGMENT_CHECKSUMS.md)); that
+change came last, so it goes before both. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. Format the sources again afterwards. This order was tried on
 2026-12-29: the rest compiles, and the 44 tests of the strict parent pages and of the random histories pass. To take out part
 7 and keep M1, the older form of a reference would need a checksum field, which is a change of the format of its own.
 
@@ -68,13 +69,15 @@ removed later. To take out part 5, revert the three first.
 | Node histories of more than ten revisions in the packed form | 2026-12-26 | [NODE_HISTORY_LAYOUT_STUDY](NODE_HISTORY_LAYOUT_STUDY.md#choices-a-maintainer-could-take-differently) |
 | Joined lists (FMT-244), if a lookup is no slower than on main | 2026-12-26 | [below](#nodes-that-change-together) |
 | A page that cannot be read is reported as an error (FMT-248) | 2026-12-26 | [FMT-248](../spec/FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read) |
+| M1, the checksum in every reference (FMT-249) as an XXH3-64 in eight bytes, and the compact parent pages (part 7, FMT-228 to FMT-232): merged as they are | 2027-01-01 | [FORMAT_PULL_REQUEST](FORMAT_PULL_REQUEST.md#decisions-of-the-project-owner) |
+| Every page checksum becomes a CRC32C in four bytes, in a pull request of its own before 2027-01-10 | 2027-01-01 | the same |
 
 All of them hold on one condition: nothing gets measurably slower, for reads and for commits.
 
-**Still open**, both decided after the timing, both removable until then:
-
-* **M1**, the checksum in every reference (FMT-249). [How to take it out](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs).
-* **The compact parent pages** (part 7, FMT-228 to FMT-232). [How to take them out](#taking-a-part-out).
+Two things are slower than on main and were accepted on 2027-01-01 until the step to CRC32C: the first 40 to 100
+commits of a process, and a cold read in a process that has just started
+([figures and cause](FORMAT_PULL_REQUEST.md#decisions-of-the-project-owner)). Both parts can still be taken out:
+[M1](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs), [the compact parent pages](#taking-a-part-out).
 
 ## Decisions where the parts met
 
@@ -95,6 +98,8 @@ All of them hold on one condition: nothing gets measurably slower, for reads and
 * **A later structure of the engine gets a slot of its own** in the revision root page, and the dictionaries of the
   name page are closed (FMT-227). The other way, to reserve numbers of the name page now, would take them from the
   NAME indexes of users; this one costs a reference of about 18 bytes in each revision of a resource that uses it.
+  The symbol tables and the whole values of projections, which stood below the name page then, have a
+  [value page](VALUE_PAGE.md) of their own since; the closed dictionaries are 0 in JSON and 0 to 3 in XML.
   The rule changes no byte. Its tests found that a recovery cut a store before it refused it, which is repaired.
 * **Leaves without a change.** Part 6 encodes a leaf when it is written, and part 1 forbids one that did not
   change. The check of TXN-313 is an assertion, as on main; a process without assertions stores a complete image.
@@ -323,7 +328,7 @@ the change log has blocks of 1,024 records.
 | Rebuilding an index leaf from three fragments | 21,648 | 6,624 | `HOTCarryForwardAllocationBudgetTest`: nothing for each entry |
 | Finding the entries that a commit carries forward | one array for each entry | one array for a leaf | `HOTCarryForwardAllocationBudgetTest` |
 | Point read of a value index, last revision | 4,256 | 4,255 | the lane `topTierAllocationBudgetTest` |
-| Decoding a parent page of 1,024 references with two older fragments each | 217,560 | 217,560 | `ReferenceBlockWriteAllocationBudgetTest`: 40 bytes for each entry |
+| Decoding a parent page of 1,024 references with two older fragments each | 217,560 | 184,792 | `ReferenceBlockWriteAllocationBudgetTest`: 24 bytes for each entry |
 | Writing the references of a parent page | 0 | 0 | `ReferenceBlockWriteAllocationBudgetTest` |
 | Lookup of a node history | 176 | 136 | `NodeHistoryLookupAllocationBudgetTest`, `NodeHistoryReadAllocationBudgetTest`: the record and its array |
 | Loading and writing a page of node histories | 913, 1,182 | 729, 966 | the kit `node-history` counts it |
@@ -383,7 +388,7 @@ did, and are repaired:
 |---|---:|---:|---:|---|
 | Reading the settings of a resource, bytes allocated | 16,411 | 23,936 | 11,272 | The file was parsed twice, once to look for another format version |
 | Point read behind an empty cache (node-history kit, `ALTERNATING`), bytes allocated | 147,102 | 164,726 | 128,686 | the same |
-| Decoding a parent page of 1,024 references with two older fragments each, bytes allocated | 217,560 | 250,328 | 217,560 | The checksum in each entry (M1); the entries now share the identifiers of their resource |
+| Decoding a parent page of 1,024 references with two older fragments each, bytes allocated | 217,560 | 250,328 | 184,792 | The checksum in each entry (M1); it now stands in the page that follows the fragment, and an entry holds a revision and a key |
 
 ### Small aggregate trees
 
@@ -530,6 +535,11 @@ It builds main and this branch once and runs the kits of the parts on these two 
 `cold`, `write`, or a phase and a kit such as `write-hot-leaf`. Its header lists the stages, how long each took,
 and the variables. Start with `count`, which needs no quiet machine.
 
+The timed processes of the change-log kit touch their heap before the first operation (`-XX:+AlwaysPreTouch`, both
+builds). Without it a read that allocates into heap memory which no collection has freed yet takes one page fault
+for every 4 KB it allocates and a third more time, until the first large young collection of the process, and where
+that collection falls among the measured reads differs from build to build.
+
 The checksums of [FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) have a stage of
 their own, `checksums`. Its arms are the commit that added them and its parent, so nothing else differs: the commits
 behind it change the same reads. It decides whether they stay, and does not run unless it is named:
@@ -581,15 +591,57 @@ A sixth run followed the last change of the code that reads a record (a branch t
 6100 (300 records, 15 revisions), 7100 (500 records), 1010, 1020 and 1030, XML 1798555478, 1798555567 and 1798555672, power loss
 101, 111 and 121. 368 histories, and 12 with 2,332 stores after a crash, 13 minutes beside the test suites, all pass.
 
+A seventh run followed the move of the checksums of older fragments into the pages (2026-12-29), for its first and its last code: JSON 100, 200,
+300, 400, 500 and 600, XML 100, 200, 400 and 500, power loss 100 to 700 for JSON and XML. That is 608 histories and 224 with 52,288 stores
+after a crash; [every answer was right](FRAGMENT_CHECKSUMS.md#proof-that-nothing-is-lost). The same document lists 7,830 damaged and
+replaced fragments, all refused.
+
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
 changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
 
+## The flag of a repeated member name
+
+[FMT-506](../spec/FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name) came after the seven parts, from the branch
+`claude/sirixdb-1-0-faults-ssyveq`. It changes one bit.
+
+**Which bytes change.** In a record of the path summary (record kind 16), the byte with the kind of the path node, in front of
+the reference count. Its bit 7 was always 0. It is 1 for the class of a member name that an object has twice, so the byte is
+`b4` and not `34`. No length changes, no other record, no page. A store without repeated names has the bytes that it had.
+
+**The exact place.** `NodeKind.PATH` in
+[NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java): `serialize` writes the byte with
+`sink.writeByte(node.getPathKind().getId())`, and `deserialize` reads it as the first byte behind the name keys. On the
+storage base and on the integration branch these are the same two lines; the work of the storage base on the path summary
+lies behind them (count, level, statistics). If both sides changed the record, take the other side and then these two
+changes:
+
+- `serialize`: `id | (isNameRepeated ? NodeKind.REPEATED_NAME_FLAG : 0)`;
+- `deserialize`: the kind is `byte & ~REPEATED_NAME_FLAG`, and with the flag `PathNode.setNameRepeated()`, which refuses any
+  kind but 52.
+
+`RepeatedNameFlagConformanceTest` has the two images and fails if one of them is lost.
+
+**What the integration branch has to take over.** A flag that is missing is a wrong answer without an error, so every way
+that writes a member has to report it ([TXN-915](../spec/TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name)):
+
+| Where | What |
+|---|---|
+| `JsonNodeTrxImpl` | `noteMemberAdded` behind each link of a named record: six inserts, `setObjectKeyName`, both moves; `memberRemoved` in `remove`, in `setObjectKeyName` and in the moves; `forgetMembers` at the end of `importRevision` |
+| `PathSummaryWriter` | `remapStructuralSubtree` hands the flag of the old class to the new one |
+| `BulkJsonTreeAssembler` | `resolveFieldPcr` calls `memberOfNewObject` on both of its ways, also with a remembered class |
+| `FusedSliceAndScan`, `ParallelBulkJsonImporter` | `repeatedSteps` of a chunk, which the coordinator turns into flags; one step for two spellings of one name |
+| `JsonReplayPaths` | the copy of a history takes the flag and compares it |
+| a new way to import, such as `JsonImportedTree` of the integration branch | either `memberAdded` for each member or the same test as `BulkJsonTreeAssembler` |
+| the corpus | the member `json-values` and the form `path-node:repeated-name` of `StoredForms`; write the fixture archives again |
+
+`RepeatedNameFlagPropertyTest` runs all of these ways and compares the flags with a walk over the document. It is the test to
+run after the merge; a new way of import belongs into its `Route`.
+
 ## Found on main as well
 
-The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. No part of this
-branch touches their code, and none is repaired here: each repair is a change of its own, and the first two need a decision.
-Tried again after the merge of #1727, which repairs other lost writes: all four are still there.
+The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. Main
+has since repaired one, and the storage base the other three, each with a postmortem; the table says what happened before.
 
 One more fault of main loses nothing and is repaired here: the recovery of an interrupted commit cut the uncommitted
 end of the data file before it read the newest revision root, so it changed a store that this version then refused
@@ -600,14 +652,15 @@ the removed revisions in memory, and the commit that took a freed revision numbe
 ([postmortem](postmortems/names-cache-after-truncate.md)). The test over reverts and truncations of pull request 1673 had
 cleared every cache to get past it.
 
-| Fault | Smallest example | What happens | Cause |
-|---|---|---|---|
-| **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. |
-| **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. |
-| **A compressed XML text of about 1,550 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a text of 1,600 random letters, commit, read with empty caches | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for comments and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. |
-| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two elements, the second with an attribute or a text; commit; move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. |
+| Fault | Smallest example | What happened | Cause | Repair |
+|---|---|---|---|---|
+| **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. | Such a text or name is refused ([postmortem](postmortems/half-surrogate-pair.md)). |
+| **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. | On main already; `SirixDeweyIDSiblingOrderPropertyTest`. |
+| **A compressed XML text of about 1,550 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a text of 1,600 random letters, commit, read with empty caches | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for comments and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. | [Postmortem](postmortems/compressed-text.md). |
+| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two elements, the second with an attribute or a text; commit; move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. | [Postmortem](postmortems/deweyids-after-move.md). |
 
-The histories therefore draw no half surrogate pairs, and the XML ones use neither Dewey IDs nor text compression.
+The XML histories draw Dewey IDs and text compression by their seed; Dewey IDs must ascend in document order in every
+revision. The histories draw no half surrogate pairs, because the store refuses them.
 
 ## Left for a pull request
 
@@ -651,9 +704,6 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
   instead of once), `NodeHistoryReadWorkBudgetTest` (opened the revisions 1 to 9 instead of 8 and 9),
   `NodeHistoryAcrossRevertsConformanceTest` (0 bytes bound instead of 20) and `NamesReissuedRevisionTest` (expected
   `second`, was empty). Parts that go to main one by one can prove their entries with the script.
-* Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
-  `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
-  which then finds nothing to measure. Both pass with 2 GB.
 * An error of main, found by the write stage, which another branch repairs: **a commit fails when batches of records are
   inserted again and again at the front of an array with a projection**, with `projection structural-order spread
   exceeded 8 descents`. Each batch is spread evenly over the gap before the first label and leaves the next one only

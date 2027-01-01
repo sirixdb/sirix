@@ -116,7 +116,7 @@ final class ReservedIdentifiersConformanceTest {
     root.setCommitTimestamp(Instant.ofEpochSecond(1_700_000_000L));
     // Every slot the format assigns is present, so the bitmap is the largest a 1.0 writer emits.
     for (int slot = 0; slot < RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT; slot++) {
-      if (slot != 1) { // retired
+      if (slot != 1 && slot != 13 && slot != 14) { // retired, reserved and taken
         root.getOrCreateReference(slot).setKey(8192L + 512L * slot);
       }
     }
@@ -170,7 +170,7 @@ final class ReservedIdentifiersConformanceTest {
         "page kind ID 20 is reserved for redirect pages", "page kind 20");
     assertEquals(1, source.position(), "the refusal comes before any byte behind the kind is read");
 
-    for (final int id : new int[] {0, 22, 23, 127, 128, 255}) {
+    for (final int id : new int[] {0, 22, 23, 25, 127, 128, 255}) {
       final String what = "page kind " + id;
       final String message = refusalOf(IllegalStateException.class, () -> PageKind.getKind((byte) id), what);
       // An ID that is neither assigned, retired nor reserved keeps the refusal it always had.
@@ -241,7 +241,7 @@ final class ReservedIdentifiersConformanceTest {
   void theReservedIndexTypeIsRefused() {
     assertReserved(refusalOf(IllegalStateException.class, () -> IndexType.getType((byte) 14), "index type 14"),
         "index type ID 14 is reserved for the erasure log", "index type 14");
-    for (final int id : new int[] {-1, 15, 16, 100, 127, -128}) {
+    for (final int id : new int[] {-1, 16, 17, 100, 127, -128}) {
       final String message = refusalOf(IllegalStateException.class, () -> IndexType.getType((byte) id), "id " + id);
       assertEquals("Unknown IndexType id: " + id, message);
     }
@@ -288,8 +288,8 @@ final class ReservedIdentifiersConformanceTest {
   @DisplayName("hash form 2 is refused as reserved for a 32-byte digest, before a hash is read")
   void theReservedHashFormIsRefused() throws IOException {
     final byte[] eight = {1, 2, 3, 4, 5, 6, 7, 8};
-    final IndirectPage hashed = (IndirectPage) decode(indirectPageWithHashForm(1, eight));
-    assertEquals(0x0102030405060708L, hashed.getReferences().get(0).getHashAsLong(), "form 1 is read");
+    final IndirectPage hashed = (IndirectPage) decode(indirectPageWithHashForm(3, eight));
+    assertEquals(0x0102030405060708L, hashed.getReferences().get(0).getHashAsLong(), "form 3 is read");
 
     final byte[] digest = new byte[32];
     Arrays.fill(digest, (byte) 0x11);
@@ -303,7 +303,7 @@ final class ReservedIdentifiersConformanceTest {
     assertEquals(firstHashFormOffset(indirectPageImage()) + 1, source.position(),
         "the refusal comes directly behind the form byte");
 
-    for (final int form : new int[] {3, 4, 127, 128, 255}) {
+    for (final int form : new int[] {4, 5, 127, 128, 255}) {
       final byte[] unknown = indirectPageWithHashForm(form, eight);
       final String message = refusalOf(IllegalStateException.class, () -> decode(unknown), "hash form " + form);
       assertTrue(message.contains("Unknown page reference hash form " + form), message);
@@ -316,7 +316,7 @@ final class ReservedIdentifiersConformanceTest {
 
   /** A revision root whose reference bitmap is replaced by {@code bitmap}, two bytes. */
   private static byte[] revisionRootWithBitmap(final byte[] plain, final int low, final int high) {
-    assertEquals(2, plain[REVISION_ROOT_BITMAP_LENGTH], "thirteen slots take a bitmap of two bytes");
+    assertEquals(2, plain[REVISION_ROOT_BITMAP_LENGTH], "sixteen slots take a bitmap of two bytes");
     assertEquals(0, plain[REVISION_ROOT_BITMAP_LENGTH + 1]);
     final byte[] image = plain.clone();
     image[REVISION_ROOT_BITMAP_LENGTH + 2] = (byte) low;
@@ -328,30 +328,43 @@ final class ReservedIdentifiersConformanceTest {
   @DisplayName("a revision root that names reference slot 13 is refused as reserved for the erasure log")
   void theReservedRevisionRootSlotIsRefused() throws IOException {
     final byte[] plain = revisionRootImage();
-    assertEquals(13, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
+    assertEquals(16, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
     assertEquals((byte) 0xFD, plain[REVISION_ROOT_BITMAP_LENGTH + 2], "slots 0 and 2 to 7 are present");
-    assertEquals((byte) 0x1F, plain[REVISION_ROOT_BITMAP_LENGTH + 3], "slots 8 to 12 are present");
+    assertEquals((byte) 0x9F, plain[REVISION_ROOT_BITMAP_LENGTH + 3], "slots 8 to 12 and 15 are present");
     assertDoesNotThrow(() -> decode(plain));
 
-    // Slot 13 is bit 5 of the second bitmap byte.
-    for (final int high : new int[] {0x3F, 0x20, 0xBF, 0xFF}) {
-      final byte[] reserved = revisionRootWithBitmap(plain, 0xFF, high);
-      final String what = "bitmap high byte 0x" + Integer.toHexString(high);
-      assertReserved(refusalOf(IllegalStateException.class, () -> decode(reserved), what),
-          "reference slot 13 of a revision root page is reserved for the erasure log", what);
-      final ByteArrayBytesIn source = new ByteArrayBytesIn(reserved);
-      source.readByte();
-      assertThrows(IllegalStateException.class,
-          () -> PageKind.REVISIONROOTPAGE.deserializePage(CONFIG, source, SerializationType.DATA));
-      assertEquals(REVISION_ROOT_BITMAP_LENGTH + 4, source.position(), "no reference is read: " + what);
+    // Slot 13 is bit 5 of the second bitmap byte, slot 14 bit 6.
+    for (final int high : new int[] {0x3F, 0x20, 0xBF}) {
+      assertUnassignedSlotRefused(revisionRootWithBitmap(plain, 0xFD, high),
+          "reference slot 13 of a revision root page is reserved for the erasure log");
     }
-    // Slots 14 and 15 alone are unknown: the refusal names the highest slot and no reservation.
-    final int[] unknownHighBytes = {0x5F, 0x9F, 0xDF};
-    final int[] highestSlots = {14, 15, 15};
-    for (int index = 0; index < unknownHighBytes.length; index++) {
-      final byte[] unknown = revisionRootWithBitmap(plain, 0xFF, unknownHighBytes[index]);
-      final String what = "bitmap high byte 0x" + Integer.toHexString(unknownHighBytes[index]);
-      assertEquals("Unknown reference slot " + highestSlots[index] + " (known slot count 13)",
+    for (final int high : new int[] {0x5F, 0x40, 0xDF}) {
+      assertUnassignedSlotRefused(revisionRootWithBitmap(plain, 0xFD, high),
+          "reference slot 14 of a revision root page is taken by the shape table of a row form");
+    }
+  }
+
+  private static void assertUnassignedSlotRefused(final byte[] image, final String reservation) {
+    final String what = "bitmap high byte 0x" + Integer.toHexString(image[REVISION_ROOT_BITMAP_LENGTH + 3] & 0xFF);
+    assertReserved(refusalOf(IllegalStateException.class, () -> decode(image), what), reservation, what);
+    final ByteArrayBytesIn source = new ByteArrayBytesIn(image);
+    source.readByte();
+    assertThrows(IllegalStateException.class,
+        () -> PageKind.REVISIONROOTPAGE.deserializePage(CONFIG, source, SerializationType.DATA));
+    assertEquals(REVISION_ROOT_BITMAP_LENGTH + 4, source.position(), "no reference is read: " + what);
+  }
+
+  @Test
+  @DisplayName("a revision root that names a slot above the value page is refused as unknown")
+  void anUnknownRevisionRootSlotIsRefused() throws IOException {
+    final byte[] plain = revisionRootImage();
+    final int references = REVISION_ROOT_BITMAP_LENGTH + 4;
+    for (int bit = 0; bit < Byte.SIZE; bit++) {
+      final byte[] unknown = concat(Arrays.copyOf(plain, references), new byte[] {(byte) (1 << bit)},
+          Arrays.copyOfRange(plain, references, plain.length));
+      unknown[REVISION_ROOT_BITMAP_LENGTH] = 3;
+      final String what = "slot " + (16 + bit);
+      assertEquals("Unknown reference slot " + (16 + bit) + " (known slot count 16)",
           refusalOf(IllegalStateException.class, () -> decode(unknown), what), what);
     }
   }
@@ -362,7 +375,7 @@ final class ReservedIdentifiersConformanceTest {
     final byte[] plain = revisionRootImage();
     // Slot 1 is bit 1 of the first bitmap byte.
     for (final int low : new int[] {0xFF, 0x02, 0x03}) {
-      final byte[] retired = revisionRootWithBitmap(plain, low, 0x1F);
+      final byte[] retired = revisionRootWithBitmap(plain, low, 0x9F);
       final String what = "bitmap low byte 0x" + Integer.toHexString(low);
       assertRetired(refusalOf(IllegalStateException.class, () -> decode(retired), what),
           "reference slot 1 of a revision root page", what);

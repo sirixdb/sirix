@@ -3,6 +3,7 @@
  */
 package io.sirix.index.projection;
 
+import io.sirix.index.path.JsonPathText;
 import io.sirix.settings.Fixed;
 import io.sirix.index.changelog.ChangeLogSlab;
 import io.sirix.index.changelog.ChangeLogSlab.Entry;
@@ -26,6 +27,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.PathNodeKeyChangeListener;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.ValueDictionaryHeaderNode;
@@ -221,8 +223,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    * set lookup rather than a page-layer self-read in the usual one-array-root load.
    */
   private final boolean bulkSkipsNamedKinds;
+  private final boolean arrayElementRoot;
 
-  /** Root PCRs of the record set; empty ⇒ conservative mode (everything relevant). */
+  /** Root PCRs of the record set; new matches are learned by {@link #classifyUnseenPcr(long)}. */
   private LongOpenHashSet rootPcrs;
   /** Warm cache: pathNodeKeys known to affect this projection. */
   private LongOpenHashSet relevantPcrs;
@@ -425,6 +428,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     this.maintenanceTrx = Objects.requireNonNull(maintenanceTrx, "maintenanceTrx");
     this.bulkLoad = injectedBulkLoad;
     this.bulkSkipsNamedKinds = injectedBulkLoad != null && injectedBulkLoad.isArrayElementRoot();
+    this.arrayElementRoot = maintenanceTrx instanceof JsonNodeReadOnlyTrx
+        && ProjectionIndexBuilder.isArrayLayerPath(indexDef.getProjectionRootPath());
   }
 
   /**
@@ -820,11 +825,16 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   }
 
   @Override
-  public void beforeStructuralChange(final long movedNodeKey) {
+  public void validateStructuralChange() {
     if (activeBulkLoad() != null) {
       throw new IllegalStateException("Subtree move rejected: projection index " + indexDef.getID()
           + " is being built by the running load; load-time projection construction is append-only");
     }
+  }
+
+  @Override
+  public void beforeStructuralChange(final long movedNodeKey) {
+    validateStructuralChange();
     if (invalidated) {
       return;
     }
@@ -1223,6 +1233,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
   }
 
+  // Keep attribution and its primitive ancestor walk together on the notification hot path.
+  @SuppressWarnings("java:S3776")
   private void onChangeInternal(final IndexController.ChangeType type, final long nodeKey, final NodeKind kind,
       final long parentKey, final long pathNodeKey) {
     final ProjectionBulkLoad load = activeBulkLoad();
@@ -1252,7 +1264,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       // Positive knowledge wins: a class can enter the negative cache first and be PROVEN
       // relevant later (an ancestor registered when a younger column class appears), so
       // relevance is consulted before irrelevance.
-      if (irrelevantPcrs.contains(pathNodeKey) || !classifyUnseenPcr(pathNodeKey)) {
+      // A nested array element has its own PCR and may not intersect any indexed field.
+      if ((irrelevantPcrs.contains(pathNodeKey) || !classifyUnseenPcr(pathNodeKey))
+          && (!arrayElementRoot || kind != NodeKind.ARRAY)) {
         return;
       }
     }
@@ -1339,12 +1353,14 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    * is kept: at load scale the maintenance path's node→record memo would grow to its million-entry
    * cap and stay there.
    */
+  // Keep attribution and its primitive ancestor walk together on the notification hot path.
+  @SuppressWarnings("java:S3776")
   private void onChangeDuringBulkLoad(final ProjectionBulkLoad load, final long nodeKey, final NodeKind kind,
       final long parentKey, final long pathNodeKey) {
     if (!seeded) {
       seed();
     }
-    if (!couldBeRecordRootDuringBulkLoad(kind, pathNodeKey)) {
+    if (!couldBeRecordRootDuringBulkLoad(kind, pathNodeKey) && (!arrayElementRoot || kind != NodeKind.ARRAY)) {
       if (ProjectionBulkLoad.diagnosticsEnabled()) {
         load.countClassification(bulkSkipsNamedKinds && kind.playsObjectKeyRole()
             ? ProjectionBulkLoad.DIAG_SKIPPED_NAMED_KIND
@@ -1371,11 +1387,12 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   }
 
   /**
-   * Cheap pre-filter for {@link #onChangeDuringBulkLoad}: whether this notification could possibly
-   * announce a new record root. Two facts do the work — a record root's notification carries the
-   * record set's own path class (the enclosing one, which for an array element IS the array's), and
-   * when the declared root path ends in an array step the record roots are array ELEMENTS, which the
-   * fused {@code OBJECT_NAMED_*} kinds never are.
+   * Cheap path-class pre-filter for {@link #onChangeDuringBulkLoad}. The caller also admits ARRAY
+   * notifications for array-element roots: a nested array can be a row despite carrying its own path
+   * class. For other kinds, two facts do the work — a record root's notification carries the record
+   * set's own path class (the enclosing one, which for an array element IS the array's), and when the
+   * declared root path ends in an array step the record roots are array ELEMENTS, which the fused
+   * {@code OBJECT_NAMED_*} kinds never are.
    *
    * <p>
    * A pathNodeKey of zero or less carries no provenance (kinds without a path class) and is never
@@ -1419,10 +1436,12 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    *
    * @return the record's nodeKey, or {@link #NOT_UNDER_RECORD_SET} / {@link #UNRESOLVED}
    */
+  // Keep attribution and its primitive ancestor walk together on the notification hot path.
+  @SuppressWarnings("java:S3776")
   private long resolveRecordKeyDuringBulkLoad(final ProjectionBulkLoad load, final long nodeKey, final NodeKind kind,
       long parentKey, final long pathNodeKey) {
     final boolean atRootPcr = pathNodeKey > 0 && rootPcrs.contains(pathNodeKey);
-    if (atRootPcr && isArrayLike(kind)) {
+    if (atRootPcr && isArrayLike(kind) && (!arrayElementRoot || isStoredArrayRoot(nodeKey))) {
       // The record SET's array instance itself — it has no row, but remembering it is what lets every
       // one of its elements be recognised as a record in one set lookup, and what makes the
       // end-of-load row count checkable.
@@ -1457,7 +1476,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       if (parentKey <= 0) {
         // Nothing encloses this node. It is the record itself only when it stands at the root path —
         // a single-record root, whose parent lies outside the record set.
-        return atRootPcr
+        return atRootPcr && !arrayElementRoot
             ? nodeKey
             : NOT_UNDER_RECORD_SET;
       }
@@ -1477,7 +1496,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
           load.noteArrayRootInstance(parentKey, maintenanceTrx);
           return childKey;
         }
-        return parentKey; // a non-array root IS the record
+        if (!arrayElementRoot) {
+          return parentKey; // An exact-path record set.
+        }
       }
       childKey = parentKey;
       parentKey = parent.getParentKey();
@@ -1547,9 +1568,20 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     for (final Path<QNm> fieldPath : indexDef.getProjectionFields()) {
       final LongSet fieldPcrs = pathSummary.getPCRsForPaths(Set.of(fieldPath));
       for (final LongIterator it = fieldPcrs.iterator(); it.hasNext();) {
-        registerColumnPcrAndAncestors(it.nextLong(), column);
+        final long pcr = it.nextLong();
+        registerColumnPcrAndAncestors(pcr, column);
+        registerNamedArrayColumn(pcr, column);
       }
       column++;
+    }
+  }
+
+  private void registerNamedArrayColumn(final long pcr, final int column) {
+    if (pathSummary.getPathNodeForPathNodeKey(pcr).getPathKind() == NodeKind.OBJECT_NAMED_OBJECT) {
+      final long arrayPcr = pathSummary.findChild(pcr, PathSummaryWriter.ARRAY_PATH_QNM, NodeKind.ARRAY);
+      if (arrayPcr >= 0) {
+        registerColumnPcrAndAncestors(arrayPcr, column);
+      }
     }
   }
 
@@ -1669,9 +1701,16 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         throw new IllegalStateException(
             "Projection index " + indexDef.getID() + " cannot reconstruct path node " + pathNodeKey);
       }
+      // A fused named array carries the anonymous array layer's PCR, not the named field's PCR.
+      Path<QNm> namedArrayPath = null;
+      if (pathSummary.getPathKind() == NodeKind.ARRAY && pathSummary.moveToParent()
+          && pathSummary.getPathKind() == NodeKind.OBJECT_NAMED_OBJECT) {
+        namedArrayPath = pathSummary.getPath();
+      }
       final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
       for (int column = 0; column < fieldPaths.size(); column++) {
-        if (fieldPaths.get(column).matches(path)) {
+        if (fieldPaths.get(column).matches(path)
+            || namedArrayPath != null && fieldPaths.get(column).matches(namedArrayPath)) {
           registerColumnPcrAndAncestors(pathNodeKey, column);
         }
       }
@@ -1712,9 +1751,11 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    * @return the record's nodeKey, or one of the negative verdicts ({@link #NOT_UNDER_RECORD_SET} /
    *         {@link #UNRESOLVED})
    */
+  // Keep attribution and its primitive ancestor walk together on the notification hot path.
+  @SuppressWarnings("java:S3776")
   private long resolveRecordKey(final long nodeKey, final NodeKind kind, long parentKey, final long pathNodeKey) {
     final boolean atRootPcr = pathNodeKey > 0 && rootPcrs.contains(pathNodeKey);
-    if (atRootPcr && isArrayLike(kind)) {
+    if (atRootPcr && isArrayLike(kind) && (!arrayElementRoot || isStoredArrayRoot(nodeKey))) {
       // The record SET's array instance itself appeared or disappeared —
       // no row of its own. Its records are attributed individually: an
       // insert notifies the array BEFORE its records (pre-order), a
@@ -1771,7 +1812,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         return UNRESOLVED;
       }
       if (parentKey <= 0) {
-        if (atRootPcr) {
+        if (atRootPcr && !arrayElementRoot) {
           // Nothing encloses this node and it stands at the root path itself: a single-record root
           // (a fused object at the root path) IS the record. This is the ONLY reading of the
           // notified pcr the walk cannot reach on its own, and it is safe precisely because the walk
@@ -1806,7 +1847,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         return UNRESOLVED;
       }
       final long parentPcr = pathNodeKeyOf(parent);
-      if (parentPcr > 0 && rootPcrs.contains(parentPcr)) {
+      if (parentPcr > 0 && rootPcrs.contains(parentPcr) && (!arrayElementRoot || isArrayLike(parent.getKind()))) {
         // Crossed the root: under an array-like root the record is the
         // element we came from; a non-array root IS the record.
         final boolean arrayRoot = isArrayLike(parent.getKind());
@@ -1867,6 +1908,11 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     for (int i = 0; i < chainLength; i++) {
       resolvedRecordMemo.put(walkChain[i], recordKey);
     }
+  }
+
+  private boolean isStoredArrayRoot(final long nodeKey) {
+    final ImmutableNode self = readNode(nodeKey);
+    return self != null && rootPcrs.contains(pathNodeKeyOf(self));
   }
 
   private static boolean isArrayLike(final NodeKind kind) {
@@ -2639,10 +2685,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     final String[] defPaths = new String[fieldPaths.size()];
     final byte[] defKinds = new byte[fieldTypes.size()];
     for (int i = 0; i < defPaths.length; i++) {
-      defPaths[i] = fieldPaths.get(i).toString();
+      defPaths[i] = JsonPathText.print(fieldPaths.get(i));
       defKinds[i] = ProjectionIndexBuilder.mapTypeToColumnKind(fieldTypes.get(i), fieldPaths.get(i));
     }
-    return meta.matches(indexDef.getProjectionRootPath().toString(), defPaths, defKinds);
+    return meta.matches(JsonPathText.print(indexDef.getProjectionRootPath()), defPaths, defKinds);
   }
 
   /**
@@ -4552,9 +4598,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         heldIndex.append(additions, storageEngineWriter);
         return headerKey;
       }
-      return additions.flushAppend(baseHeader,
-          storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage()),
-          GlobalValueDictionary.databaseTypeOf(storageEngineWriter), storageEngineWriter, storageEngineWriter.getLog());
+      return additions.flushAppend(baseHeader, storageEngineWriter);
     }
 
     private boolean hasAdditions() {
@@ -4667,7 +4711,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
     final String[] names = new String[fieldPaths.size()];
     for (int i = 0; i < names.length; i++) {
-      String path = fieldPaths.get(i).toString();
+      String path = JsonPathText.print(fieldPaths.get(i));
       // A SET column is declared at the array layer (`/[]/genres/[]`) but is the column `genres`:
       // its name is the field the elements belong to. Taking the literal last step would name it
       // "[]", which no query ever asks for — the column would be present and permanently

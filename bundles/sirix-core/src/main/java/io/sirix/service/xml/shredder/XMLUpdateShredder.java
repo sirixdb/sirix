@@ -52,6 +52,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.settings.Fixed;
@@ -65,6 +66,13 @@ import org.slf4j.LoggerFactory;
  * <p>
  * Shredder, which updates a sirix revision to the next revision, as thus it just inserts or deletes
  * nodes, which have been changed. Renames are treated as insert new node, delete old node.
+ * </p>
+ *
+ * <p>
+ * An update compares elements and texts. Texts of white space only are left out, as with
+ * {@link XmlShredder#dropWhitespaceOnlyText}, every other text keeps each of its characters, and a
+ * comment or processing instruction in the root element is refused, because the comparison knows
+ * none. Into an empty resource the whole document is loaded, as any other load does it (JAPI-318).
  * </p>
  *
  * @author Johannes Lichtenberger, University of Konstanz
@@ -179,7 +187,7 @@ public final class XMLUpdateShredder implements Callable<Long> {
 
   private final XmlNodeTrx mWtx;
 
-  private final XMLEventReader mReader;
+  private XMLEventReader mReader;
 
   private InsertPosition mInsert;
 
@@ -227,7 +235,13 @@ public final class XMLUpdateShredder implements Callable<Long> {
   @Override
   public Long call() throws SirixException {
     final long revision = mWtx.getRevisionNumber();
-    updateOnly();
+    final long mutationSequence = mWtx.getMutationSequence();
+    try {
+      updateOnly();
+    } catch (final RuntimeException | Error failure) {
+      FailedLoad.forbidCommit(mWtx, mutationSequence, failure);
+      throw failure;
+    }
     if (mCommit == ShredderCommit.COMMIT) {
       mWtx.commit();
     }
@@ -260,6 +274,7 @@ public final class XMLUpdateShredder implements Callable<Long> {
           }
         }
 
+        mReader = XmlShredder.dropWhitespaceOnlyText(mReader);
         XMLEvent event = null;
         StringBuilder sBuilder = new StringBuilder();
         final XMLEventFactory fac = XMLEventFactory.newInstance();
@@ -276,9 +291,6 @@ public final class XMLUpdateShredder implements Callable<Long> {
           } else {
             // After an insert or after nodes were equal.
             event = mReader.nextEvent();
-            if (event.isCharacters() && event.asCharacters().isWhiteSpace()) {
-              continue;
-            }
             assert event != null;
             if (firstEvent) {
               // Setup start element from StAX parser.
@@ -314,15 +326,18 @@ public final class XMLUpdateShredder implements Callable<Long> {
               while (mReader.peek().getEventType() == XMLStreamConstants.CHARACTERS) {
                 sBuilder.append(mReader.nextEvent().asCharacters().getData());
               }
-              final Characters text = fac.createCharacters(sBuilder.toString().trim());
+              final Characters text = fac.createCharacters(sBuilder.toString());
               processCharacters(text);
               sBuilder = new StringBuilder();
               break;
             case XMLStreamConstants.END_ELEMENT:
               processEndTag();
               break;
+            case XMLStreamConstants.COMMENT:
+            case XMLStreamConstants.PROCESSING_INSTRUCTION:
+              throw new SirixUsageException("An update compares no comments and processing instructions: " + event);
             default:
-              // Other nodes which are currently not supported by sirix.
+              // The end of the document.
           }
         }
 
@@ -482,7 +497,6 @@ public final class XMLUpdateShredder implements Callable<Long> {
         mWtx.moveToRightSibling();
         mMovedToRightSibling = true;
 
-        skipWhitespaces(mReader);
         if (mReader.peek().getEventType() == XMLStreamConstants.END_ELEMENT) {
           /*
            * Means next event is an end tag in StAX reader, but something different where the sirix
@@ -554,7 +568,7 @@ public final class XMLUpdateShredder implements Callable<Long> {
    */
   private boolean checkText(final Characters paramEvent) {
     assert paramEvent != null;
-    final String text = paramEvent.getData().trim();
+    final String text = paramEvent.getData();
     return mWtx.getKind() == NodeKind.TEXT && mWtx.getValue().equals(text);
   }
 
@@ -574,9 +588,6 @@ public final class XMLUpdateShredder implements Callable<Long> {
 
     // Check if last node reached.
     // checkIfLastNode(false);
-
-    // Skip whitespace events.
-    skipWhitespaces(mReader);
 
     // Move to right sibling if next node isn't an end tag.
     if (mReader.peek().getEventType() != XMLStreamConstants.END_ELEMENT) {
@@ -658,9 +669,6 @@ public final class XMLUpdateShredder implements Callable<Long> {
     // Check if last node reached.
     // checkIfLastNode(false);
 
-    // Skip whitespace events.
-    skipWhitespaces(mReader);
-
     // Move transaction.
     if (mWtx.hasFirstChild()) {
       /*
@@ -700,19 +708,6 @@ public final class XMLUpdateShredder implements Callable<Long> {
       mEmptyElement = true;
     } else {
       mInternalInsert = EInternalInsert.ATMIDDLEBOTTOM;
-    }
-  }
-
-  /**
-   * Skip any whitespace event.
-   *
-   * @param paramReader the StAX {@link XMLEventReader} to use
-   * @throws XMLStreamException if any parsing error occurs while moving the StAX parser
-   */
-  private void skipWhitespaces(final XMLEventReader paramReader) throws XMLStreamException {
-    while (paramReader.peek().getEventType() == XMLStreamConstants.CHARACTERS
-        && paramReader.peek().asCharacters().isWhiteSpace()) {
-      paramReader.nextEvent();
     }
   }
 
@@ -998,7 +993,7 @@ public final class XMLUpdateShredder implements Callable<Long> {
    */
   private void addNewText(final EAdd paramAdd, final Characters paramTextEvent) throws SirixException {
     assert paramTextEvent != null;
-    final String text = paramTextEvent.getData().trim();
+    final String text = paramTextEvent.getData();
     final ByteBuffer textByteBuffer = ByteBuffer.wrap(TypedValue.getBytes(text));
     if (textByteBuffer.array().length > 0) {
       if (paramAdd == EAdd.ASFIRSTCHILD) {

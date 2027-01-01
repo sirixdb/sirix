@@ -27,6 +27,24 @@ public class GetPathTest {
     JsonTestHelper.deleteEverything();
   }
 
+  /** An array in an object that is itself a member: the position belongs to the outer array. */
+  @Test
+  void thePositionOfAnOuterArrayIsKeptBelowNestedMembers() throws IOException {
+    JsonTestHelper.createTestDocument();
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+        final var out = new ByteArrayOutputStream();
+        final var printWriter = new PrintWriter(out)) {
+      // Keys: the outer array 1, "x" 2, the object 3, o 4, a 5.
+      store.create("json-path2", "nested", "[\"x\",{\"o\":{\"a\":[7]}}]");
+      new Query(chain, "sdb:path(sdb:select-item(jn:doc('json-path2','nested'), 5))").serialize(ctx, printWriter);
+      assertEquals("/[1]/o/a/[]", out.toString());
+    }
+  }
+
   @Test
   public void test() throws IOException {
     JsonTestHelper.createTestDocument();
@@ -51,7 +69,8 @@ public class GetPathTest {
 
       try (final var out = new ByteArrayOutputStream(); final var printWriter = new PrintWriter(out)) {
         new Query(chain, firstPathQuery).serialize(ctx, printWriter);
-        assertEquals("/tada/[]/[4]", out.toString());
+        // An array ends its own path with the layer of its elements, as "/foo/[3]/foo/[]" below (QRY-931).
+        assertEquals("/tada/[4]/[]", out.toString());
       }
 
       // iter#32 P2 fusion: legacy OBJECT_KEY "helloo" was at key 11; in fused mode it is the

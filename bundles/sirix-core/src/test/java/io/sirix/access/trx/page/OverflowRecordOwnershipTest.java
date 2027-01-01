@@ -247,8 +247,10 @@ final class OverflowRecordOwnershipTest {
         final var storage = writer.getStorageEngineWriter();
         storage.asyncFlush();
         storage.awaitPendingAsyncFlush();
-        assertCarrierWritten(storage, key, false);
+        // TXN-314 holds the changed document tail and its overflow carriers on the first flush.
+        // Let it rest for one epoch so that the next flush can write its carriers.
         rotatePastFlushedPage(storage);
+        assertCarrierWritten(storage, key, false);
         assertValue(writer, unchangedKey, UNCHANGED);
         assertValue(writer, key, FLUSHED);
         writer.commit();

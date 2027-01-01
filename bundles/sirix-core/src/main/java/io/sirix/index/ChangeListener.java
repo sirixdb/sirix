@@ -93,6 +93,9 @@ public interface ChangeListener {
    */
   default void structuralChange() {}
 
+  /** Validate admission before the transaction accounts for a structural mutation. */
+  default void validateStructuralChange() {}
+
   default void beforeStructuralChange(final long movedNodeKey) {
     structuralChange();
   }

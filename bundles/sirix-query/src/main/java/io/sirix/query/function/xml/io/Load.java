@@ -18,7 +18,6 @@ import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.ElementType;
 import io.brackit.query.jdm.type.SequenceType;
 import io.brackit.query.module.StaticContext;
-import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.util.annotation.FunctionAnnotation;
 import io.brackit.query.util.io.URIHandler;
@@ -27,7 +26,9 @@ import io.sirix.query.function.FreeResourceName;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBStore;
+import io.sirix.query.node.XmlDocumentParser;
 import io.sirix.query.node.XmlStoreOptions;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.MutationGate;
@@ -53,7 +54,8 @@ import java.util.List;
     + "Several inputs go under new automatic names. No call drops a collection or replaces a resource: "
     + "use xn:replace-resource-from to replace one, xn:drop-resource to remove one, and xn:import to write into an existing resource. "
     + "The fourth argument is the commit message or an options object with the members hashType, "
-    + "descendantCounts, commitMessage and commitTimestamp, which apply to every resource the call creates.",
+    + "descendantCounts, commitMessage and commitTimestamp, which apply to every resource the call creates, and "
+    + "dropWhitespaceOnlyText, which leaves text of white space only out of every loaded document.",
     parameters = {"$coll", "$res", "$sources", "$commit-message-or-options", "$commit-timestamp"})
 public final class Load extends AbstractFunction {
 
@@ -126,14 +128,14 @@ public final class Load extends AbstractFunction {
         throw new QueryException(new QNm("No sequence of resources specified!"));
       }
       // Validated in full here, before authorization, the store or any source is touched.
-      final XmlStoreOptions options = XmlStoreArguments.options(args, "xn:load", dateTimeToInstant);
+      final XmlStoreOptions options = XmlStoreArguments.options(args, "xn:load", true, dateTimeToInstant);
       final XmlDBStore store = (XmlDBStore) ctx.getNodeStore();
       MutationAuthorization.requireCreate(ctx, collName, resName);
       final boolean contentOnly = store instanceof ContentOnlyStore;
       final Sequence inputs = contentOnly
-          ? ImportInput.strings(resources, true)
+          ? ImportInput.xmlStrings(resources, options.loadOptions())
           : resources;
-      try (final ParserStream parsers = new ParserStream(inputs, contentOnly)) {
+      try (final ParserStream parsers = new ParserStream(inputs, contentOnly, options.loadOptions())) {
         final boolean singleton = parsers.size() == 1;
         final Path databasePath = store.databaseDirectory(collName);
         XmlDBCollection coll = store.lookup(collName);
@@ -153,10 +155,10 @@ public final class Load extends AbstractFunction {
           final var database = coll.getDatabase();
           try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resName)) {
             FreeResourceName.require(XMLFun.ERR_RESOURCE_EXISTS, collName, database, resName);
-            add(coll, resName, parsers, options);
+            coll.importResource(resName, parsers.next(), options);
           }
         } else {
-          add(coll, null, parsers, options);
+          coll.addAll(parsers.parsers, options);
         }
         return coll;
       }
@@ -168,35 +170,13 @@ public final class Load extends AbstractFunction {
     }
   }
 
-  @SuppressWarnings("NullAway")
-  private static void add(final XmlDBCollection coll, final @Nullable String resName, final ParserStream parsers,
-      final XmlStoreOptions options) {
-    long next = coll.getDocumentCount() + 1;
-    for (NodeSubtreeParser parser = parsers.next(); parser != null; parser = parsers.next()) {
-      if (resName != null) {
-        coll.importResource(resName, parser, options);
-        continue;
-      }
-      final Path databaseFile = coll.getDatabase().getDatabaseConfig().getDatabaseFile();
-      boolean written = false;
-      while (!written) {
-        final String candidate = "resource" + next++;
-        try (var gate = MutationGate.acquireResource(databaseFile, candidate)) {
-          if (!coll.getDatabase().existsResource(candidate)) {
-            coll.importResource(candidate, parser, options);
-            written = true;
-          }
-        }
-      }
-    }
-  }
-
   private static final class ParserStream implements Stream<NodeSubtreeParser> {
     private final List<NodeSubtreeParser> parsers = new ArrayList<>();
     private final List<InputStream> sources = new ArrayList<>();
     private int next;
 
-    private ParserStream(final Sequence resources, final boolean contentOnly) throws IOException {
+    private ParserStream(final Sequence resources, final boolean contentOnly, final XmlLoadOptions options)
+        throws IOException {
       try (final Iter iterator = resources.iterate()) {
         for (Item item; (item = iterator.next()) != null;) {
           if (!(item instanceof Atomic resource)) {
@@ -204,11 +184,11 @@ public final class Load extends AbstractFunction {
                 "Cannot create subtree parser for item of type: %s", item.itemType());
           }
           if (contentOnly) {
-            parsers.add(new DocumentParser(resource.stringValue()));
+            parsers.add(new XmlDocumentParser(resource.stringValue(), options));
           } else {
             final InputStream source = URIHandler.getInputStream(resource.stringValue());
             sources.add(source);
-            parsers.add(new DocumentParser(source));
+            parsers.add(new XmlDocumentParser(source, options));
           }
         }
       } catch (final IOException | RuntimeException failure) {

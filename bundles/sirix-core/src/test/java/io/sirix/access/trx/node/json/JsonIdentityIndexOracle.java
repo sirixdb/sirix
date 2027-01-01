@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class JsonIdentityIndexOracle {
   private JsonIdentityIndexOracle() {}
 
-  private static IndexDef projection() {
+  static IndexDef projection() {
     return IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
         List.of(parse("/[]/Aa", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
   }
@@ -154,7 +154,7 @@ final class JsonIdentityIndexOracle {
           "CAS " + entry.getKey());
     }
     assertEquals(valueKeys,
-        collect(controller.openCASIndex(storage, casDef,
+        collectOnce(controller.openCASIndex(storage, casDef,
             controller.createCASFilter(Set.of(), null, SearchMode.EQUAL, new JsonPCRCollector(copied)))),
         "all CAS memberships");
   }
@@ -167,7 +167,7 @@ final class JsonIdentityIndexOracle {
     memberships.computeIfAbsent(path.toString(), ignored -> new LongOpenHashSet()).add(nodeKey);
   }
 
-  private static void assertProjection(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
+  static void assertProjection(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
     final LongArrayList expected = new LongArrayList();
     original.moveToDocumentRoot();
     if (original.moveToFirstChild() && original.getKind() == NodeKind.ARRAY && original.moveToFirstChild()) {
@@ -219,11 +219,23 @@ final class JsonIdentityIndexOracle {
   }
 
   private static LongSet collect(final Iterator<NodeReferences> references) {
+    return collect(references, false);
+  }
+
+  /**
+   * A node has one value under one path, so a second entry for it is left over from another place.
+   */
+  private static LongSet collectOnce(final Iterator<NodeReferences> references) {
+    return collect(references, true);
+  }
+
+  private static LongSet collect(final Iterator<NodeReferences> references, final boolean once) {
     final LongSet keys = new LongOpenHashSet();
     while (references.hasNext()) {
       final var iterator = references.next().getNodeKeys().getLongIterator();
       while (iterator.hasNext()) {
-        keys.add(iterator.next());
+        final long key = iterator.next();
+        assertTrue(keys.add(key) || !once, () -> "more than one entry for node " + key);
       }
     }
     return keys;

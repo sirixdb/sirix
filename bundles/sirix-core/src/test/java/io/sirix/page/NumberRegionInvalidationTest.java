@@ -1,5 +1,6 @@
 package io.sirix.page;
 
+import io.sirix.ClosingExtension;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.lang.foreign.Arena;
 
@@ -38,6 +40,9 @@ import java.lang.foreign.MemorySegment;
 @DisplayName("NumberRegion invalidation")
 final class NumberRegionInvalidationTest {
 
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
+
   private static final LongHashFunction HASH_FN = LongHashFunction.xx3();
 
   private Arena arena;
@@ -56,8 +61,8 @@ final class NumberRegionInvalidationTest {
   }
 
   private KeyValueLeafPage createPage(final long recordPageKey) {
-    return new KeyValueLeafPage(recordPageKey, IndexType.DOCUMENT,
-        new ResourceConfiguration.Builder("testResource").build(), 1, arena.allocate(SIXTYFOUR_KB), null);
+    return OWNED.own(new KeyValueLeafPage(recordPageKey, IndexType.DOCUMENT,
+        new ResourceConfiguration.Builder("testResource").build(), 1, arena.allocate(SIXTYFOUR_KB), null));
   }
 
   /**

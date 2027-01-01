@@ -1,0 +1,238 @@
+[
+  {
+    "id": "MC-1",
+    "title": "A late reader puts pages of a removed revision into the cache; the next commit stores them",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-404",
+      "TXN-302",
+      "VER-101"
+    ],
+    "harm": "critical",
+    "dataLoss": true,
+    "wrongAnswer": true,
+    "onMain": true,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncationAgainstOpeningReaderTest.java",
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncateReaderFenceConformanceTest.java"
+    ],
+    "model": [
+      "truncate/MC_hunt_stored.cfg",
+      "truncate/MC_hunt_caches.cfg",
+      "truncate/MC_hunt_reissued.cfg"
+    ],
+    "repair": "truncate/MC_repaired.cfg"
+  },
+  {
+    "id": "MC-2",
+    "title": "A second hardening takes an acknowledged revision back and lets it be overwritten",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-703",
+      "TXN-204",
+      "TXN-302"
+    ],
+    "harm": "critical",
+    "dataLoss": true,
+    "wrongAnswer": true,
+    "onMain": true,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitThreadLossTest.java#aLateHardeningDoesNotTakeAnAcknowledgedRevisionBack"
+    ],
+    "model": [
+      "pipeline/MC_hunt_start_fails_head.cfg"
+    ],
+    "repair": "pipeline/MC_repaired_waits.cfg"
+  },
+  {
+    "id": "MC-3",
+    "title": "Process stop in a truncation, a commit, then a power failure: the resource cannot be opened",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-604",
+      "TXN-303",
+      "TXN-404"
+    ],
+    "harm": "high",
+    "dataLoss": true,
+    "wrongAnswer": false,
+    "onMain": true,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/crash/InterruptedTruncationFrontierTest.java#aCommitAfterAKilledTruncationKeepsTheFrontierReadable"
+    ],
+    "model": [
+      "commit/MC_hunt_truncate_kill.cfg"
+    ],
+    "repair": "commit/MC_repaired.cfg"
+  },
+  {
+    "id": "MC-4",
+    "title": "Records of a failed force of the revisions file are not written again",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-705",
+      "TXN-302",
+      "TXN-204",
+      "FMT-106"
+    ],
+    "harm": "high",
+    "dataLoss": true,
+    "wrongAnswer": false,
+    "onMain": true,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/RevisionRecordsAfterFailedForceTest.java"
+    ],
+    "model": [
+      "commit/MC_hunt_failed_force.cfg"
+    ],
+    "repair": "commit/MC_repaired_failed_force.cfg"
+  },
+  {
+    "id": "MC-5",
+    "title": "A truncation with one whole or current beacon can lose it or leave a third history",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-604",
+      "TXN-404"
+    ],
+    "harm": "high",
+    "dataLoss": true,
+    "wrongAnswer": true,
+    "onMain": true,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/crash/InterruptedTruncationFrontierTest.java#aTruncationKeepsAWholeBeacon",
+      "bundles/sirix-core/src/test/java/io/sirix/crash/InterruptedTruncationFrontierTest.java#aTornTruncationLeavesNoThirdHistory"
+    ],
+    "model": [
+      "commit/MC_hunt_truncate.cfg"
+    ],
+    "repair": "commit/MC_repaired.cfg"
+  },
+  {
+    "id": "MC-6",
+    "title": "A lost serializer thread keeps the writer and its permit for ever",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-504",
+      "TXN-702"
+    ],
+    "harm": "medium",
+    "dataLoss": false,
+    "wrongAnswer": false,
+    "onMain": true,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitThreadLossTest.java#aDeadSerializerDoesNotKeepTheWriter"
+    ],
+    "model": [
+      "flush/MC_live_serializer_dies.cfg"
+    ],
+    "repair": "flush/MC_repaired.cfg"
+  },
+  {
+    "id": "MC-7",
+    "title": "A parallel bulk import on a transaction that commits by itself always fails with an internal error",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-302",
+      "TXN-309"
+    ],
+    "harm": "low",
+    "dataLoss": false,
+    "wrongAnswer": false,
+    "onMain": true,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/ParallelBulkImportAutoCommitTest.java"
+    ],
+    "model": [
+      "pipeline/MC_hunt_kept_handle.cfg"
+    ],
+    "repair": "pipeline/MC_repaired.cfg"
+  },
+  {
+    "id": "MC-8",
+    "title": "Overflow pages that the next revision writes early lie on the revision that is still hardened",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-703"
+    ],
+    "harm": "high",
+    "dataLoss": true,
+    "wrongAnswer": false,
+    "onMain": null,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SuccessorOfHardeningCommitTest.java"
+    ],
+    "model": [
+      "pipeline/MC_hunt_early_pages.cfg"
+    ],
+    "repair": "pipeline/MC_repaired.cfg"
+  },
+  {
+    "id": "MC-9",
+    "title": "A revertTo that fails half way leaves a writer that mixes two revisions",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-403"
+    ],
+    "harm": "medium",
+    "dataLoss": false,
+    "wrongAnswer": false,
+    "onMain": null,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FailedRevertConformanceTest.java"
+    ],
+    "model": [],
+    "repair": null
+  },
+  {
+    "id": "MC-10",
+    "title": "The path summary of a revision whose number was issued again counts the removed one",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-404"
+    ],
+    "harm": "medium",
+    "dataLoss": false,
+    "wrongAnswer": true,
+    "onMain": null,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryAfterTruncationPropertyTest.java",
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncationAgainstOpeningReaderTest.java#aPathSummaryLoadedForAClosedSessionAnswersForNoReissuedRevision"
+    ],
+    "model": [
+      "truncate/MC_hunt_keys_off.cfg"
+    ],
+    "repair": "truncate/MC_repaired.cfg"
+  },
+  {
+    "id": "KNOWN-1",
+    "title": "A background commit waits for ever for a lost pool thread; a failed submission before it does the same",
+    "status": "REPAIRED",
+    "known": true,
+    "requirements": [
+      "TXN-703"
+    ],
+    "harm": "high",
+    "dataLoss": false,
+    "wrongAnswer": false,
+    "onMain": true,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitThreadLossTest.java#aCommitAfterAFailedSubmissionEnds"
+    ],
+    "model": [
+      "pipeline/MC_live_worker_dies.cfg",
+      "pipeline/MC_live_start_fails.cfg"
+    ],
+    "repair": "pipeline/MC_repaired_waits.cfg"
+  }
+]

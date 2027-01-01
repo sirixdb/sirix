@@ -13,6 +13,9 @@ backgrounded serialization) is future work.
 
 XML publication scopes defer revision-producing thresholds; their contract is owned by
 [`XmlNodeTrx.beginAtomicOperation()`](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java).
+A bulk load defers them as well ([TXN-309](../spec/TXN-transactions-durability.md#txn-309--compound-mutation-boundary)): it
+is one revision, and a crash inside it loses the load. While the scope is open, `KEEP_OPEN_ASYNC_COMMIT` writes its
+pages as `KEEP_OPEN_ASYNC_FLUSH` does, so that its memory stays bounded.
 Query application semantics are documented in [Query Updates](../README.md#query-updates).
 
 Micro-benchmark context (100k inserts, threshold 8k, this repo's bench
@@ -103,6 +106,82 @@ setup/submission failure follows the commit outcome contract linked above.
 All routes close the detached predecessor and
 retire its pending root even when hardening fails; a hardening failure remains
 terminal after the permit is released.
+
+### A part that dies or stands still
+
+[TXN-707](../spec/TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time)
+owns the rules. `BackgroundCommit` is the task that phase 2 is handed over as. It records which thread has
+claimed it and which step it has reached. A call that waits for the slot therefore does one of three things.
+
+- No thread has claimed the task: the caller claims it and hardens. A pool whose threads died, or are all busy,
+  costs no commit.
+- A thread is inside: the caller waits as long as the part goes on from step to step, and gives it up after the
+  stall time. Giving up and going on to the next step exclude each other, so a part that was given up before the
+  hardening never hardens, and one that was given up while hardening never publishes.
+- The thread has ended without giving the slot back: the caller takes its place at once.
+
+A resource whose commit outcome is unknown is fenced before the committing storage writer is closed. That close
+publishes the revision that the beacons name, which must not happen for an uncertain one.
+
+Phase 1 shares its page serialization with the common pool through `BoundedParallelPass`. The caller takes elements
+like every helper and waits only for helpers that are inside the pass. A parallel stream cannot be used here: a pool
+thread that runs out of memory while it records its task's failure leaves the task unfinished, and the terminal
+operation waits for it forever.
+
+The flush of `KEEP_OPEN_ASYNC_FLUSH` uses the same pass for each window of pages that its serializers encode in advance
+([TXN-708](../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)): the thread that
+writes the flush starts the pass, writes the window before it, and then takes whatever no serializer has taken. A call that waits for
+a flush looks whether a thread is going to write it. If a thread has taken it and not begun, or it is queued and no thread of the pool is at
+work, and this is still so 50 milliseconds later, the call writes the flush itself. A flush that waits behind the flushes of other writers
+stays with the pool, whose size bounds the appends at one time. Its stall time starts again with each step of the pool; if no thread there advances for that
+long, the call writes the flush.
+
+A flush needs one of the few places of the pool's queue, and a lost flush keeps its place until its own writer waits for it. A writer that finds
+none free within 50 milliseconds looks twice at the pool. If no thread is at work and none has ended a flush in between, or if none
+advances for the stall time, it writes its flush without a place on its own thread. Its inserts then wait for each flush, about 100
+milliseconds longer than the flush itself takes, until the idle writers go on or end.
+
+A commit that builds a projection or another index in bulk sorts the entries with `BoundedParallelSort`, a sequence of such passes:
+each splits the ranges of the one before in two, and the last one sorts them. The parts together cost the comparisons of one
+quicksort, and on average the largest is no more than the share of one thread (`BoundedParallelSortTest`). `IntArrays.parallelQuickSort` joins the parts it
+has forked and would wait forever for a lost one. No other work of a commit joins tasks of a pool.
+
+Choices that could be made differently:
+
+| Choice | Price of the other one |
+| --- | --- |
+| The caller runs a task that no thread has started, and the commit succeeds. | Reporting an error instead would end a healthy writer and lose the revision because a pool was busy. |
+| The stall time is 120 s, for each step (`sirix.commit.stallTimeoutMillis`). | A shorter one takes a slow disk for a dead one and forces a reopen; none is the wait without end. |
+| A failure before the hardening starts is a known one, and fences nothing. The writer still ends, because its open epoch builds on the lost revision. | Treating it as unknown would refuse every write until a reopen, although nothing is in doubt. |
+| The thread that writes a flush encodes pages as well, whenever it would wait. | Encoding only when no serializer has begun keeps the number of encoding threads at the size of the pool, but leaves the pages of a serializer that is slow to start to nobody. |
+| A waiting call takes a flush from a lost thread after seeing it twice without one, at looks 50 ms apart. | Writing it at once would do the work on the thread of the writer whenever the pool is a moment late, and end the parallelism. A longer time delays a writer whose thread is lost. |
+| The parts of a bulk sort are found level by level, each range split at a median of nine. | One split into many parts needs a second array, or an exchange between threads, and more allocation. |
+| A close is refused while a thread is still inside the part. | Releasing the writer would let a successor, or another process, write into files that the thread still writes. |
+
+### What an ordinary operation costs
+
+Whole process, per operation, on a JSON resource with `FILE_CHANNEL`: one value inserted per explicit commit, ten
+per pipelined one, 50,000 per transaction with a background flush after every 1,000 changes. Each cell is the range of
+two runs, each the smallest of five rounds. "Before" is the storage base at `fc127dff`; "after" includes TXN-105,
+TXN-404, TXN-620, TXN-707 and TXN-708. Allocation is that of all threads, calls and bytes are those of
+`/proc/self/io`.
+
+| Operation | Allocated bytes, before | after | Read calls, before | after | Bytes written, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| explicit commit | 230,982 to 231,078 | 230,468 to 230,624 | 20.2 | 20.2 | 13,728 | 13,728 |
+| pipelined commit | 265,984 to 266,461 | 265,910 to 266,151 | 22.5 | 22.5 | 14,668 | 14,632 to 14,730 |
+| transaction with background flushes | 252,751,976 to 252,757,875 | 252,733,229 to 252,767,771 | 134 to 135 | 135 | 7,314,984 | 7,314,984 |
+| open and close a writer | 153,363 to 153,384 | 153,428 to 153,492 | 7.0 | 7.0 | 0 | 0 |
+| open a reader, 50 moves, close | 3,416 | 3,416 | 0 | 0 | 0 | 0 |
+| open a reader at an old revision, 2 moves, close | 3,320 | 3,320 | 0 | 0 | 0 | 0 |
+
+A commit makes 7.0 write calls on both sides, a transaction with background flushes 920, and the data files have the
+same length to the byte. The ranges overlap or differ by less than 0.3 percent in either direction, which is what two
+runs of one tree differ by.
+Budgets: `BoundedParallelPassAllocationBudgetTest` (at most 128 bytes for a pass, none for a page),
+`BoundedParallelSortAllocationBudgetTest` (the same bytes for any number of entries),
+`CommitsInProgressAllocationBudgetTest` (none for an announcement), `GuardedChannelAllocationBudgetTest` (none for a
+guarded transfer).
 
 Public transaction close follows the terminal-writer rules of the commit contract linked above.
 Resource-session close can explicitly abort a dirty successor after fencing the failed predecessor;

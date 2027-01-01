@@ -4,12 +4,10 @@
 package io.sirix.access.trx.page;
 
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
-import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -17,7 +15,7 @@ import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
 import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
@@ -81,7 +79,7 @@ final class HeldRecordReadTest {
       final long tableId;
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1]"), JsonNodeTrx.Commit.NO);
-        tableId = store(table, writer.getStorageEngineWriter());
+        tableId = ValuePage.addSymbolTable(table, writer.getStorageEngineWriter());
         writer.commit();
       }
       try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
@@ -117,10 +115,5 @@ final class HeldRecordReadTest {
       samples.add((TEXT + ' ' + i).getBytes(StandardCharsets.UTF_8));
     }
     return FSSTCompressor.buildSymbolTable(samples);
-  }
-
-  private static long store(final byte[] table, final StorageEngineWriter writer) {
-    final NamePage names = writer.getNamePage(writer.getActualRevisionRootPage());
-    return names.setFsstSymbolTable(table, DatabaseType.JSON, writer, writer.getLog());
   }
 }

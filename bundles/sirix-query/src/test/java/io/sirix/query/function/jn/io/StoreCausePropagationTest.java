@@ -146,6 +146,11 @@ final class StoreCausePropagationTest {
       throw unsupported();
     }
 
+    @Override
+    public void rollbackWriters(final Throwable failure) {
+      throw unsupported();
+    }
+
     /** The collection is absent, so jn:store takes its create path (#1384 looks it up first). */
     @Override
     public JsonDBCollection lookup(final String name) {

@@ -13,7 +13,10 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixCorruptionException;
+import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixRevisionPrunedException;
+import io.sirix.access.trx.node.CommittedWriter;
 import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.RevisionInfo;
@@ -24,10 +27,10 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.json.JsonNumber;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.api.xml.XmlNodeTrx;
 import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamConstants;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 
@@ -381,6 +384,8 @@ public final class ToolHandlers {
       if (type == null)
         throw new IllegalArgumentException("format must be json or xml");
       final boolean overwrite = optionalBoolean(args, "overwrite", false);
+      final XmlLoadOptions options = new XmlLoadOptions(xmlOption(args, XmlLoadOptions.DROP_WHITESPACE_ONLY_TEXT, type),
+          xmlOption(args, XmlLoadOptions.IGNORE_EXTERNAL_DEFINITIONS, type));
       final String message = optionalString(args, "message");
       final JsonNode document;
       final Number number;
@@ -394,16 +399,17 @@ public final class ToolHandlers {
       } else {
         document = null;
         number = null;
-        final var reader = XmlShredder.createStringReader(data);
         try {
-          while (reader.hasNext()) {
-            if (reader.nextEvent().getEventType() == XMLStreamConstants.DTD)
-              throw new IllegalArgumentException("XML document types are not supported");
+          final var reader = XmlShredder.createStringReader(data, options);
+          try {
+            while (reader.hasNext())
+              reader.nextEvent();
+          } finally {
+            reader.close();
           }
-        } catch (final XMLStreamException exception) {
-          throw new IllegalArgumentException("data must contain a well-formed XML document", exception);
-        } finally {
-          reader.close();
+        } catch (final SirixException | XMLStreamException exception) {
+          throw new IllegalArgumentException("data must contain a well-formed XML document: " + exception.getMessage(),
+              exception);
         }
       }
       if (Databases.existsDatabase(path)) {
@@ -440,8 +446,7 @@ public final class ToolHandlers {
             }
             writer.commit(message);
             return structuredResult(
-                Map.of("database", database, "resource", resource, "revision", session.getMostRecentRevisionNumber()),
-                false);
+                Map.of("database", database, "resource", resource, "revision", CommittedWriter.close(writer)), false);
           }
         }
       }
@@ -454,7 +459,7 @@ public final class ToolHandlers {
             writer.remove();
             writer.moveToDocumentRoot();
           }
-          final var reader = XmlShredder.createStringReader(data);
+          final var reader = XmlShredder.createStringReader(data, options);
           try {
             writer.insertSubtreeAsFirstChild(reader, XmlNodeTrx.Commit.No);
           } finally {
@@ -462,8 +467,7 @@ public final class ToolHandlers {
           }
           writer.commit(message);
           return structuredResult(
-              Map.of("database", database, "resource", resource, "revision", session.getMostRecentRevisionNumber()),
-              false);
+              Map.of("database", database, "resource", resource, "revision", CommittedWriter.close(writer)), false);
         }
       }
     });
@@ -503,7 +507,7 @@ public final class ToolHandlers {
 
         wtx.commit(message);
 
-        return textResult("Insert completed (revision " + session.getMostRecentRevisionNumber() + ")");
+        return textResult("Insert completed (revision " + CommittedWriter.close(wtx) + ")");
       }
     });
   }
@@ -536,9 +540,9 @@ public final class ToolHandlers {
         if (wtx.isStringValue()) {
           wtx.setStringValue(value);
         } else if (wtx.isNumberValue()) {
-          wtx.setNumberValue(Double.parseDouble(value));
+          wtx.setNumberValue(numberOf(value));
         } else if (wtx.isBooleanValue()) {
-          wtx.setBooleanValue(Boolean.parseBoolean(value));
+          wtx.setBooleanValue(booleanOf(value));
         } else if (wtx.isObjectKey()) {
           wtx.setObjectKeyName(value);
         } else {
@@ -547,9 +551,26 @@ public final class ToolHandlers {
 
         wtx.commit(message);
 
-        return textResult("Update completed (revision " + session.getMostRecentRevisionNumber() + ")");
+        return textResult("Update completed (revision " + CommittedWriter.close(wtx) + ")");
       }
     });
+  }
+
+  /** The number a JSON text stands for, exactly (TXN-921). */
+  private static Number numberOf(final String value) {
+    final JsonNode number = MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(value);
+    if (number == null || !number.isNumber()) {
+      throw new IllegalArgumentException("value must be a JSON number");
+    }
+    return JsonNumber.stringToNumber(value.strip());
+  }
+
+  private static boolean booleanOf(final String value) {
+    return switch (value.strip()) {
+      case "true" -> true;
+      case "false" -> false;
+      default -> throw new IllegalArgumentException("value must be true or false");
+    };
   }
 
   public CallToolResult delete(@Nullable McpSyncServerExchange exchange, CallToolRequest request) {
@@ -579,7 +600,7 @@ public final class ToolHandlers {
         wtx.remove();
         wtx.commit(message);
 
-        return textResult("Delete completed (revision " + session.getMostRecentRevisionNumber() + ")");
+        return textResult("Delete completed (revision " + CommittedWriter.close(wtx) + ")");
       }
     });
   }
@@ -620,8 +641,8 @@ public final class ToolHandlers {
           wtx.commit("Reverted to revision " + targetRevision);
         }
 
-        return structuredResult(Map.of("revision", session.getMostRecentRevisionNumber(), "previousHead", latest,
-            "targetRevision", targetRevision, "message", "Reverted to revision " + targetRevision), false);
+        return structuredResult(Map.of("revision", CommittedWriter.close(wtx), "previousHead", latest, "targetRevision",
+            targetRevision, "message", "Reverted to revision " + targetRevision), false);
       }
     });
   }
@@ -824,10 +845,20 @@ public final class ToolHandlers {
     } catch (AccessControl.AccessDeniedException e) {
       auditLog.log(toolName, params, "denied", e.getMessage());
       return structuredResult(Map.of("code", "access_denied", "message", e.getMessage()), true);
-    } catch (IllegalArgumentException e) {
-      auditLog.log(toolName, params, "error", e.getMessage());
-      return errorResult(e.getMessage());
     } catch (Exception e) {
+      final SirixCorruptionException unreadable = SirixCorruptionException.causeOf(e);
+      if (unreadable != null) {
+        // FMT-248: name the page and its resource, however often the failure was wrapped.
+        auditLog.log(toolName, params, "error", unreadable.getMessage());
+        LOG.error("Tool {} failed", toolName, e);
+        return structuredResult(
+            Map.of("code", "unreadable_page", "page", unreadable.getPageKey(), "message", unreadable.getMessage()),
+            true);
+      }
+      if (e instanceof IllegalArgumentException) {
+        auditLog.log(toolName, params, "error", e.getMessage());
+        return errorResult(e.getMessage());
+      }
       final String detail = e.getMessage() != null
           ? e.getMessage()
           : e.getClass().getSimpleName();
@@ -862,6 +893,13 @@ public final class ToolHandlers {
     if (!(value instanceof String text))
       throw new IllegalArgumentException("Parameter '" + key + "' must be a string");
     return text;
+  }
+
+  private static boolean xmlOption(final Map<String, ?> args, final String name, final DatabaseType type) {
+    final boolean chosen = optionalBoolean(args, name, false);
+    if (chosen && type != DatabaseType.XML)
+      throw new IllegalArgumentException(name + " is an option of the format xml");
+    return chosen;
   }
 
   private static boolean optionalBoolean(final Map<String, ?> args, final String key, final boolean defaultValue) {

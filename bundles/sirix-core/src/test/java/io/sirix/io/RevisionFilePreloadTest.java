@@ -6,7 +6,6 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.page.UberPage;
 import org.junit.jupiter.api.Test;
 
-import java.nio.file.Path;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -26,7 +25,7 @@ final class RevisionFilePreloadTest {
   private final UberPage page = mock(UberPage.class);
   private final AsyncCache<RevisionFileDataCacheKey, RevisionFileData> global =
       Caffeine.newBuilder().maximumSize(4096).executor(Runnable::run).buildAsync();
-  private final PerResourceRevisionFileDataCache cache = new PerResourceRevisionFileDataCache(Path.of("a"), global);
+  private final PerResourceRevisionFileDataCache cache = new PerResourceRevisionFileDataCache(1L, global);
 
   private void prepare(final int count) {
     when(storage.exists()).thenReturn(true);
@@ -84,7 +83,7 @@ final class RevisionFilePreloadTest {
   @Test
   void lateFailureDropsOnlyThisResourcesPartialPreloadAndPermitsRetry() {
     prepare(512);
-    final var sibling = new PerResourceRevisionFileDataCache(Path.of("b"), global);
+    final var sibling = new PerResourceRevisionFileDataCache(2L, global);
     sibling.synchronous().put(1, revisionData(1));
     when(reader.getRevisionFileData(1, 256)).thenReturn(records(1, 256));
     when(reader.getRevisionFileData(257, 256)).thenThrow(new SirixIOException("damaged directory"))
@@ -103,7 +102,7 @@ final class RevisionFilePreloadTest {
     prepare(513);
     final AsyncCache<RevisionFileDataCacheKey, RevisionFileData> tiny =
         Caffeine.newBuilder().maximumSize(16).executor(Runnable::run).buildAsync();
-    final var capped = new PerResourceRevisionFileDataCache(Path.of("small"), tiny);
+    final var capped = new PerResourceRevisionFileDataCache(3L, tiny);
     when(reader.getRevisionFileData(anyInt(), anyInt())).thenAnswer(
         call -> records(call.getArgument(0), call.getArgument(1)));
     storage.loadRevisionFileDataIntoMemory(capped, page);

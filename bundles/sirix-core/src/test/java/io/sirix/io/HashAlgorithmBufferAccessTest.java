@@ -6,6 +6,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.Random;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,21 @@ final class HashAlgorithmBufferAccessTest {
             "native segment, length " + length);
       }
     }
+  }
+
+  @Test
+  void overflowChecksumUsesExactRangeAndPreservesPositions() {
+    final byte[] payload = "123456789".getBytes(StandardCharsets.US_ASCII);
+    final long expected = 0xe3069283L;
+    assertEquals(expected, PageHasher.computeOverflowChecksum(payload));
+    final ByteBuffer padded = ByteBuffer.allocateDirect(64);
+    padded.position(17).put(payload).position(17).limit(17 + payload.length);
+    assertEquals(expected, PageHasher.computeOverflowChecksum(padded));
+    assertEquals(17, padded.position());
+    assertEquals(17 + payload.length, padded.limit());
+    assertEquals(0, PageHasher.computeOverflowChecksum(new byte[0]));
+    assertEquals(expected, PageHasher.computeOverflowChecksum(MemorySegment.ofBuffer(padded)));
+    assertEquals(expected, PageHasher.computeOverflowChecksum(ByteBuffer.wrap(payload).asReadOnlyBuffer()));
   }
 
   @Test

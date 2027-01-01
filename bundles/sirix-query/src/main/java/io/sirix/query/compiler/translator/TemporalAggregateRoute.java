@@ -17,6 +17,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.changelog.ChangeLogGroupKey;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
+import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.Indexes;
 import io.sirix.index.aggregate.AggregateSummary;
 import io.sirix.index.aggregate.AggregateSummary.Table;
@@ -107,7 +108,7 @@ public final class TemporalAggregateRoute {
       return null;
     }
     final JsonDBItem document = point.document();
-    final StorageEngineReader reader = document.getTrx().getStorageEngineReader();
+    final StorageEngineReader reader = document.getTrxUnpositioned().getStorageEngineReader();
     if (reader instanceof StorageEngineWriter || reader.hasTrxIntentLog()) {
       return null;
     }
@@ -124,10 +125,31 @@ public final class TemporalAggregateRoute {
     if (!DomainHolder.DOMAIN.isExact(point.instant())) {
       return null;
     }
+    if (usesRepeatedName(document, indexes)) {
+      return null;
+    }
     if (!DerivedIndexMaintainer.enabled(reader.getResourceSession().getResourceConfig())) {
       return serveSnapshot(reader, reader, indexes, array, point, request, order, null);
     }
     return serveDerived(ctx, reader, indexes, array, point, request, order);
+  }
+
+  /**
+   * Whether an object may have the name of a projected field twice, so that the aggregates have a
+   * member that a query does not see (QRY-940).
+   */
+  private static boolean usesRepeatedName(final JsonDBItem document, final Indexes indexes) {
+    final JsonPCRCollector collector = new JsonPCRCollector(document.getTrxUnpositioned());
+    for (final IndexDef definition : indexes.getIndexDefs()) {
+      if (definition.isTemporalAggregateIndex()) {
+        final IndexDef projection =
+            indexes.getIndexDef(definition.getTemporalAggregateSpec().projectionId(), IndexType.PROJECTION);
+        if (projection != null && collector.getPCRsForPaths(projection.getProjectionFieldSet()).isNameRepeated()) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static SirixVectorizedExecutor.@Nullable ServedGroups serveDerived(final QueryContext ctx,
@@ -532,7 +554,7 @@ public final class TemporalAggregateRoute {
       }
       if (document.getResourceSession().getResourceConfig().getValidTimeConfig() == null) {
         // QRY-804: no point is handed to the caller, so nobody else closes the reader.
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
         return null;
       }
       return new Point(document, instant);

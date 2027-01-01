@@ -5,6 +5,7 @@ package io.sirix.index.projection;
 
 import io.sirix.cache.HeapCacheBudget;
 
+import io.sirix.index.path.JsonPathText;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -1359,7 +1360,8 @@ public final class ProjectionIndexRegistry {
      * installed without paths at all (bench/test registry installs), fall back to trailing name
      * matching.
      */
-    public int columnOf(final String name) {
+    public int columnOf(final String token) {
+      final String name = JsonPathText.chain(token);
       final String[] chains = fieldChains;
       for (int i = 0; i < fieldNames.length; i++) {
         final String chain = chains == null

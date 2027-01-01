@@ -2,6 +2,7 @@ package io.sirix.access;
 
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
+import io.sirix.access.trx.node.TransactionExecutionLock;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
@@ -10,6 +11,7 @@ import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.Transaction;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.utils.WorkerTermination;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
@@ -176,12 +178,13 @@ final class DatabaseNotificationLifecycleTest {
         setValue(writer, 7);
       }
       final int revision = writer.getRevisionNumber();
-      final ReentrantLock execution = (ReentrantLock) field(AbstractNodeTrxImpl.class, "executionLock").get(writer);
+      final TransactionExecutionLock execution =
+          (TransactionExecutionLock) field(AbstractNodeTrxImpl.class, "lock").get(writer);
       final AutoCloseable hold;
       if (operation.equals("resource-create")) {
         hold = MutationGate.acquireDatabase(fixture.path);
-      } else if (operation.equals("auto-commit") && writer instanceof XmlNodeTrx) {
-        // XML takes execution at mutator entry; JSON below isolates the inner commit preflight.
+      } else if (operation.equals("auto-commit")) {
+        // The change that triggers the commit is no lifecycle call and takes execution itself (TXN-506).
         hold = () -> {
         };
       } else {
@@ -430,9 +433,9 @@ final class DatabaseNotificationLifecycleTest {
         blocker.runLocked(() -> {
           closer.set(start(fixture.firstDatabase::close, closed));
           try {
-            final ReentrantLock execution =
-                (ReentrantLock) field(AbstractNodeTrxImpl.class, "executionLock").get(blocker);
-            while (!execution.hasQueuedThread(closer.get())) {
+            final TransactionExecutionLock execution =
+                (TransactionExecutionLock) field(AbstractNodeTrxImpl.class, "lock").get(blocker);
+            while (!execution.isAwaited()) {
               if (closed.isDone()) {
                 closed.get(10, TimeUnit.SECONDS);
                 throw new AssertionError("Handle close returned before its blocked writer cleanup");
@@ -909,9 +912,9 @@ final class DatabaseNotificationLifecycleTest {
       blocker.runLocked(() -> {
         closer.set(start(fixture.firstDatabase::close, closed));
         try {
-          final ReentrantLock execution =
-              (ReentrantLock) field(AbstractNodeTrxImpl.class, "executionLock").get(blocker);
-          while (!execution.hasQueuedThread(closer.get())) {
+          final TransactionExecutionLock execution =
+              (TransactionExecutionLock) field(AbstractNodeTrxImpl.class, "lock").get(blocker);
+          while (!execution.isAwaited()) {
             if (closed.isDone()) {
               closed.get(10, TimeUnit.SECONDS);
               throw new AssertionError("Handle close skipped its blocked writer owner");
@@ -1187,8 +1190,18 @@ final class DatabaseNotificationLifecycleTest {
         setValue(writer, 1);
         writer.commit();
         assertTrue(entered.await(10, TimeUnit.SECONDS));
+        // The running callback reads revision 2. A truncation that removes it is refused without the
+        // wait (TXN-404); one that keeps it waits for the callback like the other lifecycle calls.
+        final Runnable lifecycle = switch (entry) {
+          case "truncate" -> () -> writer.truncateTo(2);
+          case "page-truncate" -> () -> writer.getStorageEngineWriter().truncateTo(2);
+          default -> action(fixture, writer, entry);
+        };
+        if (entry.endsWith("truncate")) {
+          assertThrows(SirixRevisionInUseException.class, action(fixture, writer, entry)::run);
+        }
         final CompletableFuture<Void> closed = new CompletableFuture<>();
-        final Thread closer = start(action(fixture, writer, entry), closed);
+        final Thread closer = start(lifecycle, closed);
         final Throwable timeout =
             assertThrows(ExecutionException.class, () -> closed.get(10, TimeUnit.SECONDS)).getCause();
         assertTrue(hasTimeout(timeout), timeout.toString());

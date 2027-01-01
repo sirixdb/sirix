@@ -17,6 +17,7 @@ import io.sirix.index.hot.cache.HOTMiniPageCache;
 import io.sirix.index.hot.cache.HOTMiniPageCache.ReadScope;
 import io.sirix.cache.ProjectionBlobCache;
 import io.sirix.cache.ShardedPageCache;
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.io.Reader;
@@ -32,11 +33,14 @@ import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 
 import java.lang.foreign.Arena;
 import java.util.ArrayList;
@@ -264,7 +268,7 @@ final class HOTProjectionEntryReadTest {
   @EnumSource(VersioningType.class)
   void completePointImagePublishesAFullyBuiltLeafWithoutPartialAdmissions(final VersioningType versioning) {
     try (Fixture fixture = new Fixture(true, versioning)) {
-      fixture.chain.setPageFragments(new ArrayList<>());
+      fixture.keepOlder(0);
       final HOTLeafPage complete = fixture.add(5);
       complete.setCompleteDump(true);
       complete.put(KEY, VALUE);
@@ -524,22 +528,39 @@ final class HOTProjectionEntryReadTest {
 
   @Test
   @Verifies("FMT-249")
-  void everyFragmentIsReadWithTheChecksumThatItsParentStores() {
+  void theHeadIsReadWithTheChecksumOfItsParentAndTheOthersWithThoseOfTheHead() {
     try (Fixture fixture = new Fixture(false)) {
       for (int revision = 5; revision >= 1; revision--) {
         fixture.add(revision);
       }
       fixture.chain.setHash(1005L);
-      final List<PageFragmentKey> hashed = new ArrayList<>();
-      for (final PageFragmentKey fragment : fixture.chain.getPageFragments()) {
-        hashed.add(new PageFragmentKeyImpl(fragment.revision(), fragment.key(), 0, 0, true, 1000L + fragment.key()));
-      }
-      fixture.chain.setPageFragments(hashed);
 
       fixture.read();
 
       assertEquals(List.of(5L, 4L, 3L, 2L, 1L), fixture.reads);
       assertEquals(List.of(1005L, 1004L, 1003L, 1002L, 1001L), fixture.readHashes);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0, missing", "3, too short", "5, too long"})
+  @Verifies("FMT-249")
+  void aHeadWithoutOneChecksumForEachOlderFragmentIsRefusedBeforeAnotherRead(final int checksums, final String fault) {
+    try (Fixture fixture = new Fixture(false)) {
+      for (int revision = 5; revision >= 1; revision--) {
+        fixture.add(revision).put(KEY, VALUE);
+      }
+      fixture.images.get(5L)
+                    .setOlderFragmentChecksums(checksums == 0
+                        ? null
+                        : new long[checksums]);
+
+      final SirixCorruptionException refusal = assertThrows(SirixCorruptionException.class, fixture::read);
+
+      assertTrue(refusal.getMessage().contains(fault + ": " + checksums + " checksums for 4"), refusal.getMessage());
+      assertEquals(5L, refusal.getPageKey());
+      assertEquals(List.of(5L), fixture.reads, "the value of the head is no answer either");
+      fixture.assertReleased();
     }
   }
 
@@ -597,6 +618,22 @@ final class HOTProjectionEntryReadTest {
       assertNull(fixture.read());
       assertEquals(List.of(5L, 4L, 3L, 2L, 1L), fixture.reads);
       fixture.assertReleased();
+    }
+  }
+
+  /** The parent's reference holds the checksum of the newest image, so the read must be given it. */
+  @Test
+  void newestImageIsReadWithTheChecksumItsParentRecorded() {
+    try (Fixture fixture = new Fixture(false)) {
+      fixture.add(5).put(KEY, VALUE);
+      fixture.chain.setHash(77L);
+
+      assertArrayEquals(VALUE, fixture.read().value());
+
+      final ArgumentCaptor<PageReference> read = ArgumentCaptor.forClass(PageReference.class);
+      verify(fixture.disk).readHOTLeafFragment(read.capture(), any(ResourceConfiguration.class), eq(Fixture.EXTENT));
+      assertTrue(read.getValue().hasHash());
+      assertEquals(77L, read.getValue().getHashAsLong());
     }
   }
 
@@ -700,7 +737,7 @@ final class HOTProjectionEntryReadTest {
   void shortChainsResolveOnlyRequestedSlotsThenReusePositiveAndNegativeMiniEntries(final VersioningType versioning) {
     for (int length = 1; length <= 3; length++) {
       try (Fixture fixture = new Fixture(true, versioning)) {
-        fixture.chain.setPageFragments(new ArrayList<>(fixture.chain.getPageFragments().subList(0, length)));
+        fixture.keepOlder(length);
         fixture.add(5).put(KEY, VALUE);
         for (int revision = 4; revision >= 5 - length; revision--) {
           fixture.add(revision);
@@ -752,7 +789,7 @@ final class HOTProjectionEntryReadTest {
       fixture.add(5);
       fixture.add(4).put(KEY, VALUE);
       fixture.add(3).setCompleteDump(true);
-      fixture.chain.setPageFragments(new ArrayList<>(fixture.chain.getPageFragments().subList(0, 2)));
+      fixture.keepOlder(2);
       assertArrayEquals(VALUE, fixture.read().value());
       // A disk read returns a new image, not the object already owned by the raw cache.
       final HOTLeafPage freshHead = fixture.images.get(5L).copy();
@@ -925,7 +962,7 @@ final class HOTProjectionEntryReadTest {
         return images.get(offset);
       });
       for (int revision = headRevision - 1; revision >= 1; revision--) {
-        chain.addPageFragment(new PageFragmentKeyImpl(revision, revision, 0, 0));
+        chain.addPageFragment(new PageFragmentKeyImpl(revision, revision));
       }
       storage = new NodeStorageEngineReader(1, session, new UberPage(), headRevision, disk, buffers,
           mock(RevisionRootPageReader.class), null);
@@ -934,9 +971,28 @@ final class HOTProjectionEntryReadTest {
     private HOTLeafPage add(final int revision) {
       final HOTLeafPage leaf = spy(new HOTLeafPage(revision, revision, IndexType.PROJECTION,
           arena.allocate(HOTLeafPage.DEFAULT_SIZE), null, new char[HOTLeafPage.MAX_ENTRIES], 0, 0));
+      if (revision == chain.getKey()) {
+        leaf.setOlderFragmentChecksums(checksumsOf(chain.getPageFragments()));
+      }
       images.put((long) revision, leaf);
       leaves.add(leaf);
       return leaf;
+    }
+
+    /** Shorten the chain to its head and the {@code count} newest of its older fragments. */
+    private void keepOlder(final int count) {
+      chain.setPageFragments(new ArrayList<>(chain.getPageFragments().subList(0, count)));
+      final HOTLeafPage head = images.get(chain.getKey());
+      if (head != null) {
+        head.setOlderFragmentChecksums(checksumsOf(chain.getPageFragments()));
+      }
+    }
+
+    /** The checksum of the fragment with key {@code k} is {@code 1000 + k}. */
+    private static long @Nullable [] checksumsOf(final List<PageFragmentKey> older) {
+      return older.isEmpty()
+          ? null
+          : older.stream().mapToLong(fragment -> 1000L + fragment.key()).toArray();
     }
 
     private HOTLeafEntry read() {

@@ -137,23 +137,29 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         // with the PLATFORM charset.
         PrintStream(byteArrayOutputStream, false, StandardCharsets.UTF_8).use { printStream ->
             SirixCompileChain.createWithNodeAndJsonStore(xmlDBStore, jsonDBStore).use { sirixCompileChain ->
-                if (startResultSeqIndex == null) {
-                    PermissionCheckingQuery(
-                        sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
-                    ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
-                } else {
-                    val more = QuerySerializer.serializePaginated(
-                        sirixCompileChain,
-                        query,
-                        queryCtx,
-                        startResultSeqIndex,
-                        endResultSeqIndex,
-                        keycloak,
-                        authz,
-                        routingContext.get("user")!!,
-                        XmlDBSerializer(printStream, true, true),
-                    ) { serializer, startItem -> serializer.serialize(startItem) }
-                    routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
+                try {
+                    if (startResultSeqIndex == null) {
+                        PermissionCheckingQuery(
+                            sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
+                        ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, prettyPrints(routingContext)))
+                    } else {
+                        val more = QuerySerializer.serializePaginated(
+                            sirixCompileChain,
+                            query,
+                            queryCtx,
+                            startResultSeqIndex,
+                            endResultSeqIndex,
+                            keycloak,
+                            authz,
+                            routingContext.get("user")!!,
+                            XmlDBSerializer(printStream, true, prettyPrints(routingContext)),
+                        ) { serializer, startItem -> serializer.serialize(startItem) }
+                        routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
+                    }
+                } catch (failure: Throwable) {
+                    // REST-230: the chain closes the stores next, and the JSON store commits what it finds open.
+                    jsonDBStore.rollbackWriters(failure)
+                    throw failure
                 }
             }
         }
@@ -174,7 +180,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         ctx.queryParam("withMetaData").firstOrNull()?.let { mode ->
             if (mode != "false" && mode != "nodeKey" && mode != "nodeKeyAndChildCount") serializerBuilder.emitMetaData()
         }
-        val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
+        val serializer = serializerBuilder.buildAnswer(ctx)
         return XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, revisions)
     }
 
@@ -192,7 +198,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         return Databases.openXmlDatabase(dbFile)
     }
 
-    override suspend fun getDBCollection(
+    override fun getDBCollection(
         databaseName: String?, database: Database<XmlResourceSession>
     ): XmlDBCollection {
         return XmlDBCollectionImpl(databaseName, database)

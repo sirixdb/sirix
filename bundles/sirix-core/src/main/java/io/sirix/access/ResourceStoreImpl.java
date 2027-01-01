@@ -4,7 +4,6 @@ import io.sirix.io.ResourceFormatCompatibility.Proof;
 
 import static java.util.Objects.requireNonNull;
 
-import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.cache.BufferManager;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -63,7 +62,7 @@ public class ResourceStoreImpl<R extends ResourceSession<? extends NodeReadOnlyT
     notifications.assertNotInCallback();
     for (final R session : resourceSessions.values()) {
       if (session instanceof InternalResourceSession<?, ?> internal) {
-        internal.assertCanRetire();
+        internal.assertCanClose();
       }
     }
   }
@@ -82,9 +81,6 @@ public class ResourceStoreImpl<R extends ResourceSession<? extends NodeReadOnlyT
           ? this.resourceSessionFactory.create(resourceConfig, bufferManager, resourceFile)
           : this.resourceSessionFactory.create(resourceConfig, bufferManager, resourceFile, compatibility);
       this.allResourceSessions.putObject(resourceFile, resourceSession);
-      if (resourceSession.getMostRecentRevisionNumber() > 0) {
-        ((AbstractResourceSession<?, ?>) resourceSession).createStorageEnginePool();
-      }
       return resourceSession;
     });
   }

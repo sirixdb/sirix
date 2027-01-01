@@ -12,6 +12,7 @@ import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.json.JsonDBCollection;
@@ -73,7 +74,7 @@ public final class ValidAt extends AbstractFunction {
     final Instant validTime = dateTimeToInstant.convert(dateTime);
 
     // Get the document at the most recent revision
-    final JsonDBItem document = collection.getDocument(resourceName);
+    final JsonDBItem document = RevisionOrigin.read(ctx, collection.getDocument(resourceName));
     if (document == null) {
       throw new QueryException(new QNm("Resource not found: " + resourceName));
     }
@@ -86,13 +87,13 @@ public final class ValidAt extends AbstractFunction {
       return answer;
     } finally {
       if (!handedOut) {
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
       }
     }
   }
 
   private static Sequence validObjects(final JsonDBItem document, final Instant validTime) {
-    final JsonResourceSession resourceSession = document.getTrx().getResourceSession();
+    final JsonResourceSession resourceSession = document.getTrxUnpositioned().getResourceSession();
     final ValidTimeConfig validTimeConfig = ValidTimeSupport.requireConfig(resourceSession.getResourceConfig());
 
     // Exact interval keys avoid object reads; exceptional bounds retain demand-time verification

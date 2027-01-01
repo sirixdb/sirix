@@ -19,6 +19,7 @@ import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
+import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
@@ -524,7 +525,9 @@ final class HOTTraversalResolutionTest {
   /**
    * That copy has no older fragments under its new slot. The commit therefore stores all its entries,
    * also when the insert changed one of them or none: a posting that is there already must not make
-   * the commit fail, and the entries nobody touched must not get lost.
+   * the commit fail, and the entries nobody touched must not get lost. The leaf that was merged away
+   * and the page that absorbed it each had older fragments; the copy names none and lists no checksum
+   * of them (FMT-249).
    */
   @ParameterizedTest
   @CsvSource({"DIFFERENTIAL, 7", "DIFFERENTIAL, 9", "INCREMENTAL, 7", "INCREMENTAL, 9", "SLIDING_SNAPSHOT, 7",
@@ -539,6 +542,10 @@ final class HOTTraversalResolutionTest {
       assertTrue(mergeTarget.put(neighbour, posting(8)));
       final StorageEngineWriter engine = insertingStorageEngineWriter(log, versioning);
       final PageReference root = nodeAboveAMergedAwayLeaf(log, mergeTarget, true, engine);
+      if (versioning != VersioningType.FULL) {
+        mergeTarget.setOlderFragmentChecksums(new long[] {3});
+        ((HOTIndirectPage) root.getPage()).getChildReference(0).addPageFragment(new PageFragmentKeyImpl(1, 512));
+      }
 
       new TestIndexWriter(engine).insertForTest(root, key, posting(posting));
 
@@ -553,6 +560,7 @@ final class HOTTraversalResolutionTest {
           (HOTLeafPage) PageKind.HOT_LEAF_PAGE.deserializePage(configuration, image, SerializationType.DATA)) {
         assertEquals(2, stored.getEntryCount());
         assertArrayEquals(posting(8), stored.getValue(stored.findEntry(neighbour)));
+        assertNull(stored.getOlderFragmentChecksums());
       }
     } finally {
       log.close();

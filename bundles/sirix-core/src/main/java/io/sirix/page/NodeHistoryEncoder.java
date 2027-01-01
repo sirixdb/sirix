@@ -19,6 +19,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Collects what 1,024 slots say about the history of their nodes and encodes it as the runs and
@@ -572,13 +573,13 @@ final class NodeHistoryEncoder {
   // Splitting it changes what the compiler inlines there.
   @SuppressWarnings("java:S3776")
   void write(final BytesOut<?> sink, final long pageKey, final int revision, final long salt,
-      final Map<Long, PageReference> references) {
+      final Map<Long, PageReference> references, final long @Nullable [] olderFragmentChecksums) {
     encodeShape();
     if (joiner.join(this)) {
       encodeShape();
     }
     encodeLanes();
-    int flags = 0;
+    int flags = OlderFragmentChecksums.flag(olderFragmentChecksums);
     if (lanes.removed) {
       flags |= NodeHistoryFrame.FLAG_REMOVED;
     }
@@ -594,6 +595,7 @@ final class NodeHistoryEncoder {
 
     sink.writeByte(PageKind.NODE_HISTORY_PAGE.getID());
     PageKind.writeVersionAndFlags(sink, (byte) flags);
+    OlderFragmentChecksums.write(sink, olderFragmentChecksums);
     Utils.putVarLong(sink, pageKey);
     Utils.putVarLong(sink, revision);
     sink.writeLong(salt);
@@ -620,8 +622,21 @@ final class NodeHistoryEncoder {
     sink.write(encoded, 0, lanes.length);
     if (overflows > 0) {
       Utils.putVarLong(sink, overflows);
-      final int form = OverflowReferences.form(references.values());
+      long frameBits = 0;
+      boolean hasHash = false;
+      for (final Long key : references.keySet()) {
+        if (says[StorageEngineReader.recordPageOffset(key)] == OVERFLOW) {
+          final PageReference reference = references.get(key);
+          frameBits |= OverflowReferences.frameNumber(reference.getKey());
+          hasHash |= reference.hasHash();
+        }
+      }
+      final int form = hasHash
+          ? SerializationType.HASH_FORM_CRC32C
+          : SerializationType.HASH_FORM_NONE;
+      final int width = OverflowReferences.keyWidth(frameBits);
       sink.writeByte((byte) form);
+      sink.writeByte((byte) width);
       for (int slot = 0; slot < says.length; slot++) {
         if (says[slot] == OVERFLOW) {
           sink.writeShort((short) slot);
@@ -629,7 +644,8 @@ final class NodeHistoryEncoder {
       }
       for (int slot = 0; slot < says.length; slot++) {
         if (says[slot] == OVERFLOW) {
-          sink.writeLong(references.get((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot).getKey());
+          OverflowReferences.writeKey(sink, width,
+              references.get((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot).getKey());
         }
       }
       for (int slot = 0; slot < says.length; slot++) {

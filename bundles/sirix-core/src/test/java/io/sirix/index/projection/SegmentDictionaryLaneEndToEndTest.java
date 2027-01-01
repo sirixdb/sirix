@@ -9,7 +9,6 @@ import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -31,7 +30,8 @@ import io.sirix.node.SegmentDictionaryDirectoryNode.SlotTable;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.ChunkedBodyConfig;
-import io.sirix.page.NamePage;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.ValuePage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -169,9 +169,7 @@ final class SegmentDictionaryLaneEndToEndTest {
           assertEquals(0, header.getGeneration(), "2,000 values fit one interner generation");
 
           // The directory at key 1, naming the same dictionary under the field's path class.
-          final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-          final DataRecord atKeyOne = namePage.getProjectionValueDictionaryRecord(
-              SegmentDictionaryDirectoryNode.DIRECTORY_KEY, DatabaseType.JSON, reader);
+          final DataRecord atKeyOne = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, reader);
           final SegmentDictionaryDirectoryNode directory =
               assertInstanceOf(SegmentDictionaryDirectoryNode.class, atKeyOne, "the directory lives at key 1");
           assertArrayEquals(new long[] {0L}, directory.segmentStarts());
@@ -180,6 +178,12 @@ final class SegmentDictionaryLaneEndToEndTest {
           assertEquals(1, slots.tags(0).length, "one path class feeds the column");
           assertEquals(anchor.headerKey(), slots.headerKey(0));
           assertEquals(DISTINCT_CODES, slots.entryCount(0));
+
+          // What a query opens knows from the directory which segment a record belongs to.
+          final ProjectionIndexRegistry.Handle handle =
+              ProjectionIndexCatalog.load(session, rtx.getRevisionNumber(), projectionDef());
+          assertNotNull(handle, "the projection serves queries");
+          assertEquals(0, handle.segmentOfRowGroup(1), "every record lies in the only segment");
 
           // And the document: every string value, in order, through the ids the pages carry.
           assertTrue(rtx.moveToDocumentRoot());
@@ -231,6 +235,10 @@ final class SegmentDictionaryLaneEndToEndTest {
               assertTrue(wtx.moveToRightSibling(), "record " + (record + 1) + " follows");
             }
           }
+        }
+        // Resolving a page's dictionary ids takes a guard of its own (MEM-108: none may stay).
+        for (final KeyValueLeafPage page : Databases.getGlobalBufferManager().getRecordPageCache().asMap().values()) {
+          assertEquals(0, page.getGuardCount(), "page " + page.getPageKey() + " is guarded after every close");
         }
       }
     }

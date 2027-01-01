@@ -6,6 +6,7 @@ import io.sirix.index.projection.ProjectionIndexHOTStorage.RowGroupDirectory;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import it.unimi.dsi.fastutil.HashCommon;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -19,6 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class CompositeDiscardedFoldTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   private static final byte NUMERIC = ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG;
   private static final byte[] KEY_KINDS = {NUMERIC, NUMERIC};
   private static final int[] KEY_COLUMNS = {0, 1};
@@ -165,7 +170,7 @@ final class CompositeDiscardedFoldTest {
   }
 
   private static NumericGroupAggTable table() {
-    return new NumericGroupAggTable(1, 16, true, 1L, 3);
+    return MEMORY.keep(new NumericGroupAggTable(1, 16, true, 1L, 3));
   }
 
   private static void scan(final Fixture fixture, final NumericGroupAggTable out, final boolean transformedLoop) {

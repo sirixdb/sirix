@@ -2,6 +2,169 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
+  kept in memory under a revision number.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction
+  that has truncated refuses every change and every commit, and its timed commit passes.
+- Amend [TXN-506](TXN-transactions-durability.md#txn-506--a-close-waits-for-the-change-in-progress) with clause 7. A close,
+  a commit and a truncation take their locks in one order, and the background part of a commit needs none of them.
+  Clause 8: a move of the cursor beside a close may fail, the close may not.
+- Amend [TXN-105](TXN-transactions-durability.md#txn-105--waiting-for-the-writer-permit) with clause 6. The timer of a
+  writer that commits after a time starts when the writer is open and registered.
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
+  overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
+  number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.
+- Amend [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name), FMT-701, FMT-703, FMT-704 and
+  [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision). A copy of a
+  history has the kept entries of removed names with their keys, and an export states them.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate) and TXN-705 clause 1. A truncation has
+  three outcomes: not happened, in doubt from the first beacon write to the last, or happened, whatever fails after
+  it. In each the process answers for every revision as a new process does.
+- Add [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time). Whatever
+  ends the background part of a pipelined commit, a call that waits for it returns in bounded time with a known
+  outcome, the writer refuses further writes, and its close works.
+- Add [TXN-708](TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread). A
+  background flush ends with every page written whatever becomes of the threads that encode pages for it. A
+  writer that finds no place for its flush, because lost flushes of idle writers hold them or the pool stands
+  still, writes it itself.
+- Add [QRY-208](QRY-query-execution.md#qry-208--the-vectorized-route-decides-where-as-the-interpreter-does). The
+  vectorized route decides every condition of a `where` clause as the interpreter does, for null, numbers, texts,
+  arrays and objects, or hands the query over before it has given a result. A text is not comparable with a number
+  or a boolean by `ne` either.
+- Add [QRY-209](QRY-query-execution.md#qry-209--the-pages-a-scan-leaves-out-belong-to-one-revision). The pages that
+  a scan remembers for the next one are used for the same revision only.
+- Add [TXN-710](TXN-transactions-durability.md#txn-710--a-removal-needs-bounded-memory). Removing a subtree needs a
+  memory pool that does not grow with the subtree, also when the document has indexes, and a crash in the middle
+  leaves the revision before whole. TXN-709 no longer names the removal as open.
+- Add [QRY-941](QRY-query-execution.md#qry-941--an-index-does-not-change-an-update). An update of a JSON document has
+  the same effect, or is refused with the same error, whether the document has an index or not.
+- Add [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A CAS, PATH or NAME index
+  gives the items that the same path or filter gives without it. The served forms, null, errors, the order of the
+  answer and the permitted work are stated.
+- Amend [FMT-237](FMT-disk-format.md#fmt-237--change-log-slab-columns). A slab of any permitted size is stored in
+  full, a string with half a surrogate pair is refused, and so are string bytes that are not UTF-8. The form of a
+  slab does not change.
+- Add [QRY-930](QRY-query-execution.md#qry-930--an-answer-about-an-item-does-not-depend-on-what-was-asked-before) and
+  [QRY-931](QRY-query-execution.md#qry-931--the-path-of-an-item-names-its-place). A function answers for its own
+  item in any order of evaluation, a sequence gives its items on every pass, and every array element has a path.
+- Add [CONF-116](CONF-configuration.md#conf-116--an-empty-member-name-in-a-json-path). A member with the empty name
+  has a form in a JSON path, `.""` in front of another step and nothing at the end, so an index can be made for it.
+- Add [TXN-711](TXN-transactions-durability.md#txn-711--creating-an-index-needs-bounded-memory). Creating an index
+  needs a memory pool that does not grow with the document, and stores what it stored before.
+- Add [TXN-709](TXN-transactions-durability.md#txn-709--an-import-needs-bounded-memory). An import needs a memory
+  pool that does not grow with the document, also while it stores counts and hashes behind the shredder.
+- Add [QRY-206](QRY-query-execution.md#qry-206--a-grouping-answers-for-any-number-of-groups) and
+  [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
+  answers for any number of groups, by the text of the field, and a membership test in an array selects the same
+  records in front of an aggregate, a grouping and a count.
+- **REST-229** (new): the insert positions of an update, for every kind of XML and JSON node. A combination that is not possible is answered 400 with the reason.
+- **QRY-811** (new): a JSON document node in a query result is written as the value the document holds, by every serializer and also inside constructed values.
+- Add [QRY-810](QRY-query-execution.md#qry-810--following-and-preceding-from-an-attribute): what follows an
+  attribute begins with the content of its element, and what precedes it is what precedes its element.
+- Add [JAPI-321](JAPI-java-api.md#japi-321--the-statistics-of-an-xml-path-are-about-the-values-it-has): the
+  path statistics of an XML resource follow moves and renames and leave comments and processing instructions
+  out.
+- Amend [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a moved
+  text is in the value indexes at its new place only, also when it joins a text there.
+- Add [TXN-315](TXN-transactions-durability.md#txn-315--a-load-that-fails-commits-no-part): a load, a content
+  handler or a subtree copy that fails after it changed the document leaves the transaction rollback-only; one
+  that changed nothing leaves it usable.
+  [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place) now says so
+  with and without a following text, and
+  [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element) that a query applies its
+  inserts before its deletes.
+- Amend [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an XML update without `nodeId` acts on
+  the root element whatever stands before it, and on the first node of a document without one.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
+  kept in memory under a revision number.
+- Amend [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):
+  `xmlns=""` agrees with an element without a prefix and without a namespace, in a rename and at the end of
+  an import.
+- Add [QRY-809](QRY-query-execution.md#qry-809--a-step-that-leads-nowhere-selects-nothing): a step from a
+  node that has nothing on the axis selects nothing, from a document node above all. `sdb:select-parent` and
+  `sdb:path` of a document node are empty.
+- Add [QRY-808](QRY-query-execution.md#qry-808--every-declared-form-of-an-index-creating-function-works): an
+  argument that an index-creating function does not get means every path, every name, or `xs:string`.
+- Add [QRY-807](QRY-query-execution.md#qry-807--the-shell-loads-its-default-document-as-the-type-the-caller-names):
+  the shell loads its default document as XML or JSON, as the caller names it, from a path or a URI.
+- Amend [TXN-401](TXN-transactions-durability.md#txn-401--rollback-state): where the cursor stands after
+  each call that puts a write transaction back on a retained revision. Inserting a subtree with the
+  cursor on no node fails at once. No stored byte changes.
+- Add [FMT-505](FMT-disk-format.md#fmt-505--the-type-name-of-an-xml-resource): the name `xs:untyped`, the type of
+  every XML node, is entered once per resource, with the count 1 in each of the four name dictionaries,
+  where each commit counted it once more. Stored counts change, the form of a record does not. An XML
+  commit that changes no name writes no name page.
+- Add [FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name) and
+  [TXN-915](TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name). A path class says in a bit that
+  was always 0 whether an object has its name twice, and every write keeps it so. Amend FMT-701 and FMT-704: an export
+  carries the flag of each revision.
+- Add [FMT-504](FMT-disk-format.md#fmt-504--the-names-of-a-path-class): a path class stores -1 for a namespace it
+  does not have, where it stored 0, and for every other part of its name the key that the part has in the
+  dictionary. A key takes four bytes either way. [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails)
+  names JAPI-318 for what an XML import stores.
+- Add [JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition): one
+  interpretation of a document type definition for every way in. The internal subset is applied as XML
+  1.0 demands of a processor that does not validate; nothing outside the document is read; what is not
+  supported is refused by name; expansion is bounded. The option `ignoreExternalDefinitions` loads a
+  document without the definitions it names outside itself. No stored byte changes its form.
+- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
+  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
+  expressions even when numeric path class keys remain stable. No stored byte changes its form.
+
+- Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
+  A rename that gives descendants new path classes also moves their PATH and CAS postings.
+  No stored byte changes its form.
+- Add [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision).
+  The message, author and timestamp of a revision describe the commit that published it. A commit
+  without a message has none, also after a revert, a truncate, an automatic commit or a failed
+  attempt. No stored byte changes its form.
+- Amend [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second):
+  a script replaces a root element that gives way to another one, and the nodes beside the root element
+  are compared also when the first top-level node is unchanged.
+- Add [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a
+  text that joins the text before it leaves the value indexes and the path statistics. No stored byte
+  changes its meaning; an index built by an older version can still hold such entries.
+- Add [JAPI-314](JAPI-java-api.md#japi-314--an-xml-replacement-is-one-change): an XML replacement is one
+  change. The node is removed first and the content inserted in its place, inside one publication
+  scope; nothing is inserted beside the old node, and a failed replacement is in no revision. No stored
+  byte changes.
+- Add [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place):
+  the content of an XML import stands at the asked place whatever its first node is. No stored byte
+  changes.
+- Add [JAPI-317](JAPI-java-api.md#japi-317--the-cursor-after-an-xml-removal): the node the cursor is on
+  after the removal of an XML node, also when the transaction changed that node before. No stored byte
+  changes.
+- Add [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element): an XML
+  document has at most one root element. Whether an element may become a child of the document node
+  depends on the document, not on the position the caller names, for single nodes, moves, copies,
+  imports and replacements alike. A refused element changes nothing, a replaced root element goes
+  before the new one comes, and a failed call of the node API releases its writer.
+  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) answers such a refusal with 400.
+  [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact) refers to it for the place of a
+  copied element. No stored byte changes.
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
+  overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
+  number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.
+- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). The first node of an XML import stands
+  at the place the call names, whatever its kind. A comment or processing instruction before the root element, and
+  the root element with it, stood below the node they should stand beside.
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-275 and
+  [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails).
+  Reset discards prior fragment checksums, refusal of an unreserved projection key leaves the value page
+  unchanged, and a refused single-node call leaves the mutation count and automatic-commit state unchanged.
+- Add [FMT-274](FMT-disk-format.md#fmt-274--value-page) to FMT-277 and amend FMT-227 and FMT-307: the symbol
+  tables and the whole text values of projections stand below a value page of their own, revision root slot 15,
+  page kind 24 and index type 15, at the same numbers in JSON and XML. The name page holds names and NAME
+  indexes, and the first NAME index of a user is number 1 in JSON and 4 in XML.
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and FMT-228 to FMT-230. The
+  checksums of the older fragments of a page stand once, in the page that follows them, behind envelope flag
+  `0x40`, and no longer in every parent page. Hash form 3 of a reference block replaces form 1.
+- Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
+  the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
+  writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact
+  parent pages a page stores a place in the file in as many bytes as the number needs, and a message of 32 KiB in
+  the predecessor moves the places of the next commit: its revision root page had 191 bytes instead of 186, every
+  other page was equal, and the message was not in it.
 - Amend [FMT-604](FMT-disk-format.md#fmt-604--aggregate-part-chunks-limits-and-refusals). A leaf of the aggregate
   tree splits at 10,320 bytes of slots, five full chunks, and no longer at 4,128. With two chunks the trees of a
   small store had 19,000 and 20,000 leaves of one or two slots after 10,000 publications, under roots of height 10
@@ -91,18 +254,92 @@
 - Amend [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). The leaf sections of
   FMT-233 to FMT-235 meet it. Suffixes count in bit positions, not in differences, and only a leaf
   that one stored image describes stays encoded in a cache (FMT-236).
-- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
-  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
-  expressions even when numeric path class keys remain stable. No stored byte changes its form.
+- Add [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails). What a
+  commit stored reads back exactly as it was given, or the call that gave it was refused and changed nothing.
+  JSON refuses half a surrogate pair, which was stored as `?`, and NaN and the infinities, which it has no text for.
+- [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound): every member name has a key in a NAME index,
+  the empty one (`0xFE`) and names with U+0000 (`0xFD`) among them. No other key changes its form.
+- Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
+  stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
+- Add [TXN-506](TXN-transactions-durability.md#txn-506--a-close-waits-for-the-change-in-progress), and
+  amend [JAPI-103](JAPI-java-api.md#japi-103--handle-ownership) and
+  [JAPI-104](JAPI-java-api.md#japi-104--transaction-threading-boundary) for it. A close waits for the
+  change that another thread is making, at most for the close timeout, and never for an idle writer. It
+  goes between two records of a shredder or of the streaming import, and ahead of a load of JSON from a URI
+  whose connection stalls.
+  Afterwards the writer's next change fails and writes nothing. A thread cannot close a transaction from
+  inside its own `runLocked` or atomic operation; until now only self-committing writers refused that. A
+  self-committing writer refuses it for every session of its resource, as before; inside a change of
+  another writer the thread can close every other session and database handle. No stored byte changes.
 
-- Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
-  A rename that gives descendants new path classes also moves their PATH and CAS postings.
-  No stored byte changes its form.
+- Amend [JAPI-103](JAPI-java-api.md#japi-103--handle-ownership) and
+  [JAPI-104](JAPI-java-api.md#japi-104--transaction-threading-boundary). A read that runs while another
+  thread closes its session may succeed or fail and its answer is not to be used; the close gives back
+  all it held and changes nothing for other sessions. No stored byte changes.
+
+- Amend [MEM-104](MEM-memory-pool.md#mem-104--release-protocol-and-reader-safety). It now says when a
+  retired page may be freed: its guard count is zero after the retirement mark. No stored byte changes.
+- Add [JAPI-318](JAPI-java-api.md#japi-318--a-load-keeps-the-content-of-an-xml-document) and
+  [JAPI-319](JAPI-java-api.md#japi-319--writing-out-an-xml-document-keeps-its-content), and amend
+  [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). A load stores every text with
+  every character and the comments and processing instructions outside the root element; until now it
+  cut the ends of texts, dropped texts of white space only and stopped at the end of the root. The
+  option `dropWhitespaceOnlyText` leaves out texts of white space only. A copy of a document node
+  holds all of its children. The maintainer decided on 2026-12-31 that indentation is kept by default.
+  An indented document stores more records than before; the form of a record does not change.
+- Add [REST-227](REST-api.md#rest-227--the-content-of-an-xml-document-over-rest). The REST routes store
+  and answer the content of an XML document as JAPI-318 and JAPI-319 say, and take
+  `dropWhitespaceOnlyText`. An XML answer is no longer indented unless the request has `prettyPrint`.
+  The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
+  route that answers in XML.
+
+- Extend [TXN-407](TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all):
+  the memory of an import does not grow with its input (clause 10), and a table names every state that a
+  process that ends can leave, with what the next open does (clause 11). No stored byte changes its form.
+
+- Add [QRY-815](QRY-query-execution.md#qry-815--the-updates-of-one-query-take-their-writers-in-one-order).
+  A query that changes several resources takes their writers before the first update, in the order of the ids
+  of database and resource; the last attempt of a request keeps the same order. No stored byte changes its
+  form.
+
+- Add [QRY-816](QRY-query-execution.md#qry-816--a-failed-automatic-commit-leaves-no-writer-and-says-what-it-saved).
+  When the automatic commit of a query over several resources fails, the writers that are left are rolled back
+  and closed, and the error names the resources that are saved. No stored byte changes its form.
+
+- Add [TXN-407](TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all).
+  A store or load into an existing database adds all its resources, each complete, or none, also when the
+  process ends in the middle. While it runs its resources have internal names `$create-…`, and a store of
+  several has a record `.sirix-create-publish` in the first of them while it publishes. Both are gone when
+  it ends, or after the next open; a record that a crash left in a published resource has no effect. No stored byte of a resource changes its form.
+
+- Add [QRY-814](QRY-query-execution.md#qry-814--an-update-never-drops-a-revision-it-has-not-seen),
+  [QRY-812](QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed) and
+  [REST-231](REST-api.md#rest-231--a-successful-change-is-in-the-newest-revision). A change that names no
+  revision is applied only to the newest one and refused with `sdb:SIRIXDBF0008` when another writer has
+  committed since; the server then evaluates the request again. A change that names a revision starts
+  from it. No stored byte changes its form.
+
+- Add [QRY-813](QRY-query-execution.md#qry-813--an-updating-query-is-evaluated-once) and
+  [REST-232](REST-api.md#rest-232--a-failed-request-that-has-saved-something-says-so). An updating query is
+  evaluated once. A failed query request that has committed something carries `commitOutcome`
+  `"committed"`. No stored byte changes its form.
+
+- Add [REST-230](REST-api.md#rest-230--a-query-request-that-fails-saves-nothing). A query request that
+  ends with an error saves nothing it has not committed itself, whoever opened the writer. Successful
+  requests, embedded callers and the command line are not affected. No stored byte changes its form.
+
+- Add [REST-226](REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes). The rights
+  of a REST query are decided where the engine admits a writer or creates, replaces or removes a
+  resource or a database, per database and without naming a function. A query opens no file, directory
+  or URL of the server, and no database outside the data directory. No stored byte changes its form.
 
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
   commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
+- Extend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope). The mutation lane of
+  pull requests raises the limit at which PIT gives up on a large class. A class PIT still cannot
+  instrument is reported as not measured, by name, instead of as not covered.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). Larger
   changes keep the full test baseline, with more parts and a larger PIT controller heap. An analysis of
   `sirix-rest-api` judges at most 200 changed lines, because its mutants cost more.
@@ -118,6 +355,10 @@
   option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
   library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
   byte changes.
+- Add [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit).
+  A flush holds the record pages that go on changing and writes a page again only when it rested in
+  between; a record goes to an overflow page because of its size or a full page, never because of
+  the garbage its page holds. No stored byte changes its form.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that
@@ -147,6 +388,11 @@
   revision and what differs. Flag `0x08` of the page announces them. A page without such lists has the bytes
   it had. A loaded page decodes a common list once and keeps it, within a limit that its cache size contains.
   Added for the maintainer's decision before the freeze.
+- Add [VER-501](VER-versioning-bitemporal.md#ver-501--a-vector-index-finds-every-vector-that-is-not-deleted)
+  to [VER-504](VER-versioning-bitemporal.md#ver-504--work-of-the-vector-index-does-not-grow-with-the-vectors-deleted-before),
+  the first requirements for vector indexes: every vector that is not deleted can be found whatever was
+  deleted before, a revision without the index finds nothing, the recall with the default parameters,
+  and bounds for the work of a search, an insertion and a deletion. A vector index with `M` 1 is refused.
 - Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
   the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
   included, and holds no operation without effect. A diff served from the file a commit wrote serves
@@ -157,6 +403,18 @@
   their texts denote the same decimal number, whatever Java class, scale or notation they are stored
   in. [JAPI-301](JAPI-java-api.md#japi-301--json-type-changing-value-replacement) and
   [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions) use the rule.
+- Add [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):
+  an import (`xn:import`, `jn:import` and the importers of the Java API) ends, its revision holds
+  exactly the new document, every older revision stays as it was, and a failed import says so and
+  leaves no write transaction open. `XmlNodeTrx.setName` stores a changed prefix.
+- Amend [TXN-307](TXN-transactions-durability.md#txn-307--known-durable-commit-survives-cleanup-failure),
+  [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document): a call
+  that commits and closes for its caller answers with the stored revision when only the close fails.
+- Add [JAPI-309](JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change): an
+  import gives a subtree that occurs once in both documents the keys it had, matches by content
+  before position, and holds one operation for one change. In JSON the members of a kept object are
+  known by their names first. States what is not promised.
 - Amend [REST-308](REST-api.md#rest-308--change-sources-and-identical-results) and
   [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read): a pair
   of revisions across which the document's page trie changed its height keeps the bounds that depend
@@ -198,6 +456,17 @@
   output is the same on every platform apart from a closed list of differences, the answers a reader
   has to give, and the command that freezes the corpus and the job that keeps it unchanged. No stored
   byte changes its form.
+- Add [FMT-701](FMT-disk-format.md#fmt-701--exported-form-of-a-history) to
+  [FMT-705](FMT-disk-format.md#fmt-705--export-and-import-on-the-command-line) and amend
+  [FMT-402](FMT-disk-format.md#fmt-402--history-preserving-export-and-import): the exported form of a
+  history (JSON lines, a full first revision and the changed nodes of every later one, running
+  SHA-256 checks), what an export covers and refuses, what an import guarantees, what it carries,
+  rebuilds and leaves out, and the commands `export` and `import`. JSON resources are covered; XML
+  resources and the adjustment of tied timestamps stay open in FMT-402.
+
+- Amend [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): the XML diff entry points
+  must not wait for each other either, a request whose client left before its worker started must not
+  start its computation, and a record read counts as 16 page loads after a close.
 
 - Amend [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): the XML diff entry points
   must not wait for each other either, a request whose client left before its worker started must not
@@ -243,6 +512,9 @@
   revision and after every edit. A move renumbers the moved subtree and nothing else, wherever it
   falls between commits, rollbacks and reverts. An edit whose DeweyID is longer than a page holds
   fails in that call, not at the commit.
+- Add [JAPI-313](JAPI-java-api.md#japi-313--a-move-keeps-the-indexes-in-step): after a move in a JSON
+  resource the NAME, PATH and CAS index hold what the document holds, also for a value directly below
+  the document root. No stored byte changes its form.
 - Add [JAPI-312](JAPI-java-api.md#japi-312--a-refused-move-changes-nothing): a move that is refused,
   such as one below the moved node or beside the document root, leaves the document, the cursor and
   the transaction as they were.
@@ -254,6 +526,77 @@
   An XML collection answers a selection by revision or instant with the document that exists when
   the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
   is not answered again, and an instant is resolved for every selection.
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write)
+  with clause 5. A rename or a removal gives up a record's names only after the path summary has let go
+  of them, because a freed dictionary key goes to the next name with the same hash code.
+- Amend [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). A history copy stores a kept
+  entry for each free key in front of a copied name, so that a name behind another one with the same
+  hash is found by name in the copy and keeps its one key. No byte of an ordinary commit changes.
+- Amend [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read). The error of a page that
+  cannot be read names the page, its resource and its database. The cursor keeps its position, no guard
+  of the failed read remains, and an index build over such a page fails.
+- Amend [JAPI-105](JAPI-java-api.md#japi-105--cursor-movement-failure): `moveTo` returns false for an
+  absent node only; a node on an unreadable page fails the movement.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): an unreadable page answers
+  500 with the message that names it, also when the failure arrives inside a query error.
+- Implement [TXN-614](TXN-transactions-durability.md#txn-614--backup-start-snapshot-and-fail-fast-resource-drop),
+  moving its status from `designed` to `partial`. The requirement paragraph is unchanged. New clauses
+  say when the start instant is, who holds the pins and for how long, what counts as a drop (removing
+  or replacing the resource, removing its database), how the pinned bytes stay available while writers
+  go on, and what is not covered. A pin is an open reader, so TXN-404 refuses to truncate below it.
+  The target of an unfinished backup or restore never passes for a database: its settings enter last.
+  The copy ends with the pinned revision root, so it holds the value page (FMT-274) and the fragment
+  checksums (FMT-249) of every revision up to it.
+  TXN-613 now refers to the common start instant.
+- Add [TXN-105](TXN-transactions-durability.md#txn-105--waiting-for-the-writer-permit), referenced
+  from TXN-102: a call that waits for the writer permit holds no lock another call needs, waiting
+  writers get their turn in the order they began to wait, a wait that times out or is interrupted
+  leaves nothing behind, a writer waiting on a session that closes is told so, and asking whether a
+  writer runs does not take the permit. The bounds of 5 s and 20 s stay.
+- Add [REST-228](REST-api.md#rest-228--a-request-that-waits-for-a-writer-blocks-nobody-else): a
+  request that waits for a writer occupies neither an event loop, nor the ordered queue, nor a
+  thread reads or the holder of the resource need. Updates and deletes of one resource take turns.
+- Add [TXN-620](TXN-transactions-durability.md#txn-620--derived-maintenance-yields-to-commits-in-progress):
+  before each durable step of a publication, a fold or a rewind, the derived-index maintainer waits
+  for the commits of its database that are in progress at that moment, and for no later one. It does
+  not wait when a full batch of revisions is pending, when it is paused or closed, or when a caller
+  waits for the derived resource. A commit announces itself in constant work and never waits.
+- Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
+  can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how
+  opening a reader and the check of a truncate are coordinated without a lock on the read path, how
+  the engine's own truncations behave, and that another process is not covered. The decided rule is
+  unchanged. It also says that state a process derived from a revision is never used for another
+  revision with the same number, that the refusal names the remedy, and that a query compile chain
+  holds the readers it keeps.
+- Add [JAPI-119](JAPI-java-api.md#japi-119--the-inventory-is-generated-from-the-compiled-classes): the
+  declarations in the API manifest are generated from the compiled classes, the tiers live in
+  [JAPI-api-tiers.txt](JAPI-api-tiers.txt), and default CI names each member in which the manifest
+  and the code differ.
+- Add [JAPI-120](JAPI-java-api.md#japi-120--freezing-a-release-and-comparing-later-ones-with-it): one
+  command freezes the API of a release, which it refuses while a declaration is undecided, and
+  default CI compares every build with each frozen release. There is none yet.
+- Amend [JAPI-101](JAPI-java-api.md#japi-101--small-stable-java-core),
+  [JAPI-109](JAPI-java-api.md#japi-109--stable-expert-and-internal-tiers) and
+  [JAPI-110](JAPI-java-api.md#japi-110--signature-compatibility-gate-from-10): they are partly
+  implemented, and a declaration that nobody has classified is shown as `undecided`.
+
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write)
+  with clause 7: opening a path summary reads every class of the revision or fails with a
+  `SirixIOException`. A record that a stored link names and that cannot be read never yields a
+  shorter summary, and none is cached. No new default.
+  Clause 6 says the same for the root of an open summary: a move to it that the storage cannot answer
+  fails, so a path lookup never returns the classes of a subtree as if they were all.
+- Clarify [QRY-403](QRY-query-execution.md#qry-403--result-and-plan-caches): an unchanged page count
+  does not make a page-skip bitmap valid for another revision, and a revision is identified by the
+  incarnation of the resource and its number. The rule itself was there; the scans broke it.
+- Amend [REST-501](REST-api.md#rest-501--path-summary-request-and-revision-selection) and
+  [REST-503](REST-api.md#rest-503--empty-summaries-and-refusal): the path summary is JSON whatever
+  `Accept` names, and a failure while reading it is a 500 whatever type the engine reports it with.
+- Amend [REST-502](REST-api.md#rest-502--typed-entries-and-display-fields): `references` has the 64 bits of
+  the stored count. The schema still allowed 32.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): a request whose path or
+  query string is not valid percent-encoding is refused with 400 in the JSON error envelope on every
+  route.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
@@ -446,8 +789,8 @@
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
   the resource open and holds no transaction afterwards.
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
-  equals its source node by node, white space, empty comments and attribute order included. Imports
-  keep trimming character data; the requirement names the calls that do.
+  equals its source node by node, white space, empty comments and attribute order included. What an
+  import keeps is the subject of JAPI-318.
 - Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
   Every `create` of the library stores refuses the name of an existing database, before it reads its
   input. It used to remove that database first. A creation that fails leaves its name free.

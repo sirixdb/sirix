@@ -10,6 +10,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -30,6 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link PageReference#setPage(Page)}, so the reader's load methods never fire).
  */
 final class HOTInvariantValidatorChecksTest {
+
+  @RegisterExtension
+  final LeafPages leaves = new LeafPages();
 
   // ===== I4 — first-partial-zero =====
 
@@ -235,8 +239,8 @@ final class HOTInvariantValidatorChecksTest {
   // ===== Test helpers =====
 
   /** Creates a minimal HOTLeafPage and inserts the given keys (each with a 1-byte value = 0xAA). */
-  private static HOTLeafPage newLeaf(long pageKey, byte[]... keys) {
-    final HOTLeafPage leaf = new HOTLeafPage(pageKey, /* revision */ 0, IndexType.NAME);
+  private HOTLeafPage newLeaf(long pageKey, byte[]... keys) {
+    final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(pageKey, /* revision */ 0, IndexType.NAME));
     for (final byte[] k : keys) {
       leaf.put(k, new byte[] {(byte) 0xAA});
     }

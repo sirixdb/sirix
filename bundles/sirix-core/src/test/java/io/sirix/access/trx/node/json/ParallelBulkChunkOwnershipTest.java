@@ -40,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -195,12 +196,34 @@ final class ParallelBulkChunkOwnershipTest {
     }
   }
 
+  /** Between the end of a build and the intent log, the coordinator owns the pages. */
+  @Test
+  void pagesGoBackWhenTheirIndexEntriesAreRefused() {
+    final List<KeyValueLeafPage> pages = List.of(page(), page());
+    final IllegalStateException refused = new IllegalStateException("refused");
+    assertSame(refused,
+        assertThrows(IllegalStateException.class, () -> ParallelBulkJsonImporter.drainOrRetire(pages, () -> {
+          throw refused;
+        })));
+    assertTrue(pages.get(0).isClosed());
+    assertTrue(pages.get(1).isClosed());
+
+    final List<KeyValueLeafPage> accepted = List.of(page());
+    try {
+      ParallelBulkJsonImporter.drainOrRetire(accepted, () -> {
+      });
+      assertFalse(accepted.getFirst().isClosed());
+    } finally {
+      accepted.getFirst().retire();
+    }
+  }
+
   @Test
   void anOfferFinishingAfterTheFinalDrainReturnsItsChunkToTheFeeder() throws Exception {
     final ScratchStats before = Allocators.getInstance().scratchStats();
     final FusedSliceAndScan.ChunkBuffer bytes = bytes();
     final FusedSliceAndScan.Chunk chunk =
-        new FusedSliceAndScan.Chunk(bytes, bytes.length(), true, 0L, 0L, 0L, null, null, null, null, null, null);
+        new FusedSliceAndScan.Chunk(bytes, bytes.length(), true, 0L, 0L, 0L, null, null, null, null, null, null, null);
     final DelayedOfferQueue queue = new DelayedOfferQueue();
     final AtomicBoolean abandoned = new AtomicBoolean();
     final AtomicReference<Throwable> failure = new AtomicReference<>();

@@ -1,14 +1,17 @@
 package io.sirix.access;
 
+import io.sirix.access.trx.node.ImportedCommit;
 import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceCreation;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.Transaction;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -35,6 +38,12 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
     return owner.database;
   }
 
+  /** The open instance this handle shares; refused once the handle closes. */
+  LocalDatabase<?, ?> localDatabase() {
+    database();
+    return owner.localDatabase;
+  }
+
   @Override
   public boolean isOpen() {
     return !closed && owner.database.isOpen();
@@ -42,6 +51,11 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
 
   @Override
   public boolean createResource(final ResourceConfiguration config) {
+    return createResource(config, null);
+  }
+
+  /** Creates a resource whose revision 0 is committed as {@code bootstrap} says, if it is given. */
+  boolean createResource(final ResourceConfiguration config, final @Nullable ImportedCommit bootstrap) {
     owner.localDatabase.getNotifications().assertNotInCallback();
     Objects.requireNonNull(config, "config");
     // A cleanup callback must fail before waiting on the remover's database hold.
@@ -50,7 +64,7 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
         var retirement = owner.localDatabase.getNotifications().retire()) {
       synchronized (this) {
         database();
-        return owner.localDatabase.createResource(config, resourceStore);
+        return owner.localDatabase.createResource(config, resourceStore, bootstrap);
       }
     }
   }
@@ -83,6 +97,22 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
   }
 
   @Override
+  public ResourceCreation beginResourceCreation() {
+    database();
+    return owner.localDatabase.beginResourceCreation(this::createStagedResource);
+  }
+
+  /** Created by the user of this handle; its name is held by the creation already. */
+  private boolean createStagedResource(final ResourceConfiguration config) {
+    try (var retirement = owner.localDatabase.getNotifications().retire()) {
+      synchronized (this) {
+        database();
+        return owner.localDatabase.createResource(config, resourceStore);
+      }
+    }
+  }
+
+  @Override
   public Database<T> removeResource(final String resourceName) {
     owner.localDatabase.getNotifications().assertNotInCallback();
     database();
@@ -96,7 +126,9 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
 
   @Override
   public void close() {
-    owner.localDatabase.assertCanClose();
+    // Only what was opened through this handle closes with it. The last one closes the database, which
+    // looks at the rest.
+    resourceStore.assertCanClose();
     final long started = System.nanoTime();
     final long timeout = owner.localDatabase.getNotifications().getCloseTimeout().toNanos();
     synchronized (this) {

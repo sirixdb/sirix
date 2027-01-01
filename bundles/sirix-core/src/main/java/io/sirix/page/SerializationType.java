@@ -73,13 +73,13 @@ public enum SerializationType {
       assert in != null;
 
       final BitSet bitmap = deserializeBitSet(in);
-      if (bitmap.length() > referenceCount) {
-        throw new IllegalStateException(FormatReservations.refusedReferenceSlotMessage(referenceCount,
-            bitmap.get(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG),
-            "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")"));
+      if (referenceCount == RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT) {
+        FormatReservations.refuseUnassignedRevisionRootSlots(bitmap);
       }
-      FormatReservations.refuseRetiredReferenceSlot(referenceCount,
-          bitmap.get(FormatReservations.RETIRED_REVISION_ROOT_SLOT_1));
+      if (bitmap.length() > referenceCount) {
+        throw new IllegalStateException(
+            "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")");
+      }
       final int length = bitmap.cardinality();
       final GapList<PageReference> references = new GapList<>(length);
       readReferenceBlock(in, length, references);
@@ -162,10 +162,20 @@ public enum SerializationType {
   public static final int HASH_FORM_NONE = 0;
 
   /**
-   * Hash form of a page reference that carries an eight-byte XXH3-64 hash (FMT-207). Form 2 is
-   * {@link FormatReservations#RESERVED_HASH_FORM_DIGEST_256}; every other form is unknown.
+   * Retired hash form of overflow references; strict readers refuse it (FMT-249). Form 2 is
+   * {@link FormatReservations#RESERVED_HASH_FORM_DIGEST_256}; every form without a constant is
+   * unknown.
    */
   public static final int HASH_FORM_XXH3_64 = 1;
+
+  /**
+   * Hash form of a reference block: an eight-byte XXH3-64 hash for the newest fragment of a child and
+   * none for its older ones, which stand in the newest one (FMT-228, FMT-249).
+   */
+  public static final int HASH_FORM_XXH3_64_OF_HEAD = 3;
+
+  /** Hash form of record overflow references: four-byte CRC32C (FMT-249). */
+  public static final int HASH_FORM_CRC32C = 4;
 
   /**
    * Write the reference block (FMT-228) of the references of a bitmap or four-slot body. A body

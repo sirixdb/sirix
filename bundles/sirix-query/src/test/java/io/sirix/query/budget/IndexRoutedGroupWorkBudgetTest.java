@@ -152,6 +152,7 @@ final class IndexRoutedGroupWorkBudgetTest {
           final JsonDBItem observed =
               mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
           doReturn(cursor).when(observed).getTrx();
+          doReturn(cursor).when(observed).getTrxUnpositioned();
           // A collection opens a reader per lookup and the routed source closes it (QRY-804); this
           // double returns one document for every lookup, so the close is only recorded.
           doNothing().when(cursor).close();

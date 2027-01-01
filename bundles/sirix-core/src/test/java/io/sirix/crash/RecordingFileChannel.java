@@ -10,20 +10,22 @@ import java.nio.channels.WritableByteChannel;
 
 /**
  * Test-only {@link FileChannel} that APPLIES every operation to a real delegate channel (so the
- * writer's own reads, {@code size()}-based append offsets, etc. all behave exactly like
- * production) while RECORDING every content-mutating operation and every {@code force()} barrier
- * into a {@link PowerLossRecorder}.
+ * writer's own reads, {@code size()}-based append offsets, etc. all behave exactly like production)
+ * while RECORDING every content-mutating operation and every {@code force()} barrier into a
+ * {@link PowerLossRecorder}.
  *
- * <p>The recorded (sequence, offset, bytes) stream plus the force barriers are the input to
+ * <p>
+ * The recorded (sequence, offset, bytes) stream plus the force barriers are the input to
  * {@link CrashStateMaterializer}, which reconstructs candidate post-power-loss file images:
- * everything up to the last completed {@code force()} on a file is durable; writes after it may
- * be lost, applied, or torn in any combination.
+ * everything up to the last completed {@code force()} on a file is durable; writes after it may be
+ * lost, applied, or torn in any combination.
  *
- * <p>Ordering note: the sequence number is assigned <em>after</em> the delegate call returns,
- * under the recorder's lock. With SirixDB's single commit thread (synchronous {@code commit()})
- * the recorded order is the issue order; concurrent writers would need issue-time sequencing.
+ * <p>
+ * Ordering note: the sequence number is assigned <em>after</em> the delegate call returns, under
+ * the recorder's lock. With SirixDB's single commit thread (synchronous {@code commit()}) the
+ * recorded order is the issue order; concurrent writers would need issue-time sequencing.
  */
-final class RecordingFileChannel extends FileChannel {
+class RecordingFileChannel extends FileChannel {
 
   private final FileChannel delegate;
   private final PowerLossRecorder recorder;

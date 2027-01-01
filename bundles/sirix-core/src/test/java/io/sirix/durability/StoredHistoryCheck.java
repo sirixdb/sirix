@@ -30,6 +30,7 @@ import io.sirix.index.interval.IntervalDomain;
 import io.sirix.index.interval.ValidTimeIntervalIndexFactory;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.index.projection.GlobalValueDictionary;
 import io.sirix.index.projection.ProjectionDoubleEncoding;
 import io.sirix.index.projection.ProjectionIndexHOTStorage;
 import io.sirix.index.projection.ProjectionIndexMetadata;
@@ -98,7 +99,7 @@ public final class StoredHistoryCheck {
       final String when, final boolean recovered) {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
-        JsonResourceSession session = database.beginResourceSession(StoredHistory.RESOURCE)) {
+        JsonResourceSession session = database.beginResourceSession(history.resource)) {
       final StoredHistoryCheck check = new StoredHistoryCheck(history, when, recovered);
       check.same(newest, session.getMostRecentRevisionNumber(), "newest revision");
       for (int revision = 1; revision <= newest; revision++) {
@@ -433,7 +434,7 @@ public final class StoredHistoryCheck {
         same(true, recordNode != null, "projection row of record " + key + " belongs to a record");
         requireNonNull(recordNode);
         for (int column = 0; column < StoredHistory.COLUMNS.size(); column++) {
-          projected(rows, row, column, recordNode);
+          projected(storage, metadata, rows, row, column, recordNode);
         }
       }
     }
@@ -451,8 +452,8 @@ public final class StoredHistoryCheck {
    * A cell that says it is exact has the value of the record. Otherwise its column says that it does
    * not hold every value, and a query reads the document.
    */
-  private void projected(final ProjectionIndexRowGroupPage rows, final int row, final int column,
-      final Node recordNode) {
+  private void projected(final StorageEngineReader storage, final ProjectionIndexMetadata metadata,
+      final ProjectionIndexRowGroupPage rows, final int row, final int column, final Node recordNode) {
     final Node member = recordNode.member(StoredHistory.COLUMNS.get(column));
     final String at = "projection, record " + recordNode.key + ", " + StoredHistory.COLUMNS.get(column);
     final boolean present = (rows.presenceColumnBits(column)[row >> 6] >>> row & 1) != 0;
@@ -470,6 +471,10 @@ public final class StoredHistoryCheck {
       final byte[] text = rows.stringDictionary(column)[rows.stringDictIdColumn(column)[row]];
       same(Kind.STRING, member.kind, at + " is a text");
       same(member.value, new String(text, StandardCharsets.UTF_8), at);
+    } else if (kind == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL) {
+      same(Kind.STRING, member.kind, at + " is a text");
+      same(member.value, GlobalValueDictionary.value(metadata.valueDictionaryHeaderKey(column),
+          (int) rows.numericColumn(column)[row], storage), at + ", from the dictionary");
     } else {
       cell(kind, rows.numericColumn(column)[row], rows.columnPureUtcTimestamp(column), member, at);
     }

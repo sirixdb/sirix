@@ -185,7 +185,7 @@ final class ClickBenchSourceTest {
 
     try (InputStream source = ClickBenchSource.openParallelInput(sourcePath.toString(), false)) {
       final String framed = new String(source.readAllBytes(), StandardCharsets.UTF_8);
-      assertTrue(framed.endsWith(",]"), framed.substring(Math.max(0, framed.length() - 40)));
+      assertEquals("[" + record + "," + record + "]", framed.replace("\n", ""));
     }
 
     final String normalized;

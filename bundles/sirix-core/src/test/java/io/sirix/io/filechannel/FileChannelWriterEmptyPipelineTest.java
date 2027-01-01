@@ -39,6 +39,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.MemorySegmentBytesOut;
+import io.sirix.page.DeweyIDPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PagePersister;
@@ -62,11 +63,80 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.CRC32C;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
 final class FileChannelWriterEmptyPipelineTest {
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void recordOverflowChecksumCoversProcessedBytesAfterSpillCopy(final boolean compress, @TempDir final Path tempDir)
+      throws IOException {
+    final ByteHandlerPipeline pipeline = compress
+        ? new ByteHandlerPipeline(new DeflateCompressor())
+        : new ByteHandlerPipeline();
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("record-overflow")
+                                                              .storageType(StorageType.FILE_CHANNEL)
+                                                              .byteHandlerPipeline(pipeline)
+                                                              .verifyChecksumsOnRead(true)
+                                                              .build();
+    config.resourcePath = tempDir;
+    final byte[] payload = patternedBytes(2049, 17);
+    final PageReference direct = new PageReference();
+    final PageReference spilled = new PageReference();
+    direct.requestOverflowChecksum();
+    spilled.requestOverflowChecksum();
+    final FileChannelStorage storage = createStorage(config);
+    try (Writer writer = storage.createWriter();
+        BytesOut<?> append = Bytes.elasticOffHeapByteBuffer();
+        BytesOut<?> spill = Bytes.elasticOffHeapByteBuffer();
+        OverflowPage page = new OverflowPage(payload)) {
+      writer.write(config, direct, page, append);
+      writer.writeSpilled(config, spilled, page, spill);
+      writer.flushSpilledBufferedWrites(spill);
+      writer.copySpilledPage(config, spilled, append);
+      writer.flushBufferedWrites(append);
+      try (FileChannel channel = FileChannel.open(dataFile(tempDir), StandardOpenOption.READ)) {
+        for (final PageReference reference : List.of(direct, spilled)) {
+          final ByteBuffer header = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+          readFully(channel, header, reference.getKey());
+          header.flip();
+          final ByteBuffer image = ByteBuffer.allocate(header.getInt());
+          readFully(channel, image, reference.getKey() + Integer.BYTES);
+          image.flip();
+          final CRC32C checksum = new CRC32C();
+          checksum.update(image);
+          assertTrue(reference.usesOverflowChecksum());
+          assertTrue(reference.hasHash());
+          assertEquals(checksum.getValue(), reference.getHashAsLong());
+          try (OverflowPage stored = (OverflowPage) writer.read(reference, config)) {
+            assertArrayEquals(payload, stored.getDataBytes());
+          }
+        }
+      }
+    } finally {
+      storage.close();
+    }
+  }
+
+  /** Hash form 4 belongs to overflow pages: no reader looks for CRC32C behind another reference. */
+  @Test
+  void aPageOfAnotherKindIsNotWrittenWithAnOverflowChecksum(@TempDir final Path tempDir) {
+    final ResourceConfiguration config = emptyPipelineConfig(tempDir);
+    final FileChannelStorage storage = createStorage(config);
+    try (Writer writer = storage.createWriter(); BytesOut<?> append = Bytes.elasticOffHeapByteBuffer()) {
+      final PageReference reference = new PageReference();
+      reference.requestOverflowChecksum();
+      assertThrows(IllegalStateException.class, () -> writer.write(config, reference, new DeweyIDPage(), append));
+      assertFalse(reference.hasHash());
+    } finally {
+      storage.close();
+    }
+  }
 
   @Test
   void spilledScratchNeverPrefixesTheNextFrame(@TempDir final Path tempDir) {

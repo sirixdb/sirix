@@ -203,11 +203,11 @@ final class PageKindTest {
       }
       final BytesIn<?> originalInput = Bytes.wrapForRead(original);
       originalInput.readByte();
-      final long originalOffset = PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(originalInput, new long[5], null);
+      final long originalOffset = PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(originalInput, new long[6], null);
       final BytesIn<?> extendedInput = Bytes.wrapForRead(extended);
       extendedInput.readByte();
       assertEquals(originalOffset + 3,
-          PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(extendedInput, new long[5], null));
+          PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(extendedInput, new long[6], null));
       extended[4] = (byte) 190;
       for (final boolean lazy : new boolean[] {false, true}) {
         assertTrue(assertThrows(IllegalStateException.class,
@@ -216,7 +216,7 @@ final class PageKindTest {
       final BytesIn<?> requiredInput = Bytes.wrapForRead(extended);
       requiredInput.readByte();
       assertThrows(IllegalStateException.class,
-          () -> PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(requiredInput, new long[5], null));
+          () -> PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(requiredInput, new long[6], null));
     } finally {
       ChunkedBodyConfig.setEnabledForTesting(previous);
     }
@@ -246,7 +246,7 @@ final class PageKindTest {
         {
           final BytesIn<?> input = Bytes.wrapForRead(wire);
           input.readByte();
-          final long[] metadata = new long[5];
+          final long[] metadata = new long[6];
           final long[] bitmap = new long[16];
           PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(input, metadata, bitmap);
           assertEquals(1, metadata[0]);

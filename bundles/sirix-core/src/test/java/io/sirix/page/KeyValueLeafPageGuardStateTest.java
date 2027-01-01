@@ -45,6 +45,8 @@ public final class KeyValueLeafPageGuardStateTest {
 
   private static final int SIXTY_FOUR_KB = 64 * 1024;
 
+  private final List<KeyValueLeafPage> pages = new ArrayList<>();
+
   private Arena arena;
 
   @BeforeEach
@@ -55,15 +57,23 @@ public final class KeyValueLeafPageGuardStateTest {
 
   @AfterEach
   void tearDown() {
+    // Each page holds a frame of the memory pool besides the one of the arena, and only its close
+    // returns it.
+    for (final KeyValueLeafPage page : pages) {
+      page.close();
+      assertTrue(page.isClosed(), "a test must return every guard that it takes");
+    }
     if (arena != null) {
       arena.close();
     }
   }
 
   private KeyValueLeafPage newPage() {
-    return new KeyValueLeafPage(1L, IndexType.DOCUMENT,
+    final KeyValueLeafPage page = new KeyValueLeafPage(1L, IndexType.DOCUMENT,
         new ResourceConfiguration.Builder("keyValueLeafPageGuardStateResource").build(), 1,
         arena.allocate(SIXTY_FOUR_KB), null);
+    pages.add(page);
+    return page;
   }
 
   @DisplayName("concurrent acquire/release pairs balance out to a count of zero")
@@ -187,6 +197,7 @@ public final class KeyValueLeafPageGuardStateTest {
           assertFalse(page.isClosed(), "round " + round + ": guard acquired, so close must have been declined");
           assertEquals(1, page.getGuardCount(), "round " + round + ": the acquired guard must be counted");
           page.releaseGuard();
+          page.close();
         } else {
           closedCount++;
           assertTrue(page.isClosed(), "round " + round + ": acquire was refused, so the page must be closed");

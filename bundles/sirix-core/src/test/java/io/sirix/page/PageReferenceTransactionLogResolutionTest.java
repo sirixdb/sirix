@@ -63,6 +63,87 @@ final class PageReferenceTransactionLogResolutionTest {
   }
 
   @Test
+  @DisplayName("One log key in two generations of the log names two pages")
+  void aLogKeyNamesAPageOnlyWithItsGeneration() {
+    final PageReference earlier = new PageReference();
+    earlier.bindToTransactionLog(7, 1, false);
+    final PageReference later = new PageReference();
+    later.bindToTransactionLog(7, 2, false);
+
+    assertSamePage(earlier, new PageReference(earlier));
+    assertOtherPage(earlier, later);
+
+    final PageReference withoutHandle = new PageReference().setLogKey(7).setActiveTilGeneration(2);
+    assertSamePage(later, withoutHandle);
+    assertOtherPage(earlier, withoutHandle);
+    assertOtherPage(later, new PageReference().setLogKey(8).setActiveTilGeneration(2));
+  }
+
+  @Test
+  @DisplayName("Two copies name one page, whether none, one or both know where it was written")
+  void copiesNameOnePageWhileItIsWritten() {
+    final PageReference original = new PageReference();
+    original.bindToTransactionLog(7, 1, false);
+    final PageReference copy = new PageReference(original);
+    final PageReference elsewhere = new PageReference();
+    elsewhere.bindToTransactionLog(8, 1, false);
+
+    assertTrue(PageReference.completeTransactionLogReference(original.transactionLogReference(), 8_192L, 5L));
+    assertSamePage(original, copy);
+    assertEquals(Constants.NULL_ID_LONG, original.getKey(), "to compare references resolves none of them");
+    assertTrue(copy.refreshTransactionLogReference());
+    assertSamePage(original, copy);
+    assertOtherPage(copy, elsewhere);
+    assertTrue(original.refreshTransactionLogReference());
+    assertSamePage(original, copy);
+  }
+
+  @Test
+  @DisplayName("A copy of a page that entered a newer generation names the newer page")
+  void aForwardedCopyNamesThePageItIsForwardedTo() {
+    final PageReference owner = new PageReference();
+    owner.bindToTransactionLog(5, 1, false);
+    final PageReference staleCopy = new PageReference(owner);
+    owner.bindToTransactionLog(9, 2, true);
+
+    assertSamePage(owner, staleCopy);
+  }
+
+  @Test
+  @DisplayName("Stored pages are told apart by their place and their checksum")
+  void storedPagesAreToldApartByPlaceAndChecksum() {
+    final PageReference stored = new PageReference().setKey(4_096L);
+    assertSamePage(stored, new PageReference().setKey(4_096L));
+    assertOtherPage(stored, new PageReference().setKey(8_192L));
+
+    final PageReference withChecksum = new PageReference(stored);
+    withChecksum.setHash(0L);
+    assertOtherPage(stored, withChecksum);
+    assertSamePage(withChecksum, new PageReference(withChecksum));
+    final PageReference withAnother = new PageReference(stored);
+    withAnother.setHash(3L);
+    assertOtherPage(withChecksum, withAnother);
+  }
+
+  @Test
+  @DisplayName("A reference to a page that is in neither log nor store is only the same as itself")
+  void anUnpublishedReferenceIsOnlyTheSameAsItself() {
+    final PageReference fresh = new PageReference();
+    assertTrue(fresh.refersToSamePage(fresh));
+    assertOtherPage(fresh, new PageReference(fresh));
+  }
+
+  private static void assertSamePage(final PageReference one, final PageReference other) {
+    assertTrue(one.refersToSamePage(other));
+    assertTrue(other.refersToSamePage(one));
+  }
+
+  private static void assertOtherPage(final PageReference one, final PageReference other) {
+    assertFalse(one.refersToSamePage(other));
+    assertFalse(other.refersToSamePage(one));
+  }
+
+  @Test
   @DisplayName("The manual trie-growth copy shares the same resolution handle")
   void manuallyPopulatedReferenceCanShareResolution() {
     final PageReference source = new PageReference();

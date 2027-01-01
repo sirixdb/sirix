@@ -48,10 +48,24 @@ Categories used:
   [`NodeStorageEngineWriter.invalidateCachesForAbortedUncommittedWrites` and `rollback`](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java)
   and the all-versioning-strategies regression
   [`AsyncFlushColdReopenVersioningTest.rollbackInvalidatesReclaimableAsyncPageOffsets`](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java).
+- **Pages without a reader:** an import that maintains CAS, path or name indexes writes changed index
+  pages ahead of the commit and may write them again later; the former images stay in the file: 21.5 %
+  of a store of 20,000 rows of 20 fields with two CAS indexes, a path, a name and a projection index.
+  Record pages no longer do this
+  ([TXN-314](../spec/TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit)).
 - **Crash durability:** async-flush imports mint NO intermediate revisions — nothing of
   the import is durable until the single final commit publishes. The synchronous
   auto-commit mode (`-Dsirix.import.asyncFlush=false`) restores
   progress-checkpoint revisions where a crash loses only the tail.
+
+### A repeated member name in a resource without a path summary
+
+If an object has a name twice, a query sees the first member
+([QRY-940](../spec/QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives)). The path summary says which names
+are repeated. A resource that was created without one (`buildPathSummary(false)`) cannot say it, and the vectorized executor
+still serves its aggregates, filters and groups: `sum(for $r in D[] return $r.a)` over `[{"a":1,"a":2}]` is 3 there, not 1.
+The default is a path summary. Leaving every such resource to the scan would take the fast path from documents that have no
+repeated name ([REPEATED_NAMES.md](REPEATED_NAMES.md#a-resource-without-a-path-summary)).
 
 ## Platform
 
@@ -76,6 +90,12 @@ Categories used:
   ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry),
   clause 2). After a failed mutation in this mode, roll back or close the writer before judging
   the failure.
+- **Windows + MEMORY_MAPPED storage: `truncateTo` is refused.** For the same reason an explicit
+  truncation throws `UnsupportedOperationException` there and changes nothing, open readers or not
+  ([TXN-404](../spec/TXN-transactions-durability.md#txn-404--explicit-truncate)). A coordinated
+  commit over several resources cannot withdraw the commit of such a resource and reports incomplete
+  compensation. Crash recovery fails with the files as they were if it has uncommitted bytes to cut
+  off. Use `FILE_CHANNEL` for a resource that must be truncated.
 
 ## Disabled-but-by-design
 

@@ -373,9 +373,11 @@ a retired or reserved id.
 
 **Where a later release puts a new structure**
 ([FMT-227](../spec/FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure)). The dictionaries
-of the name page are closed: 0 to 2 for JSON, 0 to 5 for XML, and every number behind them belongs to a
-NAME index of a user. A new structure of the engine gets a reference slot of its own in the revision root
-page (15 or higher), an index type or page kind of its own and an `incompat` bit. A 1.0 reader, writer,
+of the name page are closed: 0 for JSON, 0 to 3 for XML, and every number behind them belongs to a
+NAME index of a user. Another dictionary of values gets a number below the
+[value page](../spec/FMT-disk-format.md#fmt-274--value-page), where a 1.0 engine refuses it by name. Any other
+new structure of the engine gets a reference slot of its own in the revision root page (16 or higher), an
+index type or page kind of its own and an `incompat` bit. A 1.0 reader, writer,
 recovery or page tool refuses a slot that it does not know and changes no byte.
 
 **Reserved header fields**
@@ -387,7 +389,7 @@ makes the entry invalid when nonzero. Bits 24 to 31 of each store feature word b
 outside the open-source core (`StoreFeatures.EXTENSION_FEATURE_BITS`).
 `GoldenFormatTest.reservedHeaderFieldsArePinned` pins the positions.
 
-Metadata readers require whole-image consumption after the body: Name, Uber, Indirect,
+Metadata readers require whole-image consumption after the body: Name, Value, Uber, Indirect,
 RevisionRoot, PathSummary, CAS, Path, DeweyID, Vector, ProjectionIndex, ValidTimeIndex,
 TemporalAggregateIndex, ChangeLogIndex and HOTIndirect pages refuse trailing bytes. This is
 not a blanket rule for opaque overflow payloads or bounded record reads. HOT leaves also
@@ -546,7 +548,12 @@ fail-fast lookups, never ordinals.
   predicate spanning two fields needs, 11 Double = the double-typed column the long-only number
   region cannot hold, each tag encoded PLAIN, ALP, ALP-RD or exact-decimal — see
   `page/pax/DoubleRegion` for that region's wire format and what each encoding means for a
-  comparison), overflow pointers with one hash-form byte and their checksums, optional FSST symbol table.
+  comparison), overflow pointers (one hash-form byte, one key-width byte, then the frame number and the checksum of each), optional FSST symbol table.
+- **Value page** (page kind 24, reference slot 15 of the revision root, `IndexType` 15;
+  [FMT-274](../spec/FMT-disk-format.md#fmt-274--value-page)): the roots of the dictionaries of values, by
+  the same numbers in JSON and XML: 0 the FSST symbol tables, 1 the whole text values of projections. A
+  resource that uses neither has no such page and no reference. [Value page](VALUE_PAGE.md) has the reasons
+  and the counts.
 - **Node-history page** (page kind 21;
   [FMT-241](../spec/FMT-disk-format.md#fmt-241--node-history-page)): the leaf page of the
   record-to-revisions index (index type 3). It stores runs of neighbouring nodes with the same
@@ -771,14 +778,15 @@ A page that holds child references stores them as one **reference block**
 and not decided, see [the comparison](COMPACT_REFERENCE_BLOCK.md)). The block is the base (the
 largest head key of the page, in frames of eight bytes), one hash-form byte, and one entry per
 child in slot order: the distance of its head key to the base, eight bytes of checksum if it
-carries one, and its older fragments as distances to the entry before them, each with the checksum
-of its own page if the child has one. It is the form of the
+carries one, and its older fragments as distances to the entry before them. The checksums of the older
+fragments stand in the newest one. It is the form of the
 four-reference, bitmap and full containers (`SerializationType.DATA`) and of the children of a HOT
 indirect page; [`ReferenceBlock`](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java)
 is its only writer and reader.
 
-The hash form is stated once per block: 0 means that no child carries a hash, 1 means an
-eight-byte XXH3-64 hash in canonical big-endian order behind every child whose hash bit is set.
+The hash form is stated once per block: 0 means that no child carries a hash, 3 means an
+eight-byte XXH3-64 hash in canonical big-endian order behind every child whose hash bit is set, for
+its newest fragment alone. Form 1 also had the hash of every older fragment; it is gone.
 Every other value is refused before a child is read. Form 2 is reserved for a future 32-byte
 digest (`FormatReservations.RESERVED_HASH_FORM_DIGEST_256`) and is **not supported**; its refusal
 names the reservation. A reader accepts only the image a writer emits for the references it decodes
@@ -786,8 +794,12 @@ names the reservation. A reader accepts only the image a writer emits for the re
 `CompactReferenceBlockStrictTest` and `StrictReferenceFormatTest` check the refusals.
 
 - Ordinary parent `PageReference`s store the page's XXH3-64 of the compressed payload, verified on
-  read when `verifyChecksumsOnRead` (default true). So do the references to HOT children, to older
-  fragments and to the overflow pages of a record page ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)). The side-map
+  read when `verifyChecksumsOnRead` (default true). So do the references to HOT children. The references to the
+  overflow pages of a record page or a node-history page store a CRC32C in four bytes, hash form 4
+  ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)).
+- A page that is stored as a fragment has the checksums of its older fragments behind its envelope: flag `0x40` of
+  page kinds 1, 12 and 21, one byte with their number, eight bytes for each, newest first
+  ([design](FRAGMENT_CHECKSUMS.md)). The side-map
   references of a HOT leaf persist offsets; what they name is covered by hashes beside them
   ([HOT index specification §3.6](HOT_INDEX_SPECIFICATION.md#36-hot-format-and-integrity)).
 - The roots are covered too: both files' superblocks carry an XXH3 checksum, both uber beacon
@@ -908,7 +920,7 @@ this: no release reads them ([FMT-401](../spec/FMT-disk-format.md#fmt-401--10-fo
 is opened, before any page is read and without changing a byte. Wherever it reads them, a 1.0
 reader also refuses: a format version other than 1.0's; a page kind, record kind or index type it
 does not know, the retired and reserved ones included; a page flag outside the mask of its page
-kind; a required page-extension entry it does not know; a hash form other than 0 and 1; a codec ID
+kind; a required page-extension entry it does not know; a hash form other than 0 and 3 in a reference block, and other than 0 and 4 for overflow pages; a codec ID
 it does not decode; a settings member it does not know outside `extensions`; bytes behind the body
 of a page kind that is read whole; a nonzero reserved header field; and a version or encoding of a
 persisted structure that no 1.0 writer emits

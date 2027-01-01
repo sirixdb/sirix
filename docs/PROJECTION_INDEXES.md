@@ -32,6 +32,16 @@ For the internals, see [`PROJECTION_INDEX_DEEP_DIVE.md`](PROJECTION_INDEX_DEEP_D
 [`PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md`](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md)
 for exact row lookup and positional updates, and the storage-design notes in this directory.
 
+## Array record membership
+
+JSON array-element roots such as `/[]` project arrays of records. The row membership,
+field presence for other element kinds, and revision maintenance contract is
+[TXN-914](../spec/TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
+An array-element root with no matching array can be created as an empty projection.
+
+For an unavailable projection, follow the explicit rebuild procedure under
+[Building during the load](#building-during-the-load-one-pass).
+
 ## Creating a projection
 
 Create one with JSONiq — the resource must be created with a path summary
@@ -180,8 +190,9 @@ Declining is a routing decision, not a corruption signal — the index stays val
 serving everything else.
 
 Uncommitted state is servable too: an executor constructed over an open write transaction
-(`new SirixVectorizedExecutor(wtx, threads)`) answers unpredicated aggregates, group-bys and
-count-distinct from the transaction's own state — pending maintenance is applied on read
+(`new SirixVectorizedExecutor(wtx, threads)`) serves eligible queries under the
+[live-writer contract in TXN-914](../spec/TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance),
+and otherwise uses document execution over that transaction. Pending maintenance is applied on read
 (read-your-writes) and the leaves are read through the transaction log, uncached, so
 committed readers keep their isolated snapshots.
 

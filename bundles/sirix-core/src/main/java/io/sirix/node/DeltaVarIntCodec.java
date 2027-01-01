@@ -512,6 +512,55 @@ public final class DeltaVarIntCodec {
   }
 
   /**
+   * {@link #decodeDeltaFromSegment(MemorySegment, long, long)} for loops over keys that are near
+   * their base. A distance of up to three bytes takes one read, and the method is small enough to
+   * become part of the loop, which the general one is not.
+   *
+   * @param segment the MemorySegment containing the data
+   * @param offset the byte offset to start reading from
+   * @param baseKey the base key
+   * @return the decoded key
+   */
+  public static long decodeNearKeyFromSegment(final MemorySegment segment, final long offset, final long baseKey) {
+    if (offset + Long.BYTES <= segment.byteSize()) {
+      final long bytes = segment.get(LE.LONG, offset);
+      long zigzag = bytes & 0x7FL;
+      if ((bytes & 0x80L) != 0) {
+        zigzag |= bytes >>> 1 & 0x3F80L;
+        if ((bytes & 0x8000L) != 0) {
+          zigzag |= bytes >>> 2 & 0x1F_C000L;
+          if ((bytes & 0x80_0000L) != 0) {
+            return decodeDeltaFromSegment(segment, offset, baseKey);
+          }
+        }
+      }
+      return zigzag == NULL_MARKER
+          ? NULL_KEY
+          : baseKey + zigzagDecode(zigzag - 1);
+    }
+    return decodeDeltaFromSegment(segment, offset, baseKey);
+  }
+
+  /**
+   * The bytes that {@link #writeSignedToSegment} writes for a value, for a comparison with stored
+   * ones.
+   *
+   * @param value the value
+   * @return its one to five bytes, the first one lowest; the last one is zero only for the value 0
+   */
+  public static long encodedSigned(final int value) {
+    long remaining = zigzagEncode(value);
+    long encoded = 0;
+    int shift = 0;
+    while (remaining > 0x7F) {
+      encoded |= (remaining & 0x7F | 0x80) << shift;
+      remaining >>>= 7;
+      shift += Byte.SIZE;
+    }
+    return encoded | remaining << shift;
+  }
+
+  /**
    * Read unsigned varint from MemorySegment. ZERO ALLOCATION - reads directly from memory.
    *
    * @param segment the MemorySegment containing the data

@@ -87,7 +87,7 @@ public final class ScanValidTimeIndex extends AbstractFunction {
 
     final JsonDBItem document = (JsonDBItem) args[0];
 
-    final JsonNodeReadOnlyTrx rtx = document.getTrx();
+    final JsonNodeReadOnlyTrx rtx = document.getTrxUnpositioned();
     final JsonResourceSession resourceSession = rtx.getResourceSession();
     final ValidTimeConfig validTimeConfig = ValidTimeSupport.requireConfig(resourceSession.getResourceConfig());
 

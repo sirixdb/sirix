@@ -65,6 +65,7 @@ final class WriterReadsEveryRecordFormTest {
       database.createResource(configuration(type));
       try (final var session = database.beginResourceSession(RESOURCE);
           final var writer = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        writer.insertArrayAsFirstChild();
         final long root = writer.insertArrayAsFirstChild().getNodeKey();
         final List<Child> children = new ArrayList<>();
         for (int length = SHORTEST; length <= LONGEST; length++) {
@@ -72,6 +73,7 @@ final class WriterReadsEveryRecordFormTest {
           final String value = "x".repeat(length);
           children.addFirst(new Child(writer.insertStringValueAsFirstChild(value).getNodeKey(), value));
         }
+        addTwoPages(writer, root, writer::insertArrayAsRightSibling);
         writer.commit();
 
         changeAndRead(writer, root, children, writer::setStringValue, writer::getValue, writer::remove);
@@ -92,6 +94,7 @@ final class WriterReadsEveryRecordFormTest {
       database.createResource(configuration(type));
       try (final var session = database.beginResourceSession(RESOURCE);
           final var writer = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        writer.insertElementAsFirstChild(new QNm("document"));
         final long root = writer.insertElementAsFirstChild(new QNm("root")).getNodeKey();
         final List<Child> children = new ArrayList<>();
         for (int length = SHORTEST; length <= LONGEST; length++) {
@@ -101,6 +104,7 @@ final class WriterReadsEveryRecordFormTest {
           assertTrue(writer.moveTo(root));
           children.addFirst(new Child(writer.insertElementAsFirstChild(new QNm("between")).getNodeKey(), ""));
         }
+        addTwoPages(writer, root, () -> writer.insertElementAsRightSibling(new QNm("other")));
         writer.commit();
 
         changeAndRead(writer, root, children, writer::setValue, writer::getValue, writer::remove);
@@ -137,6 +141,14 @@ final class WriterReadsEveryRecordFormTest {
     children.remove(general);
     assertChildren(writer, root, children, value);
     writer.commit();
+  }
+
+  /** The flush writes the page of the strings only if it is not one of the last two (TXN-314). */
+  private static void addTwoPages(final NodeCursor writer, final long root, final Runnable insertAfter) {
+    assertTrue(writer.moveTo(root));
+    for (int i = 0; i < 2 * Constants.NDP_NODE_COUNT; i++) {
+      insertAfter.run();
+    }
   }
 
   private static void assertChildren(final NodeCursor cursor, final long root, final List<Child> children,

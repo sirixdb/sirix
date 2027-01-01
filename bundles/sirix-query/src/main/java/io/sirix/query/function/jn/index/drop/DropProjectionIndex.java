@@ -17,8 +17,8 @@ import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.index.Indexes;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.json.JsonDBItem;
-import io.sirix.query.function.jn.index.IndexDdl;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -78,7 +78,7 @@ public final class DropProjectionIndex extends AbstractFunction {
       optionalWriteTrx.get().awaitPendingAsyncCommit();
     }
     final int revision = rtx.getRevisionNumber();
-    final Indexes indexes = IndexDdl.usesWriter(document, optionalWriteTrx.orElse(null))
+    final Indexes indexes = WriterAdmission.continues(optionalWriteTrx.orElse(null), rtx)
         ? resourceSession.getWtxIndexController(optionalWriteTrx.get().getRevisionNumber()).getIndexes()
         : resourceSession.getRtxIndexController(revision).getIndexes();
     final Integer requestedId = args.length == 2 && args[1] != null
@@ -102,14 +102,10 @@ public final class DropProjectionIndex extends AbstractFunction {
     // wtx would hold the resource's single writer permit for the rest of the session, so the next
     // write of any kind blocks or fails.
     final boolean wtxIsOurs = optionalWriteTrx.isEmpty();
-    final JsonNodeTrx wtx = optionalWriteTrx.orElseGet(resourceSession::beginNodeTrx);
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
     boolean succeeded = false;
     try {
       wtx.awaitPendingAsyncCommit();
-      if (!IndexDdl.usesWriter(document, wtx)) {
-        wtx.revertTo(revision);
-      }
-
       final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
 
       controller.dropIndexes(toDrop, wtx);

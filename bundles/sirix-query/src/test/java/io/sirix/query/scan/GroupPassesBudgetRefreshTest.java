@@ -56,7 +56,7 @@ final class GroupPassesBudgetRefreshTest {
     assertTrue(plan.passes() > 2, "tight headroom must increase passes after an underestimated plan");
     assertTrue(GroupTableSpill.expectedLargestPass(plan.plannedGroups(), plan.passes(), 1024) <= budget);
     assertFalse(plan.seededCompleted(), "the failed completed-plan seed must be discarded");
-    spill.releaseTables();
+    spill.close();
   }
 
   @Test

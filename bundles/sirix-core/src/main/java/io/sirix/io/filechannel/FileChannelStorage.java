@@ -14,6 +14,7 @@ import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.Reader;
+import io.sirix.io.RecoveryMarker;
 import io.sirix.io.RevisionFileData;
 import io.sirix.io.RevisionIndexHolder;
 import io.sirix.io.StorageChannels;
@@ -669,9 +670,24 @@ public final class FileChannelStorage implements IOStorage {
         // nothing more, and a failed force is not issued again as if it had not failed.
       } catch (final IOException e) {
         LOGGER.warn("Could not force a pooled writer channel before closing it", e);
+        requireRecovery();
       }
     }
     closeAll(channels);
+  }
+
+  /**
+   * A force failed that belongs to no commit. What it should have written is readable and clean, so
+   * no later force covers it: the next writer has to write it again. {@code spec: TXN-705} clause 5
+   */
+  private void requireRecovery() {
+    final Path resource = dataFile.getParent().getParent();
+    try {
+      RecoveryMarker.leave(resource);
+    } catch (final IOException e) {
+      LOGGER.error("Could not leave the recovery marker of {}. If the power fails, revisions whose records the "
+          + "device lacks can be lost.", resource, e);
+    }
   }
 
   /**

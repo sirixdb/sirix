@@ -20,14 +20,13 @@ import io.sirix.api.StorageEngineReader.RecordPageGuard;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
-import io.sirix.axis.filter.FilterAxis;
-import io.sirix.axis.filter.PathNameFilter;
 import io.sirix.axis.pathsummary.LevelOrderSettingInMemoryInstancesAxis;
 import io.sirix.cache.Cache;
 import io.sirix.cache.PathSummaryChildIndex;
 import io.sirix.cache.PathSummaryData;
 import io.sirix.cache.PathSummaryCacheKey;
 import io.sirix.exception.SirixException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.NullNode;
@@ -180,6 +179,9 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
       childLookupCache = new PathSummaryChildIndex(maxNrOfNodes + 1);
       boolean first = true;
       boolean hasMoved = moveToFirstChild();
+      if (!hasMoved && hasFirstChild()) {
+        throw new IllegalStateException("The path summary is damaged: its first path node does not exist");
+      }
       if (hasMoved) {
         int nodesLoaded = 0;
         var axis = new LevelOrderSettingInMemoryInstancesAxis.Builder(this).includeSelf().build();
@@ -400,9 +402,18 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     }
     moveTo(pathNodeKey);
     final BitSet matches = new BitSet();
-    for (final long nodeKey : new FilterAxis<>(new DescendantAxis(this, includeSelf),
-        new PathNameFilter(this, name.toString()))) {
-      matches.set((int) nodeKey);
+    // The classes with this name, as in match(): an expanded name, not a prefix. The way up from each
+    // class is shorter than a walk through everything below the node.
+    for (final PathNode node : set) {
+      long ancestor = includeSelf == IncludeSelf.YES
+          ? node.getNodeKey()
+          : node.getParentKey();
+      while (ancestor != pathNodeKey && ancestor > Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        ancestor = requireNonNull(getPathNodeForPathNodeKey(ancestor)).getParentKey();
+      }
+      if (ancestor == pathNodeKey) {
+        matches.set((int) node.getNodeKey());
+      }
     }
     return matches;
   }
@@ -510,6 +521,37 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
       localNameIndex.build(qnmMapping);
     }
     return localNameIndex.containsLocalName(localName);
+  }
+
+  /**
+   * Whether an object may have the name of this path class, or of one above it, twice (QRY-940). A
+   * reader that takes nodes by their path class then sees members which a query must not see.
+   *
+   * @param pathNodeKey the path class
+   */
+  public boolean isNameRepeatedAlong(final long pathNodeKey) {
+    for (PathNode path = getPathNodeForPathNodeKey(pathNodeKey); path != null; path =
+        getPathNodeForPathNodeKey(path.getParentKey())) {
+      if (path.isNameRepeated()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The names that an object may have twice, on any path. Empty for nearly every document. */
+  public Set<String> repeatedNames() {
+    assertNotClosed();
+    Set<String> names = Set.of();
+    for (final StructNode node : pathNodeMapping) {
+      if (node instanceof final PathNode path && path.isNameRepeated()) {
+        if (names.isEmpty()) {
+          names = new HashSet<>();
+        }
+        names.add(nameOf(path).getLocalName());
+      }
+    }
+    return names;
   }
 
   /**
@@ -671,16 +713,16 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
       LOGGER.debug("[PATH_SUMMARY-MOVETO] Loading from page (init={}): nodeKey={}", init, nodeKey);
     }
 
-    // Remember old node and fetch new one.
-    final StructNode oldNode = currentNode;
-    final StructNode newNode = storageEngineReader.getRecord(nodeKey, IndexType.PATH_SUMMARY, 0);
-
+    // Only the load and a move to the root get here, and both name a node that must exist.
+    final StructNode newNode;
+    try {
+      newNode = storageEngineReader.getRecord(nodeKey, IndexType.PATH_SUMMARY, 0);
+    } catch (final SirixIOException e) {
+      throw unreadablePathNode(nodeKey, e);
+    }
     if (newNode == null) {
-      if (DEBUG_PATH_SUMMARY) {
-        LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Failed to load from page: nodeKey={}", nodeKey);
-      }
-      currentNode = oldNode;
-      return false;
+      throw new SirixIOException("The path summary is damaged: node " + nodeKey + " of revision "
+          + storageEngineReader.getRevisionNumber() + " does not exist");
     } else {
       if (DEBUG_PATH_SUMMARY) {
         if (newNode instanceof PathNode pn) {
@@ -693,6 +735,19 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
       currentNode = newNode;
       return true;
     }
+  }
+
+  /**
+   * While the summary is loaded, every move follows a stored link, so an unanswered one means a
+   * damaged summary. Answering it with {@code false} would leave the cursor on the linking node,
+   * which the loader would then wire as its own neighbour, and would publish the classes read so far
+   * to the cache as the whole summary (TXN-911 clause 7). The root of an open summary must exist too:
+   * a walk that did not reach it would go on below the node the cursor stands on (clause 8).
+   */
+  private SirixIOException unreadablePathNode(final long nodeKey, final SirixIOException cause) {
+    return new SirixIOException(
+        "Path summary node " + nodeKey + " of revision " + storageEngineReader.getRevisionNumber() + " cannot be read",
+        cause);
   }
 
   /**
@@ -832,6 +887,17 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     throw new UnsupportedOperationException();
   }
 
+  /** No change starts from a path summary, so its revision has no origin. */
+  @Override
+  public boolean isRevisionRequested() {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public void markRevisionRequested() {
+    throw new UnsupportedOperationException();
+  }
+
   @Override
   public int getRevisionNumber() {
     assertNotClosed();
@@ -967,9 +1033,10 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     final ToStringHelper helper = ToStringHelper.of(this);
 
     if (currentNode instanceof PathNode node) {
-      helper.add("uri", storageEngineReader.getName(node.getURIKey(), node.getPathKind()));
-      helper.add("prefix", storageEngineReader.getName(node.getPrefixKey(), node.getPathKind()));
-      helper.add("localName", storageEngineReader.getName(node.getLocalNameKey(), node.getPathKind()));
+      final QNm name = nameOf(node);
+      helper.add("uri", name.getNamespaceURI());
+      helper.add("prefix", name.getPrefix());
+      helper.add("localName", name.getLocalName());
     }
 
     helper.add("node", currentNode);

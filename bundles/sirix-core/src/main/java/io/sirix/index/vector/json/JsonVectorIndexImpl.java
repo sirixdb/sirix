@@ -154,7 +154,13 @@ public final class JsonVectorIndexImpl implements VectorIndex {
 
     final PageBackedVectorStore store = new PageBackedVectorStore(writer, indexNumber, dimension, distanceType);
     store.loadMetadata(METADATA_NODE_KEY);
-    store.markDeleted(hnswNodeKey);
+
+    final VectorDistanceType distType = VectorDistanceType.valueOf(distanceType);
+    final HnswParams params = HnswParams.builder(dimension, distType)
+                                        .m(indexDef.getHnswM())
+                                        .efConstruction(indexDef.getHnswEfConstruction())
+                                        .build();
+    new HnswGraph(store, params).delete(hnswNodeKey);
   }
 
   @Override

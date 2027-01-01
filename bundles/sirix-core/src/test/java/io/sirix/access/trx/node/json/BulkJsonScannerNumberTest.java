@@ -108,12 +108,12 @@ final class BulkJsonScannerNumberTest {
   }
 
   @Test
-  void malformedIntegralLookingTokensStillTakeTheExistingRefusalPath() throws IOException {
+  void malformedIntegralLookingTokensAreRefused() throws IOException {
     final String[] malformed = {"-", "--1", "1e", "1e+", "1..2"};
     for (final String literal : malformed) {
       final BulkJsonScanner scanner = new BulkJsonScanner(new StringReader('[' + literal + ']'), 16);
       assertEquals(BulkJsonScanner.EVENT_BEGIN_ARRAY, scanner.next(), literal);
-      assertThrows(IllegalStateException.class, scanner::next, literal);
+      assertThrows(IOException.class, scanner::next, literal);
     }
   }
 

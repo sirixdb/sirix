@@ -57,7 +57,6 @@ import io.sirix.node.xml.XmlDocumentRootNode;
 import io.sirix.service.xml.xpath.AtomicValue;
 import io.sirix.service.xml.xpath.ItemListImpl;
 import io.sirix.settings.Constants;
-import io.sirix.utils.NamePageHash;
 import io.brackit.query.atomic.QNm;
 
 import java.util.Collections;
@@ -540,7 +539,7 @@ public final class XmlNodeReadOnlyTrxImpl extends
   public long getNameCount(String name, NodeKind kind) {
     assertNotClosed();
     if (currentNameNodeViewOrNull() != null) {
-      return storageEngineReader.getNameCount(NamePageHash.generateHashForString(name), kind);
+      return storageEngineReader.getNameCount(storageEngineReader.keyForName(name, kind), kind);
     }
     return 0;
   }

@@ -46,6 +46,14 @@ new NdjsonAsArrayInputStream(inputStream, recordLimit)
 
 ### Scope
 
+A load is one mutation. A transaction with a node limit or a timer does not commit in the middle of it, in any
+`AfterCommitState`, and after a failed load only `rollback()` is left. The load is one revision; if the process ends
+before your commit, the resource shows the revision before the load. The files keep the size they had; the next load
+uses the space again. The memory of a load does not grow with its size in any
+`AfterCommitState` on `FILE_CHANNEL` and `MEMORY_MAPPED`: 5.7 GB of nodes load with a heap of 512 MiB
+([measurements](model-checking/cost/README.md#a-bulk-load-larger-than-the-heap)). To make parts of the input
+durable on the way, load each part with `insertSubtreeAs…`.
+
 Both loaders refuse, up front, configurations they do not faithfully reproduce: `hashType` other
 than `NONE`, stored DeweyIDs, a non-empty target document. Both store the descendant count of
 every container they build, on a resource that stores counts. The sequential assembler also refuses
@@ -200,7 +208,7 @@ the election seeds the writer from that window, whatever the epoch size.
 |---|---|---|
 | `sirix.parallelImport.builders` | `cores/4` | Build threads. Builds are cheap relative to the flush pipeline's parallel serialization — an oversized build pool *starves* it. |
 | `sirix.parallelImport.chunkBytes` | `4 MiB` | Chunk size. Larger chunks reduce pipeline overlap; 4 MiB measured best. |
-| `sirix.asyncFlush.maxLogEntries` | `16` | Intent-log entries per flush epoch. Bulk imports benefit from `128`–`256` (fewer epoch round-trips); the default is tuned for interactive writers. |
+| `sirix.asyncFlush.maxLogEntries` | `16` | Intent-log entries per flush epoch. Bulk imports benefit from `128`–`256` (fewer epoch round-trips); the default is tuned for interactive writers. Up to 16 record pages that go on changing stay in memory over a flush in addition ([TXN-314](../spec/TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit)). |
 | `sirix.asyncFlush.maxNodeCount` | `16384` | Record-count epoch bound; raise together with `maxLogEntries` (e.g. `262144` with `256`). |
 | `sirix.asyncFlush.parallelism` | `cores/2 - 1` | Serialize-pool width, shared JVM-wide. This is the load's throughput limit (see roadmap), but it is already at its optimum: on a 20-core box, 4 measured 15.2 s and 14 measured 14.0 s against 13.1 s at the default, because serializers past that point take cores from the insert threads. |
 | `sirix.hft.telemetry` | `false` | Print per-run flush phase totals (`serializeJoinWaitTotalNs`, `kvlAppendTotalNs`, permit waits) at writer close. Off by default; the counters are the only honest way to attribute an import's wall between insert and flush. |

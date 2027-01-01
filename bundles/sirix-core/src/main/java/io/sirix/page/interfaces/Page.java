@@ -24,6 +24,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.io.IOStorage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.Constants;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 
@@ -121,5 +122,16 @@ public interface Page extends AutoCloseable {
 
   default boolean isClosed() {
     return false;
+  }
+
+  /**
+   * The checksums of the older fragments of this page, newest first (FMT-249). Only a page that is
+   * stored as a fragment has them.
+   *
+   * @return the checksums, which must not be changed, or {@code null} if the page has no older
+   *         fragments
+   */
+  default long @Nullable [] getOlderFragmentChecksums() {
+    return null;
   }
 }

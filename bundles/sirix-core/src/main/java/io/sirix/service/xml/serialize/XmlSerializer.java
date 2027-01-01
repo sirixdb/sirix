@@ -92,6 +92,14 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   /** Indent output. */
   private final boolean indent;
 
+  /**
+   * The outermost open element that has a text among its children, or {@code NO_MIXED_ELEMENT}. White
+   * space added below it would be text of the document (JAPI-319).
+   */
+  private long mixedElementKey = NO_MIXED_ELEMENT;
+
+  private static final long NO_MIXED_ELEMENT = -1;
+
   /** Serialize XML declaration. */
   private final boolean serializeXMLDeclaration;
 
@@ -257,15 +265,16 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
           }
           if (rtx.hasFirstChild() && (visitor == null || currentLevel() + 1 < maxLevel())) {
             out.write(CharsForSerializing.CLOSE.getBytes());
+            if (isIndenting() && hasTextChild(rtx)) {
+              mixedElementKey = key;
+            }
           } else {
             out.write(CharsForSerializing.SLASH_CLOSE.getBytes());
             if (metaData) {
               leaveNamespaceScope();
             }
           }
-          if (indent && !(rtx.getFirstChildKind() == NodeKind.TEXT && rtx.getChildCount() == 1)) {
-            out.write(CharsForSerializing.NEWLINE.getBytes());
-          }
+          newline();
           break;
         case COMMENT:
           indent();
@@ -275,17 +284,10 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
           // written INSIDE the comment before -->, altering its content.
           out.write(rtx.getValue().getBytes(Constants.DEFAULT_ENCODING));
           out.write(CharsForSerializing.CLOSECOMMENT.getBytes());
-          if (indent) {
-            out.write(CharsForSerializing.NEWLINE.getBytes());
-          }
+          newline();
           break;
         case TEXT:
-          if (rtx.hasRightSibling() || rtx.hasLeftSibling())
-            indent();
           writeEscaped(rtx.getRawValue(), false);
-          if (indent && (rtx.hasRightSibling() || rtx.hasLeftSibling())) {
-            out.write(CharsForSerializing.NEWLINE.getBytes());
-          }
           break;
         case PROCESSING_INSTRUCTION:
           indent();
@@ -296,9 +298,7 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
           // OUTSIDE the ?> terminator.
           out.write(rtx.getValue().getBytes(Constants.DEFAULT_ENCODING));
           out.write(CharsForSerializing.CLOSEPI.getBytes());
-          if (indent) {
-            out.write(CharsForSerializing.NEWLINE.getBytes());
-          }
+          newline();
           break;
         // $CASES-OMITTED$
         default:
@@ -312,17 +312,17 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   @Override
   protected void emitEndNode(final XmlNodeReadOnlyTrx rtx, final boolean lastEndNode) {
     try {
-      if (indent && !(rtx.getFirstChildKind() == NodeKind.TEXT && rtx.getChildCount() == 1))
-        indent();
+      indent();
       if (metaData) {
         leaveNamespaceScope();
       }
       out.write(CharsForSerializing.OPEN_SLASH.getBytes());
       writeQName(rtx);
       out.write(CharsForSerializing.CLOSE.getBytes());
-      if (indent) {
-        out.write(CharsForSerializing.NEWLINE.getBytes());
+      if (rtx.getNodeKey() == mixedElementKey) {
+        mixedElementKey = NO_MIXED_ELEMENT;
       }
+      newline();
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -497,12 +497,20 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     return metadataPrefixBytes.get(index);
   }
 
+  /**
+   * The key of a name in its dictionary; its hash is the key of another name when the two collide
+   * ("rest", "sFst").
+   */
+  private static int keyOf(final XmlNodeReadOnlyTrx rtx, final String name, final NodeKind kind) {
+    return rtx.getStorageEngineReader().keyForName(name, kind);
+  }
+
   private void prepareMetadata(final XmlNodeReadOnlyTrx rtx) {
     final long key = rtx.getNodeKey();
-    final int uriKey = rtx.keyForName(METADATA_URI);
-    final int idKey = rtx.keyForName("id");
-    final int lastKey = rtx.keyForName("lastModifiedRevision");
-    final int previousKey = rtx.keyForName("previousRevision");
+    final int uriKey = keyOf(rtx, METADATA_URI, NodeKind.NAMESPACE);
+    final int idKey = keyOf(rtx, "id", NodeKind.ATTRIBUTE);
+    final int lastKey = keyOf(rtx, "lastModifiedRevision", NodeKind.ATTRIBUTE);
+    final int previousKey = keyOf(rtx, "previousRevision", NodeKind.ATTRIBUTE);
     try {
       for (int i = 0, count = rtx.getAttributeCount(); i < count; i++) {
         rtx.moveToAttribute(i);
@@ -516,7 +524,7 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
       enterNamespaceScope(rtx);
       for (int candidate = 0;; candidate++) {
         final byte[] bytes = prefixBytes(candidate);
-        final int prefixKey = rtx.keyForName(metadataPrefixes.get(candidate));
+        final int prefixKey = keyOf(rtx, metadataPrefixes.get(candidate), NodeKind.NAMESPACE);
         final long binding = namespaceScope.get(prefixKey);
         if (binding == Long.MIN_VALUE || binding == uriKey) {
           metadataPrefix = bytes;
@@ -551,12 +559,12 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
       } finally {
         rtx.moveTo(key);
       }
-      final int uriKey = rtx.keyForName(METADATA_URI);
+      final int uriKey = keyOf(rtx, METADATA_URI, NodeKind.NAMESPACE);
       if (serializeRest || serializeRestSequence) {
-        namespaceScope.putIfAbsent(rtx.keyForName("rest"), (long) uriKey);
+        namespaceScope.putIfAbsent(keyOf(rtx, "rest", NodeKind.NAMESPACE), uriKey);
       }
       if (!serializeRestSequence && revisionCount() != 1) {
-        namespaceScope.putIfAbsent(rtx.keyForName("sdb"), (long) uriKey);
+        namespaceScope.putIfAbsent(keyOf(rtx, "sdb", NodeKind.NAMESPACE), uriKey);
       }
       namespaceScopeInitialized = true;
     }
@@ -709,13 +717,38 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     return castVisitor().getCurrentLevel();
   }
 
+  /** Whether white space may be added at the current place. */
+  private boolean isIndenting() {
+    return indent && mixedElementKey == NO_MIXED_ELEMENT;
+  }
+
+  private void newline() throws IOException {
+    if (isIndenting()) {
+      out.write(CharsForSerializing.NEWLINE.getBytes());
+    }
+  }
+
+  /**
+   * Whether the element the cursor stands on has a text among its children. The walk ends at the
+   * first one. The cursor stays where it is.
+   */
+  private static boolean hasTextChild(final XmlNodeReadOnlyTrx rtx) {
+    final long key = rtx.getNodeKey();
+    boolean text = false;
+    for (boolean found = rtx.moveToFirstChild(); found && !text; found = rtx.moveToRightSibling()) {
+      text = rtx.getKind() == NodeKind.TEXT;
+    }
+    rtx.moveTo(key);
+    return text;
+  }
+
   /**
    * Indentation of output.
    *
    * @throws IOException if can't indent output
    */
   private void indent() throws IOException {
-    if (indent) {
+    if (isIndenting()) {
       final int indentSpaces = withInitialIndent
           ? (stack.size() + 1) * this.indentSpaces
           : stack.size() * this.indentSpaces;

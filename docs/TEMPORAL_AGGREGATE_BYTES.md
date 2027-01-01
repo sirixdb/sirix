@@ -231,6 +231,12 @@ Point reads of many deltas for the sums are level, within the variation of the c
 for the other trees were counted before a delta candidate was read with two loads instead of four;
 that change lowered the two extrema rows for the last revision of SH1 and for many deltas.
 
+Elapsed time of one of these reads is above main: the sum of one group over many deltas, read with an evicted page
+cache in reads 11 to 30 of a new process, takes 1.73 ms against 1.47 ms (+15.9 %, and +12.5 % in a second run of 20
+pairs). The checksums of the 17 pages it reads take 255,710 of its 2.64 million instructions until the last compiler
+tier has their loop, and 40,727 afterwards. It was accepted on 2027-01-01 until every page checksum is a CRC32C
+([decision](FORMAT_PULL_REQUEST.md#decisions-of-the-project-owner)).
+
 ### Commits of one record
 
 Over 24 commits of one record, main stored 319,934 bytes in the time-of-day store and the narrow form

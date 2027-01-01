@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.when;
@@ -74,6 +75,9 @@ public final class NodeStorageEngineReaderTest {
         // The decoder's public marker says that the selected page still owes dictionary resolution.
         page.setHasGlobalStringTags(route != FragmentRoute.CHAIN_OLDER);
         older.setHasGlobalStringTags(route == FragmentRoute.CHAIN_OLDER);
+        if (chain) {
+          page.setOlderFragmentChecksums(new long[] {0x88L});
+        }
         final AssertionError releaseFailure = new AssertionError("release after returning the pin");
         doAnswer(invocation -> {
           invocation.callRealMethod();
@@ -86,7 +90,7 @@ public final class NodeStorageEngineReaderTest {
         when(storage.read(any(PageReference[].class), eq(config))).thenReturn(new KeyValueLeafPage[] {older});
         final PageReference reference = new PageReference().setKey(4096);
         if (chain) {
-          reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 8192, 0L, 0L)));
+          reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 8192)));
         }
         try {
           final IllegalStateException failure =
@@ -124,6 +128,42 @@ public final class NodeStorageEngineReaderTest {
         }
       }
     }
+  }
+
+  /**
+   * JAPI-103: a reader that is closed while it opens the reader of its derived indexes closes that
+   * one, too.
+   */
+  @Test
+  public void aReaderClosedWhileItOpensItsDerivedReaderKeepsNone() {
+    for (final StorageEngineReader derived : new StorageEngineReader[] {mock(StorageEngineReader.class), null}) {
+      final InternalResourceSession<?, ?> session = createResourceManagerMock();
+      final NodeStorageEngineReader reader = new NodeStorageEngineReader(1, session, new UberPage(), 0,
+          mock(Reader.class), mock(BufferManager.class), mock(RevisionRootPageReader.class), null);
+      when(session.openDerivedIndexReader(reader)).thenAnswer(invocation -> {
+        reader.close();
+        return derived;
+      });
+      assertThrows(IllegalStateException.class, reader::getDerivedIndexReader);
+      if (derived != null) {
+        verify(derived).close();
+      }
+    }
+  }
+
+  /** The reader of the derived indexes is opened once and closed with its owner. */
+  @Test
+  public void theDerivedReaderIsOpenedOnceAndClosedWithItsOwner() {
+    final InternalResourceSession<?, ?> session = createResourceManagerMock();
+    final StorageEngineReader derived = mock(StorageEngineReader.class);
+    try (final var reader = new NodeStorageEngineReader(1, session, new UberPage(), 0, mock(Reader.class),
+        mock(BufferManager.class), mock(RevisionRootPageReader.class), null)) {
+      when(session.openDerivedIndexReader(reader)).thenReturn(derived);
+      assertSame(derived, reader.getDerivedIndexReader());
+      assertSame(derived, reader.getDerivedIndexReader());
+      verify(session).openDerivedIndexReader(reader);
+    }
+    verify(derived).close();
   }
 
   @Test
@@ -173,6 +213,7 @@ public final class NodeStorageEngineReaderTest {
     final long fragmentOffset = 8_192L;
     final HOTLeafPage head = new HOTLeafPage(1L, 3, IndexType.PATH);
     final HOTLeafPage fragment = new HOTLeafPage(1L, 2, IndexType.PATH);
+    head.setOlderFragmentChecksums(new long[] {0x88L});
     try {
       final InternalResourceSession<?, ?> resourceManagerMock = createResourceManagerMock();
       final Reader pageReader = mock(Reader.class);
@@ -191,8 +232,7 @@ public final class NodeStorageEngineReaderTest {
       });
 
       final PageReference chainReference =
-          new PageReference().setKey(headOffset)
-                             .setPageFragments(List.of(new PageFragmentKeyImpl(1, fragmentOffset, 0L, 0L)));
+          new PageReference().setKey(headOffset).setPageFragments(List.of(new PageFragmentKeyImpl(1, fragmentOffset)));
       try (final var trx = new NodeStorageEngineReader(1, resourceManagerMock, new UberPage(), 3, pageReader,
           bufferManager, mock(RevisionRootPageReader.class), mock(TransactionIntentLog.class))) {
         final SirixIOException failure =

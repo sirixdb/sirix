@@ -1,5 +1,6 @@
 package io.sirix.query.node;
 
+import io.sirix.query.WriterAdmission;
 import io.sirix.utils.ToStringHelper;
 import io.sirix.axis.AbstractTemporalAxis;
 import io.sirix.axis.AncestorAxis;
@@ -47,16 +48,17 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
 import io.sirix.exception.SirixException;
+import io.sirix.exception.XmlNameConflictException;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.service.InsertPosition;
 import io.sirix.settings.Fixed;
-import io.sirix.utils.LogWrapper;
 import io.sirix.query.StructuredDBItem;
-import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import static java.util.Objects.requireNonNull;
 
@@ -67,9 +69,6 @@ import static java.util.Objects.requireNonNull;
  *
  */
 public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements StructuredDBItem<XmlNodeReadOnlyTrx> {
-
-  /** {@link LogWrapper} reference. */
-  private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(XmlDBNode.class));
 
   /** Sirix {@link XmlNodeReadOnlyTrx}. */
   private final XmlNodeReadOnlyTrx rtx;
@@ -432,19 +431,8 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   @Override
   public boolean isAttributeOf(final Node<?> other) {
     moveRtx();
-    boolean retVal = false;
-    if (other instanceof XmlDBNode node && isSameDocument(node)) {
-      assert node.getNodeClassID() == this.getNodeClassID();
-      try {
-        // noinspection ConstantConditions
-        if (getParent().getImmutableNode().getNodeKey() == node.getImmutableNode().getNodeKey()) {
-          retVal = true;
-        }
-      } catch (final DocumentException e) {
-        LOGWRAPPER.error(e.getMessage(), e);
-      }
-    }
-    return retVal;
+    return kind == NodeKind.ATTRIBUTE && other instanceof XmlDBNode node && isSameDocument(node)
+        && rtx.getParentKey() == node.nodeKey;
   }
 
   @Override
@@ -510,11 +498,14 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   @Override
   public void setName(final QNm name) throws DocumentException {
     if (isWtx) {
-      moveRtx();
       final XmlNodeTrx wtx = (XmlNodeTrx) rtx;
+      final long originalKey = wtx.getNodeKey();
+      moveRtx();
       if (wtx.isNameNode()) {
         try {
           wtx.setName(name);
+        } catch (final XmlNameConflictException e) {
+          throw nameConflict(wtx, originalKey, e);
         } catch (final SirixException e) {
           throw new DocumentException(e);
         }
@@ -522,9 +513,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw new DocumentException("Node has no name!");
       }
     } else {
+      final long originalKey = existingWriterKey();
       final XmlNodeTrx wtx = getWtx();
       try {
         wtx.setName(name);
+      } catch (final XmlNameConflictException e) {
+        throw nameConflict(wtx, originalKey, e);
       } catch (final SirixException e) {
         wtx.rollback();
         wtx.close();
@@ -672,25 +666,33 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       final XmlNodeTrx wtx = (XmlNodeTrx) rtx;
       try {
         return append(wtx, kind, name, value);
-      } catch (final SirixException e) {
+      } catch (final DocumentException e) {
+        wtx.rollback();
         wtx.close();
-        throw new DocumentException(e);
+        throw e;
       }
     } else {
-      try (final XmlNodeTrx wtx = getWtx()) {
+      final boolean opened = opensWriter();
+      final XmlNodeTrx wtx = getWtx();
+      try {
         return append(wtx, kind, name, value);
-      } catch (final SirixException e) {
-        throw new DocumentException(e);
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
+        throw e;
       }
     }
   }
 
   private XmlDBNode append(final XmlNodeTrx wtx, final Kind kind, final QNm name, final Atomic value) {
-    if (wtx.hasFirstChild()) {
-      wtx.moveToLastChild();
-      insertNodeAsRightSibling(wtx, kind, name, value);
-    } else {
-      insertNodeAsFirstChild(wtx, kind, name, value);
+    try {
+      if (wtx.hasFirstChild()) {
+        wtx.moveToLastChild();
+        insertNodeAsRightSibling(wtx, kind, name, value);
+      } else {
+        insertNodeAsFirstChild(wtx, kind, name, value);
+      }
+    } catch (final SirixException e) {
+      throw new DocumentException(e);
     }
 
     return new XmlDBNode(wtx, collection);
@@ -762,12 +764,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return append(wtx, child);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -787,7 +789,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       } else {
         builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
       }
-      child.parse(builder);
+      builder.build(child::parse);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -800,39 +802,35 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     if (isWtx) {
       moveRtx();
       try {
-        return append(rtx, parser);
+        return append((XmlNodeTrx) rtx, parser);
       } catch (final DocumentException e) {
         ((XmlNodeTrx) rtx).rollback();
         rtx.close();
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return append(wtx, parser);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
   }
 
-  private XmlDBNode append(final XmlNodeReadOnlyTrx rtx, final NodeSubtreeParser parser) {
+  private XmlDBNode append(final XmlNodeTrx wtx, final NodeSubtreeParser parser) {
     try {
-      if (rtx.hasFirstChild()) {
-        rtx.moveToLastChild();
-      }
-
-      parser.parse(
-          new SubtreeBuilder(collection, (XmlNodeTrx) rtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList()));
-
-      moveRtx();
-      rtx.moveToFirstChild();
+      final SubtreeBuilder builder = new SubtreeBuilder(collection, wtx, wtx.moveToLastChild()
+          ? InsertPosition.AS_RIGHT_SIBLING
+          : InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
+      builder.build(parser);
+      wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
     }
-    return new XmlDBNode(rtx, collection);
+    return new XmlDBNode(wtx, collection);
   }
 
   @Override
@@ -847,12 +845,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
-        return prepend((XmlNodeTrx) rtx, kind, name, value);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+        return prepend(wtx, kind, name, value);
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -880,12 +878,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return prepend(wtx, child);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -904,7 +902,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       } else {
         builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
       }
-      child.parse(builder);
+      builder.build(child::parse);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -924,12 +922,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return prepend(wtx, parser);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -937,9 +935,10 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
 
   private XmlDBNode prepend(final XmlNodeTrx wtx, final NodeSubtreeParser parser) {
     try {
-      parser.parse(new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
-      moveRtx();
-      wtx.moveToFirstChild();
+      final SubtreeBuilder builder =
+          new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
+      builder.build(parser);
+      wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
     }
@@ -958,12 +957,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return insertBefore(wtx, kind, name, value);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -1014,12 +1013,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return insertBefore(wtx, node);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -1031,7 +1030,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         return insertBefore(wtx, node.getKind(), node.getName(), node.getValue());
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_LEFT_SIBLING, Collections.emptyList());
-      node.parse(builder);
+      builder.build(node::parse);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -1052,12 +1051,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return insertBefore(wtx, parser);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -1067,7 +1066,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     try {
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_LEFT_SIBLING, Collections.emptyList());
-      parser.parse(builder);
+      builder.build(parser);
       wtx.moveTo(builder.getStartNodeKey());
       return new XmlDBNode(wtx, collection);
     } catch (final SirixException e) {
@@ -1081,26 +1080,29 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       moveRtx();
       try {
         return insertAfter((XmlNodeTrx) rtx, kind, name, value);
-      } catch (final SirixException e) {
+      } catch (final DocumentException e) {
         ((XmlNodeTrx) rtx).rollback();
         rtx.close();
-        throw new DocumentException(e);
+        throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return insertAfter(wtx, kind, name, value);
-      } catch (final SirixException e) {
-        wtx.rollback();
-        wtx.close();
-        throw new DocumentException(e);
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
+        throw e;
       }
     }
   }
 
-  private XmlDBNode insertAfter(final XmlNodeTrx wtx, final Kind kind, final QNm name, final Atomic value)
-      throws SirixException {
-    insertNodeAsRightSibling(wtx, kind, name, value);
+  private XmlDBNode insertAfter(final XmlNodeTrx wtx, final Kind kind, final QNm name, final Atomic value) {
+    try {
+      insertNodeAsRightSibling(wtx, kind, name, value);
+    } catch (final SirixException e) {
+      throw new DocumentException(e);
+    }
 
     return new XmlDBNode(wtx, collection);
   }
@@ -1117,12 +1119,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return insertAfter(wtx, node);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -1135,7 +1137,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
 
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList());
-      node.parse(builder);
+      builder.build(node::parse);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -1155,12 +1157,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return insertAfter(wtx, parser);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -1170,7 +1172,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     try {
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList());
-      parser.parse(builder);
+      builder.build(parser);
       wtx.moveTo(builder.getStartNodeKey());
       return new XmlDBNode(wtx, collection);
     } catch (final SirixException e) {
@@ -1190,12 +1192,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return setAttribute(wtx, attribute);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -1227,12 +1229,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return setAttribute(wtx, name, value);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -1262,12 +1264,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return deleteAttribute(wtx, name);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
@@ -1294,57 +1296,92 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     return new SirixNodeStream(new AttributeAxis(rtx), collection);
   }
 
+  /**
+   * The attribute with the given name.
+   *
+   * @param name expanded name of the attribute
+   * @return the attribute, or {@code null} if this node has none with that name, which holds for
+   *         every node that is no element
+   */
   @Override
-  public XmlDBNode getAttribute(final QNm name) {
+  public @Nullable XmlDBNode getAttribute(final QNm name) {
     moveRtx();
-    if (rtx.isElement() && rtx.moveToAttributeByName(name)) {
-      return new XmlDBNode(rtx, collection);
-    }
-    throw new DocumentException("No element selected!");
+    return rtx.isElement() && rtx.moveToAttributeByName(name)
+        ? new XmlDBNode(rtx, collection)
+        : null;
   }
 
   @Override
   public XmlDBNode replaceWith(final Node<?> node) {
     if (isWtx) {
+      final XmlNodeTrx wtx = (XmlNodeTrx) rtx;
+      final long originalKey = wtx.getNodeKey();
       moveRtx();
       try {
-        return replaceWith((XmlNodeTrx) rtx, node);
+        return replaceWith(wtx, node);
+      } catch (final XmlNameConflictException e) {
+        throw nameConflict(wtx, originalKey, e);
       } catch (final DocumentException e) {
         ((XmlNodeTrx) rtx).rollback();
         rtx.close();
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
+      final long originalKey = existingWriterKey();
       final XmlNodeTrx wtx = getWtx();
       try {
         return replaceWith(wtx, node);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final XmlNameConflictException e) {
+        throw nameConflict(wtx, originalKey, e);
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
   }
 
   private XmlDBNode replaceWith(final XmlNodeTrx wtx, final Node<?> node) {
+    if (wtx.isAttribute()) {
+      final long targetKey = wtx.getNodeKey();
+      final boolean sourceIsAttribute;
+      final QNm name;
+      final String value;
+      try {
+        sourceIsAttribute = node.getKind() == Kind.ATTRIBUTE;
+        name = sourceIsAttribute
+            ? node.getName()
+            : null;
+        value = sourceIsAttribute
+            ? node.getValue().stringValue()
+            : null;
+      } finally {
+        // Even inspecting the source kind may move the shared write cursor.
+        wtx.moveTo(targetKey);
+      }
+      if (sourceIsAttribute) {
+        ((InternalXmlNodeTrx) wtx).replaceAttribute(name, value);
+        return new XmlDBNode(wtx, collection);
+      }
+    }
     if (node instanceof XmlDBNode other) {
       try {
         final XmlNodeReadOnlyTrx rtx = other.getTrx();
         rtx.moveTo(other.getNodeKey());
         wtx.replaceNode(rtx);
+      } catch (final XmlNameConflictException e) {
+        throw e;
       } catch (final SirixException e) {
         throw DocumentFailures.of(e);
       }
       return new XmlDBNode(wtx, collection);
-    } else {
-      final SubtreeBuilder builder = createBuilder(wtx);
-      node.parse(builder);
-      try {
-        return replace(builder.getStartNodeKey(), wtx);
-      } catch (final SirixException e) {
-        throw DocumentFailures.of(e);
-      }
     }
+    return switch (node.getKind()) {
+      case ATTRIBUTE, NAMESPACE -> replaceWith(wtx, node.getKind(), node.getName(), node.getValue());
+      // The first node of a document can be of any kind.
+      case DOCUMENT -> replace(wtx, null, position -> newBuilder(wtx, position).build(node::parse));
+      default -> replace(wtx, nodeKind(node.getKind()), position -> newBuilder(wtx, position).build(node::parse));
+    };
   }
 
   @Override
@@ -1359,92 +1396,90 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return replaceWith(wtx, parser);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
   }
 
   private XmlDBNode replaceWith(final XmlNodeTrx wtx, final NodeSubtreeParser parser) {
-    final SubtreeBuilder builder = createBuilder(wtx);
-    parser.parse(builder);
-    try {
-      return replace(builder.getStartNodeKey(), wtx);
-    } catch (final SirixException e) {
-      throw new DocumentException(e);
-    }
+    return replace(wtx, null, position -> newBuilder(wtx, position).build(parser));
   }
 
   @Override
   public XmlDBNode replaceWith(final Kind kind, final @Nullable QNm name, final @Nullable Atomic value) {
     if (isWtx) {
+      final XmlNodeTrx wtx = (XmlNodeTrx) rtx;
+      final long originalKey = wtx.getNodeKey();
       moveRtx();
       try {
-        return replaceWith((XmlNodeTrx) rtx, kind, name, value);
+        return replaceWith(wtx, kind, name, value);
+      } catch (final XmlNameConflictException e) {
+        throw nameConflict(wtx, originalKey, e);
       } catch (final DocumentException e) {
         ((XmlNodeTrx) rtx).rollback();
         rtx.close();
         throw e;
       }
     } else {
+      final boolean opened = opensWriter();
+      final long originalKey = existingWriterKey();
       final XmlNodeTrx wtx = getWtx();
       try {
         return replaceWith(wtx, kind, name, value);
-      } catch (final DocumentException e) {
-        wtx.rollback();
-        wtx.close();
+      } catch (final XmlNameConflictException e) {
+        throw nameConflict(wtx, originalKey, e);
+      } catch (final RuntimeException | Error e) {
+        release(wtx, opened, e);
         throw e;
       }
     }
   }
 
   private XmlDBNode replaceWith(final XmlNodeTrx wtx, final Kind kind, final QNm name, final Atomic value) {
-    if (wtx.hasLeftSibling()) {
-      wtx.moveToLeftSibling();
-    } else {
-      wtx.moveToParent();
+    if (wtx.isAttribute() && kind == Kind.ATTRIBUTE) {
+      ((InternalXmlNodeTrx) wtx).replaceAttribute(requireNonNull(name), requireNonNull(value).stringValue());
+      return new XmlDBNode(wtx, collection);
     }
-
-    try {
-      final XmlDBNode node = insertAfter(wtx, kind, name, value);
-      return replace(node.getNodeKey(), wtx);
-    } catch (final SirixException e) {
-      throw new DocumentException(e);
-    }
-  }
-
-  private XmlDBNode replace(final long nodeKey, final XmlNodeTrx wtx) throws SirixException {
-    // Move to original node.
-    wtx.moveTo(nodeKey);
-    wtx.moveToRightSibling();
-    // Remove original node.
-    wtx.remove();
-    // Move to subtree root of new subtree.
-    wtx.moveTo(nodeKey);
-
-    return new XmlDBNode(rtx, collection);
-  }
-
-  private SubtreeBuilder createBuilder(final XmlNodeTrx wtx) {
-    SubtreeBuilder builder;
-    try {
-      if (wtx.hasLeftSibling()) {
-        wtx.moveToLeftSibling();
-        builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList());
+    return replace(wtx, nodeKind(kind), position -> {
+      if (position == InsertPosition.AS_FIRST_CHILD) {
+        insertNodeAsFirstChild(wtx, kind, name, value);
       } else {
-        wtx.moveToParent();
-        builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
+        insertNodeAsRightSibling(wtx, kind, name, value);
       }
-    } catch (final SirixException e) {
-      throw new DocumentException(e);
-    }
+    });
+  }
 
-    return builder;
+  /** Replaces the node under the cursor in one change, without a node beside it (JAPI-314). */
+  private XmlDBNode replace(final XmlNodeTrx wtx, final @Nullable NodeKind kind,
+      final Consumer<InsertPosition> content) {
+    try {
+      ((InternalXmlNodeTrx) wtx).replaceCurrentNode(kind, content);
+    } catch (final SirixException e) {
+      throw DocumentFailures.of(e);
+    }
+    return new XmlDBNode(wtx, collection);
+  }
+
+  private static NodeKind nodeKind(final Kind kind) {
+    return switch (kind) {
+      case DOCUMENT -> NodeKind.XML_DOCUMENT;
+      case ELEMENT -> NodeKind.ELEMENT;
+      case ATTRIBUTE -> NodeKind.ATTRIBUTE;
+      case NAMESPACE -> NodeKind.NAMESPACE;
+      case TEXT -> NodeKind.TEXT;
+      case COMMENT -> NodeKind.COMMENT;
+      case PROCESSING_INSTRUCTION -> NodeKind.PROCESSING_INSTRUCTION;
+    };
+  }
+
+  private SubtreeBuilder newBuilder(final XmlNodeTrx wtx, final InsertPosition position) {
+    return new SubtreeBuilder(collection, wtx, position, Collections.emptyList());
   }
 
   /**
@@ -1495,6 +1530,25 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     }
   }
 
+  private long existingWriterKey() {
+    final XmlNodeTrx writer = rtx.getResourceSession().getNodeTrx().orElse(null);
+    return writer == null
+        ? -1L
+        : writer.getNodeKey();
+  }
+
+  private static DocumentException nameConflict(final XmlNodeTrx writer, final long originalKey,
+      final XmlNameConflictException conflict) {
+    // A name conflict is refused before mutation. Preserve a caller's transaction and cursor.
+    if (originalKey >= 0) {
+      writer.moveTo(originalKey);
+    } else {
+      writer.rollback();
+      writer.close();
+    }
+    return new DocumentException(conflict);
+  }
+
   private XmlNodeTrx getWtx() {
     final XmlNodeTrx wtx = getOrCreateWtx();
     if (!wtx.moveTo(nodeKey)) {
@@ -1503,18 +1557,30 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     return wtx;
   }
 
-  private XmlNodeTrx getOrCreateWtx() {
+  /** Whether {@link #getOrCreateWtx()} opens a writer, instead of taking the one that is open. */
+  private boolean opensWriter() {
     final XmlResourceSession resource = rtx.getResourceSession();
-    final XmlNodeTrx wtx;
-    if (resource.hasRunningNodeWriteTrx() && resource.getNodeTrx().isPresent()) {
-      wtx = resource.getNodeTrx().get();
-    } else {
-      wtx = resource.beginNodeTrx();
+    return !resource.hasRunningNodeWriteTrx() || resource.getNodeTrx().isEmpty();
+  }
 
-      if (rtx.getRevisionNumber() < resource.getMostRecentRevisionNumber())
-        wtx.revertTo(rtx.getRevisionNumber());
+  /**
+   * Ends the writer of a call that failed (JAPI-304). A writer the call opened itself is known to
+   * nobody else, so it must not stay behind. One that was open before stays with its owner after a
+   * refusal, unless the content could not be read or stored.
+   */
+  private static void release(final XmlNodeTrx wtx, final boolean opened, final Throwable failure) {
+    if (opened || failure instanceof DocumentException) {
+      try {
+        wtx.rollback();
+      } catch (final RuntimeException e) {
+        failure.addSuppressed(e);
+      }
+      wtx.close();
     }
-    return wtx;
+  }
+
+  private XmlNodeTrx getOrCreateWtx() {
+    return WriterAdmission.admit(rtx.getResourceSession(), rtx);
   }
 
   @Override

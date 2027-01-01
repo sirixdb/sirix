@@ -308,10 +308,12 @@ public enum NodeKind implements DeweyIdSerializer {
       DeltaVarIntCodec.encodeSigned(sink, node.getPreviousRevisionNumber());
       DeltaVarIntCodec.encodeSigned(sink, node.getLastModifiedRevisionNumber());
 
+      // The mark describes the bytes that follow it: getRawValue() would decompress them behind it
+      // (TXN-921).
+      final byte[] value = node.getRawValueWithoutDecompression();
       sink.writeByte(node.isCompressed()
           ? (byte) 1
           : (byte) 0);
-      final byte[] value = node.getRawValue();
       DeltaVarIntCodec.encodeSigned(sink, value.length);
       sink.write(value);
 
@@ -378,10 +380,12 @@ public enum NodeKind implements DeweyIdSerializer {
         DeltaVarIntCodec.encodeSignedLong(sink, node.getChildCount());
       }
 
+      // The mark describes the bytes that follow it: getRawValue() would decompress them behind it
+      // (TXN-921).
+      final byte[] value = node.getRawValueWithoutDecompression();
       sink.writeByte(node.isCompressed()
           ? (byte) 1
           : (byte) 0);
-      final byte[] value = node.getRawValue();
       DeltaVarIntCodec.encodeSigned(sink, value.length);
       sink.write(value);
     }
@@ -423,10 +427,12 @@ public enum NodeKind implements DeweyIdSerializer {
       DeltaVarIntCodec.encodeSigned(sink, node.getPreviousRevisionNumber());
       DeltaVarIntCodec.encodeSigned(sink, node.getLastModifiedRevisionNumber());
 
+      // The mark describes the bytes that follow it: getRawValue() would decompress them behind it
+      // (TXN-921).
+      final byte[] value = node.getRawValueWithoutDecompression();
       sink.writeByte(node.isCompressed()
           ? (byte) 1
           : (byte) 0);
-      final byte[] value = node.getRawValue();
       DeltaVarIntCodec.encodeSigned(sink, value.length);
       sink.write(value);
 
@@ -616,13 +622,17 @@ public enum NodeKind implements DeweyIdSerializer {
       final int localNameKey = source.readInt();
       final long pathNodeKey = getVarLong(source);
 
-      final NodeKind kind = NodeKind.getKind(source.readByte());
+      final byte kindAndFlag = source.readByte();
+      final NodeKind kind = NodeKind.getKind((byte) (kindAndFlag & ~REPEATED_NAME_FLAG));
       final long references = DescendantCountCodec.decode(source);
       final int level = source.readInt();
 
       final PathNode pathNode = new PathNode(null, kind, references, level, recordID, parentKey, previousRevision,
           lastModifiedRevision, (SirixDeweyID) null, firstChild, lastChild, rightSibling, leftSibling, childCount,
           descendantCount, uriKey, prefixKey, localNameKey, pathNodeKey);
+      if ((kindAndFlag & REPEATED_NAME_FLAG) != 0) {
+        pathNode.setNameRepeated();
+      }
 
       // Optional per-path statistics trailer — present iff the resource was configured
       // with withPathStatistics=true. Older resources / disabled configs pay zero bytes.
@@ -661,7 +671,10 @@ public enum NodeKind implements DeweyIdSerializer {
       sink.writeInt(node.getLocalNameKey());
       putVarLong(sink, node.getPathNodeKey());
 
-      sink.writeByte(node.getPathKind().getId());
+      final byte kindId = node.getPathKind().getId();
+      sink.writeByte(node.isNameRepeated()
+          ? (byte) (kindId | REPEATED_NAME_FLAG)
+          : kindId);
       DescendantCountCodec.encode(sink, node.getReferences());
       sink.writeInt(node.getLevel());
 
@@ -1596,9 +1609,9 @@ public enum NodeKind implements DeweyIdSerializer {
    * leaves are typically in the 4–20 KB range.
    */
   /**
-   * One FSST symbol table, held in the name dictionary's trie so that it is copy-on-write versioned
-   * alongside everything else. See {@link FsstSymbolTableNode} for why a symbol table cannot live on
-   * the pages that use it.
+   * One FSST symbol table, held below the value page so that it is copy-on-write versioned alongside
+   * everything else. See {@link FsstSymbolTableNode} for why a symbol table cannot live on the pages
+   * that use it.
    */
   FSST_SYMBOL_TABLE((byte) 36) {
     @Override
@@ -2470,6 +2483,11 @@ public enum NodeKind implements DeweyIdSerializer {
    * there.
    */
   private static final NodeKind[] INSTANCEFORID = new NodeKind[256];
+
+  /**
+   * The bit next to the kind in a path-summary record that marks a repeated member name (FMT-506).
+   */
+  private static final int REPEATED_NAME_FLAG = 0x80;
 
   /**
    * Shared empty-name placeholder; the real name is resolved from the name page via the name keys.

@@ -131,7 +131,7 @@ public final class Store extends AbstractFunction {
       }
 
       // Validated in full here, before authorization, the store or any input is touched.
-      final XmlStoreOptions options = XmlStoreArguments.options(args, "xn:store", dateTimeToInstant);
+      final XmlStoreOptions options = XmlStoreArguments.options(args, "xn:store", false, dateTimeToInstant);
 
       // Store is an ordinary function call, so authorize CREATE before touching the store, as
       // xn:load and jn:store do; the query-level updating-expression check does not cover it.

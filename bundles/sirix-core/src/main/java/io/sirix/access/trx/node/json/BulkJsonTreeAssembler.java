@@ -10,6 +10,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import org.jspecify.annotations.Nullable;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
+import io.sirix.service.json.JsonText;
 import io.sirix.settings.Fixed;
 import io.brackit.query.atomic.QNm;
 
@@ -239,7 +240,11 @@ public final class BulkJsonTreeAssembler {
    * @param input the token source; consumed up to (and including) the top-level value's end
    */
   public static void assemble(final JsonNodeTrx wtx, final Reader input) {
-    assemble(wtx, new BulkJsonScanner(input));
+    try {
+      assemble(wtx, new BulkJsonScanner(JsonText.withoutByteOrderMark(input)));
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   /** Test seam: inject a scanner (e.g. with a tiny buffer to stress refills inside tokens). */
@@ -248,10 +253,12 @@ public final class BulkJsonTreeAssembler {
       throw new IllegalArgumentException(
           "bulk assembly requires the standard JsonNodeTrx implementation, got " + wtx.getClass().getName());
     }
-    refuseUnsupportedShape(impl);
     try {
-      new BulkJsonTreeAssembler(new WtxBulkRecordSink(impl), impl.bulkPathSummaryWriter(), impl.bulkBuildPathSummary(),
-          scanner, impl.getMaxNodeKey() + 1).run();
+      impl.runBulkLoad(() -> {
+        refuseUnsupportedShape(impl);
+        return new BulkJsonTreeAssembler(new WtxBulkRecordSink(impl), impl.bulkPathSummaryWriter(),
+            impl.bulkBuildPathSummary(), scanner, impl.getMaxNodeKey() + 1);
+      }, BulkJsonTreeAssembler::run);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -321,7 +328,8 @@ public final class BulkJsonTreeAssembler {
         default -> throw new IllegalStateException("unknown scanner event " + event);
       }
       if (!memberMode && depth == 0 && levelChildCount[0] > 0) {
-        // One top-level value per assemble; a second is an input-shape refusal.
+        // One document for an import: the scanner refuses anything but blanks behind it.
+        scanner.next();
         break;
       }
     }
@@ -607,6 +615,9 @@ public final class BulkJsonTreeAssembler {
     final long parentPcr = levelContentPcr[depth];
     final long memoized = memoizedPcr(parentPcr, name);
     if (memoized >= 0) {
+      if (pathSummaryWriter != null) {
+        pathSummaryWriter.memberOfNewObject(memoized, levelContainerKey[depth]);
+      }
       return memoized;
     }
     if (pathSummaryWriter == null) {
@@ -618,6 +629,7 @@ public final class BulkJsonTreeAssembler {
     // Same literal path kind the cursor passes for EVERY named step (fields of all value types).
     final long pcr = pathSummaryWriter.getPathNodeKey(parentPcr, new QNm(name), NodeKind.OBJECT_NAMED_OBJECT);
     rememberPcr(parentPcr, name, pcr);
+    pathSummaryWriter.memberOfNewObject(pcr, levelContainerKey[depth]);
     return pcr;
   }
 

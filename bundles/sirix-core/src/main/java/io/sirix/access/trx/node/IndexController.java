@@ -334,6 +334,9 @@ public interface IndexController<R extends NodeReadOnlyTrx & NodeCursor, W exten
    */
   default void notifyStructuralChange() {}
 
+  /** Check listener admission without changing index state or accounting for a mutation. */
+  default void validateStructuralChange() {}
+
   default void notifyBeforeStructuralChange(final long movedNodeKey) {
     notifyStructuralChange();
   }

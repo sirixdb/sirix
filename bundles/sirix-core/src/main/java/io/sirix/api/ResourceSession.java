@@ -346,6 +346,12 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
   /**
    * Begin exclusive read/write transaction with auto commit.
    *
+   * <p>
+   * The commit after a time comes from another thread and puts the cursor back where it stood when
+   * that commit began. Move the cursor and change what it stands on inside one
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may
+   * fail.
+   *
    * @param maxTime time after which a commit is issued
    * @param timeUnit unit used for time
    * @param afterCommitState determines if the transaction keeps running after committing or not
@@ -359,6 +365,12 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
 
   /**
    * Begin exclusive read/write transaction with auto commit.
+   *
+   * <p>
+   * The commit after a time comes from another thread and puts the cursor back where it stood when
+   * that commit began. Move the cursor and change what it stands on inside one
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may
+   * fail.
    *
    * @param maxNodes count of node modifications after which a commit is issued
    * @param maxTime time after which a commit is issued
@@ -374,6 +386,11 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
 
   /**
    * Begin exclusive read/write transaction without auto commit.
+   *
+   * <p>
+   * While another writer of the resource is open, the call waits for its turn: five seconds at most,
+   * and in the order in which the waiting calls came, whichever session they came through. It holds
+   * up no other call meanwhile, in particular not the commit of the open writer.
    *
    * @return instance of a class, which implements the {@link XmlNodeTrx} interface
    * @throws SirixThreadedException if the thread is interrupted
@@ -395,6 +412,12 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
   /**
    * Begin exclusive read/write transaction with auto commit.
    *
+   * <p>
+   * The commit after a time comes from another thread and puts the cursor back where it stood when
+   * that commit began. Move the cursor and change what it stands on inside one
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may
+   * fail.
+   *
    * @param maxTime time after which a commit is issued
    * @param timeUnit unit used for time
    * @return instance of a class, which implements the {@link XmlNodeTrx} interface
@@ -407,6 +430,12 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
 
   /**
    * Begin exclusive read/write transaction with auto commit.
+   *
+   * <p>
+   * The commit after a time comes from another thread and puts the cursor back where it stood when
+   * that commit began. Move the cursor and change what it stands on inside one
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may
+   * fail.
    *
    * @param maxNodeCount count of node modifications after which a commit is issued
    * @param timeUnit unit used for time
@@ -538,7 +567,8 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
   Optional<R> getNodeReadTrxByTrxId(Integer ID);
 
   /**
-   * Determines if this resource session has a running read-write transaction.
+   * Determines if this resource has a running read-write transaction, of this or another session.
+   * Asking does not take the writer's turn from anybody.
    *
    * @return {@code true}, if a running read-write transaction is found, {code false} otherwise
    */

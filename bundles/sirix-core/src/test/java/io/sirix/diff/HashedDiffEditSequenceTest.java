@@ -18,7 +18,6 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffFactory.DiffType;
-import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
@@ -214,7 +213,7 @@ final class HashedDiffEditSequenceTest {
       // Closing the import commits revision 2 of the stored document.
       try (final XmlNodeTrx writer = session.beginNodeTrx();
           final XmlNodeReadOnlyTrx reader = targetSession.beginNodeReadOnlyTrx();
-          final FMSE fmse = FMSE.createInstance(new DefaultNodeComparisonFactory())) {
+          final FMSE fmse = FMSE.createInstance()) {
         fmse.diff(writer, reader);
         assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
             name);

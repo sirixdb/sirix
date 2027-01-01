@@ -5,12 +5,14 @@ package io.sirix.index.hot.cache;
 
 import io.sirix.cache.BufferManagerImpl;
 import io.sirix.cache.Cache;
+import io.sirix.cache.PoolReliefRestored;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafEntry;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.page.HOTMiniPage;
 import io.sirix.page.PageReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
+@ExtendWith(PoolReliefRestored.class)
 final class HOTResidencyCleanupTest {
   private static PageReference key(final long database, final long resource, final long offset) {
     return new PageReference().setDatabaseId(database).setResourceId(resource).setKey(offset);

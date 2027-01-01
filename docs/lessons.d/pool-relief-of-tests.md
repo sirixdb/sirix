@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| The core suite ran out of frames in its 747th class, a test that passes alone in a quarter of the pool. A buffer manager registers itself as the one the page pool asks for frames. Six test classes built their own and closed it, so the pool asked a closed manager from then on, and the caches of the process, which nothing else empties, kept every page. A listener that cleared the caches after each class found no leak, because that hid the fault. | What a constructor registers for the whole process is state that a test gives back, like memory. A tool that looks for leaks must not do the work that is missing: look once without touching anything. | `PoolReliefRestored`, used by every test class that builds a `BufferManagerImpl`; `PoolReliefRestoredTest` names a class that does not |

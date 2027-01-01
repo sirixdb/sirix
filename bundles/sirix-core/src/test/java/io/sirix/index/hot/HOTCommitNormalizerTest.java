@@ -14,9 +14,11 @@ import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -135,6 +137,36 @@ final class HOTCommitNormalizerTest {
       assertSame(folded, HOTCommitNormalizer.normalize(rootRef, folded, fixture.writer, fixture.scratch));
       assertSame(a, fixture.entries.get(ar).getModified());
       assertSame(b, fixture.entries.get(br).getModified());
+    }
+  }
+
+  /** TXN-710: the commit puts the nodes over written-out leaves in order as over leaves in memory. */
+  @Test
+  @Verifies("TXN-710")
+  void foldsOverWrittenOutLeavesWithoutReadingThem() {
+    try (HOTLeafPage a = leaf(1); HOTLeafPage b = leaf(2); HOTLeafPage c = leaf(3)) {
+      final Fixture fixture = new Fixture();
+      final PageReference ar = fixture.dirty(a);
+      final PageReference br = fixture.dirty(b);
+      final PageReference cr = fixture.dirty(c);
+      for (final PageReference leaf : List.of(ar, br, cr)) {
+        when(fixture.log.isParkedHOTLeaf(same(leaf))).thenReturn(true);
+      }
+      final PageReference low = fixture.dirty(HOTIndirectPage.createBiNode(5, 1, 1, br, cr, 1));
+      final HOTIndirectPage root = HOTIndirectPage.createBiNode(7, 1, 0, ar, low, 2);
+      final PageReference rootRef = fixture.dirty(root);
+
+      final HOTIndirectPage folded = HOTCommitNormalizer.normalize(rootRef, root, fixture.writer, fixture.scratch);
+
+      assertEquals(1, folded.getHeight());
+      assertEquals(3, folded.getNumChildren());
+      assertSame(ar, folded.getChildReference(0));
+      assertSame(br, folded.getChildReference(1));
+      assertSame(cr, folded.getChildReference(2));
+      for (final PageReference leaf : List.of(ar, br, cr)) {
+        verify(fixture.log, never()).get(same(leaf));
+        verify(fixture.writer, never()).loadHOTPage(same(leaf));
+      }
     }
   }
 

@@ -3,27 +3,33 @@
  */
 package io.sirix.access.trx.page;
 
+import io.sirix.ClosingExtension;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.access.trx.RevisionEpochTracker.Ticket;
 import io.sirix.access.trx.node.InternalResourceSession;
+import io.sirix.cache.TransactionIntentLog;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.EmptyCache;
 import io.sirix.cache.ShardedPageCache;
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.io.Reader;
 import io.sirix.io.Writer;
 import io.sirix.io.ram.RAMStorage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.Page;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.lang.foreign.Arena;
 import java.nio.file.Path;
@@ -49,6 +55,9 @@ import static org.mockito.Mockito.when;
  * hands out the instances it stores keeps them: the same failures leave its pages open.
  */
 final class DurableBatchReadFailureReleaseTest {
+
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
 
   private static final byte[] KEY = {5, 7, 11};
 
@@ -99,7 +108,9 @@ final class DurableBatchReadFailureReleaseTest {
     final SirixIOException injected = new SirixIOException("injected read failure of the last fragment");
     final PageReference chain = chainFailingAtItsLastFragment(head, first, second, injected);
 
-    assertSame(injected, assertThrows(SirixIOException.class, () -> storage.loadHOTLeafFragments(chain)));
+    // FMT-248: the failure names the page, and the injected one is what made the page unreadable.
+    final SirixIOException failure = assertThrows(SirixIOException.class, () -> storage.loadHOTLeafFragments(chain));
+    assertSame(injected, SirixCorruptionException.causeOf(failure).getCause());
 
     assertTrue(first.isClosed(), "a fragment read before the failure must be released");
     assertTrue(second.isClosed(), "a fragment read before the failure must be released");
@@ -119,7 +130,9 @@ final class DurableBatchReadFailureReleaseTest {
     final SirixIOException injected = new SirixIOException("injected read failure of the last fragment");
     final PageReference chain = chainFailingAtItsLastFragment(leaf(100L, new AtomicInteger()), first, second, injected);
 
-    assertSame(injected, assertThrows(SirixIOException.class, () -> storage.loadHOTLeafFragments(chain)));
+    // FMT-248: the failure names the page, and the injected one is what made the page unreadable.
+    final SirixIOException failure = assertThrows(SirixIOException.class, () -> storage.loadHOTLeafFragments(chain));
+    assertSame(injected, SirixCorruptionException.causeOf(failure).getCause());
 
     assertFalse(first.isClosed(), "a fragment the backend still owns must not be released");
     assertFalse(second.isClosed(), "a fragment the backend still owns must not be released");
@@ -138,6 +151,55 @@ final class DurableBatchReadFailureReleaseTest {
 
     assertTrue(misplaced.isClosed(), "a batch member the caller never receives must be released");
     assertEquals(1, releases.get());
+  }
+
+  /** A page with dictionary ids can only be expanded lazily, and a writer's page may carry them. */
+  @Test
+  void writerReadsAPageItRewritesOnTheLazyRoute() {
+    final KeyValueLeafPage page = mock(KeyValueLeafPage.class);
+    when(disk.readRecordPageLazily(any(PageReference.class), any(ResourceConfiguration.class))).thenReturn(page);
+    try (NodeStorageEngineReader ofWriter = new NodeStorageEngineReader(1, session, new UberPage(), 1, disk, buffers,
+        mock(RevisionRootPageReader.class), mock(TransactionIntentLog.class))) {
+      assertSame(page, ofWriter.readRecordPageForRewrite(new PageReference().setKey(10L)));
+    }
+  }
+
+  /** A batch fails as a whole; the page at fault is found by reading each one again (FMT-248). */
+  @Test
+  @Verifies("FMT-248")
+  void failedBatchNamesItsUnreadablePageAndReleasesTheOthers() {
+    final AtomicInteger releases = new AtomicInteger();
+    final HOTLeafPage readable = leaf(10L, releases);
+    when(disk.read(any(PageReference[].class), any(ResourceConfiguration.class))).thenThrow(
+        new SirixIOException("the batch failed"));
+    when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenAnswer(read -> {
+      if (read.<PageReference>getArgument(0).getKey() == 10L) {
+        return readable;
+      }
+      throw new SirixIOException("too short");
+    });
+
+    final SirixIOException failure =
+        assertThrows(SirixIOException.class, () -> storage.readSideOverflowPageBatch(new long[] {10L, 20L}));
+
+    assertEquals(20L, SirixCorruptionException.causeOf(failure).getPageKey());
+    assertTrue(readable.isClosed(), "a page read only to find the unreadable one must be released");
+    assertEquals(1, releases.get());
+  }
+
+  @Test
+  @Verifies("FMT-248")
+  void failedBatchKeepsItsFailureWhereThatNamesThePageOrNoPageIsAtFault() {
+    final SirixCorruptionException named = new SirixCorruptionException(20L, "names its page");
+    final SirixIOException unrelated = new SirixIOException("the batch failed");
+    when(disk.read(any(PageReference[].class), any(ResourceConfiguration.class))).thenThrow(named, unrelated);
+    when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenAnswer(
+        _ -> new OverflowPage(new byte[] {1, 2, 3}));
+
+    assertSame(named,
+        assertThrows(SirixCorruptionException.class, () -> storage.readSideOverflowPageBatch(new long[] {10L, 20L})));
+    assertSame(unrelated,
+        assertThrows(SirixIOException.class, () -> storage.readSideOverflowPageBatch(new long[] {10L, 20L})));
   }
 
   @Test
@@ -178,7 +240,8 @@ final class DurableBatchReadFailureReleaseTest {
     try {
       // The store keeps the page's encoding, not the writer's instance: the pages the failed reads
       // decoded were the caller's to release, and the committed page decodes again intact.
-      final HOTLeafPage reread = assertInstanceOf(HOTLeafPage.class, ram.createReader().read(leafReference, ramConfig));
+      final HOTLeafPage reread =
+          OWNED.own(assertInstanceOf(HOTLeafPage.class, ram.createReader().read(leafReference, ramConfig)));
       assertNotSame(stored, reread);
       assertFalse(reread.isClosed(), "an in-memory store's committed page must survive a failed read");
       assertFalse(stored.isClosed(), "a failed read must not release the writer's own instance");
@@ -201,9 +264,12 @@ final class DurableBatchReadFailureReleaseTest {
   private PageReference chainFailingAtItsLastFragment(final HOTLeafPage head, final HOTLeafPage first,
       final HOTLeafPage second, final SirixIOException injected) {
     final PageReference chain = new PageReference().setKey(100L);
-    chain.addPageFragment(new PageFragmentKeyImpl(3, 200L, 0L, 0L));
-    chain.addPageFragment(new PageFragmentKeyImpl(2, 300L, 0L, 0L));
-    chain.addPageFragment(new PageFragmentKeyImpl(1, 400L, 0L, 0L));
+    chain.addPageFragment(new PageFragmentKeyImpl(3, 200L));
+    chain.addPageFragment(new PageFragmentKeyImpl(2, 300L));
+    chain.addPageFragment(new PageFragmentKeyImpl(1, 400L));
+    // A head carries one checksum for each older fragment, or the chain is refused before its read
+    // (FMT-249).
+    head.setOlderFragmentChecksums(new long[chain.getPageFragments().size()]);
     when(disk.read(any(PageReference[].class), any(ResourceConfiguration.class))).thenReturn(null);
     when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenAnswer(invocation -> {
       final long key = invocation.<PageReference>getArgument(0).getKey();

@@ -4,6 +4,8 @@
 package io.sirix.access.trx.node.json;
 
 import io.sirix.service.json.JsonNumber;
+import io.sirix.service.json.JsonText;
+import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -26,7 +28,7 @@ import java.util.Map;
  * <li>Escape decoding matches JSON exactly — {@code \" \\ \/ \b \f \n \r \t \/uXXXX} including
  * surrogate pairs assembled from consecutive escapes.</li>
  * <li>UTF-8 value bytes are byte-identical to {@code String.getBytes(UTF_8)} over the decoded
- * chars, INCLUDING the {@code '?'} replacement byte for unpaired surrogates.</li>
+ * chars; half a surrogate pair is refused.</li>
  * <li>Ordinary integers accumulate into an overflow-checked primitive while their characters are
  * scanned; decimal, exponent, overflow and malformed forms fall back verbatim to
  * {@link JsonNumber#stringToNumber(String)}. The exposed {@code Number} types and values therefore
@@ -69,11 +71,6 @@ final class BulkJsonScanner {
    */
   private static final boolean INTERN_TABLE_ENABLED =
       !"false".equalsIgnoreCase(System.getProperty("sirix.ingest.internTable"));
-
-  /** The default refill-buffer size, for callers that must name the shared-name-table constructor. */
-  static int defaultBufferChars() {
-    return DEFAULT_BUFFER_CHARS;
-  }
 
   private final Reader in;
   private final char[] buffer;
@@ -127,6 +124,24 @@ final class BulkJsonScanner {
 
   private int peekedEvent = -1;
 
+  /** What the grammar permits next: a value, a value or the end of an empty array, and so on. */
+  private static final int VALUE = 0;
+  private static final int VALUE_OR_END = 1;
+  private static final int NAME = 2;
+  private static final int NAME_OR_END = 3;
+  private static final int SEPARATOR_OR_END = 4;
+  private int expected = VALUE;
+
+  /** The open arrays and objects, and for each depth one bit: whether it is an object. */
+  private int depth;
+  private final long[] objectsAtDepth = new long[(JsonText.MAX_DEPTH >> 6) + 1];
+
+  /**
+   * The depth at which the input starts and ends: 1 for the elements of an array that is not part of
+   * it.
+   */
+  private final int baseDepth;
+
   BulkJsonScanner(final Reader in) {
     this(in, DEFAULT_BUFFER_CHARS, null);
   }
@@ -142,6 +157,22 @@ final class BulkJsonScanner {
    * @param sharedNames the import-wide canonical-name table, or {@code null} to own a private one
    */
   BulkJsonScanner(final Reader in, final int bufferChars, final @Nullable NameInternTable sharedNames) {
+    this(in, bufferChars, sharedNames, false);
+  }
+
+  /**
+   * A scanner of some elements of an array, separated by commas and without the brackets around them.
+   */
+  static BulkJsonScanner ofElements(final Reader in, final @Nullable NameInternTable sharedNames) {
+    return new BulkJsonScanner(in, DEFAULT_BUFFER_CHARS, sharedNames, true);
+  }
+
+  private BulkJsonScanner(final Reader in, final int bufferChars, final @Nullable NameInternTable sharedNames,
+      final boolean isOfElements) {
+    baseDepth = isOfElements
+        ? 1
+        : 0;
+    depth = baseDepth;
     this.in = in;
     this.buffer = new char[Math.max(16, bufferChars)];
     if (INTERN_TABLE_ENABLED) {
@@ -239,54 +270,123 @@ final class BulkJsonScanner {
       final int c = nextNonWhitespace();
       switch (c) {
         case -1 -> {
+          if (depth != baseDepth || expected != SEPARATOR_OR_END) {
+            throw new IOException("the JSON input ends inside a value, or has none");
+          }
           return EVENT_END_DOCUMENT;
         }
         case '{' -> {
+          beginContainer(true);
           return EVENT_BEGIN_OBJECT;
         }
         case '}' -> {
+          endContainer(true);
           return EVENT_END_OBJECT;
         }
         case '[' -> {
+          beginContainer(false);
           return EVENT_BEGIN_ARRAY;
         }
         case ']' -> {
+          endContainer(false);
           return EVENT_END_ARRAY;
         }
-        case ',', ':' -> {
-          // Structural separators carry no event; strictness (matching them to context) is the
-          // parser-level concern the assembler's own stack enforces structurally.
+        case ',' -> {
+          if (expected != SEPARATOR_OR_END || depth == 0) {
+            throw unexpected(c);
+          }
+          expected = isObject()
+              ? NAME
+              : VALUE;
         }
         case '"' -> {
-          scanQuoted();
-          if (peekNonWhitespaceIsColon()) {
+          if (expected == NAME || expected == NAME_OR_END) {
+            scanQuoted();
+            final int colon = nextNonWhitespace();
+            if (colon != ':') {
+              throw new IOException("a member name must be followed by ':' in JSON input");
+            }
+            expected = VALUE;
             scratchName = intern(token, tokenLength);
             return EVENT_NAME;
           }
+          beginValue(c);
+          scanQuoted();
           encodeUtf8();
           return EVENT_STRING;
         }
         case 't' -> {
+          beginValue(c);
           expect("rue");
           return EVENT_TRUE;
         }
         case 'f' -> {
+          beginValue(c);
           expect("alse");
           return EVENT_FALSE;
         }
         case 'n' -> {
+          beginValue(c);
           expect("ull");
           return EVENT_NULL;
         }
         default -> {
+          beginValue(c);
           if (c == '-' || (c >= '0' && c <= '9')) {
             scanNumber((char) c);
             return EVENT_NUMBER;
           }
-          throw new IOException("unexpected character '" + (char) c + "' in JSON input");
+          throw unexpected(c);
         }
       }
     }
+  }
+
+  // ==== the grammar (TXN-922) =================================================================
+
+  private boolean isObject() {
+    return (objectsAtDepth[depth >> 6] & 1L << depth) != 0;
+  }
+
+  /** A value starts: refused where the grammar has none. What follows it is a separator or an end. */
+  private void beginValue(final int c) throws IOException {
+    if (expected != VALUE && expected != VALUE_OR_END) {
+      throw unexpected(c);
+    }
+    expected = SEPARATOR_OR_END;
+  }
+
+  private void beginContainer(final boolean isObject) throws IOException {
+    beginValue(isObject
+        ? '{'
+        : '[');
+    if (depth == JsonText.MAX_DEPTH) {
+      throw new IOException("JSON input is nested more than " + JsonText.MAX_DEPTH + " levels deep");
+    }
+    depth++;
+    if (isObject) {
+      objectsAtDepth[depth >> 6] |= 1L << depth;
+      expected = NAME_OR_END;
+    } else {
+      objectsAtDepth[depth >> 6] &= ~(1L << depth);
+      expected = VALUE_OR_END;
+    }
+  }
+
+  private void endContainer(final boolean isObject) throws IOException {
+    if (depth == baseDepth || isObject() != isObject || (expected != SEPARATOR_OR_END && expected != (isObject
+        ? NAME_OR_END
+        : VALUE_OR_END))) {
+      throw unexpected(isObject
+          ? '}'
+          : ']');
+    }
+    depth--;
+    expected = SEPARATOR_OR_END;
+  }
+
+  private static IOException unexpected(final int c) {
+    return new IOException("unexpected character '" + (char) c + "' in JSON input");
   }
 
   private int nextNonWhitespace() throws IOException {
@@ -297,24 +397,6 @@ final class BulkJsonScanner {
       final char c = buffer[position++];
       if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
         return c;
-      }
-    }
-  }
-
-  /** After a closing quote: does a colon follow (name) or not (string value)? Consumes nothing. */
-  private boolean peekNonWhitespaceIsColon() throws IOException {
-    while (true) {
-      for (int i = position; i < limit; i++) {
-        final char c = buffer[i];
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-          continue;
-        }
-        return c == ':';
-      }
-      // The colon (or the next value) may sit beyond the buffered window: compact + refill and
-      // look again. Position is preserved because fill() compacts from `position`.
-      if (!fill()) {
-        return false;
       }
     }
   }
@@ -331,6 +413,8 @@ final class BulkJsonScanner {
       }
       if (c == '\\') {
         appendToken(readEscape());
+      } else if (c < ' ') {
+        throw new IOException("a control character in a string of JSON input");
       } else {
         appendToken(c);
       }
@@ -363,7 +447,10 @@ final class BulkJsonScanner {
         throw new IOException("unterminated unicode escape");
       }
       final char c = buffer[position++];
-      final int digit = Character.digit(c, 16);
+      // Character.digit knows the digits of other scripts as well.
+      final int digit = c < 0x80
+          ? Character.digit(c, 16)
+          : -1;
       if (digit < 0) {
         throw new IOException("invalid unicode escape digit '" + c + "'");
       }
@@ -423,7 +510,9 @@ final class BulkJsonScanner {
       }
     }
 
-    if (primitiveIntegral && digits > 0) {
+    if (primitiveIntegral && digits > 0 && (digits == 1 || token[negative
+        ? 1
+        : 0] != '0')) {
       final long value = negative
           ? result
           : -result;
@@ -435,8 +524,44 @@ final class BulkJsonScanner {
       return;
     }
 
+    requireNumber();
     scratchNumber = JsonNumber.stringToNumber(new String(token, 0, tokenLength));
     scratchNumberType = NUMBER_TYPE_FALLBACK;
+  }
+
+  /** Refuses a token of digits, signs, points and exponents that is no number of JSON. */
+  private void requireNumber() throws IOException {
+    int at = token[0] == '-'
+        ? 1
+        : 0;
+    final int integer = at;
+    at = skipDigits(at);
+    boolean isNumber = at > integer && (at == integer + 1 || token[integer] != '0');
+    if (isNumber && at < tokenLength && token[at] == '.') {
+      final int fraction = at + 1;
+      at = skipDigits(fraction);
+      isNumber = at > fraction;
+    }
+    if (isNumber && at < tokenLength && (token[at] == 'e' || token[at] == 'E')) {
+      int exponent = at + 1;
+      if (exponent < tokenLength && (token[exponent] == '+' || token[exponent] == '-')) {
+        exponent++;
+      }
+      at = skipDigits(exponent);
+      isNumber = at > exponent;
+    }
+    if (!isNumber || at != tokenLength || tokenLength > JsonText.MAX_NUMBER_LENGTH) {
+      throw new IOException("'" + new String(token, 0, Math.min(tokenLength, 40))
+          + "' is no number of JSON, or one of more than " + JsonText.MAX_NUMBER_LENGTH + " characters");
+    }
+  }
+
+  private int skipDigits(final int from) {
+    int at = from;
+    while (at < tokenLength && token[at] >= '0' && token[at] <= '9') {
+      at++;
+    }
+    return at;
   }
 
   private void expect(final String rest) throws IOException {
@@ -509,42 +634,12 @@ final class BulkJsonScanner {
     return candidate;
   }
 
-  /**
-   * Encode {@link #token} to UTF-8, byte-identical to {@code new String(chars).getBytes(UTF_8)} —
-   * including the {@code '?'} replacement for unpaired surrogates.
-   */
+  /** Encode {@link #token} to UTF-8; half a surrogate pair is refused (TXN-921). */
   private void encodeUtf8() {
-    final int worstCase = tokenLength * 3 + 4;
+    final int worstCase = Utf8.maxLength(tokenLength);
     if (scratchUtf8.length < worstCase) {
       scratchUtf8 = new byte[Integer.highestOneBit(worstCase) << 1];
     }
-    final byte[] target = scratchUtf8;
-    int out = 0;
-    for (int i = 0; i < tokenLength; i++) {
-      final char c = token[i];
-      if (c < 0x80) {
-        target[out++] = (byte) c;
-      } else if (c < 0x800) {
-        target[out++] = (byte) (0xC0 | (c >> 6));
-        target[out++] = (byte) (0x80 | (c & 0x3F));
-      } else if (Character.isHighSurrogate(c)) {
-        if (i + 1 < tokenLength && Character.isLowSurrogate(token[i + 1])) {
-          final int codePoint = Character.toCodePoint(c, token[++i]);
-          target[out++] = (byte) (0xF0 | (codePoint >> 18));
-          target[out++] = (byte) (0x80 | ((codePoint >> 12) & 0x3F));
-          target[out++] = (byte) (0x80 | ((codePoint >> 6) & 0x3F));
-          target[out++] = (byte) (0x80 | (codePoint & 0x3F));
-        } else {
-          target[out++] = '?';
-        }
-      } else if (Character.isLowSurrogate(c)) {
-        target[out++] = '?';
-      } else {
-        target[out++] = (byte) (0xE0 | (c >> 12));
-        target[out++] = (byte) (0x80 | ((c >> 6) & 0x3F));
-        target[out++] = (byte) (0x80 | (c & 0x3F));
-      }
-    }
-    scratchUtf8Length = out;
+    scratchUtf8Length = Utf8.encode(token, 0, tokenLength, scratchUtf8, 0);
   }
 }

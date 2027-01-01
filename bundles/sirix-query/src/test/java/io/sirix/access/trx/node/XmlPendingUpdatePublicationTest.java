@@ -64,7 +64,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -186,8 +185,8 @@ final class XmlPendingUpdatePublicationTest {
         final Future<?> application = executor.submit(context::applyUpdates);
         try {
           assertTrue(changed.await(10, TimeUnit.SECONDS));
-          final ReentrantLock lock = (ReentrantLock) ((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock;
-          while (!lock.hasQueuedThreads() && !invalidCommit.get()) {
+          final TransactionExecutionLock lock = ((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock;
+          while (!lock.isAwaited() && !invalidCommit.get()) {
             Thread.onSpinWait();
           }
         } finally {
@@ -255,6 +254,12 @@ final class XmlPendingUpdatePublicationTest {
     }
   }
 
+  /** The wait for the commit in progress has a bound (TXN-707), so it may be a timed one. */
+  private static boolean isWaiting(final Thread thread) {
+    final Thread.State state = thread.getState();
+    return state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING;
+  }
+
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void batchWaitsForAnEarlierAsynchronousPublication(final VersioningType versioning) throws Exception {
@@ -301,7 +306,7 @@ final class XmlPendingUpdatePublicationTest {
         try {
           assertTrue(hardening.await(10, TimeUnit.SECONDS));
           assertTrue(started.await(10, TimeUnit.SECONDS));
-          while (worker.get().getState() != Thread.State.WAITING && !application.isDone()) {
+          while (!isWaiting(worker.get()) && !application.isDone()) {
             Thread.onSpinWait();
           }
           assertFalse(applied.get(), "the pending predecessor must be published before the batch starts");

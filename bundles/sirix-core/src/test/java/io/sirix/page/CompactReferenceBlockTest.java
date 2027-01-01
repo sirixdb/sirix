@@ -50,8 +50,8 @@ final class CompactReferenceBlockTest {
     final List<PageReference> references = List.of(reference(4096, 0x0102030405060708L), reference(4000));
 
     // Presence: two bytes of length, one byte with slots 0 and 2. Block: base 4096 / 8 = 512,
-    // hash form 1, then a child at distance 0 with a hash and a child at distance 96.
-    assertImage("0100 05" + "8004 01" + "02 0102030405060708" + "60", bitmapBody(references, slots));
+    // hash form 3, then a child at distance 0 with a hash and a child at distance 96.
+    assertImage("0100 05" + "8004 03" + "02 0102030405060708" + "60", bitmapBody(references, slots));
     assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots)));
   }
 
@@ -60,9 +60,9 @@ final class CompactReferenceBlockTest {
     final List<PageReference> references = List.of(reference(800), reference(160, -1L));
     final ShortList offsets = new ShortArrayList(new short[] {3, 700});
 
-    // Count 2; base 100, hash form 1, distance 0 without a hash, distance 640 with a hash (0x280 | 2,
+    // Count 2; base 100, hash form 3, distance 0 without a hash, distance 640 with a hash (0x280 | 2,
     // as a varint 82 05); the two offsets as before.
-    assertImage("02" + "64 01" + "00" + "8205 FFFFFFFFFFFFFFFF" + "0300 BC02", fourSlotBody(references, offsets));
+    assertImage("02" + "64 03" + "00" + "8205 FFFFFFFFFFFFFFFF" + "0300 BC02", fourSlotBody(references, offsets));
     final DeserializedReferencesPage4Tuple read =
         SerializationType.DATA.deserializeReferencesPage4(Bytes.wrapForRead(fourSlotBody(references, offsets)));
     assertSameReferences(references, read.references());
@@ -93,22 +93,6 @@ final class CompactReferenceBlockTest {
     assertImage("0000", bitmapBody(List.of(), new BitSet()));
     assertImage("00", fourSlotBody(List.of(), new ShortArrayList()));
     assertImage("0000", fullBody(new PageReference[Constants.INP_REFERENCE_COUNT]));
-  }
-
-  /**
-   * Fragments of several resources in turn: neighbours of one resource may share what they say of it.
-   */
-  @Test
-  void anOlderFragmentNamesItsDatabaseAndItsResource() {
-    final long[][] owners = {{5, 6}, {5, 7}, {8, 7}, {8, 7}, {0, 0}, {0, 7}, {5, 0}, {5, 6}};
-    final List<PageFragmentKeyImpl> fragments = new ArrayList<>();
-    for (final long[] owner : owners) {
-      fragments.add(new PageFragmentKeyImpl(3, 160, owner[0], owner[1]));
-    }
-    for (int i = 0; i < owners.length; i++) {
-      assertEquals(owners[i][0], fragments.get(i).databaseId(), "fragment " + i);
-      assertEquals(owners[i][1], fragments.get(i).resourceId(), "fragment " + i);
-    }
   }
 
   @Test
@@ -150,14 +134,13 @@ final class CompactReferenceBlockTest {
   @Test
   void aFragmentMayLieAboveItsHeadOrCarryALaterRevision() {
     final PageReference child = reference(80, 0L);
-    fragment(child, 3, 160, 0x0102030405060708L);
-    fragment(child, 9, 160, -2L);
+    fragment(child, 3, 160);
+    fragment(child, 9, 160);
 
     // The order is the writer's duty, so the reader takes negative steps: (80 - 160) / 8 = -10 is
-    // written as 19, the revision step 3 - 9 = -6 as 11, an unchanged key as 0. The child has a hash,
-    // so each fragment has one behind its key.
-    assertImage(
-        "0100 01" + "0A 01" + "03 0000000000000000" + "04" + "03 13 0102030405060708" + "0B 00 FFFFFFFFFFFFFFFE",
+    // written as 19, the revision step 3 - 9 = -6 as 11, an unchanged key as 0. The hash
+    // of the child is of its head; the fragments have none here.
+    assertImage("0100 01" + "0A 03" + "03 0000000000000000" + "04" + "03 13" + "0B 00",
         bitmapBody(List.of(child), slots(0)));
     assertSameReferences(List.of(child),
         readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(List.of(child), slots(0))));
@@ -178,19 +161,6 @@ final class CompactReferenceBlockTest {
         + "FEFFFFFF0F 0000000000000000", bitmapBody(references, slots(0, 1)));
     assertSameReferences(references,
         readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1))));
-  }
-
-  @Test
-  void aHashOfOnlyTheHeadOrOnlyAFragmentIsNotWritten() {
-    final PageReference bareFragment = fragment(reference(800, 5L), 3, 160);
-    final PageReference bareHead = fragment(reference(800), 3, 160, 5L);
-    for (final PageReference child : List.of(bareFragment, bareHead)) {
-      final var listValue = List.of(child);
-      final var slotsValue = slots(0);
-      final IllegalStateException refusal =
-          assertThrows(IllegalStateException.class, () -> bitmapBody(listValue, slotsValue));
-      assertTrue(refusal.getMessage().contains("160"), refusal.getMessage());
-    }
   }
 
   @Test
@@ -216,13 +186,13 @@ final class CompactReferenceBlockTest {
   @Test
   void aHotIndirectPageStoresItsChildrenAsOneBlockWithTheirHashes() throws IOException {
     final PageReference left = reference(4_096, 77L);
-    fragment(left, 4, 2_048, 78L);
+    fragment(left, 4, 2_048);
     final PageReference right = reference(1_024);
     final byte[] image = pageImage(HOTIndirectPage.createBiNode(11L, 5, 3, left, right));
 
-    // The block: base 512, hash form 1; distance 0 with a hash (77) and one fragment (revision 4, 256
-    // frames back, hash 78); distance 3072 (0xC00, as a varint 80 18) without a hash.
-    final byte[] expected = hex("8004 01" + "03 000000000000004D" + "02 04 8004 000000000000004E" + "8018");
+    // The block: base 512, hash form 3; distance 0 with a hash (77) and one fragment (revision 4, 256
+    // frames back); distance 3072 (0xC00, as a varint 80 18) without a hash.
+    final byte[] expected = hex("8004 03" + "03 000000000000004D" + "02 04 8004" + "8018");
     assertArrayEquals(expected, block(Arrays.asList(left, right)));
     assertArrayEquals(expected, Arrays.copyOfRange(image, image.length - expected.length, image.length),
         "a HOT indirect page ends with its reference block: " + HEX.formatHex(image));
@@ -370,11 +340,7 @@ final class CompactReferenceBlockTest {
           : Math.max(0, (ReferenceBlockImages.isRegular(key)
               ? key
               : near) - 8L * random.nextInt(1, 5_000));
-      if (reference.hasHash()) {
-        fragment(reference, revision, key, random.nextLong());
-      } else {
-        fragment(reference, revision, key);
-      }
+      fragment(reference, revision, key);
     }
     return reference;
   }
@@ -419,8 +385,6 @@ final class CompactReferenceBlockTest {
     for (int index = 0; index < fragments.size(); index++) {
       assertEquals(fragments.get(index).revision(), actual.getPageFragments().get(index).revision(), label);
       assertEquals(fragments.get(index).key(), actual.getPageFragments().get(index).key(), label);
-      assertEquals(fragments.get(index).hasHash(), actual.getPageFragments().get(index).hasHash(), label);
-      assertEquals(fragments.get(index).hash(), actual.getPageFragments().get(index).hash(), label);
     }
   }
 
@@ -475,5 +439,20 @@ final class CompactReferenceBlockTest {
     out.writeBytes(first);
     out.writeBytes(second);
     return out.toByteArray();
+  }
+
+  /** A child is found in the caches by its key and the identifiers of its resource. */
+  @Test
+  @Verifies("FMT-228")
+  void everyChildOfAnIndexParentGetsTheIdentifiersOfItsResource() {
+    final HOTIndirectPage parent =
+        HOTIndirectPage.createBiNode(11, 5, 3, new PageReference().setKey(8_000), new PageReference().setKey(16_000));
+
+    PageUtils.fixupPageReferenceIds(parent, 17, 19);
+
+    for (int child = 0; child < 2; child++) {
+      assertEquals(17, parent.getChildReference(child).getDatabaseId());
+      assertEquals(19, parent.getChildReference(child).getResourceId());
+    }
   }
 }

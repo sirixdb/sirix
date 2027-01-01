@@ -1,5 +1,6 @@
 package io.sirix.query.function.jn.index.find;
 
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.json.JsonDBItem;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
@@ -14,7 +15,6 @@ import io.brackit.query.jdm.Type;
 import io.brackit.query.module.Namespaces;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.path.Path;
-import io.brackit.query.util.path.PathParser;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.index.IndexDef;
@@ -64,7 +64,7 @@ public final class FindCASIndex extends AbstractFunction {
 
     final QNm name = new QNm(Namespaces.XS_NSURI, ((Str) args[1]).stringValue());
     final Type type = sctx.getTypes().resolveAtomicType(name);
-    final Path<QNm> path = Path.parse(((Str) args[2]).stringValue(), PathParser.Type.JSON);
+    final Path<QNm> path = JsonPathText.parse(((Str) args[2]).stringValue());
     final Optional<IndexDef> casIndex = controller.getIndexes().findCASIndex(path, type);
 
     return casIndex.map(IndexDef::getID).map(Int32::new).orElse(new Int32(-1));

@@ -15,13 +15,13 @@ import org.jspecify.annotations.Nullable;
  * 97.9 % of a converted tag's region bytes are the value bytes it no longer keeps. But the page
  * layer cannot reach that dictionary. {@code deserializePage} is handed a
  * {@code ResourceConfiguration} and no reader, and giving it one would not help: the dictionary's
- * records live in the {@code NamePage} sub-trie, so a record page's decode would recurse into page
+ * records live below the {@code ValuePage}, so a record page's decode would recurse into page
  * decodes of its own.
  *
  * <p>
  * So the resolver arrives the way the FSST symbol table already does — from the component that
  * holds a reader, handed to the page after it is decoded and before anything asks for a value.
- * {@code NodeStorageEngineReader} resolves the FSST table from the {@code NamePage}, caches it by
+ * {@code NodeStorageEngineReader} resolves the FSST table from the {@code ValuePage}, caches it by
  * id and injects it into the record; this is the same seam for the same reason, and page expansion
  * being lazy is what makes "after decode" early enough.
  * </p>

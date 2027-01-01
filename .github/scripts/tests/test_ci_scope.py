@@ -59,6 +59,7 @@ MODULES = {
     'sirix-benchmarks': module('bundles/sirix-benchmarks', 'sirix-core', 'sirix-query'),
     'sirix-example': module('bundles/sirix-examples', 'sirix-core'),
     'sirix-pit-changed-lines': module('tools/pit-changed-lines'),
+    'sirix-api-manifest': module('tools/api-manifest', 'sirix-core', 'sirix-query'),
 }
 
 
@@ -85,6 +86,8 @@ class RuleTest(unittest.TestCase):
                 ('bundles/sirix-mcp/src/main/java/A.java',
                  ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
                 ('tools/pit-changed-lines/src/main/java/A.java',
+                 ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
+                ('tools/api-manifest/src/main/java/A.java',
                  ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
                 ('bundles/sirix-examples/src/main/java/A.java', ALWAYS | MUTATION | {'Sonar'})):
             with self.subTest(path=path):
@@ -987,6 +990,15 @@ class PlatformTest(unittest.TestCase):
                     self.assertIn('-PcoreTestLane=' + lane['name'].removeprefix('core-'), tasks)
                     self.assertTrue(any('${{ matrix.lane.tasks }} -PexcludeHeavyTests=true'
                                         in step.get('run', '') for step in job['steps']))
+
+    def test_cross_platform_index_lane_includes_the_rebalanced_package_trees(self):
+        build = (ROOT / 'bundles/sirix-core/build.gradle').read_text(encoding='utf-8')
+        packages = re.search(r'def platformIndexClasses = \[([^\]]+)\]\.collect', build)
+        self.assertIsNotNone(packages)
+        self.assertCountEqual(re.findall(r"'([^']+)'", packages[1]),
+                              ['index', 'axis', 'diff', 'settings'])
+        self.assertIn("'index': new PatternSet().include(platformIndexClasses)", build)
+        self.assertIn("'non-index': new PatternSet().exclude(platformIndexClasses)", build)
 
     def test_the_lanes_of_each_platform_on_a_pull_request_and_on_main(self):
         def lanes(event):

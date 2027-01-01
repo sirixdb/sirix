@@ -193,7 +193,10 @@ final class HOTLeafUseAfterCloseTest {
       }
       cache.remove(entry.getKey());
       entry.getKey().setPage(null);
-      if (!leaf.isClosed() && leaf.getGuardCount() == 0 && !leaf.isHot()) {
+      // As the cache does: no one finds the leaf any more, so a reader that guarded it meanwhile closes
+      // it when it returns the guard.
+      leaf.markOrphaned();
+      if (leaf.getGuardCount() == 0) {
         leaf.close();
       }
     }

@@ -170,8 +170,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   private static final int CLOSED_BIT = 4;
 
   /**
-   * Packed state flags: HOT (bit 0), orphaned (bit 1), closed (bit 2). Accessed via VarHandle for
-   * lock-free CAS operations.
+   * Packed state flags: HOT (bit 0), orphaned (bit 1), closed (bit 2). Changed through the VarHandle
+   * for lock-free CAS operations; read as the volatile field, because a volatile read through the
+   * handle means the same and costs more in code of the simple compiler.
    */
   @SuppressWarnings("unused") // Accessed via VarHandle
   private volatile int stateFlags = 0;
@@ -297,6 +298,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
 
 
+  /** The checksums of the older fragments of this page, newest first; shared and never changed. */
+  private long @Nullable [] olderFragmentChecksums;
+
   /**
    * The index of the last slot (the slot with the largest offset).
    */
@@ -327,6 +331,16 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public static final int MAX_SLOTTED_PAGE_CAPACITY =
       (int) FrameSlotAllocator.SIZE_CLASSES[FrameSlotAllocator.SIZE_CLASSES.length - 1];
+
+  /**
+   * The heap end behind which the largest frame counts as full: what is left may be too small for a
+   * record and for the second copy of it that is stored with its DeweyID.
+   */
+  private static final int FULL_HEAP_END =
+      MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START - 2 * PageConstants.MAX_RECORD_SIZE;
+
+  /** Bytes of garbage in a full heap from which on {@link #reclaimHeap()} moves its records. */
+  private static final int LEAST_GARBAGE = MAX_SLOTTED_PAGE_CAPACITY >>> 3;
 
   /**
    * Per-thread handle for the cold-path workspace in which one bounded side-slot image is built. The
@@ -884,8 +898,21 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // frame still drops it, at clearGlobalStringBinding, which is where the "a pooled page must not
     // hold a transaction's reader" rule belongs.
     copy.globalStringDictionaries = globalStringDictionaries;
+    copy.olderFragmentChecksums = olderFragmentChecksums;
 
     return copy;
+  }
+
+  @Override
+  public long @Nullable [] getOlderFragmentChecksums() {
+    return olderFragmentChecksums;
+  }
+
+  /**
+   * Take the list the page is stored with (FMT-249); {@code null} for a page without older fragments.
+   */
+  public void setOlderFragmentChecksums(final long @Nullable [] checksums) {
+    olderFragmentChecksums = checksums;
   }
 
   private void copySideSlotsInto(final KeyValueLeafPage copy) {
@@ -1377,6 +1404,65 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return PageLayout.heapAbsoluteOffset(heapEnd);
   }
 
+  /** Called for every record a flush or the commit places: small, so that it is inlined there. */
+  private void reclaimFullHeap() {
+    if (cachedHeapEnd > FULL_HEAP_END) {
+      reclaimHeap();
+    }
+  }
+
+  /**
+   * Move the live records of a full heap to a new frame, without the bytes that replaced and resized
+   * records left behind (TXN-314). Less garbage than {@link #LEAST_GARBAGE} stays, so that a page
+   * full of live records is not copied for every record. A smaller frame grows.
+   *
+   * <p>
+   * Only {@link #addReferences} asks for it, when a flush or the commit places the records of the
+   * page. The records get other offsets, and a writer in the middle of an operation can hold a node
+   * that is bound to its old one: a write singleton is in no list from which it could be unbound. An
+   * update that finds no room leaves its record in {@link #records} for {@link #processEntries}.
+   */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
+  private void reclaimHeap() {
+    if (slottedPageCapacity != MAX_SLOTTED_PAGE_CAPACITY || cachedHeapEnd - cachedHeapUsed < LEAST_GARBAGE
+        || needsGlobalStringResolution()) {
+      return;
+    }
+    // The writer changes a copy or an expanded page, so every record is in the heap.
+    assert isFullyMaterialized() : "a chunk that is expanded later would go to the former offsets";
+    final int capacity = slottedPageCapacity;
+    final MemorySegment allocated = segmentAllocator.allocate(capacity);
+    final MemorySegment compacted = allocated.reinterpret(capacity);
+    final MemorySegment previous = slottedPage;
+    int end = 0;
+    try {
+      MemorySegment.copy(previous, 0L, compacted, 0L, PageLayout.HEAP_START);
+      for (int word = 0; word < BITMAP_WORDS; word++) {
+        long populated = PageLayout.getBitmapWord(previous, word);
+        while (populated != 0L) {
+          final int slot = (word << 6) + Long.numberOfTrailingZeros(populated);
+          populated &= populated - 1L;
+          final int length = PageLayout.getDirDataLength(previous, slot);
+          MemorySegment.copy(previous, PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(previous, slot)),
+              compacted, PageLayout.heapAbsoluteOffset(end), length);
+          PageLayout.setDirEntry(compacted, slot, end, length, PageLayout.getDirNodeKindId(previous, slot));
+          end += length;
+        }
+      }
+      unbindFlyweightsOwnedBy(previous);
+    } catch (final RuntimeException | Error failure) {
+      segmentAllocator.release(allocated);
+      throw failure;
+    }
+    // Published before the former frame goes back, for the reason growSlottedPage() gives.
+    publishSlottedPage(compacted);
+    updateHeapEnd(end);
+    assert end == cachedHeapUsed : "live records of " + end + " bytes, counted " + cachedHeapUsed;
+    segmentAllocator.release(previous.reinterpret(capacity));
+  }
+
   /** Ensure append capacity without ever asking the allocator for a frame above its final class. */
   private boolean ensureInlineAppendCapacity(final int totalBytes) {
     if (totalBytes < 0 || totalBytes > PageConstants.MAX_RECORD_SIZE) {
@@ -1652,9 +1738,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (overflowSlotSidecar != null) {
       removeSideSlot(slotIndex);
     }
-    if (!references.isEmpty()) {
-      references.remove(nodeKey);
-    }
+    removeOverflowReference(nodeKey);
   }
 
   /**
@@ -1714,9 +1798,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       if (overflowSlotSidecar != null) {
         removeSideSlot(slotIndex);
       }
-      if (!references.isEmpty()) {
-        references.remove(nodeKey);
-      }
+      removeOverflowReference(nodeKey);
       return;
     }
 
@@ -1775,9 +1857,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (overflowSlotSidecar != null) {
       removeSideSlot(slotIndex);
     }
-    if (!references.isEmpty()) {
-      references.remove(nodeKey);
-    }
+    removeOverflowReference(nodeKey);
     objectKeySlotsByName = null;
     addedReferences = false;
     clearSerializedCache();
@@ -2476,10 +2556,18 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return byteHandlerInputLength;
   }
 
-  /** Drop both wire-cache representations and their associated profiling metadata. */
+  /**
+   * Drop both wire-cache representations and their associated profiling metadata. Every slot that is
+   * copied into a page comes here, and nearly always there is nothing to drop: a volatile write costs
+   * a memory fence, a read does not.
+   */
   private void clearSerializedCache() {
-    compressedSegment = null;
-    bytes = null;
+    if (compressedSegment != null) {
+      compressedSegment = null;
+    }
+    if (bytes != null) {
+      bytes = null;
+    }
     byteHandlerInputLength = UNKNOWN_BYTE_HANDLER_INPUT_LENGTH;
   }
 
@@ -2753,6 +2841,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
 
     final PageReference replacementReference = new PageReference();
+    replacementReference.requestOverflowChecksum();
     replacementReference.setPage(new OverflowPage(recordBytes));
 
     final int kindId = ((NodeKind) dataRecord.getKind()).getId();
@@ -3082,6 +3171,31 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         || kindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID && isFusedObjectNamedNumberOverflowDescriptor(slotNumber);
   }
 
+  /**
+   * Whether a record is an overflow descriptor, for a caller that has read the slot's directory entry
+   * and opened its chunk: one flag byte, where {@link #isFusedOverflowDescriptor(int)} looks the slot
+   * up again. That a descriptor has its companion is left to the lookup that follows it.
+   *
+   * @param page the slotted page
+   * @param recordBase where the record starts in it
+   * @param kindId the kind in the directory entry
+   */
+  public static boolean isFusedOverflowDescriptorAt(final MemorySegment page, final long recordBase, final int kindId) {
+    if (kindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID) {
+      final int fieldOffset =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
+      return page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT
+          + fieldOffset) == ObjectNamedNumberNode.PAYLOAD_TYPE_OVERFLOW;
+    }
+    if (kindId == FUSED_OBJECT_NAMED_STRING_KIND_ID) {
+      final int fieldOffset =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF;
+      return page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT
+          + fieldOffset) == ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW;
+    }
+    return false;
+  }
+
   private static boolean isFusedObjectNamedStringOverflowDescriptor(final MemorySegment record, final long recordBase,
       final long recordLength, final int nodeKindId) {
     if (nodeKindId != FUSED_OBJECT_NAMED_STRING_KIND_ID
@@ -3360,6 +3474,48 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * Read the kinds of this page's values if a read of these regions needs them and {@code regions}
+   * does not have them yet. They stay with the thread until {@link #noteValueKinds}, so that a caller
+   * without a guard can first check that the page was not closed meanwhile.
+   *
+   * @return whether there is something to note
+   */
+  public boolean readValueKinds(final RegionTable regions, final int regionKindMask) {
+    if (!SlotKindsScratch.isNeededFor(regionKindMask) || regions.knowsValueKinds()) {
+      return false;
+    }
+    SlotKindsScratch.get().read(this);
+    return true;
+  }
+
+  /** Give the kinds that this thread has just read to the regions of the same page. */
+  public static void noteValueKinds(final RegionTable regions) {
+    SlotKindsScratch.get().noteIn(regions);
+  }
+
+  /**
+   * Write the node kinds of the populated slots the way the stored slot directory has them: two bytes
+   * for each, the kind in the low bits of the second one.
+   *
+   * @return how many slots, or {@code -1} for a page without a slotted image
+   */
+  int slotKindsInto(final byte[] directory) {
+    final MemorySegment page = slottedPage;
+    if (page == null || overflowSlotSidecar != null) {
+      return -1;
+    }
+    int slots = 0;
+    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
+      for (long left = PageLayout.getBitmapWord(page, word); left != 0L; left &= left - 1L) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
+        directory[2 * slots + 1] = (byte) PageLayout.getDirNodeKindId(page, slot);
+        slots++;
+      }
+    }
+    return slots;
+  }
+
+  /**
    * Read a slot's parent node key straight from the slot bytes, without binding a flyweight or moving
    * a transaction cursor.
    *
@@ -3394,6 +3550,96 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // Parent keys are delta-encoded against the record's own node key.
     final long nodeKey = (getPageKey() << PageLayout.SLOT_COUNT_EXPONENT) | slotNumber;
     return DeltaVarIntCodec.decodeDeltaFromSegment(sp, dataStart + fieldOff, nodeKey);
+  }
+
+  /**
+   * Which of 64 neighbouring slots have their record in {@link #getSlottedPage()}. A reader of many
+   * records takes this once for all of them, and can then read them there, each one after
+   * {@link #expandRecord} if {@link #hasCompressedRecords}.
+   *
+   * @param word the slots from {@code 64 * word} on, 0-15
+   * @return a bit for each slot, the lowest one for the first slot
+   */
+  public long getInlineRecords(final int word) {
+    final MemorySegment page = slottedPage;
+    return page == null
+        ? 0L
+        : PageLayout.getBitmapWord(page, word);
+  }
+
+  /** Whether this page holds no record as an object, which would be newer than its bytes. */
+  public boolean hasNoRecordObjects() {
+    return records == null;
+  }
+
+  /** Whether records of this page may still have to be expanded before they can be read. */
+  public boolean hasCompressedRecords() {
+    final LazyChunkedBody lazy = lazyChunkedBody;
+    return lazy != null && !lazy.isAllMaterialized();
+  }
+
+  /**
+   * Expand the record of a slot, and the ones that are stored with it, unless that was done already.
+   *
+   * @param slotNumber the slot index (0-1023)
+   */
+  public void expandRecord(final int slotNumber) {
+    final LazyChunkedBody lazy = lazyChunkedBody;
+    if (lazy != null) {
+      lazy.ensureChunkFor(this, slotNumber);
+    }
+  }
+
+  /**
+   * Read the name key of a slot straight from the slot bytes, without binding a flyweight or moving a
+   * transaction cursor.
+   *
+   * @param slotNumber the slot index (0-1023)
+   * @return the key of the name in the dictionary of its kind
+   * @throws IllegalStateException if the slot holds no record of a kind with a name
+   */
+  public int getSlotNameKey(final int slotNumber) {
+    final MemorySegment sp = scanRecordSegment(slotNumber);
+    if (sp == null) {
+      throw new IllegalStateException("No record in slot " + slotNumber);
+    }
+    final long recordBase = scanRecordBase(sp, slotNumber);
+    final int kindId = sp.get(ValueLayout.JAVA_BYTE, recordBase) & 0xFF;
+    final int fieldIndex = NodeFieldLayout.nameKeyFieldIndexForKind(kindId);
+    if (fieldIndex < 0) {
+      throw new IllegalStateException("A record of kind " + kindId + " has no name");
+    }
+    final int fieldOffset = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fieldIndex) & 0xFF;
+    return DeltaVarIntCodec.decodeSignedFromSegment(sp,
+        recordBase + 1 + NodeFieldLayout.fieldCountForKind(kindId) + fieldOffset);
+  }
+
+  /**
+   * Read the key of a slot's left or right sibling straight from the slot bytes, without binding a
+   * flyweight or moving a transaction cursor.
+   *
+   * @param slotNumber the slot index (0-1023)
+   * @param right the right sibling, else the left one
+   * @return the key of the sibling, or {@link Fixed#NULL_NODE_KEY} if there is none
+   * @throws IllegalStateException if the slot holds no record of a kind with siblings
+   */
+  public long getSlotSiblingKey(final int slotNumber, final boolean right) {
+    final MemorySegment sp = scanRecordSegment(slotNumber);
+    if (sp == null) {
+      throw new IllegalStateException("No record in slot " + slotNumber);
+    }
+    final long recordBase = scanRecordBase(sp, slotNumber);
+    final int kindId = sp.get(ValueLayout.JAVA_BYTE, recordBase) & 0xFF;
+    final int fieldIndex = right
+        ? NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId)
+        : NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId);
+    if (fieldIndex < 0) {
+      throw new IllegalStateException("A record of kind " + kindId + " has no siblings");
+    }
+    final int fieldOffset = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fieldIndex) & 0xFF;
+    final long dataStart = recordBase + 1 + NodeFieldLayout.fieldCountForKind(kindId);
+    final long nodeKey = (getPageKey() << PageLayout.SLOT_COUNT_EXPONENT) | slotNumber;
+    return DeltaVarIntCodec.decodeDeltaFromSegment(sp, dataStart + fieldOffset, nodeKey);
   }
 
   /**
@@ -4109,66 +4355,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Decode raw bytes if this page's values are FSST-compressed; otherwise copy verbatim.
-   * {@code in[0..inLen)} is the raw bytes; decoded output goes to {@code out[outOff..)}. Returns
-   * decoded length or -1 on failure. Fixed-in-place decode: safe when
-   * {@code in == out && outOff == 0} for non-compressed passthrough (we write the same bytes). For
-   * compressed input, caller should pass distinct buffers or accept in-place overwrite since FSST
-   * expands (decoded ≥ encoded).
-   */
-  public int decodeRawIfCompressed(final byte[] in, final int inLen, final byte[] out, final int outOff) {
-    if (fsstSymbolTable == null) {
-      if (in != out || outOff != 0) {
-        System.arraycopy(in, 0, out, outOff, inLen);
-      }
-      return inLen;
-    }
-    final byte[][] symbols = fsstSymbols();
-    if (symbols.length == 0) {
-      if (in != out || outOff != 0) {
-        System.arraycopy(in, 0, out, outOff, inLen);
-      }
-      return inLen;
-    }
-    // Decode into a temp: FSST expands, so writing into `in` in-place risks
-    // overwriting unread bytes. Small (<=256) so stack-ish.
-    final byte[] tmp = in == out
-        ? new byte[inLen * 3 + 8]
-        : null;
-    final byte[] dst = tmp != null
-        ? tmp
-        : out;
-    final int dstOff = tmp != null
-        ? 0
-        : outOff;
-    int outPos = dstOff;
-    for (int pos = 0; pos < inLen;) {
-      final int b = in[pos++] & 0xFF;
-      if (b == 0xFF) {
-        if (pos >= inLen || outPos >= dst.length)
-          return -1;
-        dst[outPos++] = in[pos++];
-      } else if (b < symbols.length) {
-        final byte[] sym = symbols[b];
-        final int sl = sym.length;
-        if (outPos + sl > dst.length)
-          return -1;
-        System.arraycopy(sym, 0, dst, outPos, sl);
-        outPos += sl;
-      } else {
-        return -1;
-      }
-    }
-    final int decLen = outPos - dstOff;
-    if (tmp != null) {
-      if (decLen > out.length - outOff)
-        return -1;
-      System.arraycopy(tmp, 0, out, outOff, decLen);
-    }
-    return decLen;
-  }
-
-  /**
    * Thread-local staging buffer for FSST-compressed source bytes — one bulk copy from the
    * MemorySegment into this scratch avoids N byte- sized {@code sp.get} calls inside
    * {@link #decodeFsstInto}, which profile-dominated via MemorySegment safety-check overhead
@@ -4177,10 +4363,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   private static final ThreadLocal<byte[]> FSST_SRC_BUF = ThreadLocal.withInitial(() -> new byte[512]);
 
   /**
-   * Decode {@code length} FSST-compressed bytes starting at {@code dataOff} of {@code sp} into
-   * {@code scratch}. Mirrors {@code FSSTCompressor.decodeRawCompressed} but reads from a
-   * MemorySegment and writes into a caller-provided buffer — no allocation. Returns decoded byte
-   * count, or -1 if output overflows.
+   * Decode the {@code length} bytes a slot stores for a compressed value, from {@code dataOff} of
+   * {@code sp} into {@code scratch}. The first of them is the header {@link FSSTCompressor} writes,
+   * as in {@link FSSTCompressor#decode(byte[], byte[][])}, but the value is read from a MemorySegment
+   * and written into a caller-provided buffer — no allocation. Returns the decoded byte count, or -1
+   * if the output overflows or the bytes are damaged.
    *
    * <p>
    * Copies the compressed source into a thread-local byte[] via one {@link MemorySegment#copy} up
@@ -4196,9 +4383,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       FSST_SRC_BUF.set(src);
     }
     MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, dataOff, src, 0, length);
+    if (src[0] != FSSTCompressor.HEADER_COMPRESSED) {
+      return -1;
+    }
     int outPos = 0;
     final int scratchLen = scratch.length;
-    int pos = 0;
+    int pos = 1;
     while (pos < length) {
       final int b = src[pos++] & 0xFF;
       if (b == 0xFF) {
@@ -5071,7 +5261,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     for (long left = slots; left != 0; left &= left - 1) {
       final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
       removeSideSlot(slot);
-      references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+      StoredOverflowPages.GLOBAL.release(
+          references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot));
     }
   }
 
@@ -5889,7 +6080,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public boolean isClosed() {
-    return ((int) STATE_FLAGS_HANDLE.getVolatile(this) & CLOSED_BIT) != 0;
+    return (stateFlags & CLOSED_BIT) != 0;
   }
 
   // ===== Optimistic read stamps (Umbra/LeanStore-style, backed by FrameSlotAllocator slot versions)
@@ -6208,7 +6399,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   @Override
   public synchronized void close() {
     // Check if already closed using VarHandle
-    int currentFlags = (int) STATE_FLAGS_HANDLE.getVolatile(this);
+    int currentFlags = stateFlags;
     if ((currentFlags & CLOSED_BIT) != 0) {
       return;
     }
@@ -6229,7 +6420,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // Set closed flag using CAS (synchronized provides mutual exclusion, but CAS is still correct)
     int newFlags;
     do {
-      currentFlags = (int) STATE_FLAGS_HANDLE.getVolatile(this);
+      currentFlags = stateFlags;
       newFlags = currentFlags | CLOSED_BIT;
     } while (!STATE_FLAGS_HANDLE.compareAndSet(this, currentFlags, newFlags));
 
@@ -7184,9 +7375,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *
    * <p>
    * Handed to the page by whoever holds the context, exactly as the FSST symbol table is: the page
-   * layer cannot reach a dictionary itself, and giving it a reader would recurse into the NamePage
-   * sub-trie the dictionary lives in. Null means every tag keeps its bytes, which is the behaviour
-   * that existed before the trie lane.
+   * layer cannot reach a dictionary itself, and giving it a reader would recurse into the sub-trie of
+   * the ValuePage that the dictionary lives in. Null means every tag keeps its bytes, which is the
+   * behaviour that existed before the trie lane.
    * </p>
    *
    * <p>
@@ -8209,7 +8400,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   @Override
   public synchronized boolean acquireGuard() {
-    int flags = (int) STATE_FLAGS_HANDLE.getVolatile(this);
+    int flags = stateFlags;
     if ((flags & CLOSED_BIT) != 0) {
       return false;
     }
@@ -8241,7 +8432,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   public synchronized void releaseGuard() {
     guardCount.decrementAndGet();
-    int flags = (int) STATE_FLAGS_HANDLE.getVolatile(this);
+    int flags = stateFlags;
     if ((flags & ORPHANED_BIT) != 0) {
       // close() checks guardCount > 0 and CLOSED_BIT internally
       close();
@@ -8255,7 +8446,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   public void markOrphaned() {
     int current;
     do {
-      current = (int) STATE_FLAGS_HANDLE.getVolatile(this);
+      current = stateFlags;
       if ((current & ORPHANED_BIT) != 0) {
         return; // Already orphaned
       }
@@ -8276,7 +8467,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return true if the page has been marked as orphaned
    */
   public boolean isOrphaned() {
-    return ((int) STATE_FLAGS_HANDLE.getVolatile(this) & ORPHANED_BIT) != 0;
+    return (stateFlags & ORPHANED_BIT) != 0;
   }
 
   /**
@@ -8372,10 +8563,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // A reused frame must not retain native payload or metadata from its previous logical page.
     clearSideSlots();
 
-    // Clear references
+    // Clear references and restore history
     releaseStoredOverflowReferences();
     references.clear();
     addedReferences = false;
+    olderFragmentChecksums = null;
 
     // Clear cached data
     clearSerializedCache();
@@ -8411,6 +8603,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final boolean needsPreservation = PageLayout.isSlotPreserved(slottedPage, i);
           if (needsPreservation && !hasLogicalCarrierShadowingPreservation(i, completePageRef)) {
             // Copies inline or sidecar carrier, preserving kind, Dewey metadata and companion ref.
+            reclaimFullHeap();
             copySlotFromPage(completePageRef, i);
           }
         }
@@ -8440,6 +8633,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           // their data is already serialized to the slotted page heap via serializeToHeap() in setRecord().
           continue;
         }
+        reclaimFullHeap();
         if (record instanceof FlyweightNode fn) {
           if (fn.isBound()) {
             // Record data is already in the heap via serializeToHeap() — skip serialization.

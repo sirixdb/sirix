@@ -4,6 +4,7 @@
 
 package io.sirix.access.trx.node;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -12,8 +13,19 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.counts.CountModel;
+import io.sirix.counts.CountOracle;
+import io.sirix.access.Databases;
+import net.jqwik.api.Arbitraries;
+import net.jqwik.api.Arbitrary;
+import net.jqwik.api.Combinators;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+import net.jqwik.api.Provide;
+import net.jqwik.api.statistics.Statistics;
 import io.sirix.counts.CountSeam;
 import io.sirix.node.NodeKind;
+import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,11 +33,16 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import javax.xml.stream.XMLEventFactory;
+import javax.xml.stream.XMLEventReader;
+import javax.xml.stream.events.XMLEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Queue;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
@@ -211,29 +228,30 @@ final class SubtreeImportPositionCountTest {
 
   /**
    * TXN-901 for the sibling positions of an XML import whose text starts with a comment or a
-   * processing instruction: the shredder places such a leading record, and with it the whole import,
-   * below the anchor rather than beside it, so the counts have to follow the records wherever they
-   * are. The document root's count is written out by hand from the fixture, and every container is
-   * checked against {@link io.sirix.counts.CountOracle}, which walks child and sibling links and
-   * reads no stored count; both hold whatever the placement is, which is why nothing here asserts
-   * where the import landed. Removing the imported root element afterwards must not be refused: an
-   * ancestor whose count the import never reached would be driven below zero (TXN-902).
+   * processing instruction, with and without node hashes. The records stand beside the anchor, the
+   * leading one before the root element (JAPI-315). The document root's count is written out by hand
+   * from the fixture, and every container is checked against {@link io.sirix.counts.CountOracle},
+   * which walks child and sibling links and reads no stored count. Removing the imported root element
+   * afterwards must not be refused: an ancestor whose count the import never reached would be driven
+   * below zero (TXN-902).
    *
    * <p>
-   * A leading text is left out because it cannot be imported at all: character data before the root
-   * element is not well-formed XML, so the reader fails in the prolog. The {@code COUNTS_ROLLING}
-   * variants are left out because with node hashes the ancestors of such an import are wrong on main
-   * as well; that belongs to the placement defect, not to counts.
+   * A leading text is left out because it cannot be imported from a text: character data before the
+   * root element is not well-formed XML, so the reader fails in the prolog. See
+   * {@link #aLeadingTextOfAnEventQueueIsCounted}.
    */
-  @ParameterizedTest(name = "{0} lead={1}")
-  @CsvSource({"RIGHT_SIBLING,<!--lead-->", "LEFT_SIBLING,<!--lead-->", "RIGHT_SIBLING,<?lead x?>",
-      "LEFT_SIBLING,<?lead x?>"})
-  @DisplayName("TXN-901: an XML import asked for a sibling position counts every record it added, wherever it was placed")
-  void aSiblingImportWithALeadingRecordIsCounted(final Position position, final String lead) throws Exception {
+  @ParameterizedTest(name = "{0} {1} lead={2}")
+  @CsvSource({"COUNTS_NONE,RIGHT_SIBLING,<!--lead-->", "COUNTS_NONE,LEFT_SIBLING,<!--lead-->",
+      "COUNTS_NONE,RIGHT_SIBLING,<?lead x?>", "COUNTS_NONE,LEFT_SIBLING,<?lead x?>",
+      "COUNTS_ROLLING,RIGHT_SIBLING,<!--lead-->", "COUNTS_ROLLING,LEFT_SIBLING,<!--lead-->",
+      "COUNTS_ROLLING,RIGHT_SIBLING,<?lead x?>", "COUNTS_ROLLING,LEFT_SIBLING,<?lead x?>"})
+  @DisplayName("TXN-901: an XML import asked for a sibling position places and counts every record beside its anchor")
+  @Verifies("JAPI-315")
+  void aSiblingImportWithALeadingRecordIsCounted(final CountModel.Settings settings, final Position position,
+      final String lead) throws Exception {
     final CountModel model = CountModel.XML;
-    final String context = position + " " + lead;
-    final Path database =
-        model.create(Files.createDirectories(temporary.resolve("db")), CountModel.Settings.COUNTS_NONE);
+    final String context = settings + " " + position + " " + lead;
+    final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
 
     // Six counted records: r, a, t, b, c and d. The anchor b holds one.
     final String base = "<r><a>t</a><b><c/></b><d/></r>";
@@ -279,9 +297,18 @@ final class SubtreeImportPositionCountTest {
         // leading record, then the root element.
         importedRoot = frontier + 2;
         assertTrue(cursor.moveTo(importedRoot));
-        assertEquals(NodeKind.ELEMENT, cursor.getKind(), context + ": the imported root element");
         assertEquals("i", ((XmlNodeReadOnlyTrx) writer).getName().getLocalName(),
             context + ": the imported root element");
+        final List<Long> siblings = new ArrayList<>();
+        assertTrue(cursor.moveToParent());
+        for (boolean child = cursor.moveToFirstChild(); child; child = cursor.moveToRightSibling()) {
+          siblings.add(cursor.getNodeKey());
+        }
+        final int place = siblings.indexOf(anchor);
+        assertEquals(5, siblings.size(), context);
+        assertEquals(List.of(frontier + 1, importedRoot), position == Position.RIGHT_SIBLING
+            ? siblings.subList(place + 1, place + 3)
+            : siblings.subList(place - 2, place), context + ": beside the anchor, in the order of the text");
       }
 
       try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
@@ -310,6 +337,58 @@ final class SubtreeImportPositionCountTest {
       }
     }
     model.assertEveryRevisionExactAfterColdReopen(database, context);
+  }
+
+  /**
+   * TXN-901 for an import from an event queue, the one reader that can start with a text. A text next
+   * to a preceding text joins it and is no new record. A following element separates the leading text
+   * from the old text behind the insertion, so both texts remain distinct records.
+   */
+  @ParameterizedTest(name = "{0} {1} {2}")
+  @CsvSource(delimiter = '|',
+      value = {"COUNTS_NONE|RIGHT_SIBLING|<r><b/><d/></r>|2", "COUNTS_NONE|LEFT_SIBLING|<r><b/><d/></r>|2",
+          "COUNTS_NONE|RIGHT_SIBLING|<r><b/>x<d/></r>|2", "COUNTS_NONE|LEFT_SIBLING|<r>x<b/><d/></r>|1",
+          "COUNTS_NONE|FIRST_CHILD|<r><b>x</b><d/></r>|2", "COUNTS_NONE|RIGHT_SIBLING|<r><b/>x</r>|2",
+          "COUNTS_NONE|FIRST_CHILD|<r><b>x</b></r>|2", "COUNTS_ROLLING|RIGHT_SIBLING|<r><b/>x<d/></r>|2",
+          "COUNTS_ROLLING|LEFT_SIBLING|<r>x<b/><d/></r>|1", "COUNTS_ROLLING|FIRST_CHILD|<r><b>x</b><d/></r>|2"})
+  void aLeadingTextOfAnEventQueueIsCounted(final CountModel.Settings settings, final Position position,
+      final String base, final long added) throws Exception {
+    final CountModel model = CountModel.XML;
+    final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      model.importAsFirstChild(writer, base);
+      final NodeCursor cursor = (NodeCursor) writer;
+      cursor.moveToDocumentRoot();
+      final long before = writer.getDescendantCount();
+      assertTrue(cursor.moveToFirstChild());
+      assertTrue(cursor.moveToFirstChild());
+      while (cursor.getKind() != NodeKind.ELEMENT) {
+        assertTrue(cursor.moveToRightSibling());
+      }
+
+      final XMLEventFactory events = XMLEventFactory.newInstance();
+      final Queue<XMLEvent> queue = new ArrayDeque<>(
+          List.of(events.createStartDocument(), events.createCharacters("lead"), events.createStartElement("", "", "i"),
+              events.createEndElement("", "", "i"), events.createEndDocument()));
+      final XMLEventReader reader = XmlShredder.createQueueReader(queue);
+      final XmlNodeTrx xml = (XmlNodeTrx) writer;
+      switch (position) {
+        case FIRST_CHILD -> xml.insertSubtreeAsFirstChild(reader, XmlNodeTrx.Commit.No);
+        case LEFT_SIBLING -> xml.insertSubtreeAsLeftSibling(reader, XmlNodeTrx.Commit.No);
+        case RIGHT_SIBLING -> xml.insertSubtreeAsRightSibling(reader, XmlNodeTrx.Commit.No);
+      }
+
+      assertEquals(new QNm("i"), xml.getName(), "the cursor is on the element");
+      assertTrue(cursor.moveToLeftSibling());
+      assertEquals(NodeKind.TEXT, cursor.getKind(), "the text is before the element");
+      cursor.moveToDocumentRoot();
+      assertEquals(before + added, writer.getDescendantCount());
+      model.assertExact(writer, settings + " " + position);
+      writer.commit();
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, position.toString());
   }
 
   @ParameterizedTest(name = "{0} maxNodes={1} lead={2}")
@@ -361,6 +440,220 @@ final class SubtreeImportPositionCountTest {
     }
     CountModel.XML.assertEveryRevisionExactAfterColdReopen(database, context);
     return hash;
+  }
+
+  @ParameterizedTest(name = "{0} {1} maxNodes={2} comment={3}")
+  @MethodSource("boundaryCases")
+  @Verifies("TXN-901")
+  void aJoinedBoundaryTextIsCountedOnce(final CountModel.Settings settings, final Position position, final int maxNodes,
+      final boolean comment) throws Exception {
+    final CountModel model = CountModel.XML;
+    final Path database = model.create(Files.createDirectories(temporary.resolve("boundary")), settings);
+    try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
+      try (final NodeTrx writer = session.beginNodeTrx()) {
+        model.importAsFirstChild(writer, "<r><p><a/>right</p></r>");
+        writer.commit();
+      }
+      try (final NodeTrx writer = maxNodes == 0
+          ? session.beginNodeTrx()
+          : session.beginNodeTrx(maxNodes)) {
+        final XmlNodeTrx xml = (XmlNodeTrx) writer;
+        xml.moveToDocumentRoot();
+        xml.moveToFirstChild();
+        xml.moveToFirstChild();
+        if (position == Position.RIGHT_SIBLING) {
+          xml.moveToFirstChild();
+        } else {
+          xml.moveToFirstChild();
+          xml.remove();
+          xml.moveToDocumentRoot();
+          xml.moveToFirstChild();
+          xml.moveToFirstChild();
+        }
+        if (position == Position.LEFT_SIBLING) {
+          xml.moveToFirstChild();
+        }
+        final Queue<XMLEvent> events = new ArrayDeque<>();
+        final XMLEventFactory factory = XMLEventFactory.newInstance();
+        if (comment) {
+          events.add(factory.createComment("lead"));
+        }
+        events.add(factory.createCharacters(" "));
+        insert(xml, position, XmlShredder.createQueueReader(events));
+        xml.moveToDocumentRoot();
+        final long expected = (position == Position.RIGHT_SIBLING
+            ? 4
+            : 3)
+            + (comment
+                ? 1
+                : 0);
+        assertEquals(expected, xml.getDescendantCount());
+        model.assertExact(writer, "joined boundary, writer");
+        assertChildCounts(xml);
+        writer.commit();
+        try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+          ((NodeCursor) reader).moveToDocumentRoot();
+          assertEquals(expected, reader.getDescendantCount());
+          model.assertExact(reader, "joined boundary, reader");
+          assertChildCounts((XmlNodeReadOnlyTrx) reader);
+        }
+      }
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, "joined boundary");
+  }
+
+  static Stream<Arguments> boundaryCases() {
+    return Arrays.stream(CountModel.Settings.withCounts())
+                 .flatMap(
+                     settings -> Stream.of(Position.values())
+                                       .flatMap(
+                                           position -> Stream.of(0, 2)
+                                                             .flatMap(maxNodes -> Stream.of(false, true)
+                                                                                        .map(comment -> Arguments.of(
+                                                                                            settings, position,
+                                                                                            maxNodes, comment)))));
+  }
+
+  private enum Item {
+    TEXT, COMMENT, PI
+  }
+
+  private record Fragment(Position position, int neighbours, Item first, Item last, boolean element) {
+  }
+
+  @Provide
+  Arbitrary<List<Fragment>> fragments() {
+    return Combinators.combine(Arbitraries.of(Position.values()), Arbitraries.integers().between(0, 3),
+        Arbitraries.of(Item.values()), Arbitraries.of(Item.values()), Arbitraries.of(false, true))
+                      .as(Fragment::new)
+                      .list()
+                      .ofSize(2);
+  }
+
+  @Property(tries = 12)
+  @Verifies("TXN-901")
+  void fragmentHistoriesKeepCountsExact(@ForAll("fragments") final List<Fragment> fragments) throws Exception {
+    final List<Fragment> history = new ArrayList<>(fragments.size() + 2);
+    history.add(new Fragment(Position.FIRST_CHILD, 2, Item.TEXT, Item.TEXT, false));
+    history.add(new Fragment(Position.RIGHT_SIBLING, 2, Item.COMMENT, Item.TEXT, false));
+    history.addAll(fragments);
+    for (final boolean rolling : new boolean[] {false, true}) {
+      for (final boolean automatic : new boolean[] {false, true}) {
+        checkFragmentHistory(history, rolling, automatic);
+      }
+    }
+  }
+
+  private static void checkFragmentHistory(final List<Fragment> fragments, final boolean rolling,
+      final boolean automatic) throws Exception {
+    final Path directory = Files.createTempDirectory("boundary-counts-");
+    final CountModel model = CountModel.XML;
+    final Path database = model.create(directory, rolling
+        ? CountModel.Settings.COUNTS_ROLLING
+        : CountModel.Settings.COUNTS_NONE);
+    try {
+      try (final Database<?> db = model.open(database);
+          final ResourceSession<?, ?> session = model.session(db);
+          final NodeTrx writer = automatic
+              ? session.beginNodeTrx(2)
+              : session.beginNodeTrx()) {
+        final XmlNodeTrx xml = (XmlNodeTrx) writer;
+        xml.insertElementAsFirstChild(new QNm("r"));
+        final long root = xml.getNodeKey();
+        for (final Fragment fragment : fragments) {
+          xml.moveTo(root);
+          xml.insertElementAsFirstChild(new QNm("p"));
+          final long parent = xml.getNodeKey();
+          final boolean before = (fragment.neighbours() & 1) != 0;
+          final boolean behind = (fragment.neighbours() & 2) != 0;
+          if (fragment.position() == Position.FIRST_CHILD) {
+            if (behind)
+              xml.insertTextAsFirstChild("right");
+            else
+              xml.insertElementAsFirstChild(new QNm("a"));
+            xml.moveTo(parent);
+          } else {
+            if (before)
+              xml.insertTextAsFirstChild("left");
+            else
+              xml.insertElementAsFirstChild(new QNm("a"));
+            final long left = xml.getNodeKey();
+            if (behind)
+              xml.insertTextAsRightSibling("right");
+            else
+              xml.insertElementAsRightSibling(new QNm("b"));
+            if (fragment.position() == Position.RIGHT_SIBLING)
+              xml.moveTo(left);
+          }
+          final long anchor = xml.getNodeKey();
+          final boolean hasBoundary = switch (fragment.position()) {
+            case FIRST_CHILD -> xml.moveToFirstChild();
+            case LEFT_SIBLING -> true;
+            case RIGHT_SIBLING -> xml.moveToRightSibling();
+          };
+          final long boundary = hasBoundary && xml.getKind() == NodeKind.TEXT
+              ? xml.getNodeKey()
+              : -1;
+          xml.moveTo(anchor);
+          final XMLEventFactory factory = XMLEventFactory.newInstance();
+          final Queue<XMLEvent> events = new ArrayDeque<>();
+          events.add(event(factory, fragment.first()));
+          if (fragment.element()) {
+            events.add(factory.createStartElement("", "", "i"));
+            events.add(factory.createEndElement("", "", "i"));
+          }
+          events.add(event(factory, fragment.last()));
+          insert(xml, fragment.position(), XmlShredder.createQueueReader(events));
+          final boolean joined = boundary >= 0 && !xml.moveTo(boundary);
+          Statistics.label("joined following text").collect(joined);
+          Statistics.label("join configuration").collect(rolling, automatic, joined);
+          Statistics.label("position").collect(fragment.position());
+          Statistics.label("neighbours").collect(fragment.neighbours());
+          model.assertExact(writer, fragment.toString());
+          assertChildCounts(xml);
+          writer.commit();
+        }
+        for (int revision = 1; revision <= session.getMostRecentRevisionNumber(); revision++) {
+          try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+            model.assertExact(reader, "history revision " + revision);
+            assertChildCounts((XmlNodeReadOnlyTrx) reader);
+          }
+        }
+      }
+    } finally {
+      Databases.removeDatabase(database);
+      Files.delete(directory);
+    }
+  }
+
+  private static XMLEvent event(final XMLEventFactory factory, final Item item) {
+    return switch (item) {
+      case TEXT -> factory.createCharacters(" ");
+      case COMMENT -> factory.createComment("comment");
+      case PI -> factory.createProcessingInstruction("pi", "data");
+    };
+  }
+
+  private static void insert(final XmlNodeTrx xml, final Position position, final XMLEventReader reader) {
+    switch (position) {
+      case FIRST_CHILD -> xml.insertSubtreeAsFirstChild(reader, XmlNodeTrx.Commit.No);
+      case LEFT_SIBLING -> xml.insertSubtreeAsLeftSibling(reader, XmlNodeTrx.Commit.No);
+      case RIGHT_SIBLING -> xml.insertSubtreeAsRightSibling(reader, XmlNodeTrx.Commit.No);
+    }
+  }
+
+  private static void assertChildCounts(final XmlNodeReadOnlyTrx xml) {
+    for (final long key : CountOracle.expectedCounts(xml).keySet()) {
+      xml.moveTo(key);
+      final long stored = xml.getChildCount();
+      long children = 0;
+      if (xml.moveToFirstChild()) {
+        do {
+          children++;
+        } while (xml.moveToRightSibling());
+      }
+      assertEquals(children, stored, "child count of " + key);
+    }
   }
 
   private static void assertCounts(final NodeReadOnlyTrx trx, final long top, final long anchor, final long baseRecords,

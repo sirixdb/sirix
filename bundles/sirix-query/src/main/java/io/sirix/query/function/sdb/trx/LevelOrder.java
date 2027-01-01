@@ -60,22 +60,26 @@ public final class LevelOrder extends AbstractFunction {
     final StructuredDBItem<?> item = ((StructuredDBItem<?>) args[0]);
 
     final int depth = FunUtil.getInt(args, 1, "depth", Integer.MAX_VALUE, null, false);
-    final var axis = LevelOrderAxis.newBuilder(item.getTrx()).filterLevel(depth).includeNonStructuralNodes().build();
-
     if (item instanceof XmlDBNode) {
-      return getXmlNodeSequence(item, axis);
+      return getXmlNodeSequence(item, depth);
     } else if (item instanceof JsonDBItem) {
-      return getJsonItemSequence(item, axis);
+      return getJsonItemSequence(item, depth);
     } else {
       throw new IllegalStateException("Node type not supported.");
     }
   }
 
-  private Sequence getJsonItemSequence(final StructuredDBItem<?> item, final LevelOrderAxis axis) {
+  /** An axis is used up by one pass, so that each pass over the sequence takes its own. */
+  private static LevelOrderAxis axisFrom(final StructuredDBItem<?> item, final int depth) {
+    return LevelOrderAxis.newBuilder(item.getTrx()).filterLevel(depth).includeNonStructuralNodes().build();
+  }
+
+  private Sequence getJsonItemSequence(final StructuredDBItem<?> item, final int depth) {
     final JsonDBItem jsonItem = (JsonDBItem) item;
     return new LazySequence() {
       @Override
       public Iter iterate() {
+        final LevelOrderAxis axis = axisFrom(item, depth);
         return new BaseIter() {
           @Override
           public Item next() {
@@ -93,11 +97,12 @@ public final class LevelOrder extends AbstractFunction {
     };
   }
 
-  private Sequence getXmlNodeSequence(final StructuredDBItem<?> item, final LevelOrderAxis axis) {
+  private Sequence getXmlNodeSequence(final StructuredDBItem<?> item, final int depth) {
     final XmlDBNode node = (XmlDBNode) item;
     return new LazySequence() {
       @Override
       public Iter iterate() {
+        final LevelOrderAxis axis = axisFrom(item, depth);
         return new BaseIter() {
           Stream<?> stream;
 

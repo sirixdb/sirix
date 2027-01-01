@@ -88,6 +88,9 @@ public final class PageBackedVectorStore implements VectorStore {
   /** Whether the metadata node has been created. */
   private boolean metadataInitialized;
 
+  /** The vector read or changed last. The graph asks for several of its properties in a row. */
+  private VectorNode lastNode;
+
   /**
    * Construct a new PageBackedVectorStore.
    *
@@ -167,10 +170,14 @@ public final class PageBackedVectorStore implements VectorStore {
    * Load metadata from an existing index tree (for reopening after commit).
    *
    * @param metadataKey the node key of the metadata record
+   * @throws IllegalStateException if the index was not created
    */
   public void loadMetadata(final long metadataKey) {
-    this.metadataNodeKey = metadataKey;
     final VectorIndexMetadataNode metadata = storageEngineWriter.getRecord(metadataKey, IndexType.VECTOR, indexNumber);
+    if (metadata == null) {
+      throw new IllegalStateException("Vector index " + indexNumber + " was not created");
+    }
+    this.metadataNodeKey = metadataKey;
     this.cachedEntryPointKey = metadata.getEntryPointKey();
     this.cachedMaxLevel = metadata.getMaxLevel();
     this.metadataInitialized = true;
@@ -187,44 +194,41 @@ public final class PageBackedVectorStore implements VectorStore {
 
   @Override
   public float[] getVector(final long nodeKey) {
-    final VectorNode node = storageEngineWriter.getRecord(nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.getVector();
+    return node(nodeKey).getVector();
   }
 
   @Override
   public long[] getNeighbors(final long nodeKey, final int layer) {
-    final VectorNode node = storageEngineWriter.getRecord(nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.getNeighbors(layer);
+    return node(nodeKey).getNeighbors(layer);
   }
 
   @Override
   public int getNeighborCount(final long nodeKey, final int layer) {
-    final VectorNode node = storageEngineWriter.getRecord(nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.getNeighborCount(layer);
+    return node(nodeKey).getNeighborCount(layer);
   }
 
   @Override
   public int getMaxLayer(final long nodeKey) {
-    final VectorNode node = storageEngineWriter.getRecord(nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.getMaxLayer();
+    return node(nodeKey).getMaxLayer();
   }
 
   @Override
   public void setNeighbors(final long nodeKey, final int layer, final long[] neighbors, final int count) {
     final VectorNode node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.VECTOR, indexNumber);
     node.setNeighbors(layer, neighbors, count);
+    lastNode = node;
+  }
+
+  private VectorNode node(final long nodeKey) {
+    VectorNode node = lastNode;
+    if (node == null || node.getNodeKey() != nodeKey) {
+      node = storageEngineWriter.getRecord(nodeKey, IndexType.VECTOR, indexNumber);
+      if (node == null) {
+        throw new IllegalArgumentException("No vector node at key: " + nodeKey);
+      }
+      lastNode = node;
+    }
+    return node;
   }
 
   @Override
@@ -295,6 +299,7 @@ public final class PageBackedVectorStore implements VectorStore {
       throw new IllegalArgumentException("No vector node at key: " + nodeKey);
     }
     node.markDeleted();
+    lastNode = node;
 
     // Decrement node count in metadata.
     if (metadataInitialized && metadataNodeKey >= 0) {
@@ -309,11 +314,7 @@ public final class PageBackedVectorStore implements VectorStore {
 
   @Override
   public boolean isDeleted(final long nodeKey) {
-    final VectorNode node = storageEngineWriter.getRecord(nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.isDeleted();
+    return node(nodeKey).isDeleted();
   }
 
   /**

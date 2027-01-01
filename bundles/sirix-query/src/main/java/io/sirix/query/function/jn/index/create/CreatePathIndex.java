@@ -1,6 +1,8 @@
 package io.sirix.query.function.jn.index.create;
 
+import io.sirix.query.WriterAdmission;
 import java.util.Set;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.json.JsonDBItem;
 import io.brackit.query.QueryContext;
@@ -26,7 +28,6 @@ import io.sirix.query.compiler.optimizer.PlanCache;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 
 import java.util.HashSet;
-import java.util.Optional;
 
 /**
  * Function for creating path indexes on stored documents, optionally restricted to a set of paths.
@@ -36,6 +37,11 @@ import java.util.Optional;
  * <li><code>jn:create-path-index($doc as json-item(), $paths as xs:string*) as json-item()</code></li>
  * <li><code>jn:create-path-index($doc as json-item()) as json-item()</code></li>
  * </ul>
+ *
+ * <p>
+ * The index becomes part of the write transaction of the resource and is saved by its commit. A
+ * query that changes nothing else has to call {@code sdb:commit($doc)} afterwards to keep it.
+ * </p>
  *
  * @author Max Bechtold
  * @author Johannes Lichtenberger
@@ -58,36 +64,23 @@ public final class CreatePathIndex extends AbstractFunction {
 
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
-    if (args.length != 2 && args.length != 3) {
-      throw new QueryException(new QNm("No valid arguments specified!"));
-    }
-
     final JsonDBItem document = (JsonDBItem) args[0];
     final JsonNodeReadOnlyTrx rtx = document.getTrx();
     final JsonResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, document);
 
-    final Optional<JsonNodeTrx> optionalWriteTrx = resourceSession.getNodeTrx();
-    final JsonNodeTrx wtx = optionalWriteTrx.orElseGet(() -> resourceSession.beginNodeTrx());
-
-    if (rtx.getRevisionNumber() < resourceSession.getMostRecentRevisionNumber()) {
-      wtx.revertTo(rtx.getRevisionNumber());
-    }
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     // Use wtx.getRevisionNumber() to get the same index controller that the node transaction
     // and storage engine use internally. This ensures indexes are correctly shared and serialized.
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
-
-    if (controller == null) {
-      throw new QueryException(new QNm("Document not found: " + ((Str) args[1]).stringValue()));
-    }
 
     final Set<Path<QNm>> paths = new HashSet<>();
     if (args.length > 1 && args[1] != null) {
       final Iter it = args[1].iterate();
       Item next = it.next();
       while (next != null) {
-        paths.add(Path.parse(((Str) next).stringValue(), io.brackit.query.util.path.PathParser.Type.JSON));
+        paths.add(JsonPathText.parse(((Str) next).stringValue()));
         next = it.next();
       }
     }

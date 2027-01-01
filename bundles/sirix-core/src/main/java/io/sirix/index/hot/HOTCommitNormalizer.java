@@ -91,6 +91,10 @@ public final class HOTCommitNormalizer {
     int slot = 0;
     while (result.getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES && slot < result.getNumChildren()) {
       final PageReference childRef = result.getChildReference(slot);
+      if (log.isParkedHOTLeaf(childRef)) {
+        slot++;
+        continue;
+      }
       final PageContainer childOwner = log.get(childRef);
       if (childOwner == null || !(childOwner.getModified() instanceof HOTIndirectPage child)) {
         slot++;
@@ -134,6 +138,10 @@ public final class HOTCommitNormalizer {
     boolean repairHeight = false;
     for (int slot = 0; slot < page.getNumChildren(); slot++) {
       final PageReference childRef = page.getChildReference(slot);
+      if (log.isParkedHOTLeaf(childRef)) {
+        // A leaf has nothing to normalize, and its height is known without reading it back.
+        continue;
+      }
       final PageContainer childOwner = log.get(childRef);
       Page child = childOwner == null
           ? childRef.getPage()
@@ -166,6 +174,9 @@ public final class HOTCommitNormalizer {
     // Only an accepted fold needs these clean boundary roots. Never unpack leaf entries.
     int height = 1;
     for (int retained = 0; retained < count; retained++) {
+      if (writer.getLog().isParkedHOTLeaf(scratch.children[retained])) {
+        continue;
+      }
       final Page resolved = resolveChild(scratch.children[retained], writer);
       // A subsequent load can evict this page and clear its reference; consume metadata now.
       if (resolved instanceof HOTIndirectPage indirect) {
@@ -178,6 +189,9 @@ public final class HOTCommitNormalizer {
   private static void repairHeight(final HOTIndirectPage page, final StorageEngineWriter writer) {
     int height = 1;
     for (int child = 0; child < page.getNumChildren(); child++) {
+      if (writer.getLog().isParkedHOTLeaf(page.getChildReference(child))) {
+        continue;
+      }
       final Page resolved = resolveChild(page.getChildReference(child), writer);
       if (resolved instanceof HOTIndirectPage indirect) {
         height = Math.max(height, indirect.getHeight() + 1);

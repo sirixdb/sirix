@@ -6,6 +6,8 @@ package io.sirix.page;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.BitSet;
+
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -232,32 +234,28 @@ final class FormatReservationsTest {
   }
 
   @Test
-  @DisplayName("only slot 1 of a page with 13 known slots is refused as permanently unassigned")
-  void onlyTheRevisionRootSlotIsRetired() {
-    for (final int knownSlots : new int[] {0, 1, 4, 12, 14, 1024}) {
-      FormatReservations.refuseRetiredReferenceSlot(knownSlots, true);
-      FormatReservations.refuseRetiredReferenceSlot(knownSlots, false);
+  @DisplayName("a revision root with slot 1, 13 or 14 is refused by the name of what the slot is for")
+  void theThreeUnassignedSlotsOfARevisionRootAreNamed() {
+    FormatReservations.refuseUnassignedRevisionRootSlots(new BitSet());
+    final BitSet assigned = new BitSet();
+    for (final int slot : new int[] {0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15}) {
+      assigned.set(slot);
     }
-    FormatReservations.refuseRetiredReferenceSlot(13, false);
-    assertEquals(
-        "Unknown reference slot 1 — reference slot 1 of a revision root page is permanently unassigned in this"
-            + " format and is never written",
-        assertThrows(IllegalStateException.class,
-            () -> FormatReservations.refuseRetiredReferenceSlot(13, true)).getMessage());
+    FormatReservations.refuseUnassignedRevisionRootSlots(assigned);
+    assertSlotRefused(1, "Unknown reference slot 1 — reference slot 1 of a revision root page is permanently unassigned"
+        + " in this format and is never written");
+    assertSlotRefused(13, "Unknown reference slot 13 — reference slot 13 of a revision root page is reserved for the"
+        + " erasure log and is not supported in this version; the page was written by a newer version");
+    assertSlotRefused(14, "Unknown reference slot 14 — reference slot 14 of a revision root page is taken by the shape"
+        + " table of a row form and is not supported in this version; the page was written by a newer version");
   }
 
-  @Test
-  @DisplayName("only slot 13 of a page with 13 known slots is described as reserved for the erasure log")
-  void onlyTheRevisionRootSlotNamesTheErasureLog() {
-    final String unknown = "Unknown reference slot";
-    final String reserved = unknown + " — reference slot 13 of a revision root page is reserved for the erasure log"
-        + " and is not supported in this version; the page was written by a newer version";
-    for (final int knownSlots : new int[] {0, 1, 4, 12, 13, 14, 1024}) {
-      assertEquals(knownSlots == 13
-          ? reserved
-          : unknown, FormatReservations.refusedReferenceSlotMessage(knownSlots, true, unknown), "slots " + knownSlots);
-      assertEquals(unknown, FormatReservations.refusedReferenceSlotMessage(knownSlots, false, unknown),
-          "slots " + knownSlots);
-    }
+  private static void assertSlotRefused(final int slot, final String message) {
+    final BitSet slots = new BitSet();
+    slots.set(0);
+    slots.set(slot);
+    slots.set(15);
+    assertEquals(message, assertThrows(IllegalStateException.class,
+        () -> FormatReservations.refuseUnassignedRevisionRootSlots(slots)).getMessage());
   }
 }
