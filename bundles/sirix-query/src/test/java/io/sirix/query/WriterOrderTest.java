@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
@@ -118,9 +119,9 @@ final class WriterOrderTest {
    * that first one can take them, and never waits for somebody who waits for them.
    */
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void whoWaitsHoldsNothingThatComesLater(final boolean reversed) throws InterruptedException {
-    final List<Target> ordered = inOrder();
+  @CsvSource({"2, false", "2, true", "5, false", "5, true"})
+  void whoWaitsHoldsNothingThatComesLater(final int resources, final boolean reversed) throws InterruptedException {
+    final List<Target> ordered = inOrder().subList(0, resources);
     final List<Target> updates = new ArrayList<>(ordered);
     if (reversed) {
       Collections.reverse(updates);

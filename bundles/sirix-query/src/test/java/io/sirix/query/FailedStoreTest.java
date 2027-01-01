@@ -20,7 +20,9 @@ import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.access.trx.node.json.JsonIndexController;
+import io.sirix.api.ResourceReplacement;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.StorageType;
@@ -602,6 +604,16 @@ final class FailedStoreTest {
         added.getTrx().close();
         if (name != null) {
           collection.remove(collection.getDatabase().getResourceID(name));
+        }
+      }
+      // Into a resource that exists without a root element, and into the one a replacement has reserved.
+      final Database<XmlResourceSession> database = collection.getDatabase();
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("empty").build()));
+      try (ResourceReplacement replacement = database.beginResourceReplacement("kept")) {
+        for (final String name : List.of("empty", replacement.stagedResourceName())) {
+          final XmlDBNode added = collection.add(name, new DocumentParser("<!--c--><r><a/></r><?last i?>"));
+          assertEquals("last", added.getName().stringValue());
+          added.getTrx().close();
         }
       }
     }
