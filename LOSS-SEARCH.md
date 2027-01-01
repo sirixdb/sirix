@@ -211,3 +211,6 @@ another process compares every revision with the model. Product code is not chan
   `XQDY0041`. QRY-901 is not kept there, but nothing is changed without notice.
 - The change file of a commit can be missing or damaged after a power loss. It is then refused and the
   diff is computed, as FMT-218 says.
+- A bulk import into a document that is empty because its content was removed or reverted is refused with
+  `bulk adoption requires unwritten territory` when the resource has already given out more than 1,023
+  node keys. Nothing is stored, and after a rollback the transaction goes on correctly. main does the same.
