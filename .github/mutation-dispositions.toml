@@ -4167,34 +4167,6 @@ the mask of a field of no bits makes it 0, the answer without the load. At this 
 makes one extra constant-time step."""
 
 # TXN-504, TXN-707: the ends of three waits, from the changed-line PIT report.
-[[mutant]]
-class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
-method = "acquireFlushPermitUntilProgressStalls"
-descriptor = "(Z)Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [116]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "ab29bcc3e4130e188cb701ecfd5d997e97bcdba2"
-justification = """The comparison ends the wait for a flush once the time since its last progress has
-reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
-apart, and there by one extra constant-time step: one more poll interval, after which it
-writes the flush or gives it up with the same error.
-The stall time is a lower bound of the wait (TXN-504)."""
-
-[[mutant]]
-class = "io.sirix.access.trx.page.NodeStorageEngineWriter$SnapshotAppendExecutor"
-method = "acquireOccupiedAdmission"
-descriptor = "(JJJ)Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [93]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "1515be59ef4056f6981c811b4709135ea7b9f84c"
-justification = """The comparison ends the wait for a place in the queue of the flushes when nothing of the stall time
-remains. The mutant differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: the
-semaphore is asked once more without a wait, and the next comparison ends the wait with the same answer. A place that is free in
-that step is as right as none: the stall time is a lower bound of the wait (TXN-708 clause 4)."""
 
 [[mutant]]
 class = "io.sirix.access.trx.page.BoundedParallelPass"
@@ -4210,6 +4182,20 @@ differs for a single input, a remaining time of exactly 0 ns, and there by one e
 returns at once, the clock is read again, and the next comparison ends the wait with the same error. A helper that
 leaves in that step ends the pass as complete, which is as right as the error: the stall time is a lower bound of the
 wait (TXN-707 clause 6), and it had not been exceeded."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter$SnapshotAppendExecutor"
+method = "acquireOccupiedAdmission"
+descriptor = "(JJJ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [93]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1515be59ef4056f6981c811b4709135ea7b9f84c"
+justification = """The comparison ends the wait for a place in the queue of the flushes when nothing of the stall time
+remains. The mutant differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: the
+semaphore is asked once more without a wait, and the next comparison ends the wait with the same answer. A place that is free in
+that step is as right as none: the stall time is a lower bound of the wait (TXN-708 clause 4)."""
 
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
@@ -4368,6 +4354,21 @@ leave the position behind it and allocate nothing. Within CONV-201's boundary-st
 decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
 extra step there is a loop over at most eight bytes that are already in the same cache line or its
 neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "acquireFlushPermitUntilProgressStalls"
+descriptor = "(Z)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [116]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ab29bcc3e4130e188cb701ecfd5d997e97bcdba2"
+justification = """The comparison ends the wait for a flush once the time since its last progress has
+reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
+apart, and there by one extra constant-time step: one more poll interval, after which it
+writes the flush or gives it up with the same error.
+The stall time is a lower bound of the wait (TXN-504)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.BoundedParallelSort"
