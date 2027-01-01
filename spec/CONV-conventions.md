@@ -1585,9 +1585,9 @@ MUST NOT cancel its runs because a newer one exists.
 - **Gap/note:** In 300 measured runs every failure macOS found was in a test of its `core-non-index` job, where the storage, file and crash tests are; `core-index` and `query` found none, waited 47 and 55 minutes at the median, and found no runner at all in about half of the last 100 runs. Linux ARM found no failure of its own either, but a download failure hid its results in 28 of the last 100 runs, so it keeps its jobs.
 
 Linux x86 runs every test of every module. Windows and Linux ARM run every module's tests except the
-suites tagged heavy, on every pull request the rule of CONV-501 lets them start for. macOS runs, on a
-pull request, the `sirix-core` tests outside `io.sirix.index` and the isolated test tasks; its index
-and query tests run for every push to `main`, for release branches and nightly.
+suites tagged heavy, on every pull request the rule of CONV-501 lets them start for. macOS runs
+`core-non-index` and the isolated test tasks on a pull request; its `core-index` and query tests
+run for every push to `main`, for release branches and nightly.
 
 Before running the tests, the build MUST check the compiled `sirix-core` test classes against both
 partitions. A missing class, a class selected twice or an empty lane MUST fail the check. The
@@ -1597,8 +1597,10 @@ On Linux x86 the four lanes are `hot-property`, `remaining-index`, `storage` and
 first two divide the index tree. Outside it, `storage` includes the package trees on one list and
 `non-index` takes everything else. Each job keeps its 35-minute limit. When coverage is requested,
 all four MUST supply test results and execution data. The other platforms keep the two complementary
-filters `index` and `non-index`, with the heavy tests excluded. The macOS pull request exception above
-still applies.
+filters `index` and `non-index`, with the heavy tests excluded. The `index` filter includes the
+`io.sirix.index`, `io.sirix.axis`, `io.sirix.diff` and `io.sirix.settings` package trees;
+`non-index` takes the complement. All four trees run on every eligible pull request on Linux x86,
+Linux arm64 and Windows, and on macOS for `main`, release branches and nightly.
 
 The isolated test tasks of `sirix-core`, which the partition by `coreTestLane` does not cover, MUST
 run in exactly one `sirix-core` job of each platform, the `non-index` one, and MUST run when no
