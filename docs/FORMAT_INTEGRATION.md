@@ -69,13 +69,15 @@ removed later. To take out part 5, revert the three first.
 | Node histories of more than ten revisions in the packed form | 2026-12-26 | [NODE_HISTORY_LAYOUT_STUDY](NODE_HISTORY_LAYOUT_STUDY.md#choices-a-maintainer-could-take-differently) |
 | Joined lists (FMT-244), if a lookup is no slower than on main | 2026-12-26 | [below](#nodes-that-change-together) |
 | A page that cannot be read is reported as an error (FMT-248) | 2026-12-26 | [FMT-248](../spec/FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read) |
+| M1, the checksum in every reference (FMT-249) as an XXH3-64 in eight bytes, and the compact parent pages (part 7, FMT-228 to FMT-232): merged as they are | 2027-01-01 | [FORMAT_PULL_REQUEST](FORMAT_PULL_REQUEST.md#decisions-of-the-project-owner) |
+| Every page checksum becomes a CRC32C in four bytes, in a pull request of its own before 2027-01-10 | 2027-01-01 | the same |
 
 All of them hold on one condition: nothing gets measurably slower, for reads and for commits.
 
-**Still open**, both decided after the timing, both removable until then:
-
-* **M1**, the checksum in every reference (FMT-249). [How to take it out](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs).
-* **The compact parent pages** (part 7, FMT-228 to FMT-232). [How to take them out](#taking-a-part-out).
+Two things are slower than on main and were accepted on 2027-01-01 until the step to CRC32C: the first 40 to 100
+commits of a process, and a cold read in a process that has just started
+([figures and cause](FORMAT_PULL_REQUEST.md#decisions-of-the-project-owner)). Both parts can still be taken out:
+[M1](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs), [the compact parent pages](#taking-a-part-out).
 
 ## Decisions where the parts met
 
@@ -419,7 +421,8 @@ range once while it grows, but one that stays small and changes rarely stays in 
 commit has returned.
 
 **A limit on the leaves of the aggregate tree removes it, and it is built in** (FMT-604): a leaf splits before its
-slots take more than 4,128 bytes, two full chunks of a part. It is one line in the constructor of
+slots take more than 10,320 bytes, five full chunks of a part (the first limit was 4,128 bytes, two chunks; the
+count that moved it is at the end of this section). It is one line in the constructor of
 `TemporalAggregateStorage`, the rule the change log already has, and a rule of the writer: no byte of any page gets
 another meaning, a reader accepts every split, and it can also change after the format is frozen. Counted on 2026-12-30
 on the final reader, for the publication of one changed record, instructions of all threads of the program:
@@ -456,6 +459,36 @@ store without a limit and with 4,128 bytes, against main:
 
 One run each; two runs of the same code differ by up to 5 %. One read is above main with and without the limit, the
 extrema of SH1 at the first revision. SH1 t100k grows by 0.1 % with the limit, the store of one part per group by 1.9 %.
+
+**The limit is five chunks since 2026-12-31.** The counts above ran 200 publications after 600. Over a longer history
+two chunks do not hold: the keys of a tree grow with the commits, a leaf that has split is seldom filled again, and
+after 10,000 publications the two trees of a store of 1,500 records hold 19,127 and 19,968 leaves of 1.7 and 1.2
+slots under roots of height 10 and 13, where main holds 3,815 and 1,258 leaves under roots of height 9 and 8. One
+publication then reads 11 to 13 different leaves where main reads 7, and more nodes above them. Counted for one
+publication of one changed record, with the checks of
+[FMT-311](../spec/FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log),
+after 200, 800, 2,000 and 10,000 publications (mean of 100 each; instructions of the publishing thread, read calls of
+that thread, growth of the store for one commit and its publication between 2,000 and 10,000):
+
+| Limit | Instructions against main | Read calls against main | Store growth |
+|---|---|---|---:|
+| main, no limit | 4.51, 3.16, 2.91, 2.69 million | 61.7, 78.5, 80.4, 81.4 | 116,457 |
+| 2 chunks | −14.1 %, −5.6 %, +5.0 %, +3.6 % | +3.1 %, −10.3 %, +3.2 %, −0.5 % | 88,146 |
+| 4 chunks | −4.8 %, −8.3 %, −9.7 %, −2.5 % | +4.1 %, −17.3 %, −13.3 %, −1.6 % | 89,194 |
+| **5 chunks** | −12.8 %, −1.6 %, −10.9 %, −15.0 % | −4.5 %, −17.6 %, −17.7 %, −13.5 % | 89,194 |
+| 6 chunks | −2.5 %, −1.9 %, −6.4 %, −13.8 % | +1.6 %, −20.1 %, −15.5 %, −9.5 % | 90,243 |
+| 8 chunks | +3.8 %, −13.0 %, −4.1 %, −10.5 % | −0.2 %, −24.1 %, −18.5 %, −12.0 % | 90,243 |
+| 16 chunks | +15.0 %, +33.1 %, +13.9 %, +22.5 % | −5.8 %, −22.8 %, −20.6 %, −16.2 % | 95,486 |
+| no limit | +23.2 %, +30.7 %, +19.5 %, +37.0 % | −14.6 %, −30.7 %, −27.6 %, −21.7 % | 99,680 |
+
+A larger leaf costs instructions, because it is copied and written as a whole, and a smaller one costs reads. Five
+chunks is the smallest limit with instructions at or below main at all four marks and read calls at or below main at
+the first; four chunks make 4.1 % more read calls after 200 publications. A second count of main gave 4.33, 3.12, 2.93
+and 2.73 million instructions. With five chunks the two trees hold 5,762 and 3,952 leaves of 5.5 and 6.1 slots after 10,000 publications, under
+roots of height 9 and 10. SH1 Q6 warm, the one query
+that was said to cost more because of the small leaves, takes 11.93 to 12.00 million instructions with two chunks and
+11.94 to 12.12 million on main (five processes each, 150 runs to warm up, 300 counted). The reads of the table above
+were counted with two chunks and are timed again with five.
 
 ### Nodes that change together
 
@@ -501,6 +534,11 @@ bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> [stage
 It builds main and this branch once and runs the kits of the parts on these two builds: `build`, `count`, `warm`,
 `cold`, `write`, or a phase and a kit such as `write-hot-leaf`. Its header lists the stages, how long each took,
 and the variables. Start with `count`, which needs no quiet machine.
+
+The timed processes of the change-log kit touch their heap before the first operation (`-XX:+AlwaysPreTouch`, both
+builds). Without it a read that allocates into heap memory which no collection has freed yet takes one page fault
+for every 4 KB it allocates and a third more time, until the first large young collection of the process, and where
+that collection falls among the measured reads differs from build to build.
 
 The checksums of [FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) have a stage of
 their own, `checksums`. Its arms are the commit that added them and its parent, so nothing else differs: the commits

@@ -698,8 +698,8 @@ final class HOTLeafSectionsPropertyTest {
 
   /**
    * A key in a larger buffer ends at its length, also when it is no longer than what all keys of the
-   * leaf begin with, and whatever an earlier key left behind it. A leaf of 16 to 32 keys as bytes is
-   * searched with a routing index.
+   * leaf begin with, whatever an earlier key left behind it and however few bytes the buffer has
+   * behind it. A leaf of 16 to 32 keys as bytes is searched with a routing index.
    */
   @Example
   @Verifies("FMT-234")
@@ -726,11 +726,15 @@ final class HOTLeafSectionsPropertyTest {
           try (HOTLeafPage leaf = reader.read(image)) {
             HOTLeafFrames.assertProbes(leaf, entries, probes, form + " " + reader + " length " + length);
             for (final byte[] probe : probes) {
-              for (final int behind : new int[] {0, 1, 0x77, 0xff}) {
-                final byte[] buffer = Arrays.copyOf(probe, probe.length + 11);
-                Arrays.fill(buffer, probe.length, buffer.length, (byte) behind);
-                assertEquals(leaf.findEntry(probe), leaf.findEntry(buffer, probe.length),
-                    form + " " + reader + " length " + length + ", behind the key " + behind);
+              // The buffer ends at the key, within the eight bytes that one load of the key's last
+              // word takes, or far behind them.
+              for (final int more : new int[] {0, 1, 4, 5, 7, 11}) {
+                for (final int behind : new int[] {0, 1, 0x77, 0xff}) {
+                  final byte[] buffer = Arrays.copyOf(probe, probe.length + more);
+                  Arrays.fill(buffer, probe.length, buffer.length, (byte) behind);
+                  assertEquals(leaf.findEntry(probe), leaf.findEntry(buffer, probe.length), form + " " + reader
+                      + " length " + length + ", " + more + " bytes behind the key, each " + behind);
+                }
               }
             }
           }

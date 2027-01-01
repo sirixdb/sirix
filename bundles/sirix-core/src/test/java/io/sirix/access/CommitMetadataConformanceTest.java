@@ -10,6 +10,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.RevisionInfo;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.io.IOStorage;
 import io.sirix.io.StorageType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -19,6 +20,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -29,6 +32,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -187,27 +191,34 @@ final class CommitMetadataConformanceTest {
 
   @ParameterizedTest
   @EnumSource(DatabaseType.class)
-  void aCommitWithoutAMessageWritesTheSameBytesWhateverItsPredecessorSaid(final DatabaseType type) throws Exception {
-    final long afterSilence = bytesOfAnEmptyCommitAfter(type, null);
-    final long afterLongMessage = bytesOfAnEmptyCommitAfter(type, uncompressible(32 * 1024));
-    assertEquals(afterSilence, afterLongMessage);
+  void aCommitWithoutAMessageStoresNoMessageOfItsPredecessor(final DatabaseType type) throws Exception {
+    final String message = uncompressible();
+    final byte[] start = message.substring(0, 36).getBytes(StandardCharsets.UTF_8);
+
+    anEmptyCommitAfter(type, null);
+    final long afterSilence = writtenByRevision(type, 2).length;
+    anEmptyCommitAfter(type, message);
+    final byte[] predecessor = writtenByRevision(type, 1);
+    final byte[] emptyCommit = writtenByRevision(type, 2);
+
+    // The store holds a message as its bytes, so the search can find one that was copied.
+    assertTrue(occursIn(predecessor, start), "the commit with the message stores it as its bytes");
+    assertFalse(occursIn(emptyCommit, start), "the commit without a message stores the message of its predecessor");
+    // The message has 32 KiB. A place in the file takes as many bytes as its number needs, so the
+    // longer
+    // file of the second store can cost the widths of a few numbers and the alignment of a page.
+    final long difference = Math.abs(afterSilence - emptyCommit.length);
+    assertTrue(difference < 64, () -> "a commit without a message wrote " + afterSilence + " bytes after a commit "
+        + "without one and " + emptyCommit.length + " after a commit with " + message.length() + " characters");
   }
 
   /**
-   * The bytes from the revision root of an empty commit to the root of the next one, where the first
-   * of the two follows a commit with {@code message}. The size of the file says nothing, since it
-   * grows ahead of the commits. The offsets in a revision root take fewer bytes near the start of a
-   * file, so a long text in the document comes first in each history.
+   * A store with a commit that says {@code message} in revision 1 and two commits of nothing after
+   * it.
    */
-  private long bytesOfAnEmptyCommitAfter(final DatabaseType type, final String message) throws Exception {
+  private void anEmptyCommitAfter(final DatabaseType type, final String message) throws Exception {
     create(type, StorageType.FILE_CHANNEL, VersioningType.SLIDING_SNAPSHOT);
-    try (final var database = open(type, ALICE);
-        final var session = database.beginResourceSession(RESOURCE);
-        final var writer = session.beginNodeTrx()) {
-      insert(writer);
-      insertText(writer, uncompressible(128 * 1024));
-      writer.commit(message);
-    }
+    commit(type, ALICE, message);
     for (int i = 0; i < 2; i++) {
       try (final var database = open(type, ALICE);
           final var session = database.beginResourceSession(RESOURCE);
@@ -215,20 +226,42 @@ final class CommitMetadataConformanceTest {
         writer.commit();
       }
     }
+  }
+
+  /**
+   * The bytes of the data file from the revision root of {@code revision} to the root of the next
+   * one. The size of the file says nothing, since it grows ahead of the commits.
+   */
+  private byte[] writtenByRevision(final DatabaseType type, final int revision) throws Exception {
     try (final var database = open(type, ALICE); final var session = database.beginResourceSession(RESOURCE)) {
-      final var storage = StorageType.getStorage(session.getResourceConfig());
+      final ResourceConfiguration configuration = session.getResourceConfig();
+      final var storage = StorageType.getStorage(configuration);
       try (final var reader = storage.createReader()) {
-        return reader.getRevisionFileData(3).offset() - reader.getRevisionFileData(2).offset();
+        final long from = reader.getRevisionFileData(revision).offset();
+        final long to = reader.getRevisionFileData(revision + 1).offset();
+        final Path file = configuration.getResource()
+                                       .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                                       .resolve(IOStorage.FILENAME);
+        return Arrays.copyOfRange(Files.readAllBytes(file), Math.toIntExact(from), Math.toIntExact(to));
       } finally {
         storage.close();
       }
     }
   }
 
-  /** A text that no codec shortens to nothing: consecutive pseudo-random identifiers. */
-  private static String uncompressible(final int length) {
-    final StringBuilder text = new StringBuilder(length + 36);
-    for (int i = 0; text.length() < length; i++) {
+  private static boolean occursIn(final byte[] bytes, final byte[] sought) {
+    for (int at = 0; at + sought.length <= bytes.length; at++) {
+      if (Arrays.equals(bytes, at, at + sought.length, sought, 0, sought.length)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 32 KiB that no codec shortens to nothing: consecutive pseudo-random identifiers. */
+  private static String uncompressible() {
+    final StringBuilder text = new StringBuilder(32 * 1024);
+    for (int i = 0; text.length() < 32 * 1024; i++) {
       text.append(UUID.nameUUIDFromBytes(new byte[] {(byte) i, (byte) (i >> 8)}));
     }
     return text.toString();
@@ -289,15 +322,6 @@ final class CommitMetadataConformanceTest {
       xml.moveToDocumentRoot();
       xml.moveToFirstChild();
       xml.insertElementAsFirstChild(new QNm("e"));
-    }
-  }
-
-  /** Adds a text below the node that {@link #insert} just added. */
-  private static void insertText(final NodeTrx writer, final String text) {
-    if (writer instanceof JsonNodeTrx json) {
-      json.insertStringValueAsFirstChild(text);
-    } else {
-      ((XmlNodeTrx) writer).insertTextAsFirstChild(text);
     }
   }
 

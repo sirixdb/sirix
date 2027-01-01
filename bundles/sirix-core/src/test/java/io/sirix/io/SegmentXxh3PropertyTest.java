@@ -11,6 +11,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Random;
 import net.jqwik.api.ForAll;
@@ -51,6 +52,34 @@ final class SegmentXxh3PropertyTest {
     }
   }
 
+  @Test
+  @DisplayName("every length in a byte buffer of either order, whose position, limit and order stay")
+  void everyLengthInAByteBufferHasTheChecksumOfTheFormat() {
+    final byte[] bytes = new byte[EVERY_LENGTH_UP_TO + Long.BYTES];
+    new Random(0xb0f_fe2L).nextBytes(bytes);
+    final ByteBuffer direct = ByteBuffer.allocateDirect(bytes.length).put(0, bytes);
+    // A read-only buffer over an array gives its array to nobody, so its words are read from the buffer
+    // too.
+    final ByteBuffer readOnly = ByteBuffer.wrap(bytes).asReadOnlyBuffer();
+    for (int length = 0; length <= EVERY_LENGTH_UP_TO; length++) {
+      final int offset = length % Long.BYTES;
+      final ByteOrder order = (length & 8) == 0
+          ? ByteOrder.LITTLE_ENDIAN
+          : ByteOrder.BIG_ENDIAN;
+      final long expected = MODEL.hashBytes(bytes, offset, length);
+      for (final ByteBuffer buffer : new ByteBuffer[] {direct, readOnly}) {
+        final String name = (buffer.isDirect()
+            ? "direct "
+            : "read-only ") + length;
+        buffer.clear().position(offset).limit(offset + length).order(order);
+        assertEquals(expected, HashAlgorithm.XXH3.computeHashLong(buffer), name);
+        assertEquals(offset, buffer.position(), name);
+        assertEquals(offset + length, buffer.limit(), name);
+        assertEquals(order, buffer.order(), name);
+      }
+    }
+  }
+
   @Property(tries = 200)
   void pagesOfAnyContentAndLength(@ForAll final long seed, @ForAll @IntRange(max = 200_000) final int length,
       @ForAll @IntRange(max = 7) final int offset, @ForAll final boolean oneByteOnly) {
@@ -74,5 +103,25 @@ final class SegmentXxh3PropertyTest {
     assertEquals(MODEL.hashBytes(new byte[SegmentXxh3.SHORT_INPUT + 1]), SegmentXxh3.hash(shortest));
     final var asSliceValue = shortest.asSlice(1);
     assertThrows(IllegalArgumentException.class, () -> SegmentXxh3.hash(asSliceValue));
+  }
+
+  @Test
+  @DisplayName("the loop over a byte buffer refuses a short input, the other byte order and a range past the limit")
+  void theLoopOverAByteBufferRefusesWhatItCannotHash() {
+    final int shortest = SegmentXxh3.SHORT_INPUT + 1;
+    final byte[] bytes = new byte[2 * shortest];
+    new Random(0x1_e55L).nextBytes(bytes);
+    final ByteBuffer little = ByteBuffer.allocateDirect(bytes.length).put(0, bytes).order(ByteOrder.LITTLE_ENDIAN);
+    assertEquals(MODEL.hashBytes(bytes, 3, shortest), SegmentXxh3.hash(little, 3, shortest));
+    assertThrows(IllegalArgumentException.class, () -> SegmentXxh3.hash(little, 3, shortest - 1));
+
+    final ByteBuffer big = little.duplicate().order(ByteOrder.BIG_ENDIAN);
+    assertThrows(IllegalArgumentException.class, () -> SegmentXxh3.hash(big, 3, shortest));
+
+    // The limit bounds the range, not the capacity: the bytes behind it belong to another page.
+    little.limit(shortest + 2);
+    assertEquals(MODEL.hashBytes(bytes, 2, shortest), SegmentXxh3.hash(little, 2, shortest));
+    assertThrows(IndexOutOfBoundsException.class, () -> SegmentXxh3.hash(little, 3, shortest));
+    assertThrows(IndexOutOfBoundsException.class, () -> SegmentXxh3.hash(little, -1, shortest));
   }
 }

@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -160,6 +161,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the default lane to one seed, which still runs all four versioning types.
  * </p>
  */
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class HOTStructuralPropertyTest {
 
   private static final String PROPERTY = "sirix.hot.property.";

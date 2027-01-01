@@ -120,7 +120,7 @@ artifacts {
 }
 
 // CONV-504. The same Gradle patterns drive test and the compiled-class check below.
-// Keep the storage package list in one place. New packages fall into non-index.
+// Keep each package list in one place. New packages fall into non-index.
 // See docs/CI_CORE_HEADROOM.md for the workload behind this cut.
 def hotPropertyClasses = 'io/sirix/index/hot/HOTStructuralPropertyTest*.class'
 def indexClasses = 'io/sirix/index/**/*.class'
@@ -133,9 +133,12 @@ def linuxCoreLanes = [
         'storage': new PatternSet().include(storageClasses),
         'non-index': new PatternSet().exclude(indexClasses).exclude(storageClasses)
 ]
+def platformIndexClasses = ['index', 'axis', 'diff', 'settings'].collect {
+    "io/sirix/${it}/**/*.class".toString()
+}
 def platformCoreLanes = [
-        'index': new PatternSet().include(indexClasses),
-        'non-index': new PatternSet().exclude(indexClasses)
+        'index': new PatternSet().include(platformIndexClasses),
+        'non-index': new PatternSet().exclude(platformIndexClasses)
 ]
 
 tasks.register('verifyCoreTestLanes') {
@@ -480,6 +483,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.access.ResourceSettingsReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.NarrowSubsetSearchAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.HOTSubInsertAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.HOTInsertComparisonAllocationBudgetTest'
     }
 }
 
@@ -866,6 +870,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/hot/page/HOTNodeLookupAllocationTest*.class'
     exclude 'io/sirix/index/hot/NarrowSubsetSearchAllocationTest*.class'
     exclude 'io/sirix/index/hot/HOTSubInsertAllocationTest*.class'
+    exclude 'io/sirix/index/hot/HOTInsertComparisonAllocationBudgetTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
     exclude 'io/sirix/budget/ReadableRecordAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'

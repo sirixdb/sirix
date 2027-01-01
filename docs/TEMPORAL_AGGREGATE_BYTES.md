@@ -231,6 +231,12 @@ Point reads of many deltas for the sums are level, within the variation of the c
 for the other trees were counted before a delta candidate was read with two loads instead of four;
 that change lowered the two extrema rows for the last revision of SH1 and for many deltas.
 
+Elapsed time of one of these reads is above main: the sum of one group over many deltas, read with an evicted page
+cache in reads 11 to 30 of a new process, takes 1.73 ms against 1.47 ms (+15.9 %, and +12.5 % in a second run of 20
+pairs). The checksums of the 17 pages it reads take 255,710 of its 2.64 million instructions until the last compiler
+tier has their loop, and 40,727 afterwards. It was accepted on 2027-01-01 until every page checksum is a CRC32C
+([decision](FORMAT_PULL_REQUEST.md#decisions-of-the-project-owner)).
+
 ### Commits of one record
 
 Over 24 commits of one record, main stored 319,934 bytes in the time-of-day store and the narrow form
@@ -266,9 +272,11 @@ against 26,863 at 300 rows.
 
 This part alone does not remove it. TXN-313 and the leaf sections remove the case of 20,000 rows and most of the
 others. What is left goes with a limit on the leaves of the aggregate tree (FMT-604): a leaf splits before its slots
-take more than 4,128 bytes, two full chunks. With it a publication of one record stores 6,117 bytes at 1,500 rows
-where main stores 15,402, and 11,050 against 35,194 at 20,000 rows; the instructions, and what the limit costs reads,
-are [counted with the joined format](FORMAT_INTEGRATION.md#small-aggregate-trees). The publication runs after the
+take more than 10,320 bytes, five full chunks. With a limit of two chunks (4,128 bytes), the first one tried, a
+publication of one record stored 6,117 bytes at 1,500 rows where main stores 15,402, and 11,050 against 35,194 at
+20,000 rows; with five chunks the store grows by 1 % more for each commit than with two, and by 23 % less than on
+main. The instructions, and what the limit costs reads, are
+[counted with the joined format](FORMAT_INTEGRATION.md#small-aggregate-trees). The publication runs after the
 commit has returned. The kit times this case as `commit/1500/1` and `publish/1500/1`; 1,500 rows are the worst size
 of the table.
 

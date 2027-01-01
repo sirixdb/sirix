@@ -9,9 +9,12 @@ import io.sirix.durability.Phrases;
 import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
 import io.sirix.durability.StoredXmlHistory;
+import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,9 +23,12 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -50,6 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 2, 3 and 8, {@code -Dsirix.history.seed} is the first seed.
  */
 @Isolated
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class StoredHistoryPowerLossTest {
 
   private static final int COUNT = Integer.getInteger("sirix.history.crashes", 0);
@@ -70,6 +77,15 @@ final class StoredHistoryPowerLossTest {
 
   @TempDir
   Path directory;
+
+  /**
+   * The stores name their files by the real path, and the recording storage compares with it. On
+   * macOS the temporary directory lies behind a link.
+   */
+  @BeforeEach
+  void realDirectory() throws IOException {
+    directory = directory.toRealPath();
+  }
 
   private final AtomicLong sequence = new AtomicLong();
   private final Map<Path, PowerLossRecorder> recorders = new TreeMap<>();
@@ -190,7 +206,9 @@ final class StoredHistoryPowerLossTest {
           files.put(name, IS_DIRECTORY);
         } else if (target(name) == null) {
           try {
-            final byte[] bytes = Files.readAllBytes(path);
+            final byte[] bytes = path.endsWith(".lock")
+                ? lockFile(path)
+                : Files.readAllBytes(path);
             final byte[] known = last.get(name);
             files.put(name, Arrays.equals(bytes, known)
                 ? known
@@ -204,6 +222,23 @@ final class StoredHistoryPowerLossTest {
       throw new UncheckedIOException(e);
     }
     smallFiles.put(instant, files);
+  }
+
+  /**
+   * The lock file of the open database. Its first octet is locked and never written; Windows refuses
+   * to read a locked octet, so the read starts behind it.
+   */
+  private static byte[] lockFile(final Path path) throws IOException {
+    try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+      final ByteBuffer bytes = ByteBuffer.allocate(Math.toIntExact(channel.size()));
+      if (bytes.capacity() > 1) {
+        bytes.position(1);
+        while (bytes.hasRemaining() && channel.read(bytes, bytes.position()) >= 0) {
+          // Until the end of the file or of the buffer.
+        }
+      }
+      return bytes.array();
+    }
   }
 
   private static TargetFile target(final Path name) {
