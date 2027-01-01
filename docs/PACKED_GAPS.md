@@ -167,14 +167,16 @@ not decoded either: the numbers behind the change are shifted. This is done for 
 
 | One key, mean over whole cycles of 16 | Instructions | Allocated | Cache misses |
 |---|---:|---:|---:|
-| add to 1,000, gaps 1 to 15 | 11,948 → 11,218 | 1,397 → 511 | 71 → 21.8 |
-| add to 1,000, gaps to 1,000 | 32,426 → 27,846 | 2,439 → 787 | 119 → 85.4 |
-| add to 100,000, gaps 1 to 15 | 64,674 → 60,356 | 4,945 → 780 | 814 → 681 |
-| remove from 1,000, gaps 1 to 15 | 11,621 → 11,021 | 1,048 → 511 | 63 → 21.8 |
-| remove from 1,000, gaps to 1,000 | 33,520 → 29,023 | 2,438 → 793 | 125 → 89.3 |
-| remove from 100,000, gaps 1 to 15 | 26,200 → 21,762 | 5,835 → 908 | 263 → 106 |
+| add to 1,000, gaps 1 to 15 | 11,948 → 11,347 | 1,397 → 511 | 71 → 22.2 |
+| add to 1,000, gaps to 1,000 | 32,426 → 27,813 | 2,439 → 781 | 119 → 83.5 |
+| add to 100,000, gaps 1 to 15 | 27,984 → 23,629 | 5,203 → 834 | 286 → 144 |
+| remove from 1,000, gaps 1 to 15 | 11,621 → 11,044 | 1,048 → 511 | 63 → 22.0 |
+| remove from 1,000, gaps to 1,000 | 33,520 → 28,707 | 2,438 → 768 | 125 → 95.4 |
+| remove from 100,000, gaps 1 to 15 | 33,656 → 29,536 | 5,524 → 903 | 345 → 204 |
 
-What is allocated belongs to the pages that the writer changes; the change of the list itself allocates nothing.
+What is allocated belongs to the pages that the writer changes; the change of the list itself allocates nothing. The rows for 100,000 are counted after 860,000 changes.
+A list of that length is packed again so rarely that the compiler takes that long: after the first 115,000 changes the same case took 31,498 instructions today and 40,971
+with packed gaps, the mean of adding and removing. So until its code is compiled, a writer that changes long lists is slower than today.
 
 | A commit that changes 100 lists | Instructions | Allocated | Bytes written | Cache misses |
 |---|---:|---:|---:|---:|
