@@ -16,6 +16,7 @@ import io.sirix.api.Movement;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
@@ -61,7 +62,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the indexes have to equal those of a resource that is built anew from the tree, node by node, and
  * indexed afterwards. With automatic commits, a step may store revisions; each of them has to hold
  * the tree before the step or the one after it. Only an import may also store a part of its content
- * (TXN-905): the nodes it read first.
+ * (TXN-905): the nodes it read first. The path statistics of a stored revision count the values
+ * that its document has (JAPI-321).
  *
  * <p>
  * Texts are kept below elements: the document node takes them, but no parser would read them back.
@@ -285,6 +287,7 @@ public final class XmlTopLevelHistory {
     database.createResource(ResourceConfiguration.newBuilder(name)
                                                  .useDeweyIDs(true)
                                                  .buildPathSummary(true)
+                                                 .buildPathStatistics(true)
                                                  .descendantCounts(true)
                                                  .versioningApproach(storage.versioning())
                                                  .maxNumberOfRevisionsToRestore(storage.window())
@@ -854,11 +857,44 @@ public final class XmlTopLevelHistory {
         final PathSummaryReader summary = session.openPathSummary(revision)) {
       final Tree tree = expected.document().copy();
       compare(rtx, summary, session.getRtxIndexController(revision), storage, definitions, expected, tree, when);
+      compareValueCounts(rtx, summary, when);
       return new State(tree, expected.paths(), expected.assignments(), expected.indexes());
     }
   }
 
   /** The document as {@link Tree#toString()} writes it. */
+  /** JAPI-321: a path counts the texts and attributes that the document has there. */
+  private static void compareValueCounts(final XmlNodeReadOnlyTrx rtx, final PathSummaryReader summary,
+      final String when) {
+    final Map<Long, Long> counts = new TreeMap<>();
+    rtx.moveToDocumentRoot();
+    final var nodes = new DescendantAxis(rtx);
+    while (nodes.hasNext()) {
+      final long node = nodes.nextLong();
+      final boolean text = rtx.getKind() == NodeKind.TEXT;
+      if (text) {
+        rtx.moveToParent();
+      }
+      if (rtx.getKind() != NodeKind.COMMENT) {
+        counts.merge(rtx.getPathNodeKey(), text
+            ? 1L
+            : 0L, Long::sum);
+      }
+      rtx.moveTo(node);
+      for (int i = 0, attributes = rtx.getAttributeCount(); i < attributes; i++) {
+        rtx.moveToAttribute(i);
+        counts.merge(rtx.getPathNodeKey(), 1L, Long::sum);
+        rtx.moveTo(node);
+      }
+    }
+    final Map<Long, Long> found = new TreeMap<>();
+    for (final long path : counts.keySet()) {
+      assertTrue(summary.moveTo(path), when);
+      found.put(path, summary.getPathNode().getStatsValueCount());
+    }
+    assertEquals(counts, found, () -> when + ": values of the paths");
+  }
+
   private static String read(final XmlNodeReadOnlyTrx rtx) {
     final Tree tree = new Tree(NodeKind.XML_DOCUMENT, "", "");
     assertTrue(rtx.moveToDocumentRoot());

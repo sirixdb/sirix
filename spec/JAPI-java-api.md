@@ -785,6 +785,18 @@ XML 1.0 (5.1) tells a processor to stop applying declarations at the first param
 
 **Work.** The option costs a document that names no external definition nothing. The load looks at the characters before the root element once to see whether there is a declaration. A document without one MUST be read as if this requirement did not exist: no further pass, no work and no allocation for each element, attribute or text. The load keeps no more of a document than the characters before its root element, whatever kind of source gives them: memory MUST follow the number of those characters, and MUST NOT be reserved for the longest there could be. A source that a caller has read ahead from is read from where it stands.
 
+### JAPI-321 — The statistics of an XML path are about the values it has
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`transferValueStatistics`
+- **Verified by:** [XmlPathStatisticsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlPathStatisticsTest.java); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. No query reads the statistics of an XML path yet.
+
+On a resource with path statistics, the count of a path class MUST be the number of values the revision has there: the texts below an element of that path, and the attributes of that path. Comments and processing instructions are in no statistics, so an edit of one MUST NOT change them. A node that gets another path class by a move or a rename takes the values below it along. A smallest or largest value that is not marked as uncertain MUST be one of the values of the path. A removal MAY mark them and MAY leave the estimate of distinct values too high. A resource without path statistics does no work for this.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -844,3 +856,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-318 | See [JAPI-318 verification](#japi-318--a-load-keeps-the-content-of-an-xml-document). | partial |
 | JAPI-319 | See [JAPI-319 verification](#japi-319--writing-out-an-xml-document-keeps-its-content). | partial |
 | JAPI-320 | See [JAPI-320 verification](#japi-320--one-interpretation-of-a-document-type-definition). | implemented |
+| JAPI-321 | See [JAPI-321 verification](#japi-321--the-statistics-of-an-xml-path-are-about-the-values-it-has). | partial |
