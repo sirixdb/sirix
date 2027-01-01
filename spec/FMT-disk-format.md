@@ -3377,7 +3377,8 @@ A writer MUST store a chunk of up to 64 ordinals as a plain posting and a longer
 MUST NOT be longer than 8,195 bytes. How many ordinals go into a block is left to the writer, and so a reader MUST NOT expect a certain number.
 The writer of 1.0 fills blocks of 128. A change touches the blocks that it falls into and copies the bytes of all others. Where the new gaps of such a block
 fit to its `g` and `w`, and its first ordinal stays, the block keeps both, and only the numbers of the new gaps and the place of those behind them change; else it is packed again. The writer cuts a block that has more
-than 256 ordinals after a change, and joins one that has less than 64 with the next. Where the bytes of a value decide how it is placed, on a side page or
+than 256 ordinals after a change, and joins one that has less than 64 with the next. More than 64 changes at once come only from uniting two lists; then
+all of the chunk is packed again. Where the bytes of a value decide how it is placed, on a side page or
 in which leaf of a load, and whether its changes are deltas, a long list counts two bytes for each ordinal and 59 more, but not more than 8,195, whatever it takes. So a commit writes no more
 lists again than with that many bytes. It takes the bitmap when packed gaps are longer, and leaves it
 when it has fewer ordinals than bytes of bits.

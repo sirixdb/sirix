@@ -171,12 +171,17 @@ not decoded either: the numbers behind the change are shifted. This is done for 
 
 What is allocated belongs to the pages that the writer changes; the change of the list itself allocates nothing.
 
-| A commit that changes 100 lists of 1,000 | Instructions | Allocated | Bytes written | Cache misses |
+| A commit that changes 100 lists | Instructions | Allocated | Bytes written | Cache misses |
 |---|---:|---:|---:|---:|
-| add, gaps 1 to 15 | 20.19 M → 16.96 M | 1,650,338 → 458,920 | 26,568 → 10,312 | 263,451 → 185,746 |
-| add, gaps to 1,000 | 36.89 M → 36.71 M | 1,323,500 → 1,071,244 | 36,955 → 34,993 | 199,113 → 194,736 |
-| remove, gaps 1 to 15 | 83.28 M → 70.33 M | 891,029 → 437,996 | 16,325 → 8,517 | 1,150,296 → 921,814 |
-| remove, gaps to 1,000 | 165.40 M → 166.62 M | 839,785 → 677,321 | 87,200 → 57,193 | 2,140,155 → 2,143,708 |
+| add to 1,000, gaps 1 to 15 | 16.60 M → 12.79 M | 1,223,539 → 449,019 | 17,823 → 8,246 | 205,047 → 128,281 |
+| add to 1,000, gaps to 1,000 | 36.92 M → 36.78 M | 1,210,722 → 1,020,782 | 37,150 → 34,413 | 218,466 → 215,132 |
+| add to 650, gaps to 1,000 | 25.79 M → 25.23 M | 913,653 → 723,602 | 23,051 → 22,279 | 146,668 → 141,546 |
+| remove from 1,000, gaps 1 to 15 | 21.78 M → 20.47 M | 939,399 → 448,680 | 17,649 → 8,227 | 251,114 → 235,540 |
+| remove from 1,000, gaps to 1,000 | 35.78 M → 35.28 M | 1,203,456 → 1,018,460 | 37,169 → 34,391 | 199,743 → 193,118 |
+| remove from 650, gaps to 1,000 | 27.00 M → 27.10 M | 909,528 → 722,434 | 23,102 → 22,302 | 169,571 → 171,027 |
+
+The mean of 288 commits after as many others, each with one key for every list; the keys come back in turn, so that the lists keep their length. Two runs of the same case differ by up to
+2 %, because the compiler does not inline the same calls each time. So the last row, 0.4 % more instructions, is no more than equal; an earlier run of it gave 0.7 % less.
 
 Writing the keys of 20, 200 and 2,000 live names takes 2,638, 36,568 and 603,890 instructions instead of 8,733, 103,463 and 1,338,385, and 200, 1,640 and 16,072
 bytes instead of 1,976, 16,400 and 165,416.
