@@ -1,24 +1,19 @@
-# CI: XML import cleanup and root-diff lookup
+# CI: the staged document of an import, and a default position in xn:diff
 
 - Fix / issue: PR #1744; CI run 53072736264.
-- Symptom: the aggregate verdict failed on PIT and Sonar's new-code reliability gate.
-- Trigger: Sonar S2095 at the private staging allocations in both XML and JSON imports;
-  PIT removed `oldPositions.defaultReturnValue(-1)` in `XmlDiffScript.replaceRootElement`.
-- Root cause: Sonar does not follow the cleanup method reference passed to
-  `StagedDatabase.release` from `finally`. Both imports already close staging on success and
-  failure, while release logs cleanup errors so they cannot hide a committed revision (TXN-307).
-  The root-diff lookup's missing-key guard overlaps the inserted/replaced classifications:
-  a new document child absent from the old document children cannot be a retained neighbour.
-- Resolution: suppress S2095 only at the two allocations, with the cleanup invariant beside
-  each. Record the exact surviving PIT identity with its QRY-901 equivalence argument and
-  CONV-201 boundary-cost qualification. No import or diff behavior changes.
-- Why tests missed it: these are analysis findings, not an observed persistence failure.
-  The unchanged tests intentionally cannot distinguish equivalent diff scripts.
-- Regression evidence: `XmlDiffScriptTest` compares emitted operations and replays scripts
-  against the independently stored target revision, including root replacement and both diff
-  directions. `ImportCommitFailureTest` checks the stored revision, released ownership and
-  staging cleanup after injected failures; `StagedDatabaseTest` checks cleanup and failure
-  preservation. Run them with `:sirix-query:test` and `:sirix-core:test` test filters.
-- Lesson: follow cleanup through the shared release boundary before replacing it with
-  try-with-resources: a throwing close after publication can conceal success. See the
-  accompanying lesson fragment.
+- Symptom: the verdict was red for two findings of SonarCloud (java:S2095) and one undetected mutant.
+- Trigger: S2095 at the private staging database of the XML and of the JSON import; the mutant removes
+  `oldPositions.defaultReturnValue(-1)` in `XmlDiffScript.replaceRootElement`.
+- Root cause: both imports gave the staged document up by hand in a `finally`, because closing it could
+  throw and so hide a revision that is stored (JAPI-310 rule 6, TXN-307). Every user of the staging
+  database had to know that. The mutant changes nothing that can be seen: a node that the old revision
+  does not hold beside its root element is always reported as inserted or as a replacement, and both are
+  refused before its position counts.
+- Resolution: `PrivateStagingDatabase.close` keeps the rule itself. It logs a removal that fails and throws
+  nothing, so both imports use try-with-resources. The mutant has a disposition with that argument.
+- Why tests missed it: no test made the removal fail after the commit, and none asked for the writer of the
+  target while it was taken and the staged document was open.
+- Regression test: `ImportStagingRemovalTest` (`:sirix-core:test`), for XML and JSON. With a `close` that
+  throws, its cases for a stored revision fail.
+- Lesson: a rule about closing belongs to the class that is closed, not to each of its users. See
+  [LESSONS](../LESSONS.md).

@@ -1,4 +1,4 @@
 ---
 kind: row
 ---
-| An analyzer may miss a resource closed through a method reference in `finally`. | Trace all exits through the shared cleanup helper before changing ownership. Keep TXN-307's successful commit visible even if cleanup fails; scope any justified analyzer suppression to the allocation. | [XML import CI findings](postmortems/xml-import-ci-findings.md), `ImportCommitFailureTest` |
+| Two imports closed their staged document by hand, because its `close` could throw and hide a stored revision. An analyzer saw a leak, and the obvious repair, try-with-resources, would have reported a stored import as failed. | Give the rule to the class that is closed: a `close` that runs after the outcome is decided logs its failure and throws nothing. Prove it with a removal that does fail after the commit. | [XML import CI findings](postmortems/xml-import-ci-findings.md), `ImportStagingRemovalTest` |

@@ -96,17 +96,11 @@ public final class JsonFMSEImport {
     // The database must not be replaced or removed while its directory holds the staged document.
     try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
       ResourceAccessScope.checkWrite(target);
-      // Closed in finally through release: cleanup must not hide a stored revision (TXN-307).
-      @SuppressWarnings("java:S2095")
-      final var staging = new PrivateStagingDatabase(databasePath);
-      try {
+      try (final var staging = new PrivateStagingDatabase(databasePath)) {
         return staging.scope().call(() -> {
           shredding.accept(staging.database());
           return importStaged(target, staging.database());
         });
-      } finally {
-        // Not in the header above: a revision that is stored must not be hidden by a failed removal.
-        StagedDatabase.release(staging::close);
       }
     }
   }
