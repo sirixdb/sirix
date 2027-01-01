@@ -38,10 +38,10 @@ final class ScanReadExpr implements Expr {
       return expression;
     }
     // An aggregate function is annotated on its argument, count(distinct-values(...)) on that of the
-    // inner function.
+    // inner function: the scan stands for everything down to the annotated node.
     AST annotated = node;
     Object source = annotated.getProperty("VECTORIZED_SOURCE_REF");
-    for (int depth = 0; source == null && depth < 2 && annotated.getChildCount() != 0; depth++) {
+    while (source == null && annotated.getChildCount() != 0) {
       annotated = annotated.getChild(0);
       source = annotated.getProperty("VECTORIZED_SOURCE_REF");
     }

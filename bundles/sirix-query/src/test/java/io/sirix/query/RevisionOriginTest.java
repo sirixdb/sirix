@@ -26,11 +26,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -147,6 +150,33 @@ final class RevisionOriginTest {
         }
       }
       assertEquals(2, members);
+    }
+  }
+
+  /**
+   * A descendant step answers in document order with items of the revision it starts from, wherever
+   * the name stands: on one path or several, beside the start or below it.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '`',
+      value = {"{\"c\":1}|1", "{\"a\":{\"b\":{\"c\":1}}}|1", "{\"a\":{\"c\":1},\"b\":{\"c\":2}}|1 2",
+          "{\"c\":1,\"b\":{\"a\":{\"c\":2}}}|1 2", "[{\"b\":{\"c\":1}},{\"b\":{\"c\":2}}]|1 2",
+          "[{\"c\":1},{\"b\":{\"c\":2}}]|1 2"})
+  void anItemOfADescendantStepHasTheOriginOfItsStart(final String document, final String answer) {
+    json.create("d", "r", document);
+    for (final boolean named : new boolean[] {true, false}) {
+      final String start = named
+          ? "jn:doc('d','r',1)"
+          : "jn:doc('d','r')";
+      final Sequence found = new Query(SirixCompileChain.createWithJsonStore(json), start + "=>>c").execute(context);
+      final StringJoiner values = new StringJoiner(" ");
+      try (final Iter items = found.iterate()) {
+        for (Item item = items.next(); item != null; item = items.next()) {
+          values.add(item.toString());
+          assertEquals(named, ((JsonDBItem) item).getTrx().isRevisionRequested(), document);
+        }
+      }
+      assertEquals(answer, values.toString(), document);
     }
   }
 
