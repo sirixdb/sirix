@@ -84,7 +84,9 @@ The verdict of each benchmark is *improvement*, *unchanged*, *regression* or *un
 | `load`, `CONTRACTS` | 0.91 to 0.97 (before the repair of 31 December 1.07 to 1.12) | above 1.02 |
 | `load`, `OWN_FIELDS` | 1.00 to 1.02 | above 1.04 |
 
-Against the joined format the ratios are the same to within 0.02, but for commits and queries of the aggregates of Supply History 1 (Q6, Q8), which are where the two formats differ.
+Against the joined format the ratios of reads, axes, commits and loads are the same to within 0.05. Queries differ more: cold ones are at 0.84 (ClickBench), 0.91 (JSONBench) and 0.65 (Supply History 1); 13 warm ones of ClickBench are 1 to 4 % above it
+([which](ROW_FORM_COUNTS.md#what-is-dearer-than-in-the-joined-format)), so look at these first. `commit` of the kit has one record and every page; commits of 200 and of 20,000 records have been counted only
+([table](ROW_FORM_COUNTS.md#commits-of-1-200-and-20000-records)).
 
 **What a time can show that no count can.** The counts are instructions and simulated cache misses with the C2 compiler of OpenJDK. They say nothing about branch prediction, prefetching and vector units, nor
 about GraalVM. If the laptop runs GraalVM, say so with the result. Two places where I would look first: a `TIME` on the held page, where the text is built from a number, with 0.95 the closest of all reads; and the
