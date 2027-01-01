@@ -26,12 +26,13 @@
   answer read in between could have been kept as well.
 - Why tests missed it: the tests of a live writer called the executor directly and asserted the `null`.
   None ran a query through the compiler and compared it with the document, and none had a second thread.
-- Regression test: `LiveWriterArrayFieldPropertyTest` (fixed histories and random ones with inserts,
-  removals, rollbacks, commits and reverts, every answer against the interpreter over the same
+- Regression test: `LiveWriterArrayFieldRegressionTest` (fixed histories) and
+  `LiveWriterArrayFieldPropertyTest` (random histories with inserts, removals, rollbacks, commits
+  and reverts, every answer against the interpreter over the same
   transaction) and `TimedCommitRootCheckTest` (the timed commit held between its engines). Before the
-  repair every test of the first class failed, and the root check failed or finished in the middle of
-  the commit. After it all pass, and the first class also asserts that plain sums and groups are still served by the projection.
-  `./gradlew :sirix-query:test --tests '*LiveWriterArrayFieldPropertyTest' --tests '*TimedCommitRootCheckTest'`
+  repair every test of the property class failed, and the root check failed or finished in the middle of
+  the commit. After it all pass; the scalar-edit case also asserts that plain sums and groups are still served by the projection.
+  `./gradlew :sirix-query:test --tests '*LiveWriterArrayFieldRegressionTest' --tests '*LiveWriterArrayFieldPropertyTest' --tests '*TimedCommitRootCheckTest'`
 - Lesson: see [`docs/LESSONS.md`](../LESSONS.md), added through `docs/lessons.d/live-writer-projection-queries.md`.
 
 ## The other checks on a live writer
