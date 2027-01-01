@@ -1090,7 +1090,7 @@ tests = ["io.sirix.node.json.StringNodeTest", "io.sirix.node.LeafHashTest", "io.
 # The streaming shredder's behavior tests use the public JsonStreamingShredder name.
 [[association]]
 class = "io.sirix.rest.KotlinJsonStreamingShredder"
-tests = ["io.sirix.rest.JsonStreamingShredderTest", "io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.ShredderBackPressureTest"]
+tests = ["io.sirix.rest.JsonStreamingShredderTest", "io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.ShredderBackPressureTest", "io.sirix.rest.JsonStreamingDocumentContractTest"]
 
 # VER-206 and REST-222 cover linked writes, revision-width changes and their serialized history.
 [[association]]
