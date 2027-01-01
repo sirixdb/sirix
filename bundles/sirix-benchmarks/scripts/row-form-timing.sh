@@ -6,8 +6,8 @@
 #   row-form-timing.sh <old commit> <new commit> <output directory> [stage...]
 #
 # The output directory is one below /var/tmp/sirix-bitemporal: the programs of Supply History 1 write nowhere else, in both commits.
-# Both commits are full SHAs. Run it twice, with two directories: against main (6257a6bfa6e...) and against the joined format before
-# the row form (71826f2d8...). Stages, in the order without a stage:
+# Both commits are full SHAs. Run it twice, with two directories: against main (aa29328a93...) and against the joined format before
+# the row form (4284b979b5...). Stages, in the order without a stage:
 #
 #   build    one benchmark jar for each arm, both with the benchmarks of the new commit
 #   stores   the stores of each arm, in the form its writer chooses, and their sizes

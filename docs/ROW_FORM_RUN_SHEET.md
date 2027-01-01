@@ -6,9 +6,9 @@ For whoever takes the times. Nothing else has to be read first. The times confir
 
 | Arm | Commit | What it is |
 |---|---|---|
-| main | `6257a6bfa6556079fd8698258abd947a61b61448` | the state before the new format |
-| joined format | `71826f2d88a8e3baffcdf6be7f8e22585d57e466` | landing 1, without row pages |
-| row form | the head of `claude/row-form-writer-3rk4ar` | landing 3, with the storage base of landing 2 in it |
+| main | `aa29328a9348532e503ce97469673af6049f1687` | the state before the new format |
+| joined format | `4284b979b5bc90921e417d124bc6359fb680760e` | landing 1, without row pages: the head of pull request 1740 on 1 January. Its aggregate leaves have two chunks, those of the row form four |
+| row form | the head of `claude/row-form-writer-integration-610pm1` | landing 3, with the storage base of landing 2 and the joined repairs in it |
 
 Two campaigns, each with the row form as the new arm: **A** against main, **B** against the joined format. A is the one that decides. If B is dropped for lack of time, nothing is lost for the decision.
 
@@ -24,9 +24,9 @@ Two campaigns, each with the row form as the new arm: **A** against main, **B** 
 
 ```bash
 cd <checkout of sirix>
-git fetch origin main claude/row-form-writer-3rk4ar
-export NEW=$(git rev-parse origin/claude/row-form-writer-3rk4ar)
-export MAIN=6257a6bfa6556079fd8698258abd947a61b61448 JOINED=71826f2d88a8e3baffcdf6be7f8e22585d57e466
+git fetch origin main claude/row-form-writer-integration-610pm1
+export NEW=$(git rev-parse origin/claude/row-form-writer-integration-610pm1)
+export MAIN=aa29328a9348532e503ce97469673af6049f1687 JOINED=4284b979b5bc90921e417d124bc6359fb680760e
 export SIRIX_BENCH_LEDGER="$HOME/.local/state/sirix-bench/ledger.jsonl"
 export CLICKBENCH=<path>/hits-1m.json JSONBENCH=<path>/bluesky-1m-clean.ndjson
 export GRADLE_USER_HOME="$HOME/.gradle"
@@ -39,7 +39,8 @@ KIT=bundles/sirix-benchmarks/scripts/row-form-timing.sh
 ## Trying it out
 
 A pair of every stage in its shortest form. Its numbers mean nothing. Done once on 31 December in a container with four processors, main against `512666388`, with 2,000 records of ClickBench and of JSONBench: every stage ended without an
-error, 3 minutes for the builds and 12 for the rest, and both builds gave the same 60 answers. That container has no entry in CONDITIONS.md; the trial had one in a file of its own, named by `SIRIX_BENCH_CONDITIONS`. Do not do that for a campaign.
+error, 3 minutes for the builds and 12 for the rest, and both builds gave the same 60 answers. Against the joined format `build`, `stores` and `answers` ran on
+1 January, `4284b979b` against `9efae71ad`, with the same small files: 5.5 minutes for the builds and 2.5 for the rest, no error, and the same 60 answers from both builds. The container has no entry in CONDITIONS.md; the trial had one in a file of its own, named by `SIRIX_BENCH_CONDITIONS`. Do not do that for a campaign.
 
 ```bash
 env -u CLICKBENCH -u JSONBENCH PAIRS=1 MAX_BUSY_PERCENT=100 RECORDS=5000 SH1_TIER=development HEAP=1g JMH_ARGS='-wi 1 -i 1 -w 100ms -r 100ms' \
@@ -76,14 +77,14 @@ The verdict of each benchmark is *improvement*, *unchanged*, *regression* or *un
 | `walk` | 0.4 to 0.6 for each axis | above 0.9 |
 | `open` | 0.06 | above 0.3 |
 | `query`, `cached=true` | the sum equal, 1.00; single queries 0.9 to 1.04 | one is above 1.04 and stays there in a second run |
-| `query`, `cached=false` | the sum of ClickBench and JSONBench 0.92, of Supply History 1 0.64; Q8 of the latter reads more pages | above 1.04 |
+| `query`, `cached=false` | the sum of ClickBench and JSONBench 0.92, of Supply History 1 0.64; no query reads as many pages as on main ([table](ROW_FORM_COUNTS.md#cold-reads)) | above 1.04 |
 | `commit`, `ONE` | 0.55 | above 1 |
 | `commit`, `PAGES` | 0.31 | above 1 |
 | `load`, `RECORDS` | 0.94 to 0.97 | above 1.02 |
 | `load`, `CONTRACTS` | 0.91 to 0.97 (before the repair of 31 December 1.07 to 1.12) | above 1.02 |
-| `load`, `OWN_FIELDS` | 1.00 to 1.02 | above 1.04 |
+| `load`, `OWN_FIELDS` | 1.02 | above 1.04 |
 
-Against the joined format the ratios are the same to within 0.02, but for commits and queries of the aggregates of Supply History 1 (Q6, Q8), which are where the two formats differ.
+Against the joined format the ratios are the same to within 0.02, but for commits and queries of the aggregates of Supply History 1 (Q6, Q8), which are where the two formats differ. That was counted on 31 December and not again for the joined state.
 
 **What a time can show that no count can.** The counts are instructions and simulated cache misses with the C2 compiler of OpenJDK. They say nothing about branch prediction, prefetching and vector units, nor
 about GraalVM. If the laptop runs GraalVM, say so with the result. Two places where I would look first: a `TIME` on the held page, where the text is built from a number, with 0.95 the closest of all reads; and the

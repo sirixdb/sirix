@@ -320,8 +320,8 @@ Until 31 December a page had to become a tenth smaller. Two loads paid for that 
 - **Objects with fields of their own.** The row form was made in full, its shapes did not pay, and the slotted form was made after it: 15 % more than on main. No count had such data before.
 
 The rule is now (FMT-265): rows if the page and its new shapes take no more than the slotted form. The slotted form counts for at least what is known before its
-body is made, and a quarter of a byte for each record. The body is about half of the work, so a page that is smaller than that needs one form only. And if fewer than one in eight of the first rows has a known shape, the row form
-stops after 256 of the 1,024 records. Both follow from the records and the shapes that were met before, never from time.
+body is made, and a quarter of a byte for each record. The body is about half of the work, so a page that is smaller than that needs one form only. And the row form
+stops after 64 of the 1,024 records if none of the rows there has a known shape, and after 256 if fewer than one in eight has one. Both follow from the records and the shapes that were met before, never from time.
 
 Instructions of a load for each page of 1,024 nodes, millions. With the first compiler all threads are counted, with the top compiler only what Java does, for its own work would hide the
 rest. Bytes for each page are those of the file:
@@ -358,13 +358,16 @@ Where the instructions of the generated contracts went with the tenth, thousands
 
 The slotted form of the same page came on top of all of them. Dictionaries and shapes were the small part.
 
+**Fields of their own, looked at again on 1 January.** With 150 loads before the count, all in the top compiler, a page takes 15.94 million instructions on main (`aa29328a9`), 16.64 with a look at 256 records (+4.4 %) and 16.22 with a look at
+64 first (+1.8 %). The first compiler has 62.21, 61.40 and 60.64. What is left is the look itself: whether a record shares its shape with another one can only be known from its fields, and main never asks.
+
 The price of the choice, for the maintainer to confirm:
 
 | Choice | Other choice and its price |
 |---|---|
 | No tenth has to be saved | With the tenth, pages keep the slotted form that all changes in memory have, where rows save 0 to 10 %: ClickBench 0.6 %, generated contracts 1.4 % and long texts 2.6 % larger, and pages near the limit are made twice |
 | The body counts for a quarter of a byte for each record | Without it the generated pages miss by 71 bytes and are made twice. A page can become up to 256 bytes larger than its slotted form if that body is smaller; no page of the eleven data sets has one (least 0.42) |
-| Eight rows and one in eight | A lower share makes fewer pages of rows look twice; a higher one declines pages that could pay later. No page of the real data sets is declined by it |
+| Eight rows and one in eight, asked after 64 and after 256 records | A lower share makes fewer pages of rows look twice; a higher one declines pages that could pay later. No page of the real data sets is declined by it |
 
 ### FSST and rows
 
@@ -1941,8 +1944,8 @@ SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> task
 ```
 
 It builds both commits with the same benchmark and times reads of a node, the nine axes, the opening of pages, every query of ClickBench,
-JSONBench and Supply History 1, commits and a load, in pairs. Run it twice, with two directories: against main (`6257a6bfa6`) and against
-the joined format before the row form (`71826f2d8`). The stages can be started one by one; the header of the script lists them. `answers`
+JSONBench and Supply History 1, commits and a load, in pairs. Run it twice, with two directories: against main (`aa29328a9`) and against
+the joined format before the row form (`4284b979b`). The stages can be started one by one; the header of the script lists them. `answers`
 compares what both commits answer to every query and stops the kit if one differs. What a query reads first from the disk is not timed
 here, for the page cache of the platform is left as it is; the campaigns of ClickBench and JSONBench do that.
 

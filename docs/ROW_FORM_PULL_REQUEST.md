@@ -49,7 +49,7 @@ FMT-269 keeps room for a second layer (Zstandard) and for parents with only what
 
 - Specification, invariants and error cases: `spec/FMT-disk-format.md`, FMT-260 to FMT-273, FMT-278, FMT-279; [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) says the same in plain words.
 - Requirement → executable test / independent oracle: a plain map outside the store is the oracle of all histories; answers of all 60 benchmark queries are compared with main; the frozen corpus has bytes of each form.
-- Bug root cause, regression and lesson: 21 write-ups in `docs/postmortems/` and 23 lessons in `docs/lessons.d/`, for faults that were found on the way.
+- Bug root cause, regression and lesson: 22 write-ups in `docs/postmortems/` and 24 lessons in `docs/lessons.d/`, for faults that were found on the way.
 - Adversarial cases and outcomes: damaged bytes at each place of a page, limits of each width, four versioning types with 1, 2, 3 and 8 revisions, spilled pages, rollback, revert, truncation, two writers of shapes at once.
 - Changed-code PIT report; individual surviving/uncovered mutation rationale: [Mutation testing](ROW_FORM_BUILD.md#mutation-testing) and `.github/mutation-dispositions.toml`.
 - Incomplete evidence (timeouts, missing reports, unavailable checks): **no time has been measured yet.** All numbers are counts of instructions, cache misses, page reads and bytes. The run sheet for the times is [ROW_FORM_RUN_SHEET.md](ROW_FORM_RUN_SHEET.md). SonarCloud has not seen the branch.
@@ -73,7 +73,7 @@ Two of the faults are on main today and are repaired here:
 - The roots of two indexes of an old revision were read from the file again by every query ([write-up](postmortems/two-index-roots-were-read-again.md)). `TemporalAggregateCatchUpWorkBudgetTest.repeatedHistoricalPointsReadNoPage` failed before with 64 page reads.
 - `ne` over a sequence of mixed numbers ([write-up](postmortems/ne-over-mixed-numbers.md)).
 
-The other write-ups are of faults inside this change. The fail-before runs are not yet recorded in `.github/evidence` ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)).
+One fault came with the joined format (pull request 1740) and is repaired here: an insert into an index ended with "structural path is malformed" when a leaf had reached its limit. The other write-ups are of faults inside this change. The fail-before runs are not yet recorded in `.github/evidence` ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)).
 
 ## Checklist
 
@@ -122,18 +122,20 @@ The last change of product code is `29f3ed63d`; only tests and documents have ch
 
 **What costs more than on main**, in instructions unless something else is said:
 
-- Loads of records that share no shape: 1.1 to 2.0 %. GitHub events 1.2 %. All other loads that were counted are at or below main.
-- Supply History 1 Q8 cold: 262 page reads where main has 47, 1.13 of its allocation, 0.75 of its instructions.
-- Supply History 1 Q4 warm 0.5 %; ClickBench Q36 warm 1 to 2 %, with the sum of the workload at 1.00.
+- Loads of records that share no shape: 1.8 %, for the look at the first 64 records of a page. GitHub events 1.2 %. All other loads that were counted are at or below main.
+- ClickBench Q36 warm: about 4 % in a count of its own after 300 runs. Most of it is the question whether a field lies below an array (QRY-208, rule 10), which main does not ask.
+- Bytes read by a cold query: 70 to 100 kB more in ClickBench and JSONBench, for the newest page of the shape table. No query reads more pages than main.
+- Publication of the temporal aggregates of Supply History 1: 12 % with 1,500 rows and 23 % with 20,000, at 41 % and 35 % of the bytes. That is the price of the joined format and its leaf limit of four chunks (FMT-604).
 - Memory: 64 kB for each resource with pages whose shapes did not pay, about 180 kB for each thread that encodes.
 
 **Decisions that a maintainer could take otherwise**, each with its price in [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md#choices-with-the-price-of-the-other-one):
 
 1. Rows whenever they are not larger, not only when they save a tenth. With the tenth three of eleven data sets are 0.6 to 2.6 % larger, and pages near the limit are made twice.
 2. The slotted form counts for at least a quarter of a byte for each record before it is made. A page may become up to 256 bytes larger than its best form; none of the data sets has such a page.
-3. The row form is given up after 256 records if fewer than one row in eight has a known shape. The first page after a start has no known shape, so it is made in both forms.
+3. The row form is given up after 64 records if no row there has a known shape, and after 256 if fewer than one row in eight has one. The first page after a start has no known shape, so it is made in both forms.
 4. A shape is stored once the pages that declined it would have saved its size. It costs 64 kB of memory for each resource that has such pages.
-5. No shapes with varying types, and Supply History 1 Q8 keeps its additional cold page reads (262, main 47). They come from the leaf limit of the joined format; 16,512 bytes instead of 4,128 give 80 at the same size.
+5. No shapes with varying types.
+6. Leaves of the temporal aggregates of four chunks, 8,256 bytes, and neighbouring leaves read together (FMT-604, FMT-605). Supply History 1 Q8 reads 67 pages cold on the small store where main reads 155 and the joined format 327. Two chunks make a publication of 20,000 rows 20 % cheaper and the reads more.
 
 **Where to start reading:** [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), then FMT-260 to FMT-265, `RowPage`, `RowPageEncoder`, `RowFormChoice`.
 
@@ -141,4 +143,4 @@ The last change of product code is `29f3ed63d`; only tests and documents have ch
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
-https://claude.ai/code/session_01EZibTw71FDjGBWsyGQCmQC
+https://claude.ai/code/session_01EZibTuydDWqYyzTQ5EY9Qf
