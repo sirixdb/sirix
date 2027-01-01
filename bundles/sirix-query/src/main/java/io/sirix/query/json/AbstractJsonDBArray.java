@@ -1,5 +1,6 @@
 package io.sirix.query.json;
 
+import io.sirix.query.WriterAdmission;
 import io.sirix.utils.SirixCleaner;
 import io.sirix.utils.ChildCounts;
 import io.brackit.query.ErrorCode;
@@ -362,20 +363,11 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   private JsonNodeTrx getReadWriteTrx() {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
-    final var trx = resourceSession.getNodeTrx().orElseGet(resourceSession::beginNodeTrx);
+    final var trx = WriterAdmission.admit(resourceSession, rtx);
 
     final var store = collection.getJsonDBStore();
     if (store != null) {
       store.registerWriteSession(resourceSession);
-    }
-
-    // If the read transaction is from an older revision than the write transaction,
-    // revert the write transaction to match the source revision.
-    // This enables editing historical versions and creating new branches.
-    final int sourceRevision = rtx.getRevisionNumber();
-    final int mostRecentRevision = resourceSession.getMostRecentRevisionNumber();
-    if (sourceRevision < mostRecentRevision) {
-      trx.revertTo(sourceRevision);
     }
 
     trx.moveTo(nodeKey);
@@ -694,8 +686,8 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     final long to = Math.min(from + pagesPerSplit, pages);
     // Each piece opens its own transaction; nothing of this array's cursor state is shared, which
     // is what makes concurrent iteration of the pieces safe.
-    return new ArrayPageRangeSequence(rtx.getResourceSession(), rtx.getRevisionNumber(), nodeKey, collection,
-        jsonItemFactory, from, Math.max(from, to));
+    return new ArrayPageRangeSequence(rtx.getResourceSession(), rtx.getRevisionNumber(), rtx.isRevisionRequested(),
+        nodeKey, collection, jsonItemFactory, from, Math.max(from, to));
   }
 
   @Override

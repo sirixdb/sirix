@@ -29,6 +29,7 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.IdentityHashMap;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.query.compiler.optimizer.PlanCache;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
@@ -42,7 +43,6 @@ import io.sirix.query.node.XmlDBNode;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.query.node.XmlNodeFactory;
 import io.sirix.utils.CommitTimestamps;
-import it.unimi.dsi.fastutil.ints.IntArraySet;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,10 +55,10 @@ import java.util.Collections;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
 
 import static java.util.Objects.requireNonNull;
 
@@ -133,6 +133,13 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   /** The paths of stored JSON items as this query asks for them. */
   public JsonItemPaths jsonItemPaths() {
     return jsonItemPaths;
+  }
+
+  private final EvaluationRecord evaluationRecord = new EvaluationRecord();
+
+  /** What the current evaluation has read without naming a revision (QRY-814). */
+  EvaluationRecord evaluationRecord() {
+    return evaluationRecord;
   }
 
   /** Borrow an exact snapshot for one aggregate evaluation; the context owns its lifetime. */
@@ -283,11 +290,12 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
         break;
       }
     }
+    final Set<ResourceSession<?, ?>> withoutWriter = sessionsWithoutWriter(pending.list());
     // A failed apply must not leave behind a JSON writer it opened: a later query would reuse that
     // writer and commit this query's partial changes. Writers held before the apply stay open.
-    final Set<JsonResourceSession> jsonSessionsWithoutWriter = jsonSessionsWithoutWriter(pending.list());
     final List<XmlNodeTrx> xmlWriters;
     try {
+      WriterAdmission.prepare(pending.list(), withoutWriter, evaluationRecord);
       if (hasXmlTargets) {
         xmlWriters = applyXmlUpdates(pending.list());
       } else {
@@ -295,13 +303,18 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
         xmlWriters = Collections.emptyList();
       }
     } catch (final RuntimeException | Error failure) {
-      for (final JsonResourceSession session : jsonSessionsWithoutWriter) {
-        final Optional<JsonNodeTrx> opened = session.getNodeTrx();
-        if (opened.isPresent()) {
-          release(opened.get(), failure);
+      for (final ResourceSession<?, ?> session : withoutWriter) {
+        if (session instanceof JsonResourceSession json) {
+          final Optional<JsonNodeTrx> opened = json.getNodeTrx();
+          if (opened.isPresent()) {
+            WriterRelease.rollbackAndClose(opened.get(), failure);
+          }
         }
       }
-      clearRolledBackJsonTargets(pending.list(), jsonSessionsWithoutWriter);
+      clearRolledBackJsonTargets(pending.list(), withoutWriter);
+      if (failure instanceof RevisionConflictException) {
+        WriterAdmission.checkRights(pending.list());
+      }
       throw failure;
     }
 
@@ -315,6 +328,17 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
         commitXmlTrx(xmlWriters);
         updateList.clear();
       }
+    } else {
+      for (final UpdateOp operation : pending.list()) {
+        if (operation.getTarget() instanceof JsonDBItem item) {
+          evaluationRecord.changed(item.getTrxUnpositioned().getResourceSession());
+        } else if (operation.getTarget() instanceof XmlDBNode node) {
+          evaluationRecord.changed(node.getTrxUnpositioned().getResourceSession());
+        }
+      }
+      // The writers hold them now: a nested evaluation or a later query of this context must not apply
+      // them once more (QRY-813). The list itself stays as it is for a caller that supplied it.
+      queryContextDelegate.setUpdateList(new UpdateList());
     }
   }
 
@@ -335,9 +359,9 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     for (final UpdateOp operation : operations) {
       final ResourceConfiguration config;
       if (operation.getTarget() instanceof final JsonDBItem item) {
-        config = item.getTrx().getResourceSession().getResourceConfig();
+        config = item.getTrxUnpositioned().getResourceSession().getResourceConfig();
       } else if (operation.getTarget() instanceof final XmlDBNode node) {
-        config = node.getTrx().getResourceSession().getResourceConfig();
+        config = node.getTrxUnpositioned().getResourceSession().getResourceConfig();
       } else {
         continue;
       }
@@ -353,8 +377,9 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     final List<XmlNodeTrx> writers = new ArrayList<>(1);
     final List<XmlNodeTrx> createdWriters = new ArrayList<>(1);
     Throwable failed = null;
-    final Map<XmlResourceId, XmlNodeTrx> suppliedWriters = HashMap.newHashMap(1);
-    final Map<XmlResourceId, XmlNodeTrx> writersByResource = HashMap.newHashMap(1);
+    final Map<ResourceId, XmlNodeTrx> suppliedWriters = HashMap.newHashMap(1);
+    // In the order of the updates, which is the order of the commits.
+    final Map<ResourceId, XmlNodeTrx> writersByResource = LinkedHashMap.newLinkedHashMap(1);
     final List<UpdateOp> originals = new ArrayList<>(operations);
     try {
       collectSuppliedXmlWriters(originals, suppliedWriters);
@@ -374,52 +399,58 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   }
 
   private static void collectSuppliedXmlWriters(final List<UpdateOp> originals,
-      final Map<XmlResourceId, XmlNodeTrx> suppliedWriters) {
+      final Map<ResourceId, XmlNodeTrx> suppliedWriters) {
     for (final UpdateOp operation : originals) {
       if (operation.getTarget() instanceof XmlDBNode source) {
-        final XmlNodeReadOnlyTrx reader = source.getTrx();
+        final XmlNodeReadOnlyTrx reader = source.getTrxUnpositioned();
         final XmlNodeTrx writer = reader.getResourceSession().getNodeTrx().orElse(null);
         if (writer != null) {
-          suppliedWriters.putIfAbsent(XmlResourceId.of(reader), writer);
+          suppliedWriters.putIfAbsent(ResourceId.of(reader.getResourceSession()), writer);
         }
       }
     }
   }
 
-  private static void beginXmlWriters(final List<UpdateOp> originals,
-      final Map<XmlResourceId, XmlNodeTrx> suppliedWriters, final Map<XmlResourceId, XmlNodeTrx> writersByResource,
-      final List<XmlNodeTrx> writers, final List<XmlNodeTrx> createdWriters) {
+  private static void beginXmlWriters(final List<UpdateOp> originals, final Map<ResourceId, XmlNodeTrx> suppliedWriters,
+      final Map<ResourceId, XmlNodeTrx> writersByResource, final List<XmlNodeTrx> writers,
+      final List<XmlNodeTrx> createdWriters) {
+    // Every update is admitted before the first one is applied, and before a writer is marked
+    // (QRY-814).
     for (final UpdateOp operation : originals) {
       if (operation.getTarget() instanceof XmlDBNode source) {
-        final XmlNodeReadOnlyTrx reader = source.getTrx();
-        final XmlResourceSession session = reader.getResourceSession();
-        final XmlResourceId resource = XmlResourceId.of(reader);
-        if (!writersByResource.containsKey(resource)) {
-          final XmlNodeTrx supplied = suppliedWriters.get(resource);
-          final boolean created = supplied == null;
-          final XmlNodeTrx writer = supplied == null
-              ? session.beginNodeTrx()
-              : supplied;
-          if (created) {
+        final XmlNodeReadOnlyTrx reader = source.getTrxUnpositioned();
+        final ResourceId resource = ResourceId.of(reader.getResourceSession());
+        XmlNodeTrx writer = writersByResource.get(resource);
+        if (writer == null) {
+          writer = suppliedWriters.get(resource);
+          final boolean supplied = writer != null;
+          if (!supplied) {
+            writer = reader.getResourceSession().beginNodeTrx();
             createdWriters.add(writer);
           }
-          writer.beginAtomicOperation();
-          writers.add(writer);
           writersByResource.put(resource, writer);
-          if (created && reader.getRevisionNumber() < session.getMostRecentRevisionNumber()) {
-            writer.revertTo(reader.getRevisionNumber());
+          if (!supplied || !WriterAdmission.holdsOtherChanges(writer, reader)) {
+            WriterAdmission.align(writer, reader);
           }
+        } else if (!suppliedWriters.containsKey(resource)) {
+          // Nothing is applied yet, so the writer does not know that it is bound to a revision.
+          WriterAdmission.requireSameStart(writer, reader);
         }
       }
+    }
+    for (final XmlNodeTrx writer : writersByResource.values()) {
+      writer.beginAtomicOperation();
+      writers.add(writer);
     }
   }
 
   private static void bindXmlUpdateTargets(final List<UpdateOp> originals, final List<UpdateOp> operations,
-      final Map<XmlResourceId, XmlNodeTrx> writersByResource) {
+      final Map<ResourceId, XmlNodeTrx> writersByResource) {
     for (int i = 0; i < originals.size(); i++) {
       final UpdateOp operation = originals.get(i);
       if (operation.getTarget() instanceof XmlDBNode source) {
-        final XmlNodeTrx writer = requireNonNull(writersByResource.get(XmlResourceId.of(source.getTrx())));
+        final ResourceId resource = ResourceId.of(source.getTrxUnpositioned().getResourceSession());
+        final XmlNodeTrx writer = requireNonNull(writersByResource.get(resource));
         operations.set(i, new XmlNodeUpdate(operation, source.writerView(writer)));
       }
     }
@@ -437,47 +468,32 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     // resource. Release the writers this apply opened; supplied writers stay with their owner.
     if (failed != null) {
       for (final XmlNodeTrx writer : createdWriters) {
-        release(writer, failed);
+        WriterRelease.rollbackAndClose(writer, failed);
       }
     }
   }
 
-  /**
-   * Rolls back and closes a writer opened by a failed update application. A failure to release is
-   * attached to the original failure, which stays the one reported.
-   */
-  private static void release(final NodeTrx writer, final Throwable failure) {
-    try {
-      writer.rollback();
-    } catch (final RuntimeException releaseFailure) {
-      // A refused rollback (spec: TXN-705: the commit outcome is unknown) must not leave the writer
-      // open on its session.
-      failure.addSuppressed(releaseFailure);
-    }
-    try {
-      writer.close();
-    } catch (final RuntimeException releaseFailure) {
-      failure.addSuppressed(releaseFailure);
-    }
-  }
-
-  /** The distinct sessions of JSON update targets that hold no writer before the updates apply. */
-  private static Set<JsonResourceSession> jsonSessionsWithoutWriter(final List<UpdateOp> operations) {
+  /** The distinct sessions of update targets that hold no writer before the updates apply. */
+  private static Set<ResourceSession<?, ?>> sessionsWithoutWriter(final List<UpdateOp> operations) {
     // Identity set: one entry per session however many operations target it.
-    final Set<JsonResourceSession> sessions = Collections.newSetFromMap(new IdentityHashMap<>(2));
+    final Set<ResourceSession<?, ?>> sessions = Collections.newSetFromMap(new IdentityHashMap<>(2));
+    ResourceSession<?, ?> previous = null;
     for (final UpdateOp operation : operations) {
-      if (operation.getTarget() instanceof JsonDBItem item) {
-        final JsonResourceSession session = item.getTrxUnpositioned().getResourceSession();
-        if (session.getNodeTrx().isEmpty()) {
-          sessions.add(session);
-        }
+      final ResourceSession<?, ?> session = switch (operation.getTarget()) {
+        case JsonDBItem item -> item.getTrxUnpositioned().getResourceSession();
+        case XmlDBNode node -> node.getTrxUnpositioned().getResourceSession();
+        case null, default -> null;
+      };
+      if (session != null && session != previous && session.getNodeTrx().isEmpty()) {
+        sessions.add(session);
       }
+      previous = session;
     }
     return sessions;
   }
 
   private static void clearRolledBackJsonTargets(final List<UpdateOp> operations,
-      final Set<JsonResourceSession> sessions) {
+      final Set<ResourceSession<?, ?>> sessions) {
     for (final UpdateOp operation : operations) {
       if (operation.getTarget() instanceof JsonDBObject target && sessions.contains(target.getResourceSession())) {
         target.clearMemo();
@@ -485,42 +501,28 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     }
   }
 
-  private record XmlResourceId(long databaseId, long resourceId) {
-    private static XmlResourceId of(final XmlNodeReadOnlyTrx reader) {
-      final ResourceConfiguration configuration = reader.getResourceSession().getResourceConfig();
-      return new XmlResourceId(configuration.getDatabaseId(), configuration.getID());
-    }
-  }
-
   private void commitXmlTrx(final List<XmlNodeTrx> writers) {
     for (final XmlNodeTrx writer : writers) {
       writer.commit(commitMessage, commitTimestamp);
+      evaluationRecord.committed(writer.getResourceSession());
       invalidateStatisticsForResource(writer);
       writer.close();
     }
   }
 
-  private void commitJsonTrx(List<UpdateOp> updateList) {
-    final Function<Sequence, Optional<JsonNodeTrx>> mapDBNodeToWtx = sequence -> {
-      if (sequence instanceof JsonDBItem jsonItem) {
-        return jsonItem.getTrxUnpositioned().getResourceSession().getNodeTrx();
+  private void commitJsonTrx(final List<UpdateOp> updateList) {
+    for (final UpdateOp operation : updateList) {
+      if (operation.getTarget() instanceof JsonDBItem item) {
+        // The session has none once it is committed, so a further update of the resource finds none.
+        final JsonNodeTrx writer = item.getTrxUnpositioned().getResourceSession().getNodeTrx().orElse(null);
+        if (writer != null) {
+          writer.commit(commitMessage, commitTimestamp);
+          evaluationRecord.committed(writer.getResourceSession());
+          invalidateStatisticsForResource(writer);
+          writer.close();
+        }
       }
-      return Optional.empty();
-    };
-
-    final var trxIDs = new IntArraySet();
-
-    updateList.stream()
-              .map(UpdateOp::getTarget)
-              .map(mapDBNodeToWtx)
-              .flatMap(Optional::stream)
-              .filter(trx -> trxIDs.add(trx.getId()))
-              .toList()
-              .forEach(trx -> {
-                trx.commit(commitMessage, commitTimestamp);
-                invalidateStatisticsForResource(trx);
-                trx.close();
-              });
+    }
   }
 
   /**
@@ -596,7 +598,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
 
   @Override
   public Sequence resolve(QNm name) throws QueryException {
-    return queryContextDelegate.resolve(name);
+    return RevisionOrigin.read(this, queryContextDelegate.resolve(name));
   }
 
   @Override
@@ -611,7 +613,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
 
   @Override
   public Item getContextItem() {
-    return queryContextDelegate.getContextItem();
+    return RevisionOrigin.read(this, queryContextDelegate.getContextItem());
   }
 
   @Override

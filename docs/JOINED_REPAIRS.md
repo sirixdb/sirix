@@ -1,6 +1,6 @@
 # The repairs for 1.0 joined
 
-Six finished branches on the [storage base](STORAGE_BASE.md) at `0e82d80411` are one line of commits now. This page says how they were joined,
+Eight finished branches on the [storage base](STORAGE_BASE.md) at `0e82d80411` are one line of commits now. This page says how they were joined,
 which way stayed where two of them solved one problem, what was found while they met, what the result costs, and which commits belong to which
 older pull request. Nothing changes on disk; two repairs of the XML branch that would change stored bytes [wait for a decision](#two-changes-of-stored-bytes).
 Everything is counted; no time was measured.
@@ -32,8 +32,10 @@ Two of the branches went on after their merge. These heads are in:
 | `6b0995c1e` | `claude/sirixdb-1-0-faults-ssyveq`, `6e4e0d771c` | Metadata of a store that another process truncated, members repeated in one object, and a comparison of warm caches with a fresh process ([what a process remembers](TRUNCATION_CACHES.md)) |
 | `8bb81037a` | `claude/sirixdb-writer-flush-threads-lu6qud`, `e3c9e5e27c`; it contains the writer branch | A writer that finds no place for its flush writes it itself (TXN-708, clause 4) |
 | `da8ebbc89` | `claude/sirixdb-1-0-faults-ssyveq`, `fc570cad79` | A truncation forgets the revision list of its own resource only; a lookup sorts parents only if they do not ascend |
+| `0a05230bf` | `claude/sirixdb-rest-rollback-zl4b3p`, `7597f4e7a3` | An update never drops a revision that it has not seen: it is refused, and the server tries it again (QRY-814, REST-231). An updating query is evaluated once (QRY-813). The automatic commit saves every resource that a query changed (QRY-812). A failed request saves nothing that it has not committed (REST-230), and says so when it has committed something (REST-232) |
+| `b3bbee1cb` | `claude/sirixdb-1-0-faults-ssyveq`, `651d7c183f` | A failed parallel import and a repeated commit return their page frames (TXN-709, TXN-305) |
 
-The sixth branch is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
+One more is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
 
 | Here | There | Content |
@@ -55,7 +57,7 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | `6f3d8ea14`, `d9a923cb9`, `408ecef4a` | `ebb840a31`, `d94bfc629`, `a5fdfcbe6` | Less code and more tests for it |
 | `5c4816dec`, `cebc92d1b` | `f4b944e89`, `bed81d334` | An insert position that an update over REST cannot have is answered 400 (REST-229) |
 
-With them the branch is in up to `a5fdfcbe6`, but for the [two changes of stored bytes](#two-changes-of-stored-bytes), and #1679 is covered.
+With them the branch is in up to its end, `5e0e2af072`, but for the [two changes of stored bytes](#two-changes-of-stored-bytes), and #1679 is covered.
 
 `main` at `aa29328a93` is merged behind them. It had taken the first part of the XML branch as one squashed commit (#1744), and the rights of a query at the place where the engine writes
 (#1749). The merge was made against the original commits of #1744, whose last tree is that of the squash, so that only what one side changed afterwards met: 13 files instead of 71.
@@ -87,11 +89,23 @@ With them the branch is in up to `a5fdfcbe6`, but for the [two changes of stored
 | Flush of a writer that gets no place in the queue (TXN-708 clause 4), repaired on both sides at once | The writer writes its flush itself; both sides had the same rule | Nothing |
 | Path summaries after `truncateTo` (TXN-404) | The mechanism of the query branch: a truncation drops the summaries of the resource, and one that a reader loads late is stored under the ended cache identity. The tests of both sides pass on it | The XML branch emptied the cache only, so a late reader could put an old summary back |
 | A load that fails (TXN-315) inside one change (TXN-506) | The mark is set before the change ends, so no timer commits in between. Over REST the answer is sent after it | The mark behind the change. The loaders of the other branches need none: a bulk load (TXN-309) marks the writer itself, a replay of a history rolls back, and an import of an export is aborted |
+| Walks through the history of a node (VER-208, QRY-814) | The axes here, which continue behind a revert. Each reader that they open is marked with what the walk asked for, as the branch for overtaken changes needs it | The axes of that branch: the older walk |
+| Threads of a query over REST (REST-228, REST-231) | The threads for queries of this line; the repeated attempts run there, too | `executeBlocking` of the other side, where a waiting writer could take the threads of the readers |
+| Whether an index function uses the writer that is open (QRY-814) | `WriterAdmission`, the one way to take a writer for every function | `IndexDdl`, which asked the same for index functions only |
+| What an evaluation remembers of a resource (QRY-814) | The incarnation of the resource as its key | The identity of the session: reading it fails once the session is closed, so a compiled query that answers again after that failed (`TruncatedHistoryQueryConformanceTest`) |
+| A reader that only names its revision (QRY-930, QRY-814) | `getTrxUnpositioned`, of the query branch, in the places that the other branch added, too | A move of the cursor for each of them |
+| A load that fails (TXN-315) while another writer commits (QRY-814, REST-231) | Both rules. The failure is the answer; nothing is saved, the change of the other writer stays and the writer is free (`FailedLoadDuringOverlapTest`, `HeldWriterUpdateTest`) | Nothing |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
 (#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used three
 times: on `main` it is the rights of a query and stays so. The content of an XML document over REST is REST-227, as on `main`, the turns of the writers are REST-228, and the insert positions of an update REST-229.
+Of the branch for overtaken changes QRY-811 is QRY-814 here, REST-228 is REST-231 and REST-229 is REST-232; its QRY-812, QRY-813 and REST-230 keep their numbers.
+
+**The rule for an overtaken change on the other routes.** Inserts, updates, moves, reverts and deletions over REST, imports of a new version, the shell and the MCP tools take the writer first and read
+through it, so nothing can change in between. Queries, index functions, `sdb:commit` and the methods of an XML item go through `WriterAdmission`, which has the rule. `OverlappingUpdateProperty` checks
+JSON and XML with queries, updates, moves, index creation, reverts and imports at once. An import makes the newest revision equal to its document: a change that another writer saved
+just before is gone from the newest revision, by JAPI-118, and stays in the history.
 
 ## Found while they met
 
@@ -296,6 +310,9 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | A REST query may not parse a document with a document type declaration, as on `main` | `PUT` and `POST` accept its internal subset, and the reader opens no file, so a query could be allowed the same: one rule of REST-226 less, but a right is loosened |
 | A writer that gets no place in the queue of flushes writes its flush itself, beside `sirix.asyncFlush.appendParallelism` (TXN-708 clause 4) | It waits until a place is free: places that idle writers keep for lost flushes stop it for ever, or it fails after the stall time |
 | An update over REST at a place that cannot take the body is answered 400 with the reason (REST-229) | 500, as before: the client cannot tell its own fault from one of the server |
+| An update that was overtaken is evaluated up to three times by the server; before the third attempt it takes the writers (REST-231) | One attempt and a 409: simpler, but each client has to repeat |
+| A query over REST that only calls an index function saves nothing without `sdb:commit`, as the function says, and the answer does not mention it (REST-230) | A commit at the end of each successful request: a new default |
+| A request that fails behind its own commit has the status of the error and the member `commitOutcome` (REST-232) | A 500 for each: clients and proxies that repeat after a 5xx would repeat the change |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
 ## Two changes of stored bytes

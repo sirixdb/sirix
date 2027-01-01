@@ -48,6 +48,8 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
   private JsonNodeReadOnlyTrx ownerTrx;
   private final long ownerThreadId;
   private final DetachedCursorProvider detachedCursorProvider;
+  /** Set before the first item is published, like the owner; it outlives the owner (QRY-814). */
+  private boolean revisionRequested;
   /** Published together with the cleared owner by the volatile {@link #ownerDetached} write. */
   private JsonResourceSession detachedResourceSession;
   private int detachedRevision;
@@ -66,6 +68,7 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
     this.ownerTrx = Objects.requireNonNull(ownerTrx, "ownerTrx must not be null");
     this.ownerThreadId = Thread.currentThread().threadId();
     detachedCursorProvider = provider;
+    revisionRequested = ownerTrx.isRevisionRequested();
   }
 
   @Override
@@ -124,6 +127,17 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
     }
     awaitDetachPublication();
     return detachedResourceSession;
+  }
+
+  @Override
+  public boolean isRevisionRequested() {
+    return revisionRequested;
+  }
+
+  /** Marks this proxy only: the cursors behind it may be shared with other items. */
+  @Override
+  public void markRevisionRequested() {
+    revisionRequested = true;
   }
 
   @Override

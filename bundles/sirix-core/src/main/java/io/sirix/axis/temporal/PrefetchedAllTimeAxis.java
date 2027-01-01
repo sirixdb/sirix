@@ -38,6 +38,9 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
   private final long nodeKey;
   private final int maxRevision;
   private RevisionPrefetcher<R, W> prefetcher;
+
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
   private boolean hasMoved;
   private final RevertRevisions reverts = new RevertRevisions();
   private boolean drained;
@@ -53,6 +56,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
     this.resourceSession = requireNonNull(resourceSession);
     this.nodeKey = rtx.getNodeKey();
     this.maxRevision = maxRevision;
+    walk = new HistoryWalk(rtx, maxRevision);
     // VER-207: the stored history names the revision that created the node, in one lookup. Opening
     // the revisions before it costs a transaction each and finds nothing.
     this.prefetcher = ascendingFrom(RecordRevisionsLookup.firstRevisionOf(rtx, nodeKey, 1));
@@ -80,7 +84,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       }
       if (result.nodeFound) {
         hasMoved = true;
-        return result.rtx;
+        return walk.reached(result.rtx);
       }
       if (!hasMoved) {
         // Still in the prefix before the node was created.

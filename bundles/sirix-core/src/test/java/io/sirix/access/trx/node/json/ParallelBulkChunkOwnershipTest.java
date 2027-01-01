@@ -40,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -192,6 +193,28 @@ final class ParallelBulkChunkOwnershipTest {
     } finally {
       bytes.release();
       page.retire();
+    }
+  }
+
+  /** Between the end of a build and the intent log, the coordinator owns the pages. */
+  @Test
+  void pagesGoBackWhenTheirIndexEntriesAreRefused() {
+    final List<KeyValueLeafPage> pages = List.of(page(), page());
+    final IllegalStateException refused = new IllegalStateException("refused");
+    assertSame(refused,
+        assertThrows(IllegalStateException.class, () -> ParallelBulkJsonImporter.drainOrRetire(pages, () -> {
+          throw refused;
+        })));
+    assertTrue(pages.get(0).isClosed());
+    assertTrue(pages.get(1).isClosed());
+
+    final List<KeyValueLeafPage> accepted = List.of(page());
+    try {
+      ParallelBulkJsonImporter.drainOrRetire(accepted, () -> {
+      });
+      assertFalse(accepted.getFirst().isClosed());
+    } finally {
+      accepted.getFirst().retire();
     }
   }
 

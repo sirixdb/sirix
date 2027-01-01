@@ -100,6 +100,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   private volatile int revisionNumber;
 
+  /** Whether the revision was asked for (QRY-814). Set before this transaction is handed on. */
+  private boolean revisionRequested;
+
   /**
    * The current node.
    */
@@ -566,6 +569,16 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   public int getId() {
     assertNotClosed();
     return id;
+  }
+
+  @Override
+  public boolean isRevisionRequested() {
+    return revisionRequested;
+  }
+
+  @Override
+  public void markRevisionRequested() {
+    revisionRequested = true;
   }
 
   @Override

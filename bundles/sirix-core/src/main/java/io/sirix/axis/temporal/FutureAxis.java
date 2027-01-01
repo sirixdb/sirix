@@ -26,6 +26,9 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
   /** Sirix {@link ResourceSession}. */
   private final ResourceSession<R, W> resourceSession;
 
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
+
   /** Node key to lookup and retrieve. */
   private final long nodeKey;
 
@@ -52,6 +55,7 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
   public FutureAxis(final ResourceSession<R, W> resourceSession, final R rtx, final IncludeSelf includeSelf) {
     this.resourceSession = requireNonNull(resourceSession);
     nodeKey = rtx.getNodeKey();
+    walk = new HistoryWalk(rtx, resourceSession.getMostRecentRevisionNumber());
     revision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() + 1;
@@ -63,7 +67,7 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
     // revision is opened, so that the transaction knows every revert up to it.
     int maxRevision = resourceSession.getMostRecentRevisionNumber();
     while (revision <= maxRevision) {
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
+      final R rtx = walk.reached(resourceSession.beginNodeReadOnlyTrx(revision));
       if (movedTo(rtx, nodeKey)) {
         revision++;
         return rtx;

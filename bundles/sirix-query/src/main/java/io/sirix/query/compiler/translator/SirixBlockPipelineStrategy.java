@@ -11,7 +11,8 @@ public final class SirixBlockPipelineStrategy extends BlockPipelineStrategy {
   public Expr compilePipeExpr(final AST node, final Compiler compiler) throws QueryException {
     final Expr routed = super.compilePipeExpr(node, compiler);
     if (SirixPipelineStrategy.needsGroupingFallback(node)) {
-      return new VectorizedFallbackExpr(routed, super.compileGenericPipeExpr(node, compiler));
+      return new VectorizedFallbackExpr(ScanReadExpr.around(routed, node),
+          super.compileGenericPipeExpr(node, compiler));
     }
     return routed;
   }

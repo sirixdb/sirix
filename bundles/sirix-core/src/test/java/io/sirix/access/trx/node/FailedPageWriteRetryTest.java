@@ -17,6 +17,9 @@ import io.sirix.io.fault.FaultInjectingStorage;
 import io.sirix.io.fault.FaultInjectingWriter;
 import io.sirix.io.fault.FaultInjectingWriter.Point;
 import io.sirix.io.fault.FaultInjectingWriter.SimulatedCrashException;
+import io.sirix.page.ForcedForms;
+import io.sirix.service.json.serialize.JsonSerializer;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -26,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -110,6 +114,131 @@ final class FailedPageWriteRetryTest {
         assertEquals(model, values(session, session.getMostRecentRevisionNumber()));
       }
     }
+  }
+
+  /** The pages that the first attempt wrote are not prepared again, and nobody holds their memory. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @DisplayName("a commit repeated without a rollback stores the same changes and keeps no page in memory")
+  void theSameCommitSucceedsTheSecondTime(final VersioningType versioning) {
+    final Path path = directory.resolve("repeated");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    Databases.clearGlobalCaches();
+    final long framesBefore = HeldFrames.bytes();
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(resource(versioning));
+      final List<Integer> model = new ArrayList<>();
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.insertArrayAsFirstChild();
+        for (int i = 0; i < NODES; i++) {
+          prepend(wtx, model, i);
+        }
+        wtx.commit();
+
+        int failures = 0;
+        boolean failed = true;
+        for (int write = 1; failed; write++) {
+          failed = false;
+          for (final Point point : List.of(Point.BEFORE_WRITE, Point.AFTER_WRITE)) {
+            final int before = session.getMostRecentRevisionNumber();
+            changeAll(wtx, model, write);
+            if (commitFails(wtx::commit, point, write)) {
+              failed = true;
+              failures++;
+              assertEquals(before, session.getMostRecentRevisionNumber());
+              wtx.commit();
+            }
+            assertEquals(before + 1, session.getMostRecentRevisionNumber());
+            assertEquals(model, values(session, before + 1), point + " " + write);
+          }
+        }
+        assertTrue(failures >= 6, "a commit of so few page writes shows nothing: " + failures);
+      }
+      Databases.clearGlobalCaches();
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        assertEquals(model, values(session, session.getMostRecentRevisionNumber()));
+      }
+    }
+    Databases.clearGlobalCaches();
+    assertEquals(framesBefore, HeldFrames.bytes(), "page frames that nobody returns");
+  }
+
+  /**
+   * Row pages and the shape tables they name (FMT-265, FMT-266): each commit brings a name and a shape that
+   * the resource does not have, so the pages that the first attempt wrote depend on tables and names of
+   * which the second attempt writes the rest.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @DisplayName("a commit of row pages with new shapes, repeated without a rollback, stores the same records")
+  void theSameCommitOfRowPagesSucceedsTheSecondTime(final VersioningType versioning) {
+    final Path path = directory.resolve("rows");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    Databases.clearGlobalCaches();
+    final long framesBefore = HeldFrames.bytes();
+    final long rowPagesBefore = ForcedForms.rowPages();
+    final List<String> model = new ArrayList<>();
+    try (ForcedForms _ = ForcedForms.rows();
+        Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(resource(versioning));
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.insertArrayAsFirstChild();
+        for (int i = 0; i < NODES / 3; i++) {
+          append(wtx, model, "{\"a\":" + i + ",\"b\":\"t" + i % 7 + "\"}");
+        }
+        wtx.commit();
+
+        int failures = 0;
+        boolean failed = true;
+        for (int write = 1; failed; write++) {
+          failed = false;
+          for (final Point point : List.of(Point.BEFORE_WRITE, Point.AFTER_WRITE)) {
+            final int before = session.getMostRecentRevisionNumber();
+            append(wtx, model, "{\"a\":" + write + ",\"new" + before + "\":\"" + point + "\"}");
+            wtx.moveTo(1);
+            wtx.moveToFirstChild();
+            wtx.moveToFirstChild();
+            wtx.setNumberValue(write);
+            model.set(0, "{\"a\":" + write + ",\"b\":\"t0\"}");
+            if (commitFails(wtx::commit, point, write)) {
+              failed = true;
+              failures++;
+              assertEquals(before, session.getMostRecentRevisionNumber());
+              wtx.commit();
+            }
+            assertEquals(before + 1, session.getMostRecentRevisionNumber());
+            Databases.clearGlobalCaches();
+            assertEquals(json(model), json(session, before + 1), point + " " + write);
+          }
+        }
+        assertTrue(failures >= 6, "a commit of so few page writes shows nothing: " + failures);
+      }
+      Databases.clearGlobalCaches();
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        assertEquals(json(model), json(session, session.getMostRecentRevisionNumber()));
+      }
+    }
+    assertTrue(ForcedForms.rowPages() > rowPagesBefore, "no page took the row form");
+    Databases.clearGlobalCaches();
+    assertEquals(framesBefore, HeldFrames.bytes(), "page frames that nobody returns");
+  }
+
+  private static void append(final JsonNodeTrx wtx, final List<String> model, final String record) {
+    wtx.moveTo(1);
+    wtx.insertSubtreeAsLastChild(JsonShredder.createStringReader(record), JsonNodeTrx.Commit.NO);
+    model.add(record);
+  }
+
+  private static String json(final List<String> records) {
+    return "[" + String.join(",", records) + "]";
+  }
+
+  private static String json(final JsonResourceSession session, final int revision) {
+    final StringWriter text = new StringWriter();
+    new JsonSerializer.Builder(session, text, revision).build().call();
+    return text.toString();
   }
 
   @ParameterizedTest

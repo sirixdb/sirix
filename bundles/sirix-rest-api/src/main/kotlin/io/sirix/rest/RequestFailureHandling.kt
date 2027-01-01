@@ -8,6 +8,7 @@ import io.sirix.exception.SecondRootElementException
 import io.sirix.exception.SirixCorruptionException
 import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.crud.PreconditionFailureException
+import io.sirix.rest.crud.revisionConflictIn
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerResponse
@@ -122,6 +123,23 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         )
         return@Handler
     }
+    // REST-231: another request committed to what this one wanted to change, and the query could not be
+    // evaluated again.
+    val conflict = revisionConflictIn(failure)
+    if (conflict != null) {
+        endWithErrorResponse(
+            failureRoutingContext.response(),
+            HttpResponseStatus.CONFLICT.code(),
+            conflict.message + savedNote(failureRoutingContext),
+            savedMembers(failureRoutingContext)
+                .put("code", "${conflict.code.prefix}:${conflict.code.localName}")
+                .put("database", conflict.databaseName())
+                .put("resource", conflict.resourceName())
+                .put("revision", conflict.revision())
+                .put("newestRevision", conflict.newestRevision())
+        )
+        return@Handler
+    }
     // REST-211: a refused conditional write, 412 or 428, never reported as 400.
     val preconditionFailure =
         generateSequence(failure) { it.cause }.filterIsInstance<PreconditionFailureException>().firstOrNull()
@@ -184,8 +202,28 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         response.putHeader(HttpHeaders.ETAG, currentEntityTag)
     }
 
-    endWithErrorResponse(response, resolvedStatus, safeMessage)
+    endWithErrorResponse(
+        response, resolvedStatus, safeMessage + savedNote(failureRoutingContext), savedMembers(failureRoutingContext)
+    )
 }
+
+/** Marks a request that has saved something although it fails (REST-232). */
+internal fun RoutingContext.markSaved() {
+    put(SAVED, true)
+}
+
+private const val SAVED = "sirix.query.saved"
+
+private fun savedNote(context: RoutingContext): String =
+    if (context.get<Boolean>(SAVED) == true) " $SAVED_WITHOUT_ANSWER_MESSAGE" else ""
+
+private fun savedMembers(context: RoutingContext): JsonObject =
+    JsonObject().apply { if (context.get<Boolean>(SAVED) == true) put("commitOutcome", "committed") }
+
+/** What a client is told whose request has committed something and then could not be answered (REST-232). */
+internal const val SAVED_WITHOUT_ANSWER_MESSAGE =
+    "What the request had committed before is saved; only the answer is incomplete. Do not send the request " +
+        "again as it is: it would repeat those changes."
 
 /**
  * What a client is told when a commit's durability is unknown (TXN-705): not that the request

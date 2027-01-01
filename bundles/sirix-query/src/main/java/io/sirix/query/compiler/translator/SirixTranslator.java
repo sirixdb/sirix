@@ -178,7 +178,7 @@ public class SirixTranslator extends TopDownTranslator {
     } else if (node.getType() == XQ.DerefDescendantExpr) {
       return derefDescendantExpr(node);
     }
-    final Expr translated = super.anyExpr(node);
+    final Expr translated = ScanReadExpr.around(super.anyExpr(node), node);
     return Boolean.TRUE.equals(node.getProperty(LetMaterializationStage.MATERIALIZE))
         ? new MaterializeExpr(translated, (QNm[]) node.getProperty(LetMaterializationStage.GLOBAL_DEFAULTS),
             new ConjunctInputs(new QNm[0], (QNm[]) node.getProperty(LetMaterializationStage.CAPTURED), new QNm[0],
@@ -410,7 +410,7 @@ public class SirixTranslator extends TopDownTranslator {
       pipe = pipe.getChild(0); // the argument of distinct-values
     }
     pipe.setProperty(annotation, false);
-    return new VectorizedFallbackExpr(routed, super.functionCall(genericCall));
+    return new VectorizedFallbackExpr(ScanReadExpr.around(routed, node), super.functionCall(genericCall));
   }
 
   private static boolean builtinAggregate(final QNm fn) {
@@ -429,12 +429,9 @@ public class SirixTranslator extends TopDownTranslator {
   }
 
   private Expr indexExpr(AST node) {
-    return new IndexExpr(node.getProperties(), node.getChildCount() == 0
+    return new IndexExpr(node.getProperties(), expr(node.getChild(0), true), node.getChildCount() < 2
         ? null
-        : expr(node.getChild(0), true),
-        node.getChildCount() < 2
-            ? null
-            : expr(node.getChild(1), true));
+        : expr(node.getChild(1), true));
   }
 
   @Override

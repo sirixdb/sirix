@@ -1,5 +1,6 @@
 package io.sirix.query.function.jn.index.create;
 
+import io.sirix.query.WriterAdmission;
 import java.util.Set;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.json.JsonDBItem;
@@ -26,7 +27,6 @@ import io.sirix.query.compiler.optimizer.PlanCache;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 
 import java.util.HashSet;
-import java.util.Optional;
 
 /**
  * Function for creating name indexes on stored documents, optionally restricted to a set of
@@ -36,6 +36,11 @@ import java.util.Optional;
  * <li><code>jn:create-name-index($doc as json-item(), $include as xs:QName*) as json-item()</code></li>
  * <li><code>jn:create-name-index($doc as json-item()) as json-item()</code></li>
  * </ul>
+ *
+ * <p>
+ * The index becomes part of the write transaction of the resource and is saved by its commit. A
+ * query that changes nothing else has to call {@code sdb:commit($doc)} afterwards to keep it.
+ * </p>
  *
  * @author Johannes Lichtenberger
  *
@@ -62,12 +67,7 @@ public final class CreateNameIndex extends AbstractFunction {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, document);
 
-    final Optional<JsonNodeTrx> optionalWriteTrx = resourceSession.getNodeTrx();
-    final JsonNodeTrx wtx = optionalWriteTrx.orElseGet(resourceSession::beginNodeTrx);
-
-    if (rtx.getRevisionNumber() < resourceSession.getMostRecentRevisionNumber()) {
-      wtx.revertTo(rtx.getRevisionNumber());
-    }
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
 

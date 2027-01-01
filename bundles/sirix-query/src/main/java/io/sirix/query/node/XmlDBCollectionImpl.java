@@ -6,6 +6,7 @@ import io.brackit.query.jdm.node.AbstractTemporalNode;
 import io.brackit.query.node.AbstractNodeCollection;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
+import io.sirix.query.RevisionOrigin;
 import org.jspecify.annotations.Nullable;
 import io.sirix.query.DocumentFailures;
 import io.sirix.query.FailedLookupCleanup;
@@ -174,7 +175,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         // Revision 0 is the internal empty state, before the first committed document.
         return null;
       }
-      return createXmlDBNode(resolved, session);
+      return createXmlDBNode(resolved, session, false);
     }
     final CachedDocument cached = documents.get(new DocumentData(resName, revision));
     return cached != null && cached.isCurrent()
@@ -192,7 +193,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     // Before the reader opens: a truncation in between then makes this document stale, never current.
     final long incarnationId = session.getResourceConfig().getIncarnationId();
     // Kept for later queries, so no single query owns it.
-    final XmlDBNode document = ReadTransactionScope.outside(() -> createXmlDBNode(revision, session));
+    final XmlDBNode document = ReadTransactionScope.outside(() -> createXmlDBNode(revision, session, true));
     // The reader of a replaced document stays open: its caller may still read a retained revision.
     documents.put(key, new CachedDocument(document, incarnationId));
     return document;
@@ -260,9 +261,12 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   /**
    * QRY-801: a reader that cannot be opened leaves nothing behind (TXN-205), and the borrowed session
    * stays open for everybody else who uses it.
+   *
+   * @param requested whether the query asked for that revision (QRY-814)
    */
-  private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
-    final XmlNodeReadOnlyTrx reader = resourceSession.beginNodeReadOnlyTrx(revision);
+  private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession,
+      final boolean requested) {
+    final XmlNodeReadOnlyTrx reader = RevisionOrigin.of(resourceSession.beginNodeReadOnlyTrx(revision), requested);
     return documentOver(reader, new ThreadSafeXmlReadOnlyTrx(reader));
   }
 

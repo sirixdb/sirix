@@ -54,7 +54,7 @@ internal class QueryWritePolicy(
     /** Whether the request is served as a window of its result, or reads under a snapshot. */
     private val resultWindow: Boolean,
     /** The open session of the resource the request path names; `null` on the database-wide route. */
-    addressed: ResourceSession<*, *>?
+    private val addressed: ResourceSession<*, *>?
 ) : ResourceAccessScope.Policy {
 
     // Read once, while the session is open: a replacement or a removal the query attempts releases
@@ -78,20 +78,51 @@ internal class QueryWritePolicy(
     private var ownResources: MutableSet<Long>? = null
     private var ownDatabases: MutableSet<Long>? = null
 
+    /** What the query asked to write to, for the attempt that takes the writers first (REST-231). */
+    private var written: MutableList<WrittenResource>? = null
+
+    /**
+     * Whether the query has committed, or created, replaced or removed a resource or a database, or has
+     * begun to. Such a request is not evaluated again: it would repeat that (REST-231).
+     */
+    var hasChangedSomething = false
+        private set
+
+    /**
+     * The directories of what this request created and has not removed again. The staged content of a
+     * replacement is one of them: it is removed unless it takes the place of the old content.
+     */
+    private var created: MutableSet<Path>? = null
+
+    /** Whether the request committed to or removed something it had not created. */
+    private var savedElsewhere = false
+
+    /**
+     * Whether something the request did stays, however the request ends (REST-232). A creation that
+     * fails is undone by the function that made it and does not count.
+     */
+    val hasSavedSomething: Boolean
+        get() = savedElsewhere || !created.isNullOrEmpty()
+
+    fun written(): List<WrittenResource> = written ?: emptyList()
+
     override fun checkDatabase(database: Path, write: Boolean) {
         if (write) {
             requireRight(database, AuthRole.CREATE)
             requireDatabaseMayChange(database)
+            hasChangedSomething = true
         }
     }
 
     override fun checkDatabaseRemoval(database: Path) {
         requireRight(database, if (isOwnDatabase(database)) AuthRole.CREATE else AuthRole.DELETE)
         requireDatabaseMayChange(database)
+        hasChangedSomething = true
     }
 
     override fun databaseCreated(database: DatabaseConfiguration) {
         (ownDatabases ?: HashSet<Long>(2).also { ownDatabases = it }).add(database.databaseId)
+        created(database.databaseFile)
     }
 
     private fun requireDatabaseMayChange(database: Path) {
@@ -106,6 +137,7 @@ internal class QueryWritePolicy(
         if (write && !DerivedIndexMaintainer.isDerivedResourceName(resource)) {
             requireRight(database, AuthRole.CREATE)
             requireResourceMayChange(database, resource)
+            hasChangedSomething = true
         }
     }
 
@@ -113,16 +145,23 @@ internal class QueryWritePolicy(
         if (!DerivedIndexMaintainer.isDerivedResourceName(resource)) {
             requireRight(database, if (isOwnResource(database, resource)) AuthRole.CREATE else AuthRole.DELETE)
             requireResourceMayChange(database, resource)
+            hasChangedSomething = true
         }
     }
 
     override fun checkResourceReplacement(database: Path, resource: String) {
         requireRight(database, AuthRole.CREATE, AuthRole.MODIFY, AuthRole.DELETE)
         requireResourceMayChange(database, resource)
+        hasChangedSomething = true
     }
 
     override fun resourceCreated(resource: ResourceConfiguration) {
         (ownResources ?: HashSet<Long>(2).also { ownResources = it }).add(resource.incarnationId)
+        if (!DerivedIndexMaintainer.isDerivedResourceName(resource.name)) created(resource.resource)
+    }
+
+    private fun created(directory: Path) {
+        (created ?: HashSet<Path>(4).also { created = it }).add(directory.toAbsolutePath().normalize())
     }
 
     private fun requireResourceMayChange(database: Path, resource: String) {
@@ -146,6 +185,8 @@ internal class QueryWritePolicy(
             requireRight(databaseOf(config), if (own) AuthRole.CREATE else AuthRole.MODIFY)
             (writable ?: Collections.newSetFromMap(IdentityHashMap<ResourceConfiguration, Boolean>(2)).also { writable = it })
                 .add(config)
+            (written ?: ArrayList<WrittenResource>(1).also { written = it })
+                .add(WrittenResource.of(session, session === addressed))
         }
         if (conditional) {
             if (!isAddressed(config)) {
@@ -154,6 +195,30 @@ internal class QueryWritePolicy(
         } else if (config.requiresPreconditions()) {
             throw required(config)
         }
+    }
+
+    override fun commitBegins() {
+        hasChangedSomething = true
+    }
+
+    override fun saved(writer: NodeTrx) {
+        val resource = writer.resourceSession.resourceConfig
+        changed(resource.name, resource.resource)
+    }
+
+    override fun removed(database: Path, resource: String?) {
+        val directory = if (resource == null) database else resourceDirectory(database, resource)
+        changed(resource, directory)
+        created?.removeIf { it.startsWith(directory.toAbsolutePath().normalize()) }
+    }
+
+    /**
+     * What this request created stays or goes as a whole. A derived index is part of its source, whose
+     * own change counts.
+     */
+    private fun changed(resource: String?, directory: Path) {
+        if (resource != null && DerivedIndexMaintainer.isDerivedResourceName(resource)) return
+        if (!savedElsewhere) savedElsewhere = created?.contains(directory.toAbsolutePath().normalize()) != true
     }
 
     override fun writerAdmitted(writer: NodeTrx) {

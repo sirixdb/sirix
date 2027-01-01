@@ -8,6 +8,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.sequence.ItemSequence;
+import io.sirix.axis.temporal.HistoryWalk;
 import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.ReadTransactionScope;
@@ -72,6 +73,7 @@ public final class ItemHistory extends AbstractFunction {
     if (mostRecent == 0) {
       return null;
     }
+    final HistoryWalk walk = new HistoryWalk(rtx, mostRecent);
     final NodeReadOnlyTrx rtxInMostRecentRevision = resourceSession.beginNodeReadOnlyTrx(mostRecent);
 
     // RecordRevisionsLookup owns the storeNodeHistory/stale-record guards for the
@@ -90,7 +92,7 @@ public final class ItemHistory extends AbstractFunction {
       try {
         int revision = mostRecent;
         while (revision > 0) {
-          final NodeReadOnlyTrx rtxInRevision = resourceSession.beginNodeReadOnlyTrx(revision);
+          final NodeReadOnlyTrx rtxInRevision = walk.reached(resourceSession.beginNodeReadOnlyTrx(revision));
           opened.add(rtxInRevision);
           if (rtxInRevision.moveTo(item.getNodeKey())) {
             if (rtxInRevision instanceof XmlNodeReadOnlyTrx) {
@@ -138,7 +140,7 @@ public final class ItemHistory extends AbstractFunction {
           final int idx = i;
           final int revision = revisions[i];
           futures.add(executor.submit(ReadTransactionScope.carry("history read", revision, configuration, () -> {
-            final NodeReadOnlyTrx rtxInRevision = resourceSession.beginNodeReadOnlyTrx(revision);
+            final NodeReadOnlyTrx rtxInRevision = walk.reached(resourceSession.beginNodeReadOnlyTrx(revision));
             opened.add(rtxInRevision);
             if (rtxInRevision.moveTo(nodeKey)) {
               if (isJson) {

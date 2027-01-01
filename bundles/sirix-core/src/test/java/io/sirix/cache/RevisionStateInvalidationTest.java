@@ -6,6 +6,7 @@ import io.sirix.node.interfaces.StructNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +20,7 @@ import static org.mockito.Mockito.mock;
  * which a truncation frees for other content (TXN-404), and by ids, which a new resource can take
  * over. Clearing a resource or a database drops all of them for it, and none of anybody else's.
  */
+@ExtendWith(PoolReliefRestored.class)
 final class RevisionStateInvalidationTest {
 
   private static final int REVISION = 3;
