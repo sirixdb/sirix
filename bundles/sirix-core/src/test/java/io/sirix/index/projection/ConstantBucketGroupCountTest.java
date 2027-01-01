@@ -12,6 +12,7 @@ import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import it.unimi.dsi.fastutil.HashCommon;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import java.lang.foreign.Arena;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -31,6 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 final class ConstantBucketGroupCountTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   private final Arena numericTargets = Arena.ofShared();
 
   @AfterEach
@@ -260,7 +265,7 @@ final class ConstantBucketGroupCountTest {
     kinds[dictionaryKey] = DICT;
     kinds[numericKey] = LONG;
     final int[] lanes = CompositeGroupIdentity.laneOffsets(kinds, null);
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 1, true, 0L, lanes[2]);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 1, true, 0L, lanes[2]));
     if (dense) {
       table.useDenseIndex();
     }

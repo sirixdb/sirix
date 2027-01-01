@@ -5,6 +5,7 @@ import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.index.projection.ProjectionIndexScan.PredicateTree;
 import it.unimi.dsi.fastutil.HashCommon;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -22,6 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 final class LongLaneCompositeCountTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   private static final byte LONG = ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG;
   private static final String OPTION = "sirix.projection.longLaneCompositeCounts";
 
@@ -339,7 +344,7 @@ final class LongLaneCompositeCountTest {
   }
 
   private static NumericGroupAggTable table(final int width, final boolean dense) {
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, 0L, width + 1);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, 0L, width + 1));
     return dense
         ? table.useDenseIndex()
         : table;

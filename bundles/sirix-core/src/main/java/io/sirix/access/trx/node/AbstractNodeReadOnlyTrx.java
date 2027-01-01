@@ -793,10 +793,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return moveToSingletonSlowPath(nodeKey, reader);
     }
 
-    if (page.isFusedOverflowDescriptor(slotOffset)) {
-      return moveToSingletonSlowPath(nodeKey, reader);
-    }
-
     // Inline slot lookup instead of KeyValueLeafPage.getSlot, which builds a MemorySegment VIEW
     // (asSlice) per call — one allocation on the single hottest step of a read-only traversal,
     // for a view the flyweight path never even looks at: it reads one kind byte and then binds
@@ -818,6 +814,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     final long dirEntry = PageLayout.getDirEntry(slottedPage, slotOffset);
     final int heapOffset = PageLayout.dirEntryHeapOffset(dirEntry);
     final int nodeKindId = PageLayout.dirEntryNodeKindId(dirEntry);
+    final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
+    if (KeyValueLeafPage.isFusedOverflowDescriptorAt(slottedPage, recordBase, nodeKindId)) {
+      return moveToSingletonSlowPath(nodeKey, reader);
+    }
 
     // The kind is already in the directory entry for a flyweight slot, so the byte does not have to
     // be fetched from the heap as well. That read is the scattered one -- the directory is dense and
@@ -844,7 +844,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (isFlyweightSlot) {
       final FlyweightNode fn = (FlyweightNode) singleton;
       // Bind flyweight directly to slotted page (zero-copy, no legacy parsing)
-      final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
       fn.bind(slottedPage, recordBase, nodeKey, slotOffset);
       // Propagate FSST symbol table for compressed string nodes
       propagateFsstToFlyweight(fn, page, reader);

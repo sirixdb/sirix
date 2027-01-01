@@ -1,6 +1,7 @@
 package io.sirix.index.projection;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.Arrays;
 import java.util.SplittableRandom;
@@ -13,6 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class PartialGroupAggregationTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
 
   @Test
   void partialRecordsMergeExactlyAcrossCollisionsGrowthAndChangingCardinality() {
@@ -66,8 +70,9 @@ final class PartialGroupAggregationTest {
 
   @Test
   void directCachePreservesRepeatedNumericKeysZeroAndGrowth() {
-    final NumericGroupAggTable partial = new NumericGroupAggTable(1, 16, true).useDenseIndex().allowPartialGroups();
-    final NumericGroupAggTable expected = new NumericGroupAggTable(1, 16, true);
+    final NumericGroupAggTable partial =
+        MEMORY.keep(new NumericGroupAggTable(1, 16, true)).useDenseIndex().allowPartialGroups();
+    final NumericGroupAggTable expected = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
     final NumericGroupAggTable[] inputs = {partial, expected};
     for (int row = 0; row < 90_000; row++) {
       final long key = row % 5_000 + 1L;
@@ -81,7 +86,7 @@ final class PartialGroupAggregationTest {
     assertTrue(partial.size() > expected.size());
     GroupLanes.set(partial.acquireZero(13), 0, 7);
     partial.setZeroAux(17);
-    final NumericGroupAggTable merged = new NumericGroupAggTable(1, 16, true);
+    final NumericGroupAggTable merged = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
     NumericGroupAggTable.mergePartition(new NumericGroupAggTable[] {partial}, 0, 64, merged);
     assertEquals(5_001, merged.sizeIncludingZero());
     assertEquals(7, GroupLanes.get(merged.zeroSlot(), 0));
@@ -135,7 +140,8 @@ final class PartialGroupAggregationTest {
 
   private static void spillsAndFinalWorkerRecordsPreservePassOwnershipAndContributions(final LongAdder partialWorkers) {
     final NumericGroupAggTable expected = table(true, 16);
-    final GroupTableSpill spill = new GroupTableSpill(16, 60, hint -> table(true, hint), 30_000, 4, 12, 100_000, true);
+    final GroupTableSpill spill =
+        MEMORY.keep(new GroupTableSpill(16, 60, hint -> table(true, hint), 30_000, 4, 12, 100_000, true));
     final NumericGroupAggTable first = spill.freshLocal();
     final int[] expectedPartitions = new int[30_000];
     Arrays.fill(expectedPartitions, -1);
@@ -186,7 +192,7 @@ final class PartialGroupAggregationTest {
     final int exactGroups;
     try {
       final GroupTableSpill spill =
-          new GroupTableSpill(16, 60, hint -> table(true, hint), 30_000, 4, 12, 100_000, true);
+          MEMORY.keep(new GroupTableSpill(16, 60, hint -> table(true, hint), 30_000, 4, 12, 100_000, true));
       final NumericGroupAggTable exact = spill.freshLocal();
       exactGroups = foldTwice(exact);
       assertFalse(exact.usesPartialGroups());
@@ -203,7 +209,7 @@ final class PartialGroupAggregationTest {
     }
     try {
       final GroupTableSpill spill =
-          new GroupTableSpill(16, 60, hint -> table(true, hint), 30_000, 4, 12, 100_000, true);
+          MEMORY.keep(new GroupTableSpill(16, 60, hint -> table(true, hint), 30_000, 4, 12, 100_000, true));
       final NumericGroupAggTable partial = spill.freshLocal();
       assertEquals(exactGroups, foldTwice(partial));
       assertTrue(partial.usesPartialGroups(), "the property defaults to the measured behaviour");
@@ -215,7 +221,7 @@ final class PartialGroupAggregationTest {
       GroupTableSpill.setPartialWorkersForTesting(previousCounter);
     }
     final GroupTableSpill unobserved =
-        new GroupTableSpill(16, 60, hint -> table(true, hint), 30_000, 4, 12, 100_000, true);
+        MEMORY.keep(new GroupTableSpill(16, 60, hint -> table(true, hint), 30_000, 4, 12, 100_000, true));
     unobserved.freshLocal().release();
     unobserved.releaseTables();
     assertEquals(1L, partialWorkers.sum(), "a removed seam observes nothing");
@@ -267,9 +273,9 @@ final class PartialGroupAggregationTest {
   }
 
   private static NumericGroupAggTable table(final boolean compact, final int hint) {
-    return compact
+    return MEMORY.keep(compact
         ? NumericGroupAggTable.sumsOnly(1, hint, true, 1L, 2)
-        : new NumericGroupAggTable(1, hint, true, 1L, 2);
+        : new NumericGroupAggTable(1, hint, true, 1L, 2));
   }
 
   private static long hash(final int group) {

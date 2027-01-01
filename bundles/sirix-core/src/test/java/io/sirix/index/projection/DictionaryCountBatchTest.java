@@ -8,6 +8,7 @@ import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.index.projection.ProjectionIndexScan.PredicateTree;
 import io.sirix.index.projection.ProjectionIndexScan.Op;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -23,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class DictionaryCountBatchTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   private static final String OPTION = "sirix.projection.dictionaryCountBatches";
   private static final String PACKED = "sirix.projection.packedDictionaryCounts";
   private static final byte DICT = ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_DICT;
@@ -43,7 +48,7 @@ final class DictionaryCountBatchTest {
           final Fixture fixture = fixture(alphabet);
           // A pruned leaf need not retain its group column.
           fixture.groups()[2] = null;
-          final NumericGroupAggTable out = new NumericGroupAggTable(0, 1, true);
+          final NumericGroupAggTable out = MEMORY.keep(new NumericGroupAggTable(0, 1, true));
           if (denseTable) {
             out.useDenseIndex();
           }
@@ -69,11 +74,11 @@ final class DictionaryCountBatchTest {
     for (final boolean enabled : new boolean[] {false, true}) {
       withOptions(enabled, true, () -> {
         final Fixture fixture = fixture(257);
-        final NumericGroupAggTable merged = new NumericGroupAggTable(0, 1, true).useDenseIndex();
+        final NumericGroupAggTable merged = MEMORY.keep(new NumericGroupAggTable(0, 1, true)).useDenseIndex();
         final long[] missing = {0L, Long.MAX_VALUE};
         // Merge later leaves first to exercise source-ordinal selection during the merge.
         for (int part = 1; part >= 0; part--) {
-          final NumericGroupAggTable table = new NumericGroupAggTable(0, 1, true).useDenseIndex();
+          final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 1, true)).useDenseIndex();
           final long[] partMissing = {0L, Long.MAX_VALUE};
           scan(fixture, true, table, partMissing, part * 3, (part + 1) * 3, null, null, null);
           NumericGroupAggTable.mergePartition(new NumericGroupAggTable[] {table}, 0, 64, merged);
@@ -92,14 +97,14 @@ final class DictionaryCountBatchTest {
     for (final boolean enabled : new boolean[] {false, true}) {
       withOptions(enabled, true, () -> {
         final Fixture fixture = fixture(4);
-        final NumericGroupAggTable stopped = new NumericGroupAggTable(0, 1, true);
+        final NumericGroupAggTable stopped = MEMORY.keep(new NumericGroupAggTable(0, 1, true));
         final long[] missing = new long[2];
         scan(fixture, false, stopped, missing, 0, fixture.groups().length, new long[] {0, 1}, null, null);
         assertEquals(0, stopped.size());
         assertEquals(0, missing[0]);
         final long[] decline = new long[1];
-        scan(fixture, false, new NumericGroupAggTable(0, 1, true), new long[2], 0, 1, null, Pattern.compile("entry"),
-            decline);
+        scan(fixture, false, MEMORY.keep(new NumericGroupAggTable(0, 1, true)), new long[2], 0, 1, null,
+            Pattern.compile("entry"), decline);
         assertEquals(1, decline[0], "regex over a missing key retains its existing decline");
       });
     }
