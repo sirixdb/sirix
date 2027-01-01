@@ -1,8 +1,9 @@
 # The repairs for 1.0 joined
 
-Five finished branches on the [storage base](STORAGE_BASE.md) at `0e82d80411` are one line of commits now. This page says how they were joined,
+Six finished branches on the [storage base](STORAGE_BASE.md) at `0e82d80411` are one line of commits now. This page says how they were joined,
 which way stayed where two of them solved one problem, what was found while they met, what the result costs, and which commits belong to which
-older pull request. Nothing changes on disk. Everything is counted; no time was measured.
+older pull request. Nothing changes on disk; two repairs of the XML branch that would change stored bytes [wait for a decision](#two-changes-of-stored-bytes).
+Everything is counted; no time was measured.
 
 ## Branches
 
@@ -27,6 +28,19 @@ Two of the branches went on after their merge. These heads are in:
 | `211088b71` | `claude/sirixdb-1-0-faults-ssyveq`, `4da52b2b03` | Tests of QRY-208 and TXN-711, and a walk for new indexes that asks for a flush only where a builder writes |
 | `246c09f3c` | `claude/sirixdb-writer-faults-xetkco`, `a2e150dbb3` | A flush that waits for its turn is left to the pool (TXN-708) |
 | `ab29bcc3e` | `claude/sirixdb-1-0-faults-ssyveq`, `60f11a7799` | An equality over array elements asks for the minimum document size (QRY-940) |
+| `ad8a9d050` | `claude/sirixdb-writer-faults-xetkco`, `d5add40da` | No file: that branch took over the rule of this one for a waiting flush (TXN-708) |
+
+The sixth branch is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
+change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
+
+| Here | There | Content |
+|---|---|---|
+| `5fda65dbb`, `f0293f72e`, `e67bbf610` | `92ef143df`, `7acc05bf2`, `735b13572` | An import checks the names of an element when the element is complete (JAPI-310) |
+| `157d913bf` | `f051a478b` | Where the cursor stands after a rollback (TXN-401), without the rollback inside `truncateTo` |
+| `cc67d30c5` | `84d91829d` | The shell reads a JSON document given with `-f` (QRY-807) |
+| `1c7558763` | `4ac57c7d8` | Creation of an index with one argument (QRY-808) |
+| `07f671be9` | `7cfea91f3` | A step that leads nowhere (QRY-809) |
+| `3b81e1126`, `f8bf1377d` | the same, `7ccf84a1f` | Tests of these |
 
 ## Where two branches met
 
@@ -41,10 +55,18 @@ Two of the branches went on after their merge. These heads are in:
 | Pages that a scan leaves out (QRY-209, TXN-404) | The lists of several revisions, bounded in number, of the query branch; as key the incarnation of the resource, of #1677 | The commit time as key: a caller can choose it. A resource made again with the same time answered 33 instead of 785 (`VectorizedAnswersAfterTruncateTest`). The one list for each field of #1677: queries of two revisions in turn scanned all pages each time |
 | Creation of a resource whose files cannot be forced, wait for a commit in progress | The tests of the writer branch | The repairs made here in the meantime |
 | Flush that its writer waits for (TXN-708 clauses 4 and 5), repaired on both sides at once | The rule of the writer branch: a flush is taken over if no thread is going to write it at two looks, 50 milliseconds apart. Added here: each step of the pool starts the stall time of a flush in its queue again, and behind threads that stand still the writer writes it | The repair made here, which looked once and could take a flush from a thread that was only slow to begin. On the writer branch a flush failed if its turn took longer than the stall time, or if the threads in front stood still; its pages were whole |
+| Author and message of a commit (VER-209, FMT-703) | A rollback clears them, as the writer branch has it, unless the credentials were taken over from the source of a copied history, as the release branch has it | Nothing; the XML branch touched the same lines |
+| Load of an XML document (TXN-506, TXN-309) | One change under one lock for the whole load | The locks of the single insertions in it |
+| Changes over REST (REST-226, TXN-307) | The turns of the writers, and the one owner that closes a committed writer | The close in each route |
+| An update of an unreadable resource with a body that is refused | 500 for the page before 400 for the body: the damage is the news | The other order |
+| Cases of the fault sweep with a derived resource | The pause of the maintenance before the store opens, of the XML branch | The wait for the maintenance added here: the worker could still begin in between |
+| Cursor after `truncateTo` (TXN-401, TXN-404) | The transaction refuses every change until its rollback; that one puts the cursor in place | The rollback inside `truncateTo`; see [choices](#choices-a-maintainer-may-decide-otherwise) |
+| `sdb:path` (QRY-931, QRY-809) | For JSON the walk of the query branch, for XML the check for the document node | The older walk for JSON, which gave wrong positions |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
-(#1711), clauses 7 and 8 about the loads of a path summary (#1687). No requirement number was used twice.
+(#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used twice: the turns of the writers
+keep it, and the content of an XML document over REST, of the XML branch, is REST-227.
 
 ## Found while they met
 
@@ -76,6 +98,8 @@ Two of the branches went on after their merge. These heads are in:
   `PinnedTrieProjectionSpillColdReopenTest#fourResourcesSaturateAppendAdmissionAndColdReopen` failed.
 - **A flush failed while it waited for its turn** (TXN-708 clause 5). The stall time ran in the queue, too. `FlushWriterThreadLossTest#aFlushBehindAThreadThatAdvancesOutlastsTheStallTime` and
   `#aFlushBehindThreadsThatStandStillIsWrittenByTheWriter` failed with "made no progress".
+- **An import refused `xmlns=""`** (JAPI-310, [write-up](postmortems/import-refused-for-new-namespace.md)). An element without a namespace has none stored, the declaration says the empty one, and the check at the end
+  of an element took the two for different. Importing `<l id="1"><p xmlns="">a</p></l>` over `<l id="1"/>` failed. `XmlContentPropertyTest` found it; four cases of `XmlStartTagNamesTest` and `ImportConformanceTest` failed before the repair.
 - **The lists of tests had come apart.** A merge by lines had mixed eleven entries of the mutation associations, and one wrong entry voids the whole file. Seven work
   budgets of three branches were missing from the inventory, and the change scope of the CI did not know the module of the API manifest. The branches, too, lacked the budgets; the tests of the
   scripts find all of it now.
@@ -98,21 +122,28 @@ Against `0e82d80411`, with [count.sh](model-checking/cost/README.md). The store 
 
 ### Allocation
 
-Bytes of the calling thread for one operation, the least of several, with the simple compiler alone; eight processes each. No operation takes a byte more
-than on the base.
+Bytes of the calling thread for one operation, the least of several, through `FILE_CHANNEL`, with the simple compiler alone; two processes each.
 
 | Operation | Base | Joined |
 |---|---:|---:|
 | 1,000 ordinary inserts | 95,440 | 95,440 |
-| Commit of 1 record | 386,992 to 387,960 | 386,728 to 387,312 |
-| Commit of 200 records | 1,288,712 to 1,289,384 | 1,288,400 to 1,288,904 |
+| Commit of 1 record | 387,192 to 387,680 | 387,040 to 387,200 |
+| Commit of 200 records | 1,289,064 to 1,289,384 | 1,288,480 to 1,288,736 |
+| Commit of 20,000 records | 98,354,112 to 98,358,952 | 98,352,224 to 98,353,160 |
 | Open and close a storage reader | 2,016 | 2,016 |
 | Open and close a node reader | 2,816 | 2,816 |
-| Open a node reader, empty caches | 79,248 | 79,176 |
-| 1,000 point reads | 172,592 | 172,592 |
-| Scan of all nodes | 3,488 | 3,488 |
+| Open a node reader, empty caches | 88,616 | 88,544 |
+| 1,000 point reads | 182,712 | 182,712 |
+| Scan of all nodes | 32,192 | 32,192 |
 | 1,000 steps to the right sibling | 552 | 552 |
-| Scan of all nodes, empty caches | 213,016 to 213,144 | 212,864 to 212,992 |
+| Scan of all nodes, empty caches | 607,960 to 608,088 | 606,808 to 607,128 |
+| Commit of 200 changes with a derived index whose maintainer waits | 1,250,976 to 1,251,288 | **1,286,912 to 1,286,976** |
+| The maintenance of that commit | 555,104 to 555,688 | 556,440 to 556,696 |
+| The same commit and its maintenance together | 1,335,208 to 1,335,560 | 1,333,840 to 1,337,320 |
+
+One row takes more: a commit whose maintainer waits allocates 36 KB more on the thread of the writer. The writer loads two pages there that the reader of the notification loaded before, and that reader
+is no longer opened ([count](model-checking/cost/README.md)). With the maintenance the sum is the same within 0.2 %. In the count with the optimizing compiler a commit of 20,000
+records differs by up to 1.3 % in both directions from one process to the next, because the compiler removes more or fewer objects; the simple compiler shows no difference.
 
 The first count found 488 bytes more in each commit. Every commit makes a new writer, and since TXN-709 and TXN-710 it came with a buffer for the
 open containers of a subtree and a set of parked index leaves. Both are made with the first subtree and the first parked leaf now, and
@@ -159,18 +190,24 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 | operation | bytecodes | volatile accesses | atomic calls | monitor enters | allocations | channel forces | channel writes | channel reads | bytes written |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1000 ordinary inserts | 8,851,408 → 8,928,494 | 35,092 → 36,092 | 15,104 → 19,106 | 0 | 3,029 | 0 | 0 | 0 | 0 |
-| commit of 1 records | 6,543,740 → 6,544,179 | 20,871 → 20,923 | 3,988 → 4,097 | 27 | 1,006 → 1,007 | 4 | 12 | 38 | 21,968 |
-| commit of 200 records | 12,476,959 → 12,476,902 | 37,723 → 41,954 | 42,302 → 47,191 | 27 | 12,176 → 12,177 | 4 | 12 | 38 | 22,128 |
+| 1000 ordinary inserts | 8,851,580 → 8,936,666 | 35,092 → 36,092 | 15,108 → 19,110 | 0 | 3,029 | 0 | 0 | 0 | 0 |
+| commit of 1 records | 6,543,860 → 6,544,361 | 20,871 → 20,923 | 3,994 → 4,105 | 27 | 1,006 → 1,007 | 4 | 12 | 38 | 21,968 |
+| commit of 200 records | 12,477,225 → 12,478,649 | 37,723 → 41,952 | 42,314 → 47,193 | 27 | 12,176 → 12,177 | 4 | 12 | 38 | 22,128 |
+| commit of 20000 records | 796,216,304 → 796,166,703 | 2,487,659 → 2,945,766 | 4,191,046 → 4,709,252 | 66 | 1,217,476 → 1,217,477 | 4 | 12 | 63 | 40,528 |
 | open and close a storage reader | 3,258 → 3,213 | 67 → 70 | 11 | 4 | 31 → 30 | 0 | 0 | 0 | 0 |
 | open and close a node reader | 5,445 → 5,312 | 88 → 89 | 26 → 27 | 5 | 40 → 39 | 0 | 0 | 0 | 0 |
-| open a node reader, cold caches | 5,919,416 → 5,919,299 | 5,988 → 5,989 | 22,904 → 22,905 | 7 | 223 → 222 | 0 | 0 | 9 | 0 |
-| 1000 point reads | 2,060,294 → 2,052,790 | 3,814 → 5,690 | 16,008 → 17,884 | 0 | 4,690 | 0 | 0 | 0 | 0 |
-| scan of all nodes | 13,538,650 → 13,538,420 | 64,148 → 64,184 | 16,317 → 16,349 | 0 | 91 | 0 | 0 | 0 | 0 |
-| 1000 steps to the right sibling | 558,258 → 558,234 | 4,019 → 4,025 | 1,051 → 1,057 | 0 | 15 | 0 | 0 | 0 | 0 |
-| scan of all nodes, cold caches | 71,696,228 → 71,696,262 | 82,194 → 82,232 | 274,921 → 274,959 | 17 | 882 → 881 | 0 | 0 | 44 | 0 |
+| open a node reader, cold caches | 5,061,785 → 5,061,711 | 642 → 643 | 23,414 → 23,417 | 7 | 395 → 394 | 0 | 0 | 11 | 0 |
+| 1000 point reads | 1,984,213 → 1,976,269 | 3,979 → 5,965 | 16,888 → 18,874 | 0 | 4,965 | 0 | 0 | 0 | 0 |
+| scan of all nodes | 136,026,066 → 136,024,674 | 704,616 → 704,964 | 178,845 → 179,193 | 0 | 871 | 0 | 0 | 0 | 0 |
+| 1000 steps to the right sibling | 558,322 → 558,298 | 4,019 → 4,025 | 1,051 → 1,057 | 0 | 15 | 0 | 0 | 0 | 0 |
+| scan of all nodes, cold caches | 403,619,660 → 403,621,873 | 734,381 → 734,731 | 474,350 → 474,706 | 31 | 4,305 → 4,304 | 0 | 0 | 209 | 0 |
+| commit of 200 changes, maintainer paused | 19,810,286 → 19,831,661 | 32,670 → 32,796 | 27,023 → 27,804 | 15 | 8,907 → 8,880 | 4 | 12 | 69 → 70 | 44,794 |
+| maintenance of that commit | 2,110,361 → 2,119,339 | 6,619 → 6,659 | 10,057 → 10,058 | 18 | 5,593 → 5,637 | 4 | 12 | 81 → 83 | 24,614 |
+| commit of 200 changes and its maintenance | 23,191,978 → 23,215,552 | 40,690 → 40,805 | 39,739 → 40,527 | 43 → 34 | 15,278 → 15,250 | 8 | 24 | 163 → 161 | 72,256 |
+| read through the aggregate | 211,285 → 211,220 | 888 → 898 | 1,756 | 8 | 694 → 692 | 0 | 0 | 5 | 0 |
+| read through the aggregate, cold caches | 387,338 → 387,138 | 1,493 → 1,503 | 3,784 → 3,751 | 12 | 1,105 → 1,103 | 0 | 0 | 36 | 0 |
 
-- An ordinary insert takes the lock of the transaction: one volatile access, four atomic calls and 77 bytecodes more (+0.9 %).
+- An ordinary insert takes the lock of the transaction: one volatile access, four atomic calls and 85 bytecodes more (+0.96 %).
 - The atomic calls of a commit of 200 records are the exchanges of the page guard and the lock for each of its changes.
 - Forces, channel calls and written bytes are the same.
 
@@ -223,16 +260,28 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 
 | Choice | Price of the other way |
 |---|---|
-| After `truncateTo` the transaction refuses every change and every commit until its rollback or close | `truncateTo` rolls back itself: one call less, but the cursor moves, which its documentation excludes, and a close or a coordinator that needs no new writer pays for one |
+| After `truncateTo` the transaction refuses every change and every commit until its rollback or close | `truncateTo` rolls back itself, as the XML branch had it (`f051a478b`): one call less, but the cursor moves, and a close or a coordinator that needs no new writer pays for one |
 | A second `truncateTo` needs no rollback in between | Refusing it as well is one rule more to explain, and `TransactionImpl` takes back several commits |
 | A close that discards changes does not make the transaction ready again; a move beside it may fail | Every move takes the lock of the transaction: two atomic operations for each step of a scan by a writer |
 | The key of a page list is the incarnation of the resource, not the commit time (QRY-209) | The time saves a field in the executor and gives a wrong answer where a caller chooses the times |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
+## Two changes of stored bytes
+
+The XML branch holds two repairs that change what is stored. The task of this join was "nothing changes on disk", so they are not in it. Both belong into the format before 1.0 or never,
+because there is one format and no reader for an older one.
+
+| Repair | What it changes | Price of leaving it out |
+|---|---|---|
+| FMT-504, names of a path class (`5bab23e2a`, `aa0a669c5`) | The record of a path class stores −1 for a part that its name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Wrong answers stay where names collide. After a reopen `<p:a xmlns:p="f5a5a608" y="1"><b/></p:a>` has the path `{f5a5a608}b`: `count(//b)`, the path index and the value index find nothing. The same for `<Aa:BB xmlns:Aa="u"/>`, whose two parts have one hash. Of 32 tests of that branch 12 fail here with such answers |
+| FMT-505, the name `xs:untyped` (`5c9e1093f`) | It is entered once when a resource is made, not counted again by each commit | Each commit of an XML resource writes five or six pages for nothing: 9 instead of 4 pages and 2,211 instead of 826 bytes for the change of one text (counted there, sliding snapshot, 5 names) |
+
+Recommended: take both before 1.0. A trial merge of them with this line, kept apart and not pushed, compiles; where both sides let a
+renamed name go after its path class had changed, one of the two calls stays. On it the loss proof of that branch and its tests for colliding names ran; the results stand in the last section of [tests](#tests).
+
 ## Open
 
 - **Time** was not measured; a quiet machine has to do that.
-- **XML bodies that are not well-formed** answer 500 at the REST server, and a second root element is dropped ([release features](RELEASE_FEATURES.md#found-on-the-way)).
 - **Segment dictionaries with a restore window** cannot be read back ([storage base](STORAGE_BASE.md#segment-dictionaries-with-a-restore-window)); off by default.
 - **A timed commit and a cursor that moves.** The timer's commit comes from another thread and puts the cursor back where it stood. If the owner moves it meanwhile outside
   `runLocked`, the move is undone or fails; without a close beside it, 25 of 40 timed writers of the base failed so and 1 of 40 here, and no value came to a wrong place. `beginNodeTrx` and
