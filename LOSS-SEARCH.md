@@ -42,7 +42,7 @@ Every test of `LossSearchFindingsTest` is enabled. Run on the joined format with
 | 8 | rename between names with the same hash code, directly | passes | **fails** |
 | 8 | the same with a third name in between | **fails** | **fails** |
 | 9 | compressed XML texts of two writers mixed up | passes | **fails** |
-| 10 | change file of a bulk import that is not the first commit | **fails** | **fails** |
+| 10 | change file of a bulk import that is not the first commit | **fails**, repaired since | **fails** |
 | 11 | FSST texts read wrong by a column scan | passes | **fails** |
 
 Case 8 passes for the direct rename only because FMT-504 gives the new name its key before the old name is
@@ -227,6 +227,8 @@ released. When the old name goes first, the new one gets its key, and neither ha
   `updateOperationsUnordered` or `suppressUpdateDiffs`), and
   `JsonNodeTrxImpl.serializeUpdateDiffsWithIngestPositions` (`JsonNodeTrxImpl.java:4612`) writes a file
   for the empty list. A commit that wrote no file would be answered by the computed diff.
+- Repaired: `JsonNodeTrxImpl.runBulkLoad` enters the loaded document as one insertion (FMT-218,
+  `JsonBulkLoadSidecarTest`). The bytes of the store do not change, only the change file.
 - Specification: JAPI-306, clause 4. FMT-218 protects against a file of another resource life and
   against damage, not against one that was written incomplete.
 
