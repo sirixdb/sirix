@@ -287,7 +287,7 @@ public final class WriterAdmission {
   }
 
   /** The layout is {@code <database>/<directory of the resources>/<resource>}. */
-  private static String databaseOf(final ResourceConfiguration resource) {
+  static String databaseOf(final ResourceConfiguration resource) {
     return resource.getResource().getParent().getParent().getFileName().toString();
   }
 }

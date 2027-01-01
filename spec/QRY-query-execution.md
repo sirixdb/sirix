@@ -903,6 +903,29 @@ nested evaluation, MUST NOT be applied to them again when the same context appli
 
 A query that is not updating stays lazy, and MUST NOT pay for this.
 
+### QRY-814 — A failed automatic commit leaves no writer and says what it saved
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `commitChanges` of [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java); [PartialCommitException.java](../bundles/sirix-query/src/main/java/io/sirix/query/PartialCommitException.java)
+- **Verified by:** [FailedAutomaticCommitTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedAutomaticCommitTest.java) (a storage failure at every barrier of the commits)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2027-01-01. Before, the writers after the failed one stayed open with the changes of the query, so an embedded caller's next commit saved them, later writers of these resources waited in vain, and the error did not say that other resources were saved ([write-up](../docs/postmortems/2027-01-failed-commit-left-writers-open.md)). **Choice a maintainer could take differently:** a writer the caller held before the query is given up as well. It holds the changes of the query, which the automatic commit would have saved and closed with it.
+
+When the commit of one of the resources an updating query changed fails (QRY-812), the engine MUST roll back
+and close the writer of that resource and of every resource it has not committed yet. That includes a writer
+the caller held before the query. Nothing the query changed there MUST be visible later, in no revision and
+through no item that was read before, and the next writer of each resource MUST be admitted. A resource whose
+commit has an unknown outcome stays fenced (TXN-705).
+
+If at least one resource was committed, the failure MUST name each of them with its database and its new
+revision (`PartialCommitException`), and MUST carry the failure of the commit as its cause. An error of the
+machine keeps its type and carries this report as suppressed. If none was committed, the failure of the
+commit is reported as it is, so a failure that carries no such report says that the automatic commit saved
+nothing.
+
+The updates of the failed query MUST NOT be applied again when the same context applies updates later: what
+was committed would be changed twice.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second

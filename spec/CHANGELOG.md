@@ -51,6 +51,10 @@
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
   route that answers in XML.
 
+- Add [QRY-814](QRY-query-execution.md#qry-814--a-failed-automatic-commit-leaves-no-writer-and-says-what-it-saved).
+  When the automatic commit of a query over several resources fails, the writers that are left are rolled back
+  and closed, and the error names the resources that are saved. No stored byte changes its form.
+
 - Add [TXN-406](TXN-transactions-durability.md#txn-406--a-store-adds-its-resources-complete-or-not-at-all).
   A store or load into an existing database adds all its resources, each complete, or none, also when the
   process ends in the middle. While it runs its resources have internal names `$create-…`, and a store of

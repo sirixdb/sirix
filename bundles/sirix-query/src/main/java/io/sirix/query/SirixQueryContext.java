@@ -31,6 +31,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.query.PartialCommitException.CommittedResource;
 import io.sirix.query.compiler.optimizer.PlanCache;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -256,9 +257,15 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
    * items read their original committed snapshot. Caller-held XML writers remain rollback-only and
    * must be rolled back before reuse. A runtime release failure is suppressed on the original apply
    * failure. A commit timestamp that the automatic commit could not record is refused before a writer
-   * opens. This cleanup does not cover failures during the subsequent automatic commit or clear the
-   * pending update list; a caller reusing the context must discard the failed query's pending
-   * updates.
+   * opens. This cleanup does not clear the pending update list; a caller reusing the context must
+   * discard the failed query's pending updates.
+   *
+   * <p>
+   * If the automatic commit that follows fails, every writer that holds updates is rolled back and
+   * closed, those the caller held included, and the pending updates are discarded (QRY-814).
+   * </p>
+   *
+   * @throws PartialCommitException if the automatic commit failed after it had saved a resource
    */
   @Override
   @SuppressWarnings("java:S3776") // The order of apply, release and commit stays in one place.
@@ -312,8 +319,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
           : queryContextDelegate.getUpdateList().list();
 
       if (!updateList.isEmpty()) {
-        commitJsonTrx(updateList);
-        commitXmlTrx(xmlWriters);
+        commitChanges(updateList, xmlWriters);
         updateList.clear();
       }
     } else {
@@ -488,28 +494,93 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     }
   }
 
-  private void commitXmlTrx(final List<XmlNodeTrx> writers) {
-    for (final XmlNodeTrx writer : writers) {
-      writer.commit(commitMessage, commitTimestamp);
-      evaluationRecord.committed(writer.getResourceSession());
-      invalidateStatisticsForResource(writer);
-      writer.close();
+  /** Saves every resource the updates changed, one after the other (QRY-812). */
+  private void commitChanges(final List<UpdateOp> updateList, final List<XmlNodeTrx> xmlWriters) {
+    final List<CommittedResource> committed = new ArrayList<>(1);
+    try {
+      for (final UpdateOp operation : updateList) {
+        // The session has none once it is committed, so a further update of the resource finds none.
+        final JsonNodeTrx writer = jsonWriterOf(operation);
+        if (writer != null) {
+          commit(writer, committed);
+        }
+      }
+      for (final XmlNodeTrx writer : xmlWriters) {
+        commit(writer, committed);
+      }
+    } catch (final RuntimeException | Error failure) {
+      final List<String> givenUp = giveUpChanges(updateList, xmlWriters, committed, failure);
+      // Applied once more, they would change twice what is saved.
+      queryContextDelegate.setUpdateList(new UpdateList());
+      if (committed.isEmpty()) {
+        throw failure;
+      }
+      final PartialCommitException report = new PartialCommitException(committed, givenUp, failure);
+      if (failure instanceof Error error) {
+        error.addSuppressed(report);
+        throw error;
+      }
+      throw report;
     }
   }
 
-  private void commitJsonTrx(final List<UpdateOp> updateList) {
+  private void commit(final NodeTrx writer, final List<CommittedResource> committed) {
+    writer.commit(commitMessage, commitTimestamp);
+    final ResourceSession<?, ?> session = writer.getResourceSession();
+    final ResourceConfiguration resource = session.getResourceConfig();
+    committed.add(new CommittedResource(WriterAdmission.databaseOf(resource), resource.getName(),
+        session.getMostRecentRevisionNumber()));
+    evaluationRecord.committed(session);
+    invalidateStatisticsForResource(writer);
+    writer.close();
+  }
+
+  private static @Nullable JsonNodeTrx jsonWriterOf(final UpdateOp operation) {
+    return operation.getTarget() instanceof JsonDBItem item
+        ? item.getTrx().getResourceSession().getNodeTrx().orElse(null)
+        : null;
+  }
+
+  /**
+   * Rolls back and closes the writers a failed commit has left open (QRY-814).
+   *
+   * @return the resources whose changes are given up, as the report of the failure names them
+   */
+  private static List<String> giveUpChanges(final List<UpdateOp> updateList, final List<XmlNodeTrx> xmlWriters,
+      final List<CommittedResource> committed, final Throwable failure) {
+    final Set<ResourceSession<?, ?>> givenUp = Collections.newSetFromMap(new IdentityHashMap<>());
+    final List<String> names = new ArrayList<>();
     for (final UpdateOp operation : updateList) {
-      if (operation.getTarget() instanceof JsonDBItem item) {
-        // The session has none once it is committed, so a further update of the resource finds none.
-        final JsonNodeTrx writer = item.getTrx().getResourceSession().getNodeTrx().orElse(null);
-        if (writer != null) {
-          writer.commit(commitMessage, commitTimestamp);
-          evaluationRecord.committed(writer.getResourceSession());
-          invalidateStatisticsForResource(writer);
-          writer.close();
-        }
+      final JsonNodeTrx writer = jsonWriterOf(operation);
+      if (writer != null) {
+        giveUp(writer, committed, givenUp, names, failure);
       }
     }
+    for (final XmlNodeTrx writer : xmlWriters) {
+      if (!writer.isClosed()) {
+        giveUp(writer, committed, givenUp, names, failure);
+      }
+    }
+    clearRolledBackJsonTargets(updateList, givenUp);
+    return names;
+  }
+
+  private static void giveUp(final NodeTrx writer, final List<CommittedResource> committed,
+      final Set<ResourceSession<?, ?>> givenUp, final List<String> names, final Throwable failure) {
+    final ResourceSession<?, ?> session = writer.getResourceSession();
+    if (!givenUp.add(session)) {
+      return;
+    }
+    WriterRelease.rollbackAndClose(writer, failure);
+    final ResourceConfiguration resource = session.getResourceConfig();
+    final String database = WriterAdmission.databaseOf(resource);
+    for (final CommittedResource saved : committed) {
+      // Saved, and only its writer could not be closed.
+      if (saved.databaseName().equals(database) && saved.resourceName().equals(resource.getName())) {
+        return;
+      }
+    }
+    names.add("resource '" + resource.getName() + "' in database '" + database + "'");
   }
 
   /**
