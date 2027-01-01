@@ -1647,6 +1647,22 @@ Two earlier rounds stopped when a merge changed the code, without a failure: 19 
 
 `WarmCachesAgainstAFreshProcessPropertyTest` of the joined repairs compares what a process with warm caches answers after a truncation with a fresh one. It runs with row pages as well as with the writer's choice now.
 
+**On the joined state as it is now**, with the last merges of the joined repairs and of pull request 1740 (five chunks as the limit of a leaf), on the code of `d3988b29e`, with new seeds from 991101 on.
+
+| Histories | Processes | Tests | Failed |
+|---|---:|---:|---:|
+| `WholeFormatHistoryDifferentialTest`: every index kind, four versioning types | 10 | 160 | 0 |
+| `StoredHistoryDifferentialTest`, `StoredValueHistoryDifferentialTest`, `StoredXmlHistoryTest`, one of the processes with 300 records and 15 steps | 5 | 280 | 0 |
+| `StoredHistoryPowerLossTest`, one power loss for each history and six seeds: a loss at every write and sync | 6 | 384 | 0 |
+| `RowScanValuesConformanceTest` with 12 histories: scans against the model | 1 | 4 | 0 |
+| `ModelHistoryConformanceTest`: each form of a page, 1 to 8 revisions to restore, power loss at every write | 12 | 2,316 | 0 |
+| With `-Dsirix.crash.run=true`: the seven simulations of the table above | 7 | 82 | 1, see below |
+
+The one was a fault of the test. `BulkLoadCrashTest` kills a load and expected the one revision that was there before. With a timer of 20 ms the transaction may commit before the load begins, and on the busy machine it did: a revision with nothing in it.
+Every revision is read now, and none may hold a part of the load. It passes, also with a pause that lets the timer fire seven times.
+
+The whole suites at the same state found one fault of the joined format, in a check and not in what is stored: [a log key of another generation](postmortems/a-log-key-of-another-generation.md), repaired in `52a5f9aec`.
+
 **With FMT-504 and FMT-505**, which are not in the joined repairs but wait for a decision ([JOINED_REPAIRS.md](JOINED_REPAIRS.md)): both were put on top of this branch in a copy that was not pushed. The histories of names, stores, XML,
 power losses and forms ran there with seeds from 970001 on, 543 tests, none failed. Three small conflicts had to be solved, all in the release of names.
 
@@ -1780,6 +1796,17 @@ once more on it: 11,585 tests passed, none failed.
 **The same input and the same bytes.** The forms of the pages and the bytes of a store are the same for a load that is repeated in one process, and with and without spilled pages. What can differ is what differs on `main`: a slotted body is written with the codec that
 its thread prefers from the pages before, and every 16th page tries all of them (`sirix.codecBakeoff.probeInterval`). So one page of a path summary had another codec in 2 of 28 stores that were spilled on a busy machine, at the same length, and in none of 28 when
 each page tries all. In theory another codec could tip a page for which both forms are nearly equal. In ClickBench, JSONBench, GitHub events, generated contracts, words and mixed records no page changes its form and no store its size between the two settings.
+
+**On the joined state**, at `d3988b29e`: all classes of both modules in 45 processes of 2.5 GB, 41,471 tests passed. What failed there:
+
+- `SegmentDictionaryLaneEndToEndTest` (1) showed a fault of the joined format: a correct insert was refused, and its load with it ([write-up](postmortems/a-log-key-of-another-generation.md)). Repaired in `52a5f9aec`.
+- Four classes looked at how something is done: `NamePageDictionaryRetentionTest` (2) at a field that is made late now, `CompressedFieldTextReadTest` (3) at a slotted page where there are rows, `ValuePageStoreConformanceTest` (1) at the page reads of
+  the first table, which brings the shape table along in the same read (FMT-277), and `IndexRoutedGroupWorkBudgetTest` (4) at a method that nobody calls any more. Adapted, and they pass.
+- `MainTest` (6), `ShellCommandLineTest` (4), `FailedQueryReaderReleaseTest` (23), `StalledTaskReleaseTest` (2), `ConsoleLoggingTest` (1) and `StoreHashKindOptionsConformanceTest` (1) need the settings of the log and the properties that the
+  build gives them. They pass in Gradle.
+- `XmlPathSummaryParallelQueryTest` (3) waits for a second thread of the common pool, which a process with two processors does not have. It passes with four.
+
+With the repair, at `ea76f864a`, all classes of the indexes and of the work budgets ran once more, 559 and 32 of those with an allocation or a stress of their own: 6,589 tests passed, none failed.
 
 The counts of reads, axes, commits and loads and the sizes of whole stores in this state stand in [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md).
 

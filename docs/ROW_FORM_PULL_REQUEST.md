@@ -49,7 +49,7 @@ FMT-269 keeps room for a second layer (Zstandard) and for parents with only what
 
 - Specification, invariants and error cases: `spec/FMT-disk-format.md`, FMT-260 to FMT-273, FMT-278, FMT-279; [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) says the same in plain words.
 - Requirement → executable test / independent oracle: a plain map outside the store is the oracle of all histories; answers of all 60 benchmark queries are compared with main; the frozen corpus has bytes of each form.
-- Bug root cause, regression and lesson: 22 write-ups in `docs/postmortems/` and 24 lessons in `docs/lessons.d/`, for faults that were found on the way.
+- Bug root cause, regression and lesson: 28 write-ups in `docs/postmortems/` and 30 lessons in `docs/lessons.d/`, for faults that were found on the way.
 - Adversarial cases and outcomes: damaged bytes at each place of a page, limits of each width, four versioning types with 1, 2, 3 and 8 revisions, spilled pages, rollback, revert, truncation, two writers of shapes at once.
 - Changed-code PIT report; individual surviving/uncovered mutation rationale: [Mutation testing](ROW_FORM_BUILD.md#mutation-testing) and `.github/mutation-dispositions.toml`.
 - Incomplete evidence (timeouts, missing reports, unavailable checks): **no time has been measured yet.** All numbers are counts of instructions, cache misses, page reads and bytes. The run sheet for the times is [ROW_FORM_RUN_SHEET.md](ROW_FORM_RUN_SHEET.md). SonarCloud has not seen the branch.
@@ -73,7 +73,7 @@ Two of the faults are on main today and are repaired here:
 - The roots of two indexes of an old revision were read from the file again by every query ([write-up](postmortems/two-index-roots-were-read-again.md)). `TemporalAggregateCatchUpWorkBudgetTest.repeatedHistoricalPointsReadNoPage` failed before with 64 page reads.
 - `ne` over a sequence of mixed numbers ([write-up](postmortems/ne-over-mixed-numbers.md)).
 
-One fault came with the joined format (pull request 1740) and is repaired here: an insert into an index ended with "structural path is malformed" when a leaf had reached its limit. The other write-ups are of faults inside this change. The fail-before runs are not yet recorded in `.github/evidence` ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)).
+Two faults came with the joined format (pull request 1740) and are repaired here. An insert into an index ended with "structural path is malformed" when a leaf had reached its limit. And a correct insert was refused in a load that flushes while it runs ([write-up](postmortems/a-log-key-of-another-generation.md)). The other write-ups are of faults inside this change. The fail-before runs are not yet recorded in `.github/evidence` ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)).
 
 ## Checklist
 
@@ -108,13 +108,13 @@ This needs the maintainer's explicit decision before merge.
 
 ## Validation
 
-The last change of product code is `29f3ed63d`; only tests and documents have changed since. Commands and results are in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and
+The last change of product code is `52a5f9aec`: one comparison in the check of an index insert. Commands and results are in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and
 [The suites on the final code](ROW_FORM_BUILD.md#the-suites-on-the-final-code).
 
 - Strict build with Error Prone.
-- All classes of both modules, at `c978608d0`: 36,620 tests passed. Two tests were repaired after that run and pass; six need the options of the build or an idle machine.
-- At `29f3ed63d`: the 559 classes of pages, transactions, storage, format and budgets (11,585 tests), and all 27 lanes with a process of their own (468 tests). None failed.
-- Loss proof at `29f3ed63d` with new seeds, every index kind, four versioning types, power loss at every write: 2,928 tests, none failed.
+- All classes of both modules on the joined state, at `d3988b29e`: 41,471 tests passed. One fault was found and repaired (`52a5f9aec`), five tests were adapted, and seven classes need the options of the build or four processors, and pass with them.
+- With that repair, at `ea76f864a`: the classes of the indexes and of the work budgets (6,589 tests). None failed.
+- Loss proof at `d3988b29e` with new seeds, every index kind, four versioning types, power loss at every write and sync: 3,226 tests, no record lost.
 - Mutation: every mutant of the lines that the last changes touched is killed; the rest is in [Mutation testing](ROW_FORM_BUILD.md#mutation-testing).
 - Times are not measured yet: [run sheet](ROW_FORM_RUN_SHEET.md).
 
