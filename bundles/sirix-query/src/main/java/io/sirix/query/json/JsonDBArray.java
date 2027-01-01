@@ -29,15 +29,16 @@ public final class JsonDBArray extends AbstractJsonDBArray<JsonDBArray>
    * @param collection {@link JsonDBCollection} reference
    */
   public JsonDBArray(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
-    super(rtx, collection, new JsonItemFactory());
+    this(rtx, rtx, collection);
+  }
+
+  /** As {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}. */
+  JsonDBArray(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
+    super(cursor, rtx, collection, new JsonItemFactory());
     this.collection = requireNonNull(collection);
     this.rtx = requireNonNull(rtx);
 
-    if (this.rtx.isDocumentRoot()) {
-      this.rtx.moveToFirstChild();
-    }
-
-    assert this.rtx.isArray();
+    assert cursor.isArray();
   }
 
   @Override

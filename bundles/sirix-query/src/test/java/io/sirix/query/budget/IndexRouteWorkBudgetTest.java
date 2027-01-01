@@ -10,6 +10,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -164,6 +165,31 @@ final class IndexRouteWorkBudgetTest {
     final long moves = work.calls(IndexRouteWorkBudgetTest::isMove);
     assertTrue(moves <= RECORDS + 1, () -> moves + " moves");
     assertFalse(work.isFirstClosed, "the items of the answer read with the cursor of the lookup");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"PATH, 2", "NAME, 4"})
+  @DisplayName("members that came late, and not in the order of their objects, are read once")
+  void lateMembersAreReadOnce(final String index, final int moves) {
+    create(index, false);
+    try (var database = Databases.openJsonDatabase(directory.resolve("d"));
+        var session = database.beginResourceSession("r");
+        var writer = session.beginNodeTrx()) {
+      // The older node has the younger parent, which looks like a repeated name at first.
+      for (int record = 2; record > 0; record--) {
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        for (int i = 0; i < record; i++) {
+          writer.moveToRightSibling();
+        }
+        writer.insertObjectRecordAsLastChild("late", new NumberValue(record));
+      }
+      writer.commit();
+    }
+    final Work work = work("count(D[].late)");
+    assertEquals("2", work.answer);
+    assertEquals(moves, work.calls(IndexRouteWorkBudgetTest::isMove));
   }
 
   @Test

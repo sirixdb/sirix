@@ -962,7 +962,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWire
 
 [[association]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
-tests = ["io.sirix.query.compiler.expression.IndexKeysTest", "io.sirix.query.scan.IndexFormsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.json.IndexedArrayPositionTest", "io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.budget.IndexRouteWorkBudgetTest"]
+tests = ["io.sirix.query.compiler.expression.IndexKeysTest", "io.sirix.query.scan.IndexFormsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.json.IndexedArrayPositionTest", "io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.budget.IndexRouteWorkBudgetTest", "io.sirix.query.scan.RepeatedNamesTest", "io.sirix.query.scan.RepeatedNamesPropertyTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.expression.VectorizedPipelineExpr"

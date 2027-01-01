@@ -168,19 +168,51 @@ public final class IndexExpr implements Expr {
     }
     // Share omitted-count resolutions across every posting list, regardless of posting order.
     final Long2IntOpenHashMap arrayLengths = validateNegativeBounds(rtx);
-    final LongArrayList keys = switch (actual.getType()) {
-      case PATH -> pathNodes(controller, actual, rtx, steps, arrayLengths);
-      case NAME -> namedNodes(controller, actual, rtx, steps, arrayLengths);
-      case CAS -> filteredItems(controller, actual, rtx, steps, arrayLengths);
-      default -> throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + actual.getType());
-    };
-    if (keys == null) {
-      return null;
+    if (actual.getType() == IndexType.CAS) {
+      final LongArrayList keys = filteredItems(controller, actual, rtx, steps, arrayLengths);
+      return keys == null
+          ? null
+          : itemsOf(keys, false, THE_NODE, rtx, collection, arrayLengths);
     }
-    final int position = actual.getType() == IndexType.CAS || steps.isName(steps.size() - 1)
+    final int last = steps.size() - 1;
+    final boolean endsWithName = steps.isName(last);
+    final int position = endsWithName
         ? THE_NODE
-        : steps.position(steps.size() - 1);
-    return itemsOf(keys, position, rtx, collection, arrayLengths);
+        : steps.position(last);
+    // The elements of an array have no names: several of them have one parent.
+    final boolean areMembers = endsWithName || (last > 0 && steps.isName(last - 1));
+    final Item[] items = itemsOf(nodes(controller, actual, rtx, steps, arrayLengths), areMembers, position, rtx,
+        collection, arrayLengths);
+    if (items != null) {
+      return items;
+    }
+    final LongArrayList keys = nodes(controller, actual, rtx, steps, arrayLengths);
+    keepFirstMembers(keys, rtx);
+    return itemsOf(keys, false, position, rtx, collection, arrayLengths);
+  }
+
+  /** The nodes to which the steps lead; the arrays themselves if the last step selects elements. */
+  private static LongArrayList nodes(final IndexController<?, ?> controller, final IndexDef definition,
+      final JsonNodeReadOnlyTrx rtx, final JsonSteps steps, final @Nullable Long2IntOpenHashMap arrayLengths) {
+    return switch (definition.getType()) {
+      case PATH -> pathNodes(controller, definition, rtx, steps, arrayLengths);
+      case NAME -> namedNodes(controller, definition, rtx, steps, arrayLengths);
+      default ->
+        throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + definition.getType());
+    };
+  }
+
+  /** Drops every member that has a namesake in front of it in its object. */
+  private static void keepFirstMembers(final LongArrayList keys, final JsonNodeReadOnlyTrx rtx) {
+    int kept = 0;
+    for (int i = 0; i < keys.size(); i++) {
+      final long key = keys.getLong(i);
+      rtx.moveTo(key);
+      if (!hasEarlierNamesake(rtx)) {
+        keys.set(kept++, key);
+      }
+    }
+    keys.size(kept);
   }
 
   /**
@@ -403,23 +435,36 @@ public final class IndexExpr implements Expr {
   /**
    * The items of an answer in document order (QRY-940): the nodes {@code keys}, which ascend, or
    * their elements at {@code position}.
+   *
+   * <p>
+   * If the nodes are members, all of their name and path are among them, so an object that has the
+   * name twice is the parent of two. It costs no memory to see this: once a node is read, its parent
+   * takes its place in {@code keys}.
+   *
+   * @param areMembers whether the nodes are members whose names may be repeated
+   * @return the items, or null if two of the members have one parent
    */
-  private static Item[] itemsOf(final LongArrayList keys, final int position, final JsonNodeReadOnlyTrx rtx,
-      final JsonDBCollection collection, final @Nullable Long2IntOpenHashMap arrayLengths) {
-    final var items = new ArrayList<Item>(keys.size());
-    final ArrayList<SirixDeweyID> order =
-        keys.size() > 1 && rtx.getResourceSession().getResourceConfig().areDeweyIDsStored
-            ? new ArrayList<>(keys.size())
-            : null;
-    final JsonNodeReadOnlyTrx itemTrx = new ThreadSafeJsonReadOnlyTrx(rtx);
-    for (int i = 0; i < keys.size(); i++) {
+  private static Item @Nullable [] itemsOf(final LongArrayList keys, final boolean areMembers, final int position,
+      final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection,
+      final @Nullable Long2IntOpenHashMap arrayLengths) {
+    final int size = keys.size();
+    final ItemList items = new ItemList(rtx, collection, size);
+    long previousParent = Fixed.NULL_NODE_KEY.getStandardProperty();
+    boolean isAscending = true;
+    for (int i = 0; i < size; i++) {
       rtx.moveTo(keys.getLong(i));
+      if (areMembers) {
+        final long parent = rtx.getParentKey();
+        isAscending &= parent > previousParent;
+        previousParent = parent;
+        keys.set(i, parent);
+      }
       if (position == THE_NODE) {
-        addItem(items, order, rtx, itemTrx, collection);
+        items.add();
       } else if (position == JsonSteps.ALL) {
         if (rtx.moveToFirstChild()) {
           do {
-            addItem(items, order, rtx, itemTrx, collection);
+            items.add();
           } while (rtx.moveToRightSibling());
         }
       } else {
@@ -432,22 +477,67 @@ public final class IndexExpr implements Expr {
           }
         }
         if (moveToArrayPosition(rtx, index)) {
-          addItem(items, order, rtx, itemTrx, collection);
+          items.add();
         }
       }
     }
-    final Item[] answer = items.toArray(new Item[0]);
-    return order == null || isAscending(order)
-        ? answer
-        : inOrder(answer, order);
+    return isAscending || !hasEqualKeys(keys)
+        ? items.inOrder()
+        : null;
   }
 
-  private static void addItem(final List<Item> items, final @Nullable List<SirixDeweyID> order,
-      final JsonNodeReadOnlyTrx rtx, final JsonNodeReadOnlyTrx itemTrx, final JsonDBCollection collection) {
-    if (order != null) {
-      order.add(rtx.getDeweyID());
+  /** Whether a key is there twice. Sorts the keys. */
+  private static boolean hasEqualKeys(final LongArrayList keys) {
+    final long[] sorted = keys.elements();
+    final int size = keys.size();
+    // This sort is fast where the keys ascend for the most part, as they do after some late inserts.
+    Arrays.sort(sorted, 0, size);
+    for (int i = 1; i < size; i++) {
+      if (sorted[i - 1] == sorted[i]) {
+        return true;
+      }
     }
-    items.add(JsonItemFactory.INSTANCE.getSequence(itemTrx, collection));
+    return false;
+  }
+
+  /** The items of the nodes on which the cursor stands, one after the other. */
+  private static final class ItemList {
+    private final JsonNodeReadOnlyTrx rtx;
+    private final JsonNodeReadOnlyTrx itemTrx;
+    private final JsonDBCollection collection;
+    /** Null if the order of the node keys is right: without DeweyIDs, and for a single node. */
+    private final @Nullable ArrayList<SirixDeweyID> order;
+    private Item[] items;
+    private int size;
+
+    ItemList(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection, final int expectedSize) {
+      this.rtx = rtx;
+      this.collection = collection;
+      itemTrx = new ThreadSafeJsonReadOnlyTrx(rtx);
+      items = new Item[expectedSize];
+      order = expectedSize > 1 && rtx.getResourceSession().getResourceConfig().areDeweyIDsStored
+          ? new ArrayList<>(expectedSize)
+          : null;
+    }
+
+    void add() {
+      if (order != null) {
+        order.add(rtx.getDeweyID());
+      }
+      if (size == items.length) {
+        items = Arrays.copyOf(items, size + (size >> 1) + 1);
+      }
+      items[size++] = JsonItemFactory.INSTANCE.getSequence(rtx, itemTrx, collection);
+    }
+
+    Item[] inOrder() {
+      final Item[] answer = size == items.length
+          ? items
+          : Arrays.copyOf(items, size);
+      return order == null || isAscending(order)
+          ? answer
+          : IndexExpr.inOrder(answer, order);
+    }
   }
 
   private static boolean isAscending(final List<SirixDeweyID> order) {
