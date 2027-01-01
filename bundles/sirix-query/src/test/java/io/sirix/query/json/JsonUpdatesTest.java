@@ -5,6 +5,7 @@ package io.sirix.query.json;
 
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
@@ -22,9 +23,11 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /** Several updates in one query, on the newest and on an older revision of a stored document. */
 @Verifies("QRY-950")
@@ -155,6 +158,66 @@ final class JsonUpdatesTest {
 
     assertEquals(3, newestRevision());
     assertEquals(DOCUMENT.substring(0, DOCUMENT.length() - 1) + ",\"x\":1,\"y\":2}", revision(3));
+  }
+
+  /** The query reads the item through the writer that stores the copy. */
+  @ParameterizedTest
+  @DisplayName("an item of an open writer is inserted into itself as a copy of what it was")
+  @CsvSource(delimiter = '|', quoteCharacter = '~', textBlock = """
+      append json $d into $d.l                            | {"l":[1,{"l":[1],"o":{"p":5}}],"o":{"p":5}}
+      append json $d.l into $d.l                          | {"l":[1,[1]],"o":{"p":5}}
+      insert json $d.l into $d.l at position 0            | {"l":[[1],1],"o":{"p":5}}
+      insert json {"q":$d} into $d.o                      | {"l":[1],"o":{"p":5,"q":{"l":[1],"o":{"p":5}}}}
+      insert json $d.o into $d                            | {"l":[1],"o":{"p":5},"p":5}
+      replace json value of $d.o.p with $d.o              | {"l":[1],"o":{"p":{"p":5}}}
+      replace json value of $d.o with [$d,$d.o]           | {"l":[1],"o":[{"l":[1],"o":{"p":5}},{"p":5}]}
+      (append json $d into $d.l, append json 2 into $d.l) | {"l":[1,{"l":[1],"o":{"p":5}},2],"o":{"p":5}}
+      """)
+  void anItemOfAWriterIntoItself(final String updates, final String expected) {
+    run("jn:store('d','s','{\"l\":[1],\"o\":{\"p\":4}}')");
+    final var collection = store.lookup("d");
+    final var session = ((JsonDBObject) collection.getDocument("s")).getResourceSession();
+    try (var writer = session.beginNodeTrx();
+        var context = SirixQueryContext.createWithJsonStoreAndCommitStrategy(store, CommitStrategy.EXPLICIT);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      // A change that is not committed is part of the item.
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.moveToLastChild();
+      writer.moveToFirstChild();
+      writer.setNumberValue(5);
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      context.bind(new QNm("d"), new JsonDBObject(writer, collection));
+
+      assertTimeoutPreemptively(Duration.ofSeconds(20),
+          () -> new Query(chain, "declare variable $d external; " + updates).evaluate(context));
+
+      writer.commit();
+    }
+    assertEquals(expected, text("jn:doc('d','s')"));
+  }
+
+  @Test
+  @DisplayName("an item of an open writer is copied into an item of the committed revision")
+  void anItemOfAWriterIntoACommittedItem() {
+    final var collection = store.lookup("d");
+    final var session = ((JsonDBObject) collection.getDocument("r")).getResourceSession();
+    try (var writer = session.beginNodeTrx();
+        var context = SirixQueryContext.createWithJsonStoreAndCommitStrategy(store, CommitStrategy.EXPLICIT);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      final var item = new JsonDBObject(writer, collection);
+      context.bind(new QNm("o"), item.get(new QNm("o")));
+
+      new Query(chain, "declare variable $o external; replace json value of jn:doc('d','r').l[0] with $o").evaluate(
+          context);
+
+      writer.commit();
+    }
+    assertEquals("{\"p\":1,\"l\":[{\"p\":5,\"l\":[1,2]},{\"p\":2}],\"o\":{\"p\":5,\"l\":[1,2]}}",
+        text("jn:doc('d','r')"));
   }
 
   @Test

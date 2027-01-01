@@ -296,6 +296,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   @Override
   public Array append(Sequence value) {
+    final Sequence content = ContentOfWriter.detached(rtx, value);
     final JsonNodeTrx trx = StoredItems.writerOn(rtx, nodeKey, collection);
     if (trx == null) {
       return this;
@@ -305,7 +306,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
       trx.moveToLastChild();
     }
 
-    jsonItemSequence.insert(value, trx, nodeKey);
+    jsonItemSequence.insert(content, trx, nodeKey);
 
     invalidateAfterStructuralMutation();
 
@@ -313,6 +314,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
   }
 
   private void modify(final int index, final Sequence value, final Op op) {
+    final Sequence content = ContentOfWriter.detached(rtx, value);
     final JsonNodeTrx trx = StoredItems.writerOn(rtx, nodeKey, collection);
     if (trx == null) {
       return;
@@ -341,7 +343,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
       trx.moveTo(anchorNodeKey);
     }
 
-    jsonItemSequence.insert(value, trx, nodeKey);
+    jsonItemSequence.insert(content, trx, nodeKey);
 
     invalidateAfterStructuralMutation();
   }

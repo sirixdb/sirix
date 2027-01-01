@@ -1294,7 +1294,8 @@ Which one of 0 and `-0.0` is the minimum or maximum is open, as the specificatio
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. Clause 3 awaits the maintainer's review. The other way would be to let one of the two revisions win, which is what happened before and lost the updates of the other one without a word.
 
 A query that updates a resource adds one revision to it. That revision is the one the updated items were read from,
-changed by every update of the query, each applied once.
+changed by every update of the query, each applied once. An object is inserted into an object member by member, so an
+object without members is no update, and a query without an update adds no revision.
 
 1. If the items come from an older revision, the new revision builds on the older one. All updates of the query MUST be
    in it, not only the last. The older revision itself and those after it stay as they are.
@@ -1312,7 +1313,7 @@ changed by every update of the query, each applied once.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`sameState`; `equals` and `hashCode` of [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBArraySlice.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBArraySlice.java) and [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java)
-- **Verified by:** [StoredItemIdentityTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/StoredItemIdentityTest.java)
+- **Verified by:** [StoredItemIdentityTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/StoredItemIdentityTest.java); [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java) (items of a writer)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
 
@@ -1327,6 +1328,9 @@ transaction is closed; of two items of different transactions, one of which is c
 
 An item of a reader MUST keep showing the revision it was read from. An update of the item changes the writer's state
 only.
+
+A program can also read an item through the writer itself. It shows what the writer holds. As content of an update it is
+copied before the update, so it can be inserted into itself: the copy is what it was, and the insertion ends.
 
 ### QRY-952 — The names of an XML element count after all updates of a query
 

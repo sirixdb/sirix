@@ -371,9 +371,10 @@ public final class JsonDBObject extends AbstractItem
 
   @Override
   public Object replace(QNm field, Sequence value) {
+    final Sequence content = ContentOfWriter.detached(rtx, value);
     final JsonNodeTrx writer = writerOnField(field);
     if (writer != null) {
-      replaceValue(writer, value);
+      replaceValue(writer, content);
       clearMemo();
     }
     return this;
@@ -467,13 +468,14 @@ public final class JsonDBObject extends AbstractItem
 
   @Override
   public Object insert(QNm field, Sequence value) {
+    final Sequence content = ContentOfWriter.detached(rtx, value);
     final JsonNodeTrx trx = StoredItems.writerOn(rtx, nodeKey, collection);
     if (trx == null || moveToField(field, trx)) {
       return this;
     }
     trx.moveTo(nodeKey);
 
-    insert(field, value, trx);
+    insert(field, content, trx);
 
     clearMemo();
 

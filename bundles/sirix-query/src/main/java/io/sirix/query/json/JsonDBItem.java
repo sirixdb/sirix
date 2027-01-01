@@ -31,9 +31,10 @@ public interface JsonDBItem extends UpdatableJsonItem, StructuredDBItem<JsonNode
    */
   @Override
   default void replaceValue(Sequence newValue) {
+    final Sequence content = ContentOfWriter.detached(getTrxUnpositioned(), newValue);
     final JsonNodeTrx wtx = StoredItems.writerOn(getTrxUnpositioned(), getNodeKey(), getCollection());
     if (wtx != null) {
-      JsonItemSequence.replaceValue(wtx, newValue, getCollection());
+      JsonItemSequence.replaceValue(wtx, content, getCollection());
     }
   }
 
