@@ -368,9 +368,16 @@ final class RecreatedSessionFenceTest {
         assertTrue(wtx.isClosed(), () -> "the close did not complete: " + reported);
       }
       published = View.of(session);
-      assertEquals(refusesWriters
-          ? head
-          : head + 1, published.head(), "the session of the failed writer");
+      final int expected;
+      if (operation == Operation.TRUNCATION && faults.closeBarriers().contains(barrier)) {
+        // TXN-705 clause 3: the way back forces the files that are shortened already.
+        expected = TRUNCATION_TARGET;
+      } else {
+        expected = refusesWriters
+            ? head
+            : head + 1;
+      }
+      assertEquals(expected, published.head(), "the session of the failed writer");
     }
     return new Fenced(published, unknown, refusesWriters);
   }
