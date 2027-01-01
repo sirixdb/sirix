@@ -102,7 +102,9 @@ final class JsonUpdatesModelTest {
         final String message = "seed " + seed + ", " + query + " over " + print(document);
         if (errors.isEmpty()) {
           assertEquals(null, error, message);
-          revisions.add(changed(document, updates));
+          if (!updates.stream().allMatch(JsonUpdatesModelTest::insertsNothing)) {
+            revisions.add(changed(document, updates));
+          }
         } else {
           refusals++;
           assertTrue(errors.contains(error), () -> message + ": " + errors);
@@ -323,6 +325,12 @@ final class JsonUpdatesModelTest {
             "replace json value of " + to + "." + key + " with " + content.text());
       }
     };
+  }
+
+  /** An object is inserted into an object member by member. */
+  private static boolean insertsNothing(final Update update) {
+    return update.kind() == Kind.INSERT && update.target() instanceof Map<?, ?>
+        && update.content() instanceof Map<?, ?> members && members.isEmpty();
   }
 
   private static String name(final Random random) {
