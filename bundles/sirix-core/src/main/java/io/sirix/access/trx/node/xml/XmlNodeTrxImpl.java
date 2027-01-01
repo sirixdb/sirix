@@ -74,6 +74,8 @@ import io.sirix.utils.XMLToken;
 import io.sirix.utils.XmlNameResolver;
 import io.sirix.node.BytesOut;
 import io.sirix.node.Bytes;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.jspecify.annotations.Nullable;
 
 import javax.xml.stream.XMLEventReader;
@@ -136,10 +138,11 @@ final class XmlNodeTrxImpl extends
   private long separateTextKey = Fixed.NULL_NODE_KEY.getStandardProperty();
 
   /**
-   * Whether an edit script runs, which may hold the old and the new root element, and names with
-   * prefixes of both documents on one element, until it ends.
+   * Not {@code null} while an edit script runs, which may hold the old and the new root element, and
+   * names with prefixes of both documents on one element, until it ends. Holds the keys of the
+   * elements whose names have to be checked then.
    */
-  private boolean editScriptRuns;
+  private @Nullable LongOpenHashSet namedByEditScript;
 
   /**
    * Flag to decide whether to store child count.
@@ -464,7 +467,7 @@ final class XmlNodeTrxImpl extends
         final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
         final long formerRightSiblingKey = toMove.getRightSiblingKey();
         // JAPI-304: an element that comes from below another one comes from below the root element.
-        if (!editScriptRuns && node.getKind() == NodeKind.ELEMENT
+        if (namedByEditScript == null && node.getKind() == NodeKind.ELEMENT
             && getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()
             && originalParentKey != Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
           throw new SecondRootElementException(
@@ -824,7 +827,7 @@ final class XmlNodeTrxImpl extends
    * below another node costs one comparison. The cursor stays where it is.
    */
   private void refuseSecondRootElement() {
-    if (editScriptRuns) {
+    if (namedByEditScript != null) {
       return;
     }
     final long nodeKey = getNodeKey();
@@ -857,9 +860,13 @@ final class XmlNodeTrxImpl extends
     }
     try {
       beginAtomicOperation();
-      editScriptRuns = true;
+      final LongOpenHashSet named = new LongOpenHashSet();
+      namedByEditScript = named;
       try {
         script.run();
+        for (final LongIterator keys = named.iterator(); keys.hasNext();) {
+          validateNamesOfElement(keys.nextLong());
+        }
         moveToDocumentRoot();
         if (moveToElement(moveToFirstChild()) && moveToElement(moveToRightSibling())) {
           throw new SecondRootElementException("The edit script left a second root element!");
@@ -868,7 +875,7 @@ final class XmlNodeTrxImpl extends
         markRollbackOnly(failure);
         throw failure;
       } finally {
-        editScriptRuns = false;
+        namedByEditScript = null;
         endAtomicOperation();
       }
       return this;
@@ -1649,6 +1656,9 @@ final class XmlNodeTrxImpl extends
       }
 
       accountMutation();
+      if (namedByEditScript != null && !prefixOf(name).isEmpty()) {
+        namedByEditScript.add(getNodeKey());
+      }
 
       /*
        * Update value in case of the same attribute name is found but the attribute to insert has a
@@ -1747,6 +1757,9 @@ final class XmlNodeTrxImpl extends
       }
       moveTo(elementKey);
       accountMutation();
+      if (namedByEditScript != null) {
+        namedByEditScript.add(elementKey);
+      }
 
       final long pathNodeKey = buildPathSummary
           ? pathSummaryWriter.getPathNodeKey(name, NodeKind.NAMESPACE)
@@ -2142,10 +2155,16 @@ final class XmlNodeTrxImpl extends
         if (!isSameName(oldName, name)) {
           final boolean bindingChanged =
               !prefixOf(oldName).equals(prefixOf(name)) || !oldName.getNamespaceURI().equals(name.getNamespaceURI());
-          // JAPI-310: until an edit script ends, an element may have names of both documents.
-          if (!editScriptRuns && (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
-              || (currentKind == NodeKind.ELEMENT && bindingChanged))) {
-            validateOwnedName(name, currentKind);
+          if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
+              || (currentKind == NodeKind.ELEMENT && bindingChanged)) {
+            if (namedByEditScript == null) {
+              validateOwnedName(name, currentKind);
+            } else {
+              // JAPI-310: until an edit script ends, an element may have names of both documents.
+              namedByEditScript.add(currentKind == NodeKind.ELEMENT
+                  ? getNodeKey()
+                  : getParentKey());
+            }
           }
           if (currentKind == NodeKind.ELEMENT) {
             indexController.validateStructuralChange();
@@ -2885,6 +2904,27 @@ final class XmlNodeTrxImpl extends
       }
     } finally {
       moveTo(targetKey);
+    }
+  }
+
+  /**
+   * JAPI-310: checks all names of one element against each other when an edit script has ended. An
+   * element that the script removed has none.
+   */
+  private void validateNamesOfElement(final long elementKey) {
+    if (!moveTo(elementKey)) {
+      return;
+    }
+    validateOwnedName(getName(), NodeKind.ELEMENT);
+    for (int i = 0, count = getAttributeCount(); i < count; i++) {
+      moveToAttribute(i);
+      validateOwnedName(getName(), NodeKind.ATTRIBUTE);
+      moveTo(elementKey);
+    }
+    for (int i = 0, count = getNamespaceCount(); i < count; i++) {
+      moveToNamespace(i);
+      validateOwnedName(getName(), NodeKind.NAMESPACE);
+      moveTo(elementKey);
     }
   }
 
