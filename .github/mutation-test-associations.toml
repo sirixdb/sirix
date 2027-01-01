@@ -1975,7 +1975,7 @@ tests = ["io.sirix.query.scan.GroupByManyValuesTest", "io.sirix.query.scan.Group
 
 [[association]]
 class = "io.sirix.query.compiler.translator.SirixTranslator"
-tests = ["io.sirix.query.scan.MembershipBehindAggregatesTest", "io.sirix.query.scan.WhereConditionTest", "io.sirix.query.scan.TextComparisonExprTest", "io.sirix.query.node.ConstructedNodeStepsTest"]
+tests = ["io.sirix.query.scan.MembershipBehindAggregatesTest", "io.sirix.query.scan.WhereConditionTest", "io.sirix.query.scan.TextComparisonExprTest", "io.sirix.query.node.ConstructedNodeStepsTest", "io.sirix.query.node.StoredXmlPathPropertyTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonSteps"

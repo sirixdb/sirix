@@ -1499,12 +1499,13 @@ A stored XML document takes the updates of a query as XQuery Update 1.0 §3.2.2 
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java):`axis`
-- **Verified by:** [ConstructedNodeStepsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/ConstructedNodeStepsTest.java)
+- **Verified by:** [ConstructedNodeStepsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/ConstructedNodeStepsTest.java); [StoredXmlPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/StoredXmlPathPropertyTest.java) (random paths)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
 
 A query can take a step on each axis from a node that it has constructed, as from one of a store, and one path can go
-over both (XPath 3.1 §3.3.2). The answer MUST be the same as without a store.
+over both (XPath 3.1 §3.3.2). The answer MUST be the same as without a store: each node once and in document order, with
+and without stored Dewey IDs.
 
 ## Decisions (maintainer, 2026-11-28)
 

@@ -186,7 +186,7 @@ final class ValueRoutesPropertyTest {
     final String key = oneOf(List.of("$r.n", "$r.i", "$r.b", "$r.s", "xs:date($r.d)", "xs:dateTime($r.t)",
         "xs:dayTimeDuration($r.u)", "xs:double($r.n)"), random);
     final String number = oneOf(List.of("n", "i"), random);
-    return switch (random.nextInt(17)) {
+    return switch (random.nextInt(25)) {
       case 0 -> "for $r in SRC" + where + " return $r.id";
       case 1 -> "count(for $r in SRC" + where + " return $r)";
       case 2 -> oneOf(List.of("min", "max"), random) + "(for $r in SRC" + where + " return $r." + member + ")";
@@ -214,6 +214,25 @@ final class ValueRoutesPropertyTest {
       case 15 ->
         "for $o in (1, 2) return for $r in SRC" + where + " let $k := $r.b group by $k order by $k return {\"o\": $o,"
             + " \"k\": $k, \"a\": " + aggregate(random) + "($r.i)}";
+      // A row without the member is left out, and the rows after it stay.
+      case 16 -> "for $r in SRC" + where + " for $x in $r." + number + " return {\"id\": $r.id, \"x\": $x}";
+      // The number of a row is given before the condition behind it, and anew for each outer row.
+      case 17 -> "for $o in (1, 2) return for $r in SRC order by $r.id count $c" + where
+          + " return {\"o\": $o, \"c\": $c, \"id\": $r.id}";
+      case 18 -> "for $r in SRC" + where + " let $k := $r.s let $v := $r.i group by $k for $x in SRC where $x.s eq $k"
+          + " and $x.id lt 9 return {\"id\": $x.id, \"a\": " + aggregate(random) + "($v), \"c\": count($r)}";
+      case 19 -> "for $r in SRC" + where + " let $k := $r.b let $g := $r.s group by $k, $g group by $k order by $k"
+          + " return {\"k\": $k, \"c\": count($r)}";
+      // Each outer row is there once, whatever the inner loops give.
+      case 20 -> "for $r in SRC" + where + " let $a := for $x in SRC where $x." + member + " eq $r." + member
+          + " for $y in SRC where $y.s eq $x.s and $y.id lt 5 return $y.id where $r.id lt 9"
+          + " return {\"id\": $r.id, \"c\": count($a), \"m\": max($a)}";
+      case 21 -> "for $r in SRC" + where + " let $a := let $b := for $x in SRC where $x.i eq $r.i return $x.id"
+          + " return count($b) return {\"id\": $r.id, \"a\": $a}";
+      case 22 -> "for $r in SRC" + where + " return $r{" + oneOf(List.of("id", "id, n", "s, id", "id, id", "none"), random)
+          + "}";
+      case 23 -> "for $r in SRC" + where + " let $k := $r.s group by $k return {\"c\": count($r), \"a\": "
+          + oneOf(List.of("sum", "min", "max"), random) + "($r." + oneOf(List.of("i", "none"), random) + ", 'none')}";
       default -> "subsequence(for $r in SRC" + where + " order by $r." + member + direction(random)
           + ", $r.id return $r.id, 1, 3)";
     };
