@@ -324,6 +324,13 @@ final class Model {
       out.close();
     }
 
+    /** Says that a truncation begins; until {@link #truncated} either end is right. */
+    void truncating(final int revision) throws IOException {
+      out.writeByte('U');
+      out.writeInt(revision);
+      out.flush();
+    }
+
     void truncated(final int revision) throws IOException {
       out.writeByte('T');
       out.writeInt(revision);
@@ -379,6 +386,8 @@ final class Model {
     int acknowledged;
     /** A revision whose commit was called and did not return. */
     Revision pending;
+    /** The target of a truncation that did not return, or -1. */
+    int truncating = -1;
 
     private final DataInputStream in;
     private final List<Rec> known = new ArrayList<>();
@@ -399,7 +408,9 @@ final class Model {
                 pending = null;
               }
             }
+            case 'U' -> truncating = in.readInt();
             case 'T' -> {
+              truncating = -1;
               acknowledged = in.readInt();
               model.truncate(acknowledged);
             }

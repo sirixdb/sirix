@@ -82,6 +82,15 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     }
   }
 
+  /** The index numbers a history that goes on after a crash has given. */
+  final void resumed() {
+    for (final Revision revision : model.revisions) {
+      for (final Index index : revision.indexes()) {
+        given.merge(IndexType.valueOf(index.type()), index.id() + 1, Math::max);
+      }
+    }
+  }
+
   abstract ResourceSession<R, W> session(Database<?> database);
 
   /** One change of the document that the specification allows. */
@@ -331,8 +340,9 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     held.clear();
     w.awaitPendingAsyncCommit();
     w.rollback();
-    w.truncateTo(to);
     try {
+      out.truncating(to);
+      w.truncateTo(to);
       out.truncated(to);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);

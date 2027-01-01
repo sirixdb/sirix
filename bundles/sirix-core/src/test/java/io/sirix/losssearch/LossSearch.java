@@ -24,6 +24,7 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
@@ -32,7 +33,9 @@ import java.util.stream.Stream;
 
 /**
  * The search for lost or wrong data. {@code write <dir> <seed>...} lives through the histories of the
- * seeds, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
+ * seeds, {@code live <dir> <seed>} lives one life of a writer that may be killed and that goes on where
+ * the one before was interrupted, {@code settle <dir> <seed>} checks what is left of it, {@code power
+ * <dir> <seed>} checks what power losses leave, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
  * does both in one, {@code shrink <dir> <seed>} looks for the steps a failure needs. See
  * {@code LOSS-SEARCH.md}.
  */
@@ -61,7 +64,15 @@ public final class LossSearch {
       final long start = System.nanoTime();
       try {
         final String counts;
-        if (args[0].equals("verify")) {
+        if (args[0].equals("live")) {
+          counts = live(plan, store);
+        } else if (args[0].equals("power")) {
+          counts = power(plan, directory, store);
+        } else if (args[0].equals("settle")) {
+          final StringBuilder found = new StringBuilder();
+          settle(plan, store, found);
+          counts = found.toString().strip();
+        } else if (args[0].equals("verify")) {
           counts = verify(plan, store);
           delete(store);
         } else {
@@ -75,7 +86,9 @@ public final class LossSearch {
         final StringWriter trace = new StringWriter();
         e.printStackTrace(new PrintWriter(trace));
         System.out.println("FAILED " + args[0] + " | " + plan + "\n" + trace);
-        delete(store);
+        if (!List.of("live", "settle", "power").contains(args[0])) {
+          delete(store);
+        }
       }
     }
     System.exit(failed
@@ -257,6 +270,151 @@ public final class LossSearch {
     return "revisions=" + checker.comparedRevisions + " records=" + checker.comparedRecords + " indexes="
         + checker.comparedIndexes + " diffs=" + checker.comparedDiffs + " projections=" + checker.servedProjections
         + " stale=" + checker.staleProjections;
+  }
+
+  // -------------------------------------------------------------------------- interrupted writing
+
+  /**
+   * Opens a store whose writer was interrupted, decides for each resource whether the commit that had
+   * not returned is there, and compares everything. TXN-303: that commit is there completely or not at
+   * all; each one that had returned is there.
+   */
+  static List<Model> settle(final Scenario plan, final Path store, final StringBuilder counts) throws IOException {
+    final List<Model> models = new ArrayList<>();
+    try (Database<?> database = database(plan, store)) {
+      for (int i = 0; i < plan.resources; i++) {
+        final In in = model(store, "r" + i);
+        final Model model = in.model;
+        if (plan.json) {
+          try (JsonResourceSession session = (JsonResourceSession) database.beginResourceSession("r" + i)) {
+            settle(in, session.getMostRecentRevisionNumber(), counts);
+            counts.append(everything(session, model, plan.seed)).append(' ');
+          }
+        } else {
+          try (XmlResourceSession session = (XmlResourceSession) database.beginResourceSession("r" + i)) {
+            settle(in, session.getMostRecentRevisionNumber(), counts);
+            counts.append(everything(session, model, plan.seed)).append(' ');
+          }
+        }
+        models.add(model);
+      }
+    }
+    return models;
+  }
+
+  /**
+   * Takes the record of a writer's life, builds states a power loss may leave, and for each one checks
+   * the store, goes on with the history and checks again.
+   */
+  private static String power(final Scenario plan, final Path directory, final Path store) throws IOException {
+    final PowerLoss losses = new PowerLoss(directory, Path.of(System.getProperty("loss.log")));
+    final int only = Integer.getInteger("loss.state", -1);
+    final int states = Integer.getInteger("loss.states", 20);
+    final StringBuilder counts = new StringBuilder();
+    for (int state = 0; state < states; state++) {
+      if (only >= 0 && state != only) {
+        continue;
+      }
+      losses.lose(random(plan, 1_000_000_000L + state));
+      try {
+        Databases.clearGlobalCaches();
+        counts.append(live(plan, store)).append(' ');
+        Databases.clearGlobalCaches();
+        settle(plan, store, counts);
+      } catch (final RuntimeException | Error e) {
+        throw new IllegalStateException("state " + state + ' ' + losses.last, e);
+      }
+    }
+    delete(store);
+    return counts + "states=" + states;
+  }
+
+  private static void settle(final In in, final int head, final StringBuilder counts) {
+    final Model model = in.model;
+    if (head == model.head()) {
+      counts.append(in.pending == null
+          ? "quiet=1 "
+          : "pendingGone=1 ");
+    } else if (in.pending != null && head == model.head() + 1) {
+      model.add(in.pending);
+      model.restore(head);
+      counts.append("pendingThere=1 ");
+    } else if (in.truncating == head) {
+      model.truncate(head);
+      counts.append("truncated=1 ");
+    } else {
+      throw new Checker.Wrong("the store ends at revision " + head + ", acknowledged is " + model.head() + ", pending "
+          + (in.pending == null
+              ? "none"
+              : in.pending.number())
+          + ", truncating to " + in.truncating);
+    }
+  }
+
+  /**
+   * One life of a writer: begins a history or goes on with an interrupted one, says "writing" once the
+   * store is there, and takes {@code plan.steps} steps or is killed before.
+   */
+  static String live(final Scenario plan, final Path store) throws IOException {
+    final StringBuilder counts = new StringBuilder();
+    final boolean fresh = !Files.exists(store.resolve("created"));
+    final List<Model> models = new ArrayList<>();
+    if (fresh) {
+      delete(store);
+      Files.createDirectories(store);
+      if (plan.json) {
+        Databases.createJsonDatabase(new DatabaseConfiguration(store.resolve("db")));
+      } else {
+        Databases.createXmlDatabase(new DatabaseConfiguration(store.resolve("db")));
+      }
+    } else {
+      models.addAll(settle(plan, store, counts));
+    }
+    final List<Story<?, ?>> stories = new ArrayList<>();
+    Database<?> database = database(plan, store);
+    try {
+      for (int i = 0; i < plan.resources; i++) {
+        final String name = "r" + i;
+        if (fresh) {
+          database.createResource(plan.settings(name));
+          models.add(new Model());
+        }
+        final Path next = store.resolve(name + ".next");
+        final var file = Files.newOutputStream(next);
+        final Story<?, ?> story = plan.json
+            ? new JsonStory(plan, name, file, models.get(i))
+            : new XmlStory(plan, name, file, models.get(i));
+        Files.move(next, store.resolve(name + ".model"), StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING);
+        story.resumed();
+        story.open(database);
+        stories.add(story);
+      }
+      if (fresh) {
+        Files.createFile(store.resolve("created"));
+      }
+      System.out.println("writing");
+      System.out.flush();
+      for (int step = FIRST_STEP; step < FIRST_STEP + plan.steps; step++) {
+        final Random random = random(plan, step);
+        stories.get(random.nextInt(stories.size())).step(random);
+      }
+    } finally {
+      boolean first = true;
+      for (final Story<?, ?> story : stories) {
+        try {
+          story.close();
+        } catch (final RuntimeException e) {
+          if (first) {
+            System.err.println("closing: " + e);
+            first = false;
+          }
+        }
+        story.finish();
+      }
+      database.close();
+    }
+    return counts.append("lives=1").toString();
   }
 
   // ------------------------------------------------------------------------------------ shrinking

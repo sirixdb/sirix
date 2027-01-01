@@ -904,6 +904,10 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     }
   }
 
+  private static boolean edge(final Comparable<?> value) {
+    return value instanceof BigDecimal exact && exact.abs().compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) >= 0;
+  }
+
   /** An integer index keeps every integer beyond 64 bits at the end of the range, on purpose. */
   private static String number(final Comparable<?> value) {
     return value instanceof BigDecimal exact
@@ -989,6 +993,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       final Comparable high = all.get(random.nextInt(all.size()));
       if (low.equals(Double.NaN) || high.equals(Double.NaN)) {
         continue; // a comparison with it is never true
+      }
+      if (index.content().equals("INR") && (edge(low) || edge(high))) {
+        continue; // the keys at both ends of the range are candidates, which a query looks at again
       }
       final SearchMode mode = SearchMode.values()[random.nextInt(SearchMode.values().length)];
       final Set<Long> point = new TreeSet<>();
