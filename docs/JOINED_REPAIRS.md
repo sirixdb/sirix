@@ -29,6 +29,7 @@ Two of the branches went on after their merge. These heads are in:
 | `246c09f3c` | `claude/sirixdb-writer-faults-xetkco`, `a2e150dbb3` | A flush that waits for its turn is left to the pool (TXN-708) |
 | `ab29bcc3e` | `claude/sirixdb-1-0-faults-ssyveq`, `60f11a7799` | An equality over array elements asks for the minimum document size (QRY-940) |
 | `ad8a9d050` | `claude/sirixdb-writer-faults-xetkco`, `d5add40da` | No file: that branch took over the rule of this one for a waiting flush (TXN-708) |
+| `6b0995c1e` | `claude/sirixdb-1-0-faults-ssyveq`, `6e4e0d771c` | Metadata of a store that another process truncated, members repeated in one object, and a comparison of warm caches with a fresh process ([what a process remembers](TRUNCATION_CACHES.md)) |
 
 The sixth branch is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
@@ -63,6 +64,7 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | Changes over REST (REST-228, TXN-307) | The turns of the writers, and the one owner that closes a committed writer | The close in each route |
 | An update of an unreadable resource with a body that is refused | 500 for the page before 400 for the body: the damage is the news | The other order |
 | Cases of the fault sweep with a derived resource | The pause of the maintenance before the store opens, of the XML branch | The wait for the maintenance added here: the worker could still begin in between |
+| Readers that a session or a query chain keeps (TXN-404) | The refusal while one of a removed revision is open. So a reader that is kept needs only thread and revision as key | The identity of the history as a third part of the key. With it a kept reader of a revision that stays was opened again after every truncation (`SharedReadersAfterTruncationTest`) |
 | Cursor after `truncateTo` (TXN-401, TXN-404) | The transaction refuses every change until its rollback; that one puts the cursor in place | The rollback inside `truncateTo`; see [choices](#choices-a-maintainer-may-decide-otherwise) |
 | `sdb:path` (QRY-931, QRY-809) | For JSON the walk of the query branch, for XML the check for the document node | The older walk for JSON, which gave wrong positions |
 | Replacement of a resource (TXN-613, REST-226) | The question for the rights of a replacement, of `main`, then the refusal while a backup holds the resource | The question for a plain write in front of the backup |
@@ -240,7 +242,9 @@ The skipped tests need a switch (crash suites, traces, planned steps of the spec
 Models on the joined code: the traces of the [commit](model-checking/harness/trace-coverage.md) models, 51 executions, and of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
 their models. All configurations of the flush end as [listed](model-checking/README.md), with the same number of states.
 
-Mutants of the lines written for the join: @@MUT@@ PIT cannot change `SirixVectorizedExecutor` (too many operations); its five mutants were made by hand, and behaviour tests kill
+Mutants of the lines written for the join: of 152 that PIT made, 132 were killed, 13 ended in a timeout and five had no test, for the reason in the next
+sentence; two survived. One of them showed that a wait read its clock wrong, which is repaired; the other is equivalent and
+has its entry. PIT cannot change `SirixVectorizedExecutor` (too many operations); its five mutants were made by hand, and behaviour tests kill
 each.
 
 ## Commits of the older pull requests
