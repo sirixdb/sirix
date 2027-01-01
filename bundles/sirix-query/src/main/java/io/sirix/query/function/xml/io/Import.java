@@ -10,6 +10,8 @@ import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
+import io.sirix.access.PrivateStagingDatabase;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.diff.service.FMSEImport;
@@ -20,9 +22,7 @@ import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.service.xml.shredder.XmlShredder;
-import io.sirix.utils.SirixFiles;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamException;
@@ -60,29 +60,29 @@ public final class Import extends AbstractFunction {
       if (!fileSource) {
         ImportInput.validateXml(source);
       }
-      // Keep the private parent intact while the shredder replaces its database directory.
-      final Path temporary = Files.createTempDirectory(databasePath, ".sirix-xml-import-");
-      final Path stagedDatabase = temporary.resolve("database");
-      try {
-        if (fileSource) {
-          new FMSEImport().shredder(Path.of(source), stagedDatabase);
-        } else {
-          final XMLEventReader input = XmlShredder.createStringReader(source);
-          try {
-            new FMSEImport().shredder(input, stagedDatabase);
-          } finally {
-            input.close();
+      ResourceAccessScope.checkWrite(targetSession);
+      try (final var staging = new PrivateStagingDatabase(databasePath)) {
+        staging.scope().call(() -> {
+          final Path stagedDatabase = staging.database();
+          if (fileSource) {
+            new FMSEImport().shredder(Path.of(source), stagedDatabase);
+          } else {
+            final XMLEventReader input = XmlShredder.createStringReader(source);
+            try {
+              new FMSEImport().shredder(input, stagedDatabase);
+            } finally {
+              input.close();
+            }
           }
-        }
-        try (final var database = Databases.openXmlDatabase(stagedDatabase);
-            final var session = database.beginResourceSession("shredded");
-            final var reader = session.beginNodeReadOnlyTrx();
-            final var writer = targetSession.beginNodeTrx();
-            final var diff = FMSE.createInstance(new DefaultNodeComparisonFactory())) {
-          diff.diff(writer, reader);
-        }
-      } finally {
-        SirixFiles.recursiveRemove(temporary);
+          try (final var database = Databases.openXmlDatabase(stagedDatabase);
+              final var session = database.beginResourceSession("shredded");
+              final var reader = session.beginNodeReadOnlyTrx();
+              final var writer = targetSession.beginNodeTrx();
+              final var diff = FMSE.createInstance(new DefaultNodeComparisonFactory())) {
+            diff.diff(writer, reader);
+          }
+          return null;
+        });
       }
       return collection.getDocument(resourceName);
     } catch (final IOException | XMLStreamException failure) {

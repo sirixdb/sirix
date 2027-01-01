@@ -10,6 +10,11 @@
   A rename that gives descendants new path classes also moves their PATH and CAS postings.
   No stored byte changes its form.
 
+- Add [REST-226](REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes). The rights
+  of a REST query are decided where the engine admits a writer or creates, replaces or removes a
+  resource or a database, per database and without naming a function. A query opens no file, directory
+  or URL of the server, and no database outside the data directory. No stored byte changes its form.
+
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
