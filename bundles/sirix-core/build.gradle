@@ -578,6 +578,7 @@ def storageEpochStoreIdentityTest = tasks.register('storageEpochStoreIdentityTes
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochDifferentialTest'
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochFsstInlineDecisionTest'
         includeTestsMatching 'io.sirix.access.trx.page.SpilledRowPagesConformanceTest'
+        includeTestsMatching 'io.sirix.access.trx.node.ParkedIndexLeavesPropertyTest'
     }
 }
 
@@ -925,6 +926,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/access/trx/page/StorageEpochDifferentialTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochFsstInlineDecisionTest*.class'
     exclude 'io/sirix/access/trx/page/SpilledRowPagesConformanceTest*.class'
+    exclude 'io/sirix/access/trx/node/ParkedIndexLeavesPropertyTest*.class'
     dependsOn validTimeDisabledLookupCacheTest
     dependsOn dictionaryReadViewAllocationTest
     dependsOn zeroAllocationBudgetTest

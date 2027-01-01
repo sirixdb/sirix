@@ -126,7 +126,8 @@ final class IndexFormsTest {
         var indexed = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
       assertEquals(index, QueryPlan.explain(text, store, context.getNodeStore()).indexType(), "the index that serves");
       if (!query.startsWith("rename")) {
-        // A path route gives both members of one name; QRY-940 permits it.
+        // A path route does not see that the name in front of the last one is repeated: a known gap of
+        // QRY-940.
         assertEquals(isRepeatedName
             ? "1"
             : expected, answer(new CompileChain(), context, text), "the scan");

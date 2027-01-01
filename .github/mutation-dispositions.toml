@@ -6059,3 +6059,47 @@ justification = """The removed call closes the serializer after its result is wr
 of Brackit's `Serializer`; neither `StringSerializer` nor the final class `SirixStringSerializer` overrides it, and
 `serialize` flushes the writer itself. The call therefore writes, releases and refuses nothing, and leaving it out
 changes neither the output nor an error nor the work beyond one empty call."""
+
+[[mutant]]
+class = "io.sirix.index.path.summary.PathSummaryWriter"
+method = "adaptPathForRenamedOrMovedNode"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [65]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "15f5ee2fa37008d3e483afca50f97b12ed66f8d2"
+justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
+-1 for no child or the key of a child path node from the child lookup, and only path nodes
+below the document root are children: the document root has key 0 and is nobody's child. The
+lookup therefore never returns 0, and both comparisons take the same branch for every input."""
+
+# FMT-237/FMT-238: change-log slabs and flag blocks, and the packed runs they are made of.
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineReader"
+method = "getSlottedValue"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [79]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "00a5da0d21f7eeb892443c8d01594a4847381b6d"
+justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
+property sets, and all it guards is one line in the log about a record that a page does not have. The method
+returns null behind it either way."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.json.JsonHashingMutation"
+method = "addToParent"
+descriptor = "(JLjava/lang/Runnable;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [113]
+description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
+kind = "equivalent"
+checked_at = "118e6711bf2c6df997658bace9ae2be46d0bae60"
+justification = """TXN-709: the hash of a container after an import. The node comes from
+prepareRecordForModification in the same method. It is either the writer's node bound to the page, which has
+stored the count and the hash at once and for which persistRecord returns without a change, or the object
+that already stands in the records of the page, which persistRecord puts into the same place again. The
+record of a container does not grow past the inline limit, so no other storage of it depends on the call."""

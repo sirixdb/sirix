@@ -82,6 +82,7 @@ reports help readers understand and use those contracts.
 | [PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md) | Reference | Normative contract for the V0 storage format: exact record lookup, document-order routing, and local update/delete/insert/move maintenance. |
 | [SEGMENT_PROJECTION_INDEXES.md](SEGMENT_PROJECTION_INDEXES.md) | Reference | Specification of the projection storage format, dictionaries, sorted views, read structures, query routes and I/O layer, with the 2026 ClickBench/JSONBench campaign record, its measured results and open questions. |
 | [INDEX_ROUTED_ROW_SOURCE.md](INDEX_ROUTED_ROW_SOURCE.md) | Reference | Admission and fallback contract for index-selected projection rows, grouped computed lets and column-side joins. |
+| [REPEATED_NAMES.md](REPEATED_NAMES.md) | Design | Objects that have a name twice: which query routes give the first member, what the repair of PATH and NAME lookups costs, and a proposal, not decided, for the others. |
 | [PROJECTION_INDEX_DEEP_DIVE.md](PROJECTION_INDEX_DEEP_DIVE.md) | Design | One dataset walked through every layer: JSON rows to columnar leaves to semantic segments to the bytes on disk to the SIMD kernels, and back up through maintenance and time travel. |
 | [PROJECTION_INDEX_HYBRID_INLINE_SEGMENTS.md](PROJECTION_INDEX_HYBRID_INLINE_SEGMENTS.md) | Reference | The current segment-slot layout: where a persisted segment and an open row-group tail are written. |
 | [PROJECTION_INDEX_HYBRID_EXPLAINED.md](PROJECTION_INDEX_HYBRID_EXPLAINED.md) | Design | That layout in plain English, for a reader who wants the idea before the byte map. |
@@ -97,6 +98,7 @@ proposals alongside the descriptions of implemented designs.
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
+| [TRUNCATION_CACHES.md](TRUNCATION_CACHES.md) | Reference | Everything a process remembers of a resource, and why none of it answers for a revision that took the number of a removed one. |
 | [COLUMNAR_RECORD_SERIALIZATION.md](COLUMNAR_RECORD_SERIALIZATION.md) | Design | Column-backed record answers: the joined row route, its sort, and what the returned columns retain. |
 | [DERIVED_QUERY_CACHES.md](DERIVED_QUERY_CACHES.md) | Design | Where decoded lanes, masked selections and packed join sides live, and the allocator slab each query image owns. |
 | [DEPENDENT_NUMERIC_GROUP_KEYS.md](DEPENDENT_NUMERIC_GROUP_KEYS.md) | Design | Count-ordered group keys whose expressions all depend on one numeric column, and how the executor reduces them. |

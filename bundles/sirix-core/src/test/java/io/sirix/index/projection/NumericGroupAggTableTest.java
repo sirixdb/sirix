@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.SplittableRandom;
 
@@ -27,10 +28,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class NumericGroupAggTableTest {
 
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   @Test
   @DisplayName("A stripe is [key][acc...][aux]: the key is one lane below the acc base, aux one width above")
   void stripeAddressing() {
-    final NumericGroupAggTable t = new NumericGroupAggTable(2, 64, true);
+    final NumericGroupAggTable t = MEMORY.keep(new NumericGroupAggTable(2, 64, true));
     assertEquals(10, t.slotWidth(), "slotWidth = 2 + 4 * aggColumns");
     assertEquals(12, t.stride(), "stride = 1 + slotWidth + aux lane");
 
@@ -60,7 +64,7 @@ final class NumericGroupAggTableTest {
   @Test
   @DisplayName("Fresh blocks carry fold-ready min/max seeds")
   void freshBlockSeeds() {
-    final NumericGroupAggTable t = new NumericGroupAggTable(2, 16);
+    final NumericGroupAggTable t = MEMORY.keep(new NumericGroupAggTable(2, 16));
     final int handle = t.acquire(7L, 3L);
     for (int a = 0; a < 2; a++) {
       final int aggBase = 2 + 4 * a;
@@ -75,7 +79,7 @@ final class NumericGroupAggTableTest {
   @DisplayName("Growth carries key, accumulator, first-seen and aux of every group")
   void growthPreservesEveryLane() {
     final int keys = 200_000; // several rehashes past the 16-bucket start
-    final NumericGroupAggTable t = new NumericGroupAggTable(1, 16, true);
+    final NumericGroupAggTable t = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
     final SplittableRandom rnd = new SplittableRandom(0xC0FFEEL);
     final long[] key = new long[keys];
     final LongOpenHashSet seen = new LongOpenHashSet(keys);
@@ -121,7 +125,7 @@ final class NumericGroupAggTableTest {
   @Test
   @DisplayName("Linear probes cross chunk and table boundaries without changing bucket order")
   void probesCrossPhysicalBoundaries() {
-    final NumericGroupAggTable chunkCrossing = new NumericGroupAggTable(1, 20_000, true);
+    final NumericGroupAggTable chunkCrossing = MEMORY.keep(new NumericGroupAggTable(1, 20_000, true));
     assertTrue(chunkCrossing.storageChunkCount() > 1);
     final int bucketsInFirstChunk =
         Integer.highestOneBit(NumericGroupAggTable.MAX_STORAGE_CHUNK_LANES / chunkCrossing.stride());
@@ -139,7 +143,7 @@ final class NumericGroupAggTableTest {
     assertEquals(colliding[1], chunkCrossing.keyAtAccBase(second));
     assertEquals(colliding[2], chunkCrossing.keyAtAccBase(third));
 
-    final NumericGroupAggTable wrapping = new NumericGroupAggTable(1, 20_000, true);
+    final NumericGroupAggTable wrapping = MEMORY.keep(new NumericGroupAggTable(1, 20_000, true));
     final int lastBucket = wrapping.capacity() - 1;
     final long[] wrappingKeys = keysForBucket(wrapping.capacity(), lastBucket, 2);
     assertEquals(lastBucket, wrapping.acquire(wrappingKeys[0], 0L));
@@ -151,7 +155,7 @@ final class NumericGroupAggTableTest {
   @Test
   @DisplayName("A high-cardinality sizing hint allocates only the chunks touched by live groups")
   void logicalCapacityDoesNotEagerlyAllocateEveryChunk() {
-    final NumericGroupAggTable table = new NumericGroupAggTable(1, 65_536, true);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(1, 65_536, true));
     assertTrue(table.storageChunkCount() > 8, "the hint must span enough chunks to prove laziness");
     assertEquals(0, allocatedChunks(table), "construction must allocate no bucket storage");
 
@@ -170,7 +174,7 @@ final class NumericGroupAggTableTest {
   @Test
   @DisplayName("A cached handle into an empty post-rehash chunk fails validation and self-heals")
   void staleHandleIntoLazyChunkFailsClosedAfterRehash() {
-    final NumericGroupAggTable table = new NumericGroupAggTable(1, 20_000, true);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(1, 20_000, true));
     final int oldCapacity = table.capacity();
     final int staleBucket = oldCapacity >>> 1;
     long staleKey = 1L;
@@ -209,7 +213,7 @@ final class NumericGroupAggTableTest {
   @Test
   @DisplayName("Key 0 takes the side slot, never a bucket")
   void zeroKeySideSlot() {
-    final NumericGroupAggTable t = new NumericGroupAggTable(1, 16, true);
+    final NumericGroupAggTable t = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
     assertFalse(t.hasZeroKey());
     final GroupBuffer zero = t.acquireZero(9L);
     assertTrue(t.hasZeroKey());
@@ -234,7 +238,7 @@ final class NumericGroupAggTableTest {
     final Long2LongOpenHashMap expectedFirstSeen = new Long2LongOpenHashMap();
     long ordinal = 0;
     for (int s = 0; s < sources; s++) {
-      final NumericGroupAggTable t = new NumericGroupAggTable(1, 64, true);
+      final NumericGroupAggTable t = MEMORY.keep(new NumericGroupAggTable(1, 64, true));
       for (int i = 0; i < 5_000; i++) {
         final long key = i % 1_000; // every source shares most keys with every other
         if (key == 0L) {
@@ -265,9 +269,9 @@ final class NumericGroupAggTableTest {
     final Long2LongOpenHashMap indexedCount = new Long2LongOpenHashMap();
     final Long2LongOpenHashMap scannedCount = new Long2LongOpenHashMap();
     for (int p = 0; p < partitions; p++) {
-      final NumericGroupAggTable indexed = new NumericGroupAggTable(1, 64, true);
+      final NumericGroupAggTable indexed = MEMORY.keep(new NumericGroupAggTable(1, 64, true));
       NumericGroupAggTable.mergePartitionIndexed(src, index, p, indexed);
-      final NumericGroupAggTable scanned = new NumericGroupAggTable(1, 64, true);
+      final NumericGroupAggTable scanned = MEMORY.keep(new NumericGroupAggTable(1, 64, true));
       NumericGroupAggTable.mergePartition(src, p, shift, scanned);
       assertEquals(scanned.sizeIncludingZero(), indexed.sizeIncludingZero(), "partition " + p + " group count");
       drainCounts(indexed, indexedCount);
@@ -297,14 +301,14 @@ final class NumericGroupAggTableTest {
   @Test
   @DisplayName("Merging incompatible tables fails loudly instead of writing into a neighbour's key lane")
   void incompatibleMergeRejected() {
-    final NumericGroupAggTable withAux = new NumericGroupAggTable(1, 16, true);
+    final NumericGroupAggTable withAux = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
     withAux.acquire(3L, 0L);
-    final NumericGroupAggTable noAux = new NumericGroupAggTable(1, 16, false);
+    final NumericGroupAggTable noAux = MEMORY.keep(new NumericGroupAggTable(1, 16, false));
     final int[][][] index = new int[][][] {withAux.buildPartitionIndex(1, 64)};
     assertThrows(IllegalStateException.class,
         () -> NumericGroupAggTable.mergePartitionIndexed(new NumericGroupAggTable[] {withAux}, index, 0, noAux));
 
-    final NumericGroupAggTable widerBlock = new NumericGroupAggTable(2, 16, true);
+    final NumericGroupAggTable widerBlock = MEMORY.keep(new NumericGroupAggTable(2, 16, true));
     assertThrows(IllegalStateException.class,
         () -> NumericGroupAggTable.mergePartition(new NumericGroupAggTable[] {widerBlock}, 0, 64, withAux));
   }
@@ -324,8 +328,8 @@ final class NumericGroupAggTableTest {
 
     // Mask 0: no sum or avg reads lane 0, so the merge must fold the lanes it IS asked for
     // (count, min, max) and leave the overflow unraised.
-    final NumericGroupAggTable lenientSrc = new NumericGroupAggTable(1, 16, false, 0L);
-    final NumericGroupAggTable lenientDst = new NumericGroupAggTable(1, 16, false, 0L);
+    final NumericGroupAggTable lenientSrc = MEMORY.keep(new NumericGroupAggTable(1, 16, false, 0L));
+    final NumericGroupAggTable lenientDst = MEMORY.keep(new NumericGroupAggTable(1, 16, false, 0L));
     final int lenientBase = lenientSrc.acquire(7L, 0L);
     setLane(lenientSrc, lenientBase, 2, 1L);
     setLane(lenientSrc, lenientBase, 3, half);
@@ -343,8 +347,8 @@ final class NumericGroupAggTableTest {
     assertEquals(99L, lane(lenientDst, merged, 5), "max still folds");
 
     // Mask 1: lane 0 IS read, so the same merge must raise rather than emit a wrapped total.
-    final NumericGroupAggTable exactSrc = new NumericGroupAggTable(1, 16, false, 1L);
-    final NumericGroupAggTable exactDst = new NumericGroupAggTable(1, 16, false, 1L);
+    final NumericGroupAggTable exactSrc = MEMORY.keep(new NumericGroupAggTable(1, 16, false, 1L));
+    final NumericGroupAggTable exactDst = MEMORY.keep(new NumericGroupAggTable(1, 16, false, 1L));
     final int exactSrcBase = exactSrc.acquire(7L, 0L);
     setLane(exactSrc, exactSrcBase, 3, half);
     final int exactDstBase = exactDst.acquire(7L, 0L);
@@ -356,9 +360,9 @@ final class NumericGroupAggTableTest {
   @Test
   @DisplayName("Tables that disagree about which sum lanes are exact refuse to merge")
   void mismatchedSumMasksRejected() {
-    final NumericGroupAggTable lenient = new NumericGroupAggTable(1, 16, false, 0L);
+    final NumericGroupAggTable lenient = MEMORY.keep(new NumericGroupAggTable(1, 16, false, 0L));
     lenient.acquire(3L, 0L);
-    final NumericGroupAggTable exact = new NumericGroupAggTable(1, 16, false, 1L);
+    final NumericGroupAggTable exact = MEMORY.keep(new NumericGroupAggTable(1, 16, false, 1L));
     assertThrows(IllegalStateException.class,
         () -> NumericGroupAggTable.mergePartition(new NumericGroupAggTable[] {lenient}, 0, 64, exact));
   }
@@ -433,7 +437,7 @@ final class NumericGroupAggTableTest {
     try (GroupWorkspace workspace = new GroupWorkspace()) {
       // Sized above the chunk ceiling, so every chunk has the full length from the first insertion.
       final NumericGroupAggTable pooled = new NumericGroupAggTable(1, 1 << 12, true).attachWorkspace(workspace);
-      final NumericGroupAggTable plain = new NumericGroupAggTable(1, 1 << 12, true);
+      final NumericGroupAggTable plain = MEMORY.keep(new NumericGroupAggTable(1, 1 << 12, true));
       assertSame(workspace, pooled.workspace());
       assertEquals(lanes, pooled.chunkLanes(), "the sizing hint puts the table at full-size chunks");
       final int capacityBefore = pooled.capacity();
@@ -521,10 +525,10 @@ final class NumericGroupAggTableTest {
   @DisplayName("A workspace can be attached only before the first insertion")
   void workspaceAttachesOnlyToAnEmptyTable() {
     try (GroupWorkspace workspace = new GroupWorkspace()) {
-      final NumericGroupAggTable t = new NumericGroupAggTable(1, 16, true);
+      final NumericGroupAggTable t = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
       t.acquire(5L, 0L);
       assertThrows(IllegalStateException.class, () -> t.attachWorkspace(workspace));
-      final NumericGroupAggTable zero = new NumericGroupAggTable(1, 16, true);
+      final NumericGroupAggTable zero = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
       zero.acquire(0L, 0L);
       assertThrows(IllegalStateException.class, () -> zero.attachWorkspace(workspace), "the zero group counts too");
       t.close();
@@ -535,7 +539,7 @@ final class NumericGroupAggTableTest {
   @Test
   @DisplayName("A table without an attached workspace releases to its private one and reports it")
   void releaseWithoutAnAttachedWorkspace() {
-    final NumericGroupAggTable t = new NumericGroupAggTable(1, 16, true);
+    final NumericGroupAggTable t = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
     t.acquire(5L, 0L);
     assertFalse(t.released());
     final GroupWorkspace own = t.workspace();

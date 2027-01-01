@@ -3,6 +3,7 @@ package io.sirix.index.projection;
 import it.unimi.dsi.fastutil.HashCommon;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,6 +28,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * precondition fails loudly instead.
  */
 final class CompositeGroupIdentityCollisionTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
 
   /** First tuple: an ordinary pair of numeric key components. */
   private static final long A0 = 1_234_567L;
@@ -82,7 +86,7 @@ final class CompositeGroupIdentityCollisionTest {
     final int width = CompositeGroupIdentity.width(kinds, null);
     assertEquals(3, width);
 
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, -1L, width);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, -1L, width));
     final long[] idA = {0L, A0, A1};
     final long[] idB = {0L, B0, b1};
 
@@ -113,7 +117,7 @@ final class CompositeGroupIdentityCollisionTest {
     final byte[] kinds =
         {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG, ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG};
     final int width = CompositeGroupIdentity.width(kinds, null);
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, -1L, width);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, -1L, width));
 
     final long[] idA = {0L, A0, A1};
     final long[] idB = {0L, B0, b1};
@@ -153,15 +157,15 @@ final class CompositeGroupIdentityCollisionTest {
     final long[] idB = {0L, B0, b1};
 
     // Worker 1 saw only tuple A, worker 2 only tuple B — the merge is where they first meet.
-    final NumericGroupAggTable one = new NumericGroupAggTable(0, 16, true, -1L, width);
+    final NumericGroupAggTable one = MEMORY.keep(new NumericGroupAggTable(0, 16, true, -1L, width));
     final int h1 = one.acquireExact(key, 10L, idA, 0);
     GroupLanes.add(one.storageAtAccBase(h1), one.offsetAtAccBase(h1), 5);
 
-    final NumericGroupAggTable two = new NumericGroupAggTable(0, 16, true, -1L, width);
+    final NumericGroupAggTable two = MEMORY.keep(new NumericGroupAggTable(0, 16, true, -1L, width));
     final int h2 = two.acquireExact(key, 20L, idB, 0);
     GroupLanes.add(two.storageAtAccBase(h2), two.offsetAtAccBase(h2), 3);
 
-    final NumericGroupAggTable into = new NumericGroupAggTable(0, 16, true, -1L, width);
+    final NumericGroupAggTable into = MEMORY.keep(new NumericGroupAggTable(0, 16, true, -1L, width));
     NumericGroupAggTable.mergePartition(new NumericGroupAggTable[] {one, two}, 0, 64, into);
 
     assertEquals(2, into.size(), "the merge must not fold two identities into one group");
@@ -177,7 +181,7 @@ final class CompositeGroupIdentityCollisionTest {
     final byte[] kinds =
         {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG, ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG};
     final int width = CompositeGroupIdentity.width(kinds, null);
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, -1L, width);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, -1L, width));
 
     final long[] first = {0L, 1L, 2L};
     final long[] second = {0L, 3L, 4L};
@@ -197,7 +201,7 @@ final class CompositeGroupIdentityCollisionTest {
     final byte[] kinds =
         {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG, ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG};
     final int width = CompositeGroupIdentity.width(kinds, null);
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, -1L, width);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, -1L, width));
 
     table.acquireExact(key, 1L, new long[] {0L, A0, A1}, 0);
     assertEquals(table.handleOfProbeKey(key), table.acquireExact(key, 1L, new long[] {0L, A0, A1}, 0),
@@ -214,7 +218,7 @@ final class CompositeGroupIdentityCollisionTest {
     final byte[] kinds =
         {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG, ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG};
     final int width = CompositeGroupIdentity.width(kinds, null);
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, -1L, width);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, -1L, width));
 
     final long[] realZero = {0L, 0L, 7L}; // component 0 present, value 0
     final long[] missing = {1L, 0L, 7L}; // component 0 absent (mask bit 0 set)

@@ -13,6 +13,7 @@ import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.index.projection.SegmentGroupCanonicaliser.CellResolver;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -46,6 +47,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * segments must reach the kernel as ONE group key.
  */
 final class SegmentGroupCanonicaliserTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
 
   /** A dictionary stand-in: cell -> value, so a test can put one value in several segments. */
   private static SegmentGroupCanonicaliser over(final Map<Long, String> corpus, final int segments) {
@@ -1341,7 +1345,7 @@ final class SegmentGroupCanonicaliserTest {
     // reaches the fold, so the three mask-emptied leaves are read in full while sharing one zero
     // lane: their rows must land in the missing-key accumulator and leave that lane untouched.
     final ColumnSlice[][] aggCols = {onesLane(leaves.length, rows)};
-    final NumericGroupAggTable groups = new NumericGroupAggTable(1, 16, false, 1L); // fold the SUM lane
+    final NumericGroupAggTable groups = MEMORY.keep(new NumericGroupAggTable(1, 16, false, 1L)); // fold the SUM lane
     final long missingRows;
     try (GroupWorkspace workspace = new GroupWorkspace()) {
       final GroupBuffer missing = ProjectionIndexByteScan.newGroupAggAcc(workspace, 1, Long.MAX_VALUE);

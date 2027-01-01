@@ -29,15 +29,19 @@ public final class JsonDBArray extends AbstractJsonDBArray<JsonDBArray>
    * @param collection {@link JsonDBCollection} reference
    */
   public JsonDBArray(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
-    super(rtx, collection, new JsonItemFactory());
+    this(rtx, rtx, collection);
+  }
+
+  /**
+   * As
+   * {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}.
+   */
+  JsonDBArray(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
+    super(cursor, rtx, collection, new JsonItemFactory());
     this.collection = requireNonNull(collection);
     this.rtx = requireNonNull(rtx);
 
-    if (this.rtx.isDocumentRoot()) {
-      this.rtx.moveToFirstChild();
-    }
-
-    assert this.rtx.isArray();
+    assert cursor.isArray();
   }
 
   @Override
@@ -46,7 +50,8 @@ public final class JsonDBArray extends AbstractJsonDBArray<JsonDBArray>
     final IncludeSelf include = includeSelf
         ? IncludeSelf.YES
         : IncludeSelf.NO;
-    return new TemporalSirixJsonArrayStream(new PrefetchedPastAxis<>(rtx.getResourceSession(), rtx, include), collection);
+    return new TemporalSirixJsonArrayStream(new PrefetchedPastAxis<>(rtx.getResourceSession(), rtx, include),
+        collection);
   }
 
   @Override
@@ -55,7 +60,8 @@ public final class JsonDBArray extends AbstractJsonDBArray<JsonDBArray>
     final IncludeSelf include = includeSelf
         ? IncludeSelf.YES
         : IncludeSelf.NO;
-    return new TemporalSirixJsonArrayStream(new PrefetchedFutureAxis<>(rtx.getResourceSession(), rtx, include), collection);
+    return new TemporalSirixJsonArrayStream(new PrefetchedFutureAxis<>(rtx.getResourceSession(), rtx, include),
+        collection);
   }
 
   @Override

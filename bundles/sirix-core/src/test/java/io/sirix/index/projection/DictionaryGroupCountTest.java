@@ -3,6 +3,7 @@ package io.sirix.index.projection;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.index.projection.GlobalValueDictionary.ReadView;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
@@ -19,6 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 final class DictionaryGroupCountTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   private static final byte DICT = ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_DICT;
   private static final byte LONG = ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG;
   private static final byte DATE = ProjectionIndexRowGroupPage.COLUMN_KIND_DATE;
@@ -87,7 +92,7 @@ final class DictionaryGroupCountTest {
     for (final boolean dense : new boolean[] {false, true}) {
       // Alternate count-only and general folds on the same thread: they reuse dictionary scratch.
       for (final int aggregates : new int[] {0, 1, 0}) {
-        final NumericGroupAggTable table = new NumericGroupAggTable(aggregates, 16, true);
+        final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(aggregates, 16, true));
         if (dense) {
           table.useDenseIndex();
         }
@@ -177,7 +182,7 @@ final class DictionaryGroupCountTest {
   }
 
   private static NumericGroupAggTable table(final boolean dense) {
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, 0L, 6);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, 0L, 6));
     return dense
         ? table.useDenseIndex()
         : table;
