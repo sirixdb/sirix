@@ -1,0 +1,171 @@
+/*
+ * Copyright (c) 2027, SirixDB. All rights reserved.
+ */
+package io.sirix.losssearch;
+
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.io.StorageType;
+import io.sirix.settings.StringCompressionType;
+import io.sirix.settings.VersioningType;
+
+import java.util.Random;
+
+/** What a seed chooses before the first step of a history. A system property can fix each choice. */
+final class Scenario {
+
+  enum Scale {
+    /** A small document and a commit after one or two changes. */
+    TINY,
+    /** Some hundred nodes, some changes in a commit. */
+    MIDDLE,
+    /** Arrays with thousands of members. */
+    ARRAY,
+    /** Texts up to several hundred KB. */
+    TEXT,
+    /** Few commits with thousands of changes. */
+    HUGE
+  }
+
+  static final int[] WINDOWS = {1, 2, 3, 8, 32};
+
+  final long seed;
+  final boolean json;
+  final VersioningType versioning;
+  final int window;
+  final StorageType storage;
+  final Scale scale;
+  /** An array of records with fields, the shape the projection and valid-time indexes need. */
+  final boolean records;
+  final int resources;
+  final int steps;
+  final HashType hashes;
+  final boolean childCount;
+  final boolean counts;
+  final boolean dewey;
+  final boolean textCompression;
+  final boolean fsst;
+  final boolean summary;
+  final boolean statistics;
+  final boolean nodeHistory;
+  final boolean diffs;
+  final boolean aggregates;
+  final int autoCommit;
+  final AfterCommitState after;
+  /** One of so many steps declares or drops an index. */
+  final int indexRate;
+
+  Scenario(final long seed) {
+    this.seed = seed;
+    final Random random = new Random(seed * 0x9E3779B97F4A7C15L + 1);
+    json = flag("json", random.nextInt(10) < 7);
+    versioning = VersioningType.valueOf(
+        text("versioning", VersioningType.values()[random.nextInt(VersioningType.values().length)].name()));
+    window = Integer.parseInt(text("window", String.valueOf(WINDOWS[random.nextInt(WINDOWS.length)])));
+    final int back = random.nextInt(20);
+    storage = StorageType.valueOf(text("storage", back < 13
+        ? "FILE_CHANNEL"
+        : back < 18
+            ? "MEMORY_MAPPED"
+            : "IN_MEMORY"));
+    final int size = random.nextInt(20);
+    scale = Scale.valueOf(text("scale", (size < 9
+        ? Scale.TINY
+        : size < 14
+            ? Scale.MIDDLE
+            : size < 16
+                ? Scale.ARRAY
+                : size < 18
+                    ? Scale.TEXT
+                    : Scale.HUGE).name()));
+    records = flag("records", random.nextInt(5) < 2) && json;
+    resources = Integer.parseInt(text("resources", random.nextInt(4) == 0
+        ? "3"
+        : "1"));
+    final int chosen = switch (scale) {
+      case TINY -> 100 + random.nextInt(400);
+      case MIDDLE -> 200 + random.nextInt(600);
+      case ARRAY -> 60 + random.nextInt(150);
+      case TEXT -> 60 + random.nextInt(140);
+      case HUGE -> 1_500 + random.nextInt(4_000);
+    };
+    steps = Integer.parseInt(text("steps", String.valueOf(chosen)));
+    hashes = HashType.valueOf(text("hashes", random.nextInt(3) == 0
+        ? "NONE"
+        : "ROLLING"));
+    childCount = flag("childCount", random.nextInt(4) != 0);
+    counts = flag("counts", random.nextInt(3) != 0);
+    dewey = flag("dewey", random.nextInt(4) == 0);
+    textCompression = flag("textCompression", random.nextInt(5) == 0);
+    fsst = flag("fsst", random.nextInt(4) == 0);
+    summary = flag("summary", random.nextInt(8) != 0);
+    statistics = flag("statistics", random.nextInt(4) == 0) && summary;
+    nodeHistory = flag("nodeHistory", random.nextInt(3) != 0);
+    diffs = flag("diffs", random.nextInt(4) != 0);
+    final int mode = random.nextInt(10);
+    AfterCommitState state = AfterCommitState.valueOf(text("after", mode < 6
+        ? "KEEP_OPEN"
+        : mode < 8
+            ? "KEEP_OPEN_ASYNC_FLUSH"
+            : "KEEP_OPEN_ASYNC_COMMIT"));
+    if (storage != StorageType.FILE_CHANNEL && state == AfterCommitState.KEEP_OPEN_ASYNC_COMMIT
+        || storage == StorageType.IN_MEMORY) {
+      state = AfterCommitState.KEEP_OPEN;
+    }
+    after = state;
+    final int threshold = 1 + random.nextInt(scale == Scale.TINY
+        ? 20
+        : 2_000);
+    autoCommit = Integer.parseInt(text("autoCommit", String.valueOf(after != AfterCommitState.KEEP_OPEN || mode < 2
+        ? threshold
+        : 0)));
+    indexRate = Integer.parseInt(text("indexRate", String.valueOf(new int[] {10, 25, 60, 1_000_000}[random.nextInt(4)])));
+    aggregates = flag("aggregates", random.nextInt(3) == 0) && records && summary;
+  }
+
+  private static String text(final String name, final String chosen) {
+    return System.getProperty("loss." + name, chosen);
+  }
+
+  private static boolean flag(final String name, final boolean chosen) {
+    return Boolean.parseBoolean(text(name, String.valueOf(chosen)));
+  }
+
+  ResourceConfiguration settings(final String resource) {
+    final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(resource)
+                                                                       .storageType(storage)
+                                                                       .versioningApproach(versioning)
+                                                                       .maxNumberOfRevisionsToRestore(window)
+                                                                       .hashType(hashes)
+                                                                       .storeChildCount(childCount)
+                                                                       .useDeweyIDs(dewey)
+                                                                       .useTextCompression(textCompression)
+                                                                       .stringCompressionType(fsst
+                                                                           ? StringCompressionType.FSST
+                                                                           : StringCompressionType.NONE)
+                                                                       .buildPathSummary(summary)
+                                                                       .buildPathStatistics(statistics)
+                                                                       .storeNodeHistory(nodeHistory)
+                                                                       .storeDiffs(diffs);
+    if (hashes == HashType.NONE) {
+      builder.descendantCounts(counts);
+    }
+    if (records) {
+      builder.validTimePaths("from", "to");
+    }
+    return builder.build();
+  }
+
+  @Override
+  public String toString() {
+    return "seed " + seed + (json
+        ? " json"
+        : " xml") + ' ' + versioning + '/' + window + ' ' + storage + ' ' + scale + (records
+            ? " records"
+            : "") + " resources " + resources + " steps " + steps + " hashes " + hashes + " counts " + childCount + '/'
+        + counts + " dewey " + dewey + " textCompression " + textCompression + " fsst " + fsst + " summary " + summary
+        + " statistics " + statistics + " nodeHistory " + nodeHistory + " diffs " + diffs + ' ' + after + '/'
+        + autoCommit + " indexRate " + indexRate + " aggregates " + aggregates;
+  }
+}
