@@ -1307,6 +1307,25 @@ transaction is closed; of two items of different transactions, one of which is c
 An item of a reader MUST keep showing the revision it was read from. An update of the item changes the writer's state
 only.
 
+### QRY-952 — The names of an XML element count after all updates of a query
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [StoredXmlUpdate.java](../bundles/sirix-query/src/main/java/io/sirix/query/StoredXmlUpdate.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`applyXmlUpdates`; [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java):`declarePrefix`
+- **Verified by:** [StoredAttributeUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/StoredAttributeUpdateTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+
+A stored XML document takes the updates of a query as XQuery Update 1.0 §3.2.2 says, like a document in memory.
+
+1. The names of an element, of its attributes and of its namespaces are checked against the state after all updates:
+   two attributes may exchange their names, and an attribute may be deleted and inserted in one query.
+2. If an element would have two attributes of one name the query fails with `XUDY0021`. A prefix that is bound to
+   another namespace at the element gives `XUDY0023`, and two updates that bind one prefix to two namespaces give
+   `XUDY0024`.
+3. The state before the query is the one of the open writer, if there is one.
+4. A query that fails adds no revision.
+5. A new name with a prefix that is not in scope brings its namespace declaration.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |

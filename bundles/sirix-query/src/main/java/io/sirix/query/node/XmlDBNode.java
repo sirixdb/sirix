@@ -113,6 +113,11 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     deweyID = source.deweyID;
   }
 
+  /** Whether the transaction of this node still has it. */
+  public boolean isStored() {
+    return rtx.hasNode(nodeKey);
+  }
+
   /** Apply to this private writer target, skipping nodes removed by earlier pending operations. */
   public void applyUpdate(final UpdateOp operation) {
     requireNonNull(operation);
@@ -503,6 +508,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       if (wtx.isNameNode()) {
         try {
           wtx.setName(name);
+          declarePrefix(wtx, name);
         } catch (final XmlNameConflictException e) {
           throw nameConflict(wtx, originalKey, e);
         } catch (final SirixException e) {
@@ -516,6 +522,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       final XmlNodeTrx wtx = getWtx();
       try {
         wtx.setName(name);
+        declarePrefix(wtx, name);
       } catch (final XmlNameConflictException e) {
         throw nameConflict(wtx, originalKey, e);
       } catch (final SirixException e) {
@@ -1208,6 +1215,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       final QNm name = attribute.getName();
       try {
         wtx.insertAttribute(name, value);
+        declarePrefix(wtx, name);
       } catch (final SirixException e) {
         throw new DocumentException(e);
       }
@@ -1243,6 +1251,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     if (wtx.isElement()) {
       try {
         wtx.insertAttribute(name, value.asStr().stringValue());
+        declarePrefix(wtx, name);
       } catch (final SirixException e) {
         throw new DocumentException(e);
       }
@@ -1534,6 +1543,25 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     return writer == null
         ? -1L
         : writer.getNodeKey();
+  }
+
+  /**
+   * Binds the prefix of a name that an element or an attribute has got at its element, unless it is
+   * in scope there with this namespace (XQuery Update 1.0 §3.2.1). The cursor stays where it is.
+   */
+  private static void declarePrefix(final XmlNodeTrx wtx, final QNm name) {
+    if (!name.getPrefix().isEmpty()) {
+      final long key = wtx.getNodeKey();
+      if (!wtx.isElement()) {
+        wtx.moveToParent();
+      }
+      final long elementKey = wtx.getNodeKey();
+      if (wtx.isElement() && !name.getNamespaceURI().equals(SirixScope.resolve(wtx, name.getPrefix()))) {
+        wtx.moveTo(elementKey);
+        wtx.insertNamespace(new QNm(name.getNamespaceURI(), name.getPrefix(), ""));
+      }
+      wtx.moveTo(key);
+    }
   }
 
   private static DocumentException nameConflict(final XmlNodeTrx writer, final long originalKey,

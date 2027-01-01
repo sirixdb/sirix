@@ -98,32 +98,42 @@ public final class SirixScope implements Scope {
 
   @Override
   public @Nullable String resolvePrefix(final @Nullable String prefix) {
+    final long currentNodeKey = rtx.getNodeKey();
+    try {
+      rtx.moveTo(nodeKey);
+      return resolve(rtx, prefix);
+    } finally {
+      rtx.moveTo(currentNodeKey);
+    }
+  }
+
+  /**
+   * The namespace that a prefix has at the element the cursor stands on. The cursor may be elsewhere
+   * afterwards.
+   *
+   * @return the namespace, or {@code null} for a prefix without one
+   */
+  static @Nullable String resolve(final XmlNodeReadOnlyTrx rtx, final @Nullable String prefix) {
     if ("xml".equals(prefix)) {
       return XMLConstants.XML_NS_URI;
     }
     final String resolvedPrefix = prefix == null
         ? ""
         : prefix;
-    final long currentNodeKey = rtx.getNodeKey();
-    try {
-      rtx.moveTo(nodeKey);
-      while (rtx.isElement()) {
-        for (int i = 0, namespaces = rtx.getNamespaceCount(); i < namespaces; i++) {
-          rtx.moveToNamespace(i);
-          final int prefixKey = rtx.getPrefixKey();
-          if (prefixKey == -1
-              ? resolvedPrefix.isEmpty()
-              : resolvedPrefix.equals(rtx.nameForKey(prefixKey))) {
-            return rtx.getValue();
-          }
-          rtx.moveToParent();
+    while (rtx.isElement()) {
+      for (int i = 0, namespaces = rtx.getNamespaceCount(); i < namespaces; i++) {
+        rtx.moveToNamespace(i);
+        final int prefixKey = rtx.getPrefixKey();
+        if (prefixKey == -1
+            ? resolvedPrefix.isEmpty()
+            : resolvedPrefix.equals(rtx.nameForKey(prefixKey))) {
+          return rtx.getValue();
         }
-        if (!rtx.moveToParent()) {
-          break;
-        }
+        rtx.moveToParent();
       }
-    } finally {
-      rtx.moveTo(currentNodeKey);
+      if (!rtx.moveToParent()) {
+        break;
+      }
     }
     return resolvedPrefix.isEmpty()
         ? ""

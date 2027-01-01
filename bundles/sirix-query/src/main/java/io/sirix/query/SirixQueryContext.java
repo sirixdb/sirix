@@ -18,10 +18,12 @@ import io.brackit.query.jdm.node.NodeCollection;
 import io.brackit.query.jdm.node.NodeFactory;
 import io.brackit.query.jdm.type.ItemType;
 import io.brackit.query.update.UpdateList;
+import io.brackit.query.update.op.InsertAttributesOp;
+import io.brackit.query.update.op.RenameOp;
+import io.brackit.query.update.op.ReplaceNodeOp;
 import io.brackit.query.update.op.UpdateOp;
-import io.brackit.query.update.op.OpType;
-import io.brackit.query.jdm.StructuredItem;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
@@ -96,7 +98,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
    * The query context delegate.
    */
   /** It has no state. */
-  private static final XmlNodeFactory NODE_FACTORY = new XmlNodeFactory();
+  static final XmlNodeFactory NODE_FACTORY = new XmlNodeFactory();
 
   private final QueryContext queryContextDelegate;
 
@@ -360,7 +362,9 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
       collectSuppliedXmlWriters(originals, suppliedWriters);
       beginXmlWriters(originals, suppliedWriters, writersByResource, writers, createdWriters);
       bindXmlUpdateTargets(originals, operations, writersByResource);
-      queryContextDelegate.applyUpdates();
+      applyUpdatesOn(changesNames(operations)
+          ? writers
+          : List.of());
     } catch (final RuntimeException | Error failure) {
       for (final XmlNodeTrx writer : writers) {
         writer.markRollbackOnly(failure);
@@ -371,6 +375,32 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
       finishXmlUpdates(operations, originals, writers, createdWriters, failed);
     }
     return writers;
+  }
+
+  /** Whether two updates can meet in the name of an attribute or in a prefix of one element. */
+  private static boolean changesNames(final List<UpdateOp> operations) {
+    if (operations.size() > 1) {
+      for (final UpdateOp operation : operations) {
+        if (operation instanceof RenameOp || operation instanceof InsertAttributesOp
+            || operation instanceof ReplaceNodeOp) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Applies the updates. The given writers check the names of an element when all updates are
+   * applied: two attributes may exchange their names.
+   */
+  private void applyUpdatesOn(final List<XmlNodeTrx> checkedAtTheEnd) {
+    if (checkedAtTheEnd.isEmpty()) {
+      queryContextDelegate.applyUpdates();
+    } else {
+      final List<XmlNodeTrx> others = checkedAtTheEnd.subList(1, checkedAtTheEnd.size());
+      ((InternalXmlNodeTrx) checkedAtTheEnd.getFirst()).applyEditScript(() -> applyUpdatesOn(others));
+    }
   }
 
   private static void collectSuppliedXmlWriters(final List<UpdateOp> originals,
@@ -420,7 +450,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
       final UpdateOp operation = originals.get(i);
       if (operation.getTarget() instanceof XmlDBNode source) {
         final XmlNodeTrx writer = requireNonNull(writersByResource.get(XmlResourceId.of(source.getTrx())));
-        operations.set(i, new XmlNodeUpdate(operation, source.writerView(writer)));
+        operations.set(i, StoredXmlUpdate.on(operation, writer));
       }
     }
   }
@@ -544,34 +574,6 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   @Override
   public void addPendingUpdate(UpdateOp op) {
     queryContextDelegate.addPendingUpdate(op);
-  }
-
-  /** Private live targets let Brackit normalize the completed writer tree, not a cached revision. */
-  private record XmlNodeUpdate(UpdateOp delegate, XmlDBNode target) implements UpdateOp {
-    @Override
-    public StructuredItem getTarget() {
-      return target;
-    }
-
-    @Override
-    public Object getTargetIdentity() {
-      return delegate.getTargetIdentity();
-    }
-
-    @Override
-    public OpType getType() {
-      return delegate.getType();
-    }
-
-    @Override
-    public void apply() {
-      target.applyUpdate(delegate);
-    }
-
-    @Override
-    public String toString() {
-      return delegate.toString();
-    }
   }
 
   @Override
