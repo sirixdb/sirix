@@ -4968,7 +4968,6 @@ final class JsonNodeTrxImpl extends
       JsonReplayHistory.importChanges(source, storageEngineWriter, manifest);
       if (pathSummaryWriter != null) {
         pathSummaryWriter.getPathSummary().applyImportedChanges(importedPaths.records(), importedPaths.logicalRoots());
-        pathSummaryWriter.forgetMembers();
       }
       for (final var listener : indexController.getChangeListenerSnapshot()) {
         listener.pathSummaryImported(importedPaths.namespaceChanged());

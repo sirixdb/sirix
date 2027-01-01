@@ -3,15 +3,19 @@ package io.sirix.index.path.summary;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.BulkJsonTreeAssembler;
+import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
 import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.node.NodeKind;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,11 +27,14 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.StringReader;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** TXN-914: which changes set the flag of a path class, and which do not. */
@@ -291,6 +298,77 @@ final class RepeatedNameFlagTest {
       moveToMember(wtx, 0, 1);
       wtx.remove();
       assertEquals(Set.of("/[]/a"), flags(wtx), "no removal clears a flag");
+    }
+  }
+
+  /**
+   * The object that is left comes after the one that gets the member, so it is the last one with the
+   * class.
+   */
+  @Test
+  void aMemberThatMovedAwayDoesNotCount() {
+    try (final JsonNodeTrx wtx = stored("[{\"z\":1},{\"z\":1}]")) {
+      moveToElement(wtx, 1);
+      wtx.insertObjectRecordAsLastChild("a", new NumberValue(1));
+      final long moved = wtx.getNodeKey();
+      moveToElement(wtx, 0);
+      wtx.moveSubtreeToFirstChild(moved);
+      moveToElement(wtx, 1);
+      wtx.insertObjectRecordAsLastChild("a", new NumberValue(2));
+      assertEquals(Set.of(), flags(wtx), "each object has the name once");
+    }
+  }
+
+  @Test
+  void aNameLookedUpInTheLastRevisionMayHaveComeSince() {
+    try (final JsonNodeTrx wtx = stored("[{\"z\":1},{\"a\":1,\"b\":1}]")) {
+      final int stored = session.getMostRecentRevisionNumber();
+      moveToElement(wtx, 0);
+      wtx.insertObjectRecordAsLastChild("a", new NumberValue(1));
+      moveToElement(wtx, 0);
+      assertSame(wtx, ((InternalJsonNodeTrx) wtx).insertAbsentMemberAsLastChild("a", new NumberValue(2), stored));
+      moveToElement(wtx, 0);
+      ((InternalJsonNodeTrx) wtx).insertAbsentMemberAsLastChild("b", new NumberValue(2), stored);
+      assertEquals(Set.of("/[]/a"), flags(wtx));
+    }
+  }
+
+  /**
+   * What the caller knows holds for one revision, so an automatic commit must not come between the
+   * comparison of the revisions and the insert. It waits for the lock, and gets it afterwards.
+   */
+  @Test
+  void noCommitComesBetweenTheComparisonAndTheInsert() throws InterruptedException {
+    stored("[{\"z\":1}]").close();
+    try (final JsonNodeTrx wtx = session.beginNodeTrx(1, TimeUnit.HOURS, AfterCommitState.KEEP_OPEN)) {
+      moveToElement(wtx, 0);
+      final Thread commit = new Thread(wtx::commit, "automatic commit");
+      final List<Thread.State> seen = new ArrayList<>();
+      final ObjectRecordValue<String> value = new ObjectRecordValue<>() {
+        @Override
+        public NodeKind getKind() {
+          if (seen.isEmpty()) {
+            commit.start();
+            Thread.State state = commit.getState();
+            while (state != Thread.State.WAITING && state != Thread.State.TERMINATED) {
+              Thread.onSpinWait();
+              state = commit.getState();
+            }
+            seen.add(state);
+          }
+          return NodeKind.STRING_VALUE;
+        }
+
+        @Override
+        public String getValue() {
+          return "text";
+        }
+      };
+      ((InternalJsonNodeTrx) wtx).insertAbsentMemberAsLastChild("a", value, session.getMostRecentRevisionNumber());
+      assertEquals(List.of(Thread.State.WAITING), seen);
+      commit.join(60_000);
+      assertEquals(Thread.State.TERMINATED, commit.getState(), "the insert gave the lock back");
+      assertEquals(Set.of(), flags(wtx));
     }
   }
 
