@@ -59,11 +59,13 @@ final class StoredItems {
     if (store != null) {
       store.registerWriteSession(session);
     }
+    // First of all: a writer whose commit has an unknown outcome has no pages left to ask (TXN-705).
+    final boolean uncommittedChanges = writer.hasUncommittedChanges();
     if (!(reader instanceof JsonNodeTrx)) {
       final int revision = reader.getRevisionNumber();
       final int base = writer.getStorageEngineWriter().getRevisionToRepresent();
       if (revision != base) {
-        if (writer.hasUncommittedChanges()) {
+        if (uncommittedChanges) {
           throw new QueryException(JNFun.ERR_UPDATES_OF_TWO_REVISIONS,
               "An update of revision %s of the resource '%s' cannot be combined with uncommitted changes of revision %s.",
               revision, session.getResourceConfig().getName(), base);

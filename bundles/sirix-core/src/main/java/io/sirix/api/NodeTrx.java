@@ -217,6 +217,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * rollback.
    *
    * @return {@code true} if a rollback would discard something
+   * @throws CommitOutcomeUnknownException if the outcome of the last commit of this transaction is
+   *         unknown
    */
   boolean hasUncommittedChanges();
 

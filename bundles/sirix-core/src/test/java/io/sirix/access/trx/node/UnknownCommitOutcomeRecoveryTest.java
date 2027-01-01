@@ -48,6 +48,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -502,6 +503,28 @@ final class UnknownCommitOutcomeRecoveryTest {
     try (final NodeTrx admitted = session.beginNodeTrx()) {
       assertFalse(admitted.isClosed());
       return faults.barriers() - before;
+    }
+  }
+
+  /** Clause 2: nobody can say whether the changes of such a commit are in the store. */
+  @Test
+  void theQuestionForUncommittedChangesReportsTheUnknownOutcome() {
+    FaultedStore.create(database, Flavor.JSON, StorageType.FILE_CHANNEL);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      assertFalse(wtx.hasUncommittedChanges());
+      FaultedStore.insert(wtx, 1);
+      assertTrue(wtx.hasUncommittedChanges());
+      faults.arm(1, Loss.LOST);
+      final CommitOutcomeUnknownException unknown = assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
+
+      final CommitOutcomeUnknownException asked =
+          assertThrows(CommitOutcomeUnknownException.class, wtx::hasUncommittedChanges);
+
+      assertEquals(unknown.getRevision(), asked.getRevision());
+      assertSame(unknown.getCause(), asked.getCause());
+      assertFalse(asked.isRefusal(), "it is the commit of this transaction");
     }
   }
 
