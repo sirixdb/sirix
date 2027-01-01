@@ -1,6 +1,7 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.update.UpdateList;
 import io.sirix.access.ResourceConfiguration;
@@ -228,13 +229,42 @@ final class WriterOrderTest {
    * changes.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"replace json value of jn:doc('DB','e').k with 5", "delete json jn:doc('DB','e').k",
-      "delete json jn:doc('DB','f').k", "insert json {\"g\":2} into jn:doc('DB','f')",
-      "insert json {} into jn:doc('DB','e')"})
-  void anUpdateOfNothingSavesWhatItSavesAlone(final String update) {
-    final String resource = update.contains("'e'")
-        ? "e"
-        : "f";
+  @ValueSource(strings = {"e", "f"})
+  void anUpdateOfNothingSavesWhatItSavesAlone(final String resource) {
+    addObjects();
+    new Query(first.chain, "insert json {} into jn:doc('a','" + resource + "')").execute(first.context);
+    new Query(first.chain, "(insert json {} into jn:doc('b','" + resource + "'), insert json 2 into jn:doc('a','s'))")
+        .execute(first.context);
+
+    final ResourceSession<?, ?> together = first.session(new Target("b", resource, true));
+    assertEquals(first.session(new Target("a", resource, true)).getMostRecentRevisionNumber(),
+        together.getMostRecentRevisionNumber());
+    assertTrue(together.getNodeTrx().isEmpty());
+    assertEquals(2, first.session(new Target("a", "s", true)).getMostRecentRevisionNumber());
+  }
+
+  /**
+   * An update of a member that is not there, or an insert of one that is, is an error of the whole
+   * query: no resource changes, and no writer stays open.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {"e | replace json value of jn:doc('b','e').k with 5 | JNUP0016",
+      "e | delete json jn:doc('b','e').k | JNUP0016", "f | delete json jn:doc('b','f').k | JNUP0016",
+      "f | insert json {\"g\":2} into jn:doc('b','f') | JNUP0006"})
+  void aRefusedUpdateChangesNoResource(final String resource, final String update, final String code) {
+    addObjects();
+    final Query query = new Query(first.chain, "(" + update + ", insert json 2 into jn:doc('a','s'))");
+    final QueryException refused = assertThrows(QueryException.class, () -> query.execute(first.context));
+
+    assertEquals(code, refused.getCode().getLocalName());
+    for (final Target target : List.of(new Target("b", resource, true), new Target("a", "s", true))) {
+      assertEquals(1, first.session(target).getMostRecentRevisionNumber(), target.toString());
+      assertTrue(first.session(target).getNodeTrx().isEmpty(), target.toString());
+    }
+  }
+
+  /** In the databases a and b: the resource e holds an object without members, f one with g. */
+  private void addObjects() {
     for (final String database : List.of("a", "b")) {
       for (final String name : List.of("e", "f")) {
         first.json.lookup(database)
@@ -245,14 +275,5 @@ final class WriterOrderTest {
                   .close();
       }
     }
-    new Query(first.chain, update.replace("DB", "a")).execute(first.context);
-    new Query(first.chain, "(" + update.replace("DB", "b") + ", insert json 2 into jn:doc('a','s'))").execute(
-        first.context);
-
-    final ResourceSession<?, ?> together = first.session(new Target("b", resource, true));
-    assertEquals(first.session(new Target("a", resource, true)).getMostRecentRevisionNumber(),
-        together.getMostRecentRevisionNumber());
-    assertTrue(together.getNodeTrx().isEmpty());
-    assertEquals(2, first.session(new Target("a", "s", true)).getMostRecentRevisionNumber());
   }
 }

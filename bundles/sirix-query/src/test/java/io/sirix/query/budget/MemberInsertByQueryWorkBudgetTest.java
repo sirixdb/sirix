@@ -4,9 +4,11 @@
 package io.sirix.query.budget;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.budget.EngineWorkCounters;
@@ -108,12 +110,15 @@ final class MemberInsertByQueryWorkBudgetTest {
   }
 
   /**
-   * What the query has looked up is right for the query only: a second member still gets the flag.
+   * What the query has looked up is right for that query only: the next one finds the member, and is
+   * refused.
    */
   @Test
   void aNameThatIsThereIsNotInsertedTwice() {
     run("insert json {\"n7\":1} into jn:doc('d','r')[0]");
-    run("insert json {\"n7\":2} into jn:doc('d','r')[0]");
+    final QueryException refused =
+        assertThrows(QueryException.class, () -> run("insert json {\"n7\":2} into jn:doc('d','r')[0]"));
+    assertEquals("JNUP0006", refused.getCode().getLocalName());
     assertEquals("1", run("jn:doc('d','r')[0].n7"));
     assertEquals(String.valueOf(MEMBERS + 1), run("count(bit:fields(jn:doc('d','r')[0])[])"));
   }
