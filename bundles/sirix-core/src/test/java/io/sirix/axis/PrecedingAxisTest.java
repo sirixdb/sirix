@@ -64,6 +64,6 @@ public class PrecedingAxisTest {
 
     rtx.moveTo(9L);
     rtx.moveToAttribute(0);
-    AbsAxisTest.testAxisConventions(new PrecedingAxis(rtx), new long[] {});
+    AbsAxisTest.testAxisConventions(new PrecedingAxis(rtx), new long[] {8L, 7L, 6L, 5L, 4L});
   }
 }

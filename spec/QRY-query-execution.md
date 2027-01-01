@@ -12,6 +12,7 @@ QRY-806, which is `partial` since that release is bounded,
 QRY-807, which is `partial` since the shell loads JSON,
 QRY-808, which is `partial` since the one-argument forms work,
 QRY-809, which is `partial` since a document node answers every step,
+QRY-810, which is `partial` since both axes start at the element of an attribute,
 and QRY-910, which is `partial` on the
 exact scan.
 The named sirix tests now have sources in
@@ -882,6 +883,27 @@ sibling, and nothing precedes or follows it. This holds
 In the programming interface of a node "nothing" is `null` for a single node. `isAttributeOf` is true for
 an attribute and its element, and false for every other pair.
 
+### QRY-810 — `following` and `preceding` from an attribute
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [FollowingAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/FollowingAxis.java); [PrecedingAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/PrecedingAxis.java)
+- **Verified by:** [StepsFromAnAttributeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/StepsFromAnAttributeTest.java); [XPathAxisTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/xpath/XPathAxisTest.java); [XmlDocumentOrderAxesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlDocumentOrderAxesPropertyTest.java) (every node of random documents against the definition)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-axes-from-an-attribute.md). Partial until the tests have passed in a default CI lane. Not covered, because the cause lies in the query library: when a program compiles with the library's own `CompileChain`, `following::` from an attribute leaves out the content of its element, and `preceding::` from an attribute is wrong as well. Index scans and vectorized scans replace steps over JSON only.
+
+`following` holds the nodes that come after the context node in document order and are none of its
+descendants, `preceding` the nodes that come before it and are none of its ancestors; neither holds an
+attribute or a namespace (XPath 3.1, 3.3.2.1). An attribute stands after its element and before the
+children of that element, and has no descendants. From an attribute, and in the programming interface from
+a namespace as well,
+
+- `following` MUST therefore give the descendants of its element and then what follows the element;
+- `preceding` MUST give what precedes its element. The element is an ancestor and not on the axis.
+
+This MUST hold for every node test and predicate, for a step from several attributes, which gives each node
+once and in document order, for an attribute that an index function returned, with and without Dewey IDs,
+and for the XPath engine of the library.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -1056,6 +1078,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-807 | `ShellCommandLineTest` | partial |
 | QRY-808 | `CreateIndexDeclaredFormsTest` | partial |
 | QRY-809 | `DocumentNodeStepsTest` | partial |
+| QRY-810 | `StepsFromAnAttributeTest`; `XPathAxisTest`; jqwik `XmlDocumentOrderAxesPropertyTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
