@@ -1017,7 +1017,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.scan.NotEqualNullGateTest", "io.sirix.query.scan.PredicateTreeCountIntegrationTest", "io.sirix.query.ArrayContainsScopeDifferentialTest", "io.sirix.query.budget.RootArrayGateWorkBudgetTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.StringDistinctGroupServingTest", "io.sirix.query.scan.RegionOnlyPredicateCountTest", "io.sirix.query.scan.LiveWriterArrayFieldRegressionTest", "io.sirix.query.scan.PathSummaryArrayChildPropertyTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
@@ -1214,15 +1214,19 @@ tests = ["io.sirix.index.projection.PackedDictionaryPredicateTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexBuilder"
-tests = ["io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+tests = ["io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionBulkLoad"
-tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexParentKeyNotificationTest", "io.sirix.index.projection.ProjectionBulkLoadFailureTest", "io.sirix.index.projection.ProjectionBulkLoadTransactionLifecycleTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"
-tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest", "io.sirix.index.projection.ProjectionIndexParentKeyNotificationTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexRowExtractor"
+tests = ["io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest"]
 
 # TXN-311 / JAPI-111 / REST-204: the conditional-write check is specified by conformance suites
 # named after the contract, not after the classes that carry it.
@@ -1414,6 +1418,11 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
 tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.query.function.ServerFileAccessTest"]
+
+# TXN-914: live-writer distinct-count refusal needs the translator fallback as well.
+[[association]]
+class = "io.sirix.query.compiler.translator.SirixTranslator"
+tests = ["io.sirix.query.scan.LiveWriterArrayFieldRegressionTest", "io.sirix.query.StringDistinctGroupServingTest"]
 
 # JAPI-318, JAPI-319: the ways an XML document goes in and out are tested through the caller's API.
 [[association]]
