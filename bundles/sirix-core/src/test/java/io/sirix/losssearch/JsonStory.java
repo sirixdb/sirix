@@ -219,7 +219,8 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
   private boolean bulk(final Random random) {
     // An auto-commit in the middle of it ends with an exception, and so does a document that was emptied
     // after it had more than one page.
-    return BULK && random.nextInt(3) > 0 && w.getMaxNodeKey() < 1_000 && (plan.autoCommit == 0 || plan.after != AfterCommitState.KEEP_OPEN)
+    return BULK && random.nextInt(3) > 0 && w.getMaxNodeKey() < 1_000
+        && (plan.autoCommit == 0 || plan.after == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
         && plan.hashes == HashType.NONE && !plan.dewey && model.indexes.stream().noneMatch(index -> index.type().equals("PROJECTION") || index.type().equals("VALIDTIME"));
   }
 

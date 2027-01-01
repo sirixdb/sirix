@@ -210,12 +210,15 @@ another process compares every revision with the model. Product code is not chan
 - An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
   there gives candidates outside of it when the index is read directly. Queries look at the values again
   and were right in 15 of 15 comparisons with and without the index.
-- A bulk import (`BasicJsonDBStore.createParallel`, `ParallelBulkJsonImporter`) ends with a
-  `NullPointerException` when the transaction commits by itself in the middle, that is with synchronous
-  auto-commits (`-Dsirix.import.asyncFlush=false`, not the default) and more nodes than
-  `numberOfNodesBeforeAutoCommit`. The import goes on with the writer of the closed epoch
-  (`NodeStorageEngineWriter.java:5997`). The store removes the new database, nothing wrong is stored.
-  It needs a document that is an object at the top. main fails in the same way.
+- A bulk import (`ParallelBulkJsonImporter`, `BasicJsonDBStore.createParallel`) ends with a
+  `NullPointerException` when the transaction commits by itself in the middle: a transaction with
+  `KEEP_OPEN` or `KEEP_OPEN_ASYNC_COMMIT` and fewer nodes to the next auto-commit than the import has,
+  or the store with `-Dsirix.import.asyncFlush=false`. The import goes on with the writer, or the pages,
+  of the epoch that was closed (`NodeStorageEngineWriter.java:5993`, `PageLayout.java:452`). The caller
+  gets the exception, and the revision of the auto-commit stays, with an empty document. The store
+  removes the new database. `KEEP_OPEN_ASYNC_FLUSH`, which the store uses by default, is right. main
+  fails in the same way. An import that cannot go on after an auto-commit should refuse such a
+  transaction at the start, as it refuses hashes and Dewey ids.
 - A truncation while the derived index has not yet been told of every commit is refused with
   `retry after delivery`.
 - A script of `xn:diff` cannot be run when it writes an element, attribute or processing instruction
