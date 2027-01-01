@@ -5,6 +5,7 @@ package io.sirix.access.trx.page;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.page.NodeStorageEngineWriter.AdmittedSnapshotAppendTask;
 import io.sirix.access.trx.page.NodeStorageEngineWriter.SnapshotAppendExecutor;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -28,6 +29,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,8 +40,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -53,6 +58,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class FlushWriterThreadLossTest {
 
   private static final int VALUES = 12_000;
+
+  private static final String STALL_TIME = "sirix.asyncFlush.stallTimeoutMillis";
+
+  /** One flush and a rest. */
+  private static final int FIRST_FLUSH_VALUES = 1_500;
 
   /** Two flushes and a rest. */
   private static final int LOST_VALUES = 2_500;
@@ -203,6 +213,104 @@ final class FlushWriterThreadLossTest {
       NodeStorageEngineWriter.asyncFlushFaultHook = null;
     }
     assertEquals(1, writtenByThePool.get(), "first flushes that the thread wrote which got them");
+  }
+
+  /**
+   * The queue takes longer than the stall time, but the thread in front advances: the flush behind it
+   * is neither lost nor given up.
+   */
+  @Test
+  void aFlushBehindAThreadThatAdvancesOutlastsTheStallTime(@TempDir final Path root) throws Exception {
+    System.setProperty(STALL_TIME, "600");
+    try {
+      final List<Boolean> writtenByThePool = commitBehindBusyThreads(root, release -> {
+        final Thread other = new Thread(() -> {
+          for (int step = 0; step < 20; step++) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100L));
+            executor.signalProgress();
+          }
+          release.countDown();
+        }, "progress-of-another-flush");
+        other.setDaemon(true);
+        other.start();
+      });
+      assertFalse(writtenByThePool.isEmpty());
+      assertFalse(writtenByThePool.contains(false), "the writer wrote a flush that only waited for its turn");
+    } finally {
+      System.clearProperty(STALL_TIME);
+    }
+  }
+
+  /** Threads that stand still keep a flush behind them for the stall time and not longer. */
+  @Test
+  void aFlushBehindThreadsThatStandStillIsWrittenByTheWriter(@TempDir final Path root) throws Exception {
+    System.setProperty(STALL_TIME, "500");
+    try {
+      final List<Boolean> writtenByThePool = commitBehindBusyThreads(root, _ -> {
+      });
+      assertFalse(writtenByThePool.isEmpty());
+      assertFalse(writtenByThePool.contains(true), "no thread of the pool was free");
+    } finally {
+      System.clearProperty(STALL_TIME);
+    }
+  }
+
+  /**
+   * A flush that its thread took out of the queue and lost has no turn, whatever the other threads
+   * do.
+   */
+  @Test
+  void aLostFlushIsNotTakenForOneThatWaitsForItsTurn(@TempDir final Path root) throws Exception {
+    final List<Boolean> writtenByThePool = commitBehindBusyThreads(root, _ -> executor.getQueue().clear());
+    assertFalse(writtenByThePool.isEmpty());
+    assertFalse(writtenByThePool.getFirst(), "the lost flush was written by the writer");
+  }
+
+  /**
+   * Commits with flushes while every thread of the pool is at work for somebody else.
+   *
+   * @param whenTheFirstFlushWaits told when the first flush is in the queue; counting down ends the
+   *        other work
+   * @return for each flush whether a thread of the pool wrote it
+   */
+  private List<Boolean> commitBehindBusyThreads(final Path root, final Consumer<CountDownLatch> whenTheFirstFlushWaits)
+      throws Exception {
+    final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
+    final List<Boolean> writtenByThePool = new CopyOnWriteArrayList<>();
+    final CountDownLatch release = new CountDownLatch(1);
+    final CountDownLatch busy = new CountDownLatch(threads);
+    try (final var database = FaultedStore.open(store, Flavor.JSON);
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+      for (int thread = 0; thread < threads; thread++) {
+        assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5L)));
+        final var work = new AdmittedSnapshotAppendTask() {
+          @Override
+          public void run() {
+            busy.countDown();
+            awaitUninterrupted(release);
+          }
+        };
+        work.armAdmission();
+        executor.execute(work);
+      }
+      assertTrue(busy.await(10L, TimeUnit.SECONDS));
+      NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
+        if ("write".equals(site)) {
+          writtenByThePool.add(NodeStorageEngineWriter.isSnapshotAppendWorkerThread());
+        }
+      };
+      try (final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        FlushSerializerFailureTest.insert(writer, FIRST_FLUSH_VALUES);
+        assertEquals(1, executor.getQueue().size(), "one flush waits");
+        whenTheFirstFlushWaits.accept(release);
+        writer.commit();
+      }
+      FlushSerializerFailureTest.assertValues(session, FIRST_FLUSH_VALUES);
+    } finally {
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+      release.countDown();
+    }
+    return writtenByThePool;
   }
 
   private static void awaitUninterrupted(final CountDownLatch latch) {

@@ -3114,6 +3114,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         : 0L;
     boolean interrupted = false;
     boolean abandoned = false;
+    long poolProgress = SNAPSHOT_APPEND_EXECUTOR.progressMarker();
     try {
       for (;;) {
         try {
@@ -3127,11 +3128,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           if (abandoned && abandonedBefore) {
             writeAbandonedSnapshot();
           }
+          poolProgress = restartStallTimeInTheQueue(poolProgress);
         } catch (final InterruptedException e) {
           interrupted = true;
         }
         final long lastProgress = asyncFlushProgressNanos;
         if (lastProgress == 0L || System.nanoTime() - lastProgress >= asyncFlushStallNanos()) {
+          // No thread in front of a flush that is still in the queue advances.
+          writeAbandonedSnapshot();
           // The worker may have released between the timed acquire and the deadline check. This
           // allocation-free final probe avoids poisoning a flush that completed on that boundary.
           if (flushPermit.tryAcquire()) {
@@ -3164,9 +3168,26 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * number bounds the appends at one time. {@code spec: TXN-708} clauses 4 and 5
    */
   private boolean isSnapshotAbandoned() {
-    return (int) ASYNC_SNAPSHOT_WRITE_TASK_STATE.getAcquire(this) == ASYNC_TASK_ENQUEUED
-        && (!SNAPSHOT_APPEND_EXECUTOR.isAtWork()
-            || !SNAPSHOT_APPEND_EXECUTOR.getQueue().contains(asyncSnapshotWriteTask));
+    return (int) ASYNC_SNAPSHOT_WRITE_TASK_STATE.getAcquire(this) == ASYNC_TASK_ENQUEUED && !isInTheQueueOfAThread();
+  }
+
+  private boolean isInTheQueueOfAThread() {
+    return SNAPSHOT_APPEND_EXECUTOR.isAtWork() && SNAPSHOT_APPEND_EXECUTOR.getQueue().contains(asyncSnapshotWriteTask);
+  }
+
+  /**
+   * Counts a step of the pool as progress of a flush that waits there for its turn, so that the stall
+   * time runs only while nobody advances. {@code spec: TXN-708} clause 5
+   *
+   * @param seen the progress of the pool at the last look
+   * @return its progress now
+   */
+  private long restartStallTimeInTheQueue(final long seen) {
+    final long now = SNAPSHOT_APPEND_EXECUTOR.progressMarker();
+    if (now != seen && isInTheQueueOfAThread()) {
+      asyncFlushProgressNanos = System.nanoTime();
+    }
+    return now;
   }
 
   /**

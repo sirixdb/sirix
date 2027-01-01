@@ -18,4 +18,7 @@
   waited its turn behind the flush of another writer. That added a thread to the appends, whose number is bounded.
   `PinnedTrieProjectionSpillColdReopenTest` of the query module found it; no test of the core module had two writers on one busy
   pool, and `aFlushBehindAnotherOneIsLeftToThePool` is that test now.
+- A third one: the stall time of a flush ran while it waited for its turn. With slow writers in front of it, or with threads there that stood still, its
+  transaction failed although nothing was wrong with its pages. Steps of the pool count as progress now, and behind threads without any the writer writes the
+  flush: `aFlushBehindAThreadThatAdvancesOutlastsTheStallTime`, `aFlushBehindThreadsThatStandStillIsWrittenByTheWriter`.
 - Lesson: see [the lessons](../LESSONS.md), "A bounded wait was taken for a repaired one".

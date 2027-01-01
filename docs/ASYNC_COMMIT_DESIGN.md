@@ -133,7 +133,8 @@ The flush of `KEEP_OPEN_ASYNC_FLUSH` uses the same pass for each window of pages
 writes the flush starts the pass, writes the window before it, and then takes whatever no serializer has taken. A call that waits for
 a flush looks whether a thread is going to write it. If a thread has taken it and not begun, or it is queued and no thread of the pool is at
 work, and this is still so 50 milliseconds later, the call writes the flush itself. A flush that waits behind the flushes of other writers
-stays with the pool, whose size bounds the appends at one time.
+stays with the pool, whose size bounds the appends at one time. Its stall time starts again with each step of the pool; if no thread there advances for that
+long, the call writes the flush.
 
 A commit that builds a projection or another index in bulk sorts the entries with `BoundedParallelSort`, a sequence of such passes:
 each splits the ranges of the one before in two, and the last one sorts them. The parts together cost the comparisons of one
