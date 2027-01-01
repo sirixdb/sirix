@@ -155,10 +155,10 @@ public final class Load extends AbstractFunction {
           final var database = coll.getDatabase();
           try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resName)) {
             FreeResourceName.require(XMLFun.ERR_RESOURCE_EXISTS, collName, database, resName);
-            add(coll, resName, parsers, options);
+            coll.importResource(resName, parsers.next(), options);
           }
         } else {
-          add(coll, null, parsers, options);
+          coll.addAll(parsers.parsers, options);
         }
         return coll;
       }
@@ -167,29 +167,6 @@ public final class Load extends AbstractFunction {
         throw refusal;
       }
       throw new QueryException(e, new QNm(e.getMessage()));
-    }
-  }
-
-  @SuppressWarnings("NullAway")
-  private static void add(final XmlDBCollection coll, final @Nullable String resName, final ParserStream parsers,
-      final XmlStoreOptions options) {
-    long next = coll.getDocumentCount() + 1;
-    for (NodeSubtreeParser parser = parsers.next(); parser != null; parser = parsers.next()) {
-      if (resName != null) {
-        coll.importResource(resName, parser, options);
-        continue;
-      }
-      final Path databaseFile = coll.getDatabase().getDatabaseConfig().getDatabaseFile();
-      boolean written = false;
-      while (!written) {
-        final String candidate = "resource" + next++;
-        try (var gate = MutationGate.acquireResource(databaseFile, candidate)) {
-          if (!coll.getDatabase().existsResource(candidate)) {
-            coll.importResource(candidate, parser, options);
-            written = true;
-          }
-        }
-      }
     }
   }
 

@@ -727,8 +727,10 @@ class ArtifactRetryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp)
             modules = {'sirix-core': ['A.java'], 'sirix-rest-api': ['B.java']}
-            changed = {'sirix-core': {'A.java': list(range(1, 25602))},
-                       'sirix-rest-api': {'B.java': list(range(1, 25602))}}
+            # One line more than the largest number of parts can hold at their ordinary size, so that
+            # both lanes are divided into as many parts as a change can have.
+            lines = list(range(1, pr_mutation.PART_LIMIT * pr_mutation.PART_LINES + 2))
+            changed = {'sirix-core': {'A.java': lines}, 'sirix-rest-api': {'B.java': lines}}
             (output / 'selection.json').write_text(json.dumps({'modules': modules, 'changed_lines': changed}))
             return pr_mutation.list_parts(output)
 
@@ -750,6 +752,7 @@ class ArtifactRetryTest(unittest.TestCase):
         return found
 
     def test_artifact_names_are_unique_stable_and_match_their_consumers(self):
+        import pr_mutation
         parts = self.parts()
         core = self.uploads(load(WORKFLOWS / 'gradle.yml'), parts)
         digest = self.uploads(load(WORKFLOWS / 'format-corpus.yml'), [])
@@ -758,7 +761,7 @@ class ArtifactRetryTest(unittest.TestCase):
         self.assertEqual({upload.name for key, upload in core.items() if key[0] == 'Verdict'}, {'ci-verdict'})
         self.assertEqual({upload.name for key, upload in core.items() if key[0] == 'MutationParts'},
                          {f'{lane}-part-{number}' for lane in ('pr-mutation', 'pr-mutation-rest')
-                          for number in range(1, 65)})
+                          for number in range(1, pr_mutation.PART_LIMIT + 1)})
         self.assertEqual({upload.name for upload in digest.values()},
                          {'corpus-ubuntu-latest', 'corpus-ubuntu-24.04-arm',
                           'corpus-macos-latest', 'corpus-windows-latest'})
@@ -987,6 +990,15 @@ class PlatformTest(unittest.TestCase):
                     self.assertIn('-PcoreTestLane=' + lane['name'].removeprefix('core-'), tasks)
                     self.assertTrue(any('${{ matrix.lane.tasks }} -PexcludeHeavyTests=true'
                                         in step.get('run', '') for step in job['steps']))
+
+    def test_cross_platform_index_lane_includes_the_rebalanced_package_trees(self):
+        build = (ROOT / 'bundles/sirix-core/build.gradle').read_text(encoding='utf-8')
+        packages = re.search(r'def platformIndexClasses = \[([^\]]+)\]\.collect', build)
+        self.assertIsNotNone(packages)
+        self.assertCountEqual(re.findall(r"'([^']+)'", packages[1]),
+                              ['index', 'axis', 'diff', 'settings'])
+        self.assertIn("'index': new PatternSet().include(platformIndexClasses)", build)
+        self.assertIn("'non-index': new PatternSet().exclude(platformIndexClasses)", build)
 
     def test_the_lanes_of_each_platform_on_a_pull_request_and_on_main(self):
         def lanes(event):

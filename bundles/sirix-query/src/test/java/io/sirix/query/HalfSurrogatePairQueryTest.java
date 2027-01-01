@@ -101,7 +101,11 @@ final class HalfSurrogatePairQueryTest {
 
     Files.write(file, new byte[] {'[', '"', (byte) 0xE9, '"', ']'});
     assertThrows(RuntimeException.class, () -> run("jn:load('db','bad','" + file + "')"));
-    assertEquals("", run("jn:doc('db','bad')"));
+    // Nothing of the refused load stays, not even its name (TXN-407).
+    assertThrows(RuntimeException.class, () -> run("jn:doc('db','bad')"));
+    Files.writeString(file, "[1]");
+    run("jn:load('db','bad','" + file + "')");
+    assertEquals("[1]", run("jn:doc('db','bad')"));
 
     Files.writeString(file, "[1,\"b\\uD800\"]");
     final String message =

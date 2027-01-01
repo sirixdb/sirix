@@ -108,7 +108,7 @@ final class IndexFormsTest {
       PATH | O.r.l[-3]                                            | error err:FORG0006
       PATH | A[-9].k.nowhere                                      | error err:FORG0006
       PATH | A[1].k.l[-1].x                                       | 1
-      PATH | O.k.v                                                | 1 2
+      PATH | O.k.v                                                | 1
       PATH | O.o[].v                                              | 1
       none | O.k                                                  | {"v":1,"w":"a"}
       none | for $d in A[] return $d.k.w                          | "c" "b" "a"
@@ -117,7 +117,6 @@ final class IndexFormsTest {
       """)
   @DisplayName("a served form gives what the scan gives, and every other form is left to the scan")
   void aForm(final @Nullable String index, final String query, final String expected) {
-    final boolean isRepeatedName = query.equals("O.k.v");
     store("a", ARRAY, query);
     store("o", OBJECT, query);
     final String text = query.replaceAll("\\bA\\b", "jn:doc('d','a')").replaceAll("\\bO\\b", "jn:doc('d','o')");
@@ -126,11 +125,7 @@ final class IndexFormsTest {
         var indexed = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
       assertEquals(index, QueryPlan.explain(text, store, context.getNodeStore()).indexType(), "the index that serves");
       if (!query.startsWith("rename")) {
-        // A path route does not see that the name in front of the last one is repeated: a known gap of
-        // QRY-940.
-        assertEquals(isRepeatedName
-            ? "1"
-            : expected, answer(new CompileChain(), context, text), "the scan");
+        assertEquals(expected, answer(new CompileChain(), context, text), "the scan");
       }
       assertEquals(expected, answer(indexed, context, text), "the index");
     }

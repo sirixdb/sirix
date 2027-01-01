@@ -11,6 +11,9 @@ import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.aggregate.AggregateSummary;
+import io.sirix.index.aggregate.TemporalAggregateParts;
+import io.sirix.index.aggregate.TemporalAggregateSpec;
 import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.aggregate.TemporalAggregateStorage.GroupHead;
 import io.sirix.io.StorageType;
@@ -103,6 +106,55 @@ final class TemporalAggregateRootResolutionWorkBudgetTest {
         assertArrayEquals(head(4), reader.get(GROUPS[1]), "A group that this transaction adds");
       }
       assertEquals(3, counting.rootResolutions, "A write transaction replaces the pages on the way to the root");
+    }
+  }
+
+  /**
+   * A read of totals borrows the first chunk of each part from its leaf, every other read takes a
+   * copy. Both are the read of one chunk, and both are counted as one: the budgets of reads and of
+   * maintenance add up these counters.
+   */
+  @Test
+  void aBorrowedChunkIsCountedLikeACopiedOne() {
+    final TemporalAggregateParts parts = new TemporalAggregateParts(
+        new TemporalAggregateSpec(0, List.of(0), List.of(new TemporalAggregateSpec.Lane(1))), 8);
+    try (Database<JsonResourceSession> database = database();
+        JsonResourceSession session = database.beginResourceSession("index")) {
+      try (JsonNodeTrx writer = session.beginNodeTrx()) {
+        try (TemporalAggregateStorage storage = new TemporalAggregateStorage(writer.getStorageEngineWriter(), 0)) {
+          for (long id = 1; id <= 3; id++) {
+            final TemporalAggregateParts.Builder builder = parts.builder();
+            builder.add(10, 20, new long[] {id}, 1, 1);
+            storage.putPart(id, builder.encode(id == 1));
+          }
+        }
+        writer.commit();
+      }
+      try (StorageEngineReader snapshot = session.beginStorageEngineReader(session.getMostRecentRevisionNumber());
+          TemporalAggregateStorage.Reader reader = new TemporalAggregateStorage.Reader(snapshot, 0)) {
+        final long[] ids = {1, 2, 3};
+        final long all = TemporalAggregateParts.ALL_LANES;
+        final long counted = TemporalAggregateStorage.workDiagnosticsEnabled()
+            ? ids.length
+            : 0;
+        final TemporalAggregateParts.PointReader points = parts.reader(reader.parts());
+
+        long read = reader.nodesRead();
+        long chunks = TemporalAggregateStorage.partChunksRead();
+        final AggregateSummary totals = points.point(ids, 15, null, all, all, 0);
+        assertEquals(3, totals.count());
+        assertEquals(6, totals.sumLongExact(0));
+        assertEquals(ids.length, reader.nodesRead() - read, "One borrowed chunk for each part");
+        assertEquals(counted, TemporalAggregateStorage.partChunksRead() - chunks, "One borrowed chunk for each part");
+
+        read = reader.nodesRead();
+        chunks = TemporalAggregateStorage.partChunksRead();
+        final AggregateSummary extrema = points.point(ids, 15);
+        assertEquals(1, extrema.min(0));
+        assertEquals(3, extrema.max(0));
+        assertEquals(ids.length, reader.nodesRead() - read, "One copied chunk for each part");
+        assertEquals(counted, TemporalAggregateStorage.partChunksRead() - chunks, "One copied chunk for each part");
+      }
     }
   }
 

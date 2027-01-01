@@ -55,7 +55,7 @@ reports help readers understand and use those contracts.
 | Doc | Status | What it covers |
 |-----|--------|----------------|
 | [XML_FIDELITY.md](XML_FIDELITY.md) | Reference | What a load keeps of an XML document and what comes back when it is written out, item by item, for every way in and out. |
-| [EXPORT_IMPORT_XML.md](EXPORT_IMPORT_XML.md) | Design | XML databases in the history export and import: the lines, the round trip rules, and what building them takes. Not built. |
+| [EXPORT_IMPORT_XML.md](EXPORT_IMPORT_XML.md) | Proposal | XML databases in the history export and import: the lines, the round trip rules, and what building them takes. Not built, for after 1.0. |
 | [STORE_LOAD_FUNCTIONS_SPEC.md](STORE_LOAD_FUNCTIONS_SPEC.md) | Spec | The store, load, replace and drop functions for JSON and XML: behaviour, refusals and the tests that hold them. |
 | [TEMPORAL_FUNCTIONS_SPEC.md](TEMPORAL_FUNCTIONS_SPEC.md) | Spec | The temporal navigation functions (`jn:first`, `jn:last`, `jn:previous`, `jn:next`, `jn:past`, `jn:future`, `jn:all-times`). |
 | [DISK_FORMAT.md](DISK_FORMAT.md) | Reference | The V0 on-disk format: pages, superblock, binary encoding, and the byte-level contract a format version has to keep. |
@@ -77,7 +77,7 @@ reports help readers understand and use those contracts.
 | [PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md) | Reference | Normative contract for the V0 storage format: exact record lookup, document-order routing, and local update/delete/insert/move maintenance. |
 | [SEGMENT_PROJECTION_INDEXES.md](SEGMENT_PROJECTION_INDEXES.md) | Reference | Specification of the projection storage format, dictionaries, sorted views, read structures, query routes and I/O layer, with the 2026 ClickBench/JSONBench campaign record, its measured results and open questions. |
 | [INDEX_ROUTED_ROW_SOURCE.md](INDEX_ROUTED_ROW_SOURCE.md) | Reference | Admission and fallback contract for index-selected projection rows, grouped computed lets and column-side joins. |
-| [REPEATED_NAMES.md](REPEATED_NAMES.md) | Design | Objects that have a name twice: which query routes give the first member, what the repair of PATH and NAME lookups costs, and a proposal, not decided, for the others. |
+| [REPEATED_NAMES.md](REPEATED_NAMES.md) | Design | Objects that have a name twice: the flag in the path summary that leaves their queries to the scan, what it costs an insert, and the ways that were not taken. |
 | [PROJECTION_INDEX_DEEP_DIVE.md](PROJECTION_INDEX_DEEP_DIVE.md) | Design | One dataset walked through every layer: JSON rows to columnar leaves to semantic segments to the bytes on disk to the SIMD kernels, and back up through maintenance and time travel. |
 | [PROJECTION_INDEX_HYBRID_INLINE_SEGMENTS.md](PROJECTION_INDEX_HYBRID_INLINE_SEGMENTS.md) | Reference | The current segment-slot layout: where a persisted segment and an open row-group tail are written. |
 | [PROJECTION_INDEX_HYBRID_EXPLAINED.md](PROJECTION_INDEX_HYBRID_EXPLAINED.md) | Design | That layout in plain English, for a reader who wants the idea before the byte map. |

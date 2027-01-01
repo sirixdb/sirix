@@ -529,6 +529,10 @@ public final class JsonItemShredder implements Callable<Long> {
       case AS_RIGHT_SIBLING -> key = wtx.insertObjectRecordAsRightSibling(name, value).getNodeKey();
       default -> throw new AssertionError();// Should not happen
     }
+    if (insert == InsertPosition.AS_LEFT_SIBLING || insert == InsertPosition.AS_RIGHT_SIBLING) {
+      // Only the first member stands beside the node of the call, the others follow it (TXN-923).
+      insert = InsertPosition.AS_FIRST_CHILD;
+    }
 
     final NodeKind cursorKind = wtx.getKind();
     if (cursorKind == NodeKind.OBJECT_NAMED_OBJECT || cursorKind == NodeKind.OBJECT_NAMED_ARRAY) {

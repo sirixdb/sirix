@@ -1,6 +1,9 @@
-# Design: XML databases in the history export and import
+# Proposal: XML databases in the history export and import
 
-**Status: designed, not built.** The history export and import of a JSON database is described in
+> **A proposal. Nothing of it is built, and nothing of it is planned for 1.0.** The history export and
+> import refuse XML databases. This text says how XML could be carried after 1.0, and what it would take.
+
+The history export and import of a JSON database is described in
 `docs/EXPORT_IMPORT.md` and specified in FMT-701 to FMT-705 on the branch
 `claude/sirixdb-1-0-release-f23mw8` (read at commit `414df4a3`). It refuses XML databases. This
 document defines the lines for XML in the same form, checks them against the rules there, and says
@@ -63,8 +66,8 @@ The members come in the order of this table. A member with the value *absent* is
   ([XML_FIDELITY.md](XML_FIDELITY.md)), so the prefix is written, not only the namespace. A declaration
   is a node; the bindings in scope of an element follow from the declarations above it and are not
   written.
-- **The empty URI has a key, and not always 0.** An attribute, instruction or class without a namespace
-  names the entry of the empty URI, an element without one names none. The entry has key 0 unless a
+- **The empty URI has a key, and not always 0.** An attribute or instruction without a namespace names
+  the entry of the empty URI, an element or a class without one names none. The entry has key 0 unless a
   URI with the Java hash 0 came first; then it is the next free key, and the line says so.
 - **Text** follows FMT-701. XML 1.0 has no character that a line could not hold.
 
@@ -89,15 +92,15 @@ order and then by key:
 {"releasedName":2112,"dictionary":"attribute"}
 ```
 
-Each writer enters the reserved name `xs:untyped` in all four dictionaries. It is in every XML resource
-from revision 0, so the copy has it without a line.
+The creation of a resource enters the reserved name `xs:untyped` in all four dictionaries, once
+(FMT-505). It is there from revision 0, so the copy has it without a line.
 
 ### Path classes
 
 | Member | JSON | XML |
 |---|---|---|
 | `kind` | `document`, `field`, `array` | `document`, `element`, `attribute`, `namespace`, `instruction` |
-| names | `name`, `nameKey` | the six members of a node; an absent `uri` is key 0 for every class |
+| names | `name`, `nameKey` | the six members of a node; a part that the name does not have is absent (FMT-504) |
 | `last` | written | never: an XML resource does not store the last child of a class |
 
 The children of a class are linked with the newest first. The links are carried as they are.
@@ -134,7 +137,7 @@ them there, and those of the children as for JSON.
 | FMT-703: same answers in every revision, same bytes when exported again | needs name keys, lists, stamps, hashes and DeweyIDs. All are in the lines |
 | FMT-703: the copy allocates the same keys afterwards | node and path keys by the two highest ones, name keys by the kept names |
 | FMT-703: the import checks links, kinds, counts, DeweyIDs and names | the rules for JSON, and the five below |
-| FMT-503: same entries, keys and counts in every revision | **fails for `xs:untyped`**: see below |
+| FMT-503: same entries, keys and counts in every revision | holds; `xs:untyped` has the count 1 in each revision (FMT-505) |
 | FMT-704: carried, rebuilt, left out | the same three lists |
 
 An import of XML has to refuse, besides what FMT-703 names:
@@ -147,13 +150,6 @@ An import of XML has to refuse, besides what FMT-703 names:
    there; XML allows comments and instructions beside the element;
 5. a name or a character that XML 1.0 does not allow. The writer checks both today, and an import does
    not go through its insertions.
-
-**The count of `xs:untyped`.** Every revision counts this name up by one in all four dictionaries:
-in revision 9 it stands at 10 (measured). No node carries it, but `getNameCount` reports it to a
-caller. After a revert the count continues from the one of the target revision, so a copy cannot
-derive it from the number of revisions. Two ways out: FMT-503 exempts the reserved name, or the
-writer enters it once, when the resource is created. The second is recommended. It also saves four
-counter records in every XML commit, and it has to be decided before the format is frozen.
 
 ## What the JSON code carries
 
@@ -182,9 +178,8 @@ Estimated from the counts above. Each step ends with the tests of the JSON trans
 | Step | Content | Main code | Tests |
 |---|---|---|---|
 | 1 | One installer: a record interface (key, kind, links, counts, path, stamps, hash, DeweyID), the delta, the walks and the index epochs over it, the installer out of `JsonNodeTrxImpl` into a class of its own with a small part per database type. JSON exports keep their bytes, JSON imports their work budgets | about 1,500 moved or changed, 200 new | none new; `HistoryTransferWorkBudgetTest` and the transfer tests hold it |
-| 2 | `xs:untyped` once per resource, if so decided | about 20 | bytes per commit, counts per revision |
-| 3 | XML part: records, node and path creation, four dictionaries, the five checks, path statistics of text and attribute values | about 900 new | about 900: damaged and contradicting streams per kind |
-| 4 | Export and import opened for XML, CLI, reference | about 250 | about 1,600: random histories against a plain model in all four versioning types, a reader of the form without SirixDB, indexes, queries of every revision, bytes of the second export |
+| 2 | XML part: records, node and path creation, four dictionaries, the five checks, path statistics of text and attribute values | about 900 new | about 900: damaged and contradicting streams per kind |
+| 3 | Export and import opened for XML, CLI, reference | about 250 | about 1,600: random histories against a plain model in all four versioning types, a reader of the form without SirixDB, indexes, queries of every revision, bytes of the second export |
 
 Together about 1,400 new lines, 1,500 moved ones and 2,500 lines of tests; the tests of the JSON transfer
 are 4,661 lines. Step 1 is the risky one, because the history copy from an open source (TXN-406)
@@ -207,10 +202,9 @@ pages, and allocation per node has to be counted before and after.
 | `last` of a class not written | write the marker −2 of the store | a detail of the record in the form |
 | The export refuses valid-time paths that CONF-112 refuses | export them and let the import accept them | a second way to create a resource that skips the rule |
 
-## Found on the way, not repaired
+## Found on the way, repaired since
 
-- A namespace whose URI has the Java hash 0 takes key 0 of the dictionary, which a path class without a
-  namespace also names. `<p:a xmlns:p="f5a5a608" y="1"><b/></p:a>`, opened again, has the classes
-  `{f5a5a608}b` and `{f5a5a608}y`; the nodes are right. A copy would repeat the fault, because it
+- A path class without a namespace named the key 0, which a namespace with the Java hash 0 can have
+  ([post-mortem](postmortems/path-class-names.md)). A copy would have repeated the fault, because it
   carries the keys.
-- `xs:untyped` is counted up by every commit, as described above.
+- `xs:untyped` was counted up by every commit in all four dictionaries (FMT-505).

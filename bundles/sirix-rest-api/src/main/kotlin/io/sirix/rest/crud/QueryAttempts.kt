@@ -4,6 +4,7 @@ import io.sirix.access.ResourceAccessScope
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.ResourceSession
 import io.sirix.api.json.JsonResourceSession
+import io.sirix.query.ResourceId
 import io.sirix.query.RevisionConflictException
 import io.sirix.query.json.JsonDBStore
 import io.sirix.query.node.XmlDBStore
@@ -68,8 +69,8 @@ internal fun revisionConflictIn(failure: Throwable?): RevisionConflictException?
 
 /**
  * Takes the writers of [resources] for an attempt that holds them from before its evaluation, in the order
- * of the resource directories. That order is the same for all requests, so two last attempts do not wait
- * for each other. Each writer is asked for and admitted under [policy], as one the query takes itself.
+ * in which every query takes those of its updates (QRY-815), so nobody waits for an attempt that waits for
+ * them. Each writer is asked for and admitted under [policy], as one the query takes itself.
  *
  * They belong to the sessions of the stores and of the route. Closing these, which the attempt does however
  * it ends, rolls back and gives back what the query did not commit.
@@ -78,7 +79,7 @@ internal fun takeWriters(
     resources: List<WrittenResource>, policy: QueryWritePolicy, jsonStore: JsonDBStore, xmlStore: XmlDBStore,
     route: ResourceSession<*, *>?
 ): Unit = ResourceAccessScope.where(policy).run {
-    for (resource in resources.sortedBy { it.settings.resource.toString() }) {
+    for (resource in resources.sortedBy { ResourceId.of(it.settings) }) {
         (if (resource.ofRoute) route else sessionOf(resource, jsonStore, xmlStore))?.beginNodeTrx()
     }
 }

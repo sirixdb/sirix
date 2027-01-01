@@ -1073,6 +1073,13 @@ The storage engine is deceptively simple: pages go in, pages come out. The compl
 - `sirix.revisions` - Index mapping revision numbers to file offsets
 - `ressetting.obj` - Serialized `ResourceConfiguration` (versioning type, compression, etc.)
 
+While a store, a replacement or a removal runs, and after a crash until the next open, `resources/` also holds
+directories with internal names (`$create-…`, `$replace-…`, `$replaced-…`, `$retired-…`). No listing shows them. What the next open
+does with each is in
+[TXN-407](../spec/TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all),
+[TXN-405](../spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement) and
+[TXN-616](../spec/TXN-transactions-durability.md#txn-616--directory-entry-durability).
+
 ### Index Catalogues
 
 The catalogue for a committed revision is the newest `indexes/<revision>.xml` at or below
@@ -2127,6 +2134,13 @@ threshold, rotation waits for that operation's existing safe boundary and the
 resulting snapshot can contain that operation's overshoot. These are
 storage-epoch thresholds only. They neither create revisions nor change the
 versioning or page format.
+
+Who uses it: the JSON store for every import (`useAsyncFlushForImports`), and both stores for an
+import into a resource that exists. That one must publish one revision or none
+([TXN-407](../spec/TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all)
+clauses 3 and 10), so neither intermediate commits nor the much larger budget of a plain
+transaction will do: a plain transaction counts pages, and the heap each of them needs grows
+with the input long before the off-heap budget is reached.
 
 At the next real commit, each pre-flushed page falls into one of two cases:
 

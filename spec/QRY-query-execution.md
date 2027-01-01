@@ -1121,6 +1121,48 @@ revision and are not affected.
 A query that only reads waits for nobody: it keeps the revision of each resource it opens, in its own
 context. A change pays for a comparison of revision numbers.
 
+### QRY-815 — The updates of one query take their writers in one order
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `takeInOrder` and `giveBackUnused` of [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [ResourceId.java](../bundles/sirix-query/src/main/java/io/sirix/query/ResourceId.java); `takeWriters` of [QueryAttempts.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryAttempts.kt)
+- **Verified by:** [WriterOrderTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/WriterOrderTest.java); the last attempt of a request [WriterOrderOfAttemptTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WriterOrderOfAttemptTest.kt)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2027-01-01. Before, each update took its writer when it was applied, in the order of the query text. Two queries that named the same resources in opposite orders each held what the other one waited for, until the bounded wait of five seconds ended and one of them failed. Two cases keep no order, because what they need is not known before: functions that change several resources while the query is evaluated take the writers one by one, and a caller that holds a writer already takes the others after it.
+
+When the pending updates of a query change several resources of which the query holds no writer, the engine
+MUST take all these writers before it applies the first update, in ascending order of the id of the database
+and then the id of the resource, for JSON and XML alike. The last attempt of a request takes its writers in
+the same order (REST-231). Queries whose resources are known before then never wait for each other in a
+circle: who waits for a writer holds only writers that come before it.
+
+If one of the writers cannot be taken, the query MUST give back those it has taken, and nothing is changed.
+An update that finds nothing to change MUST save for its resource what it saves when it is the only one: its
+writer is given back if no update asked for it. An updating query that changes one resource takes its writer
+when it applies the update, and does nothing for an order.
+
+### QRY-816 — A failed automatic commit leaves no writer and says what it saved
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `commitChanges` of [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java); [PartialCommitException.java](../bundles/sirix-query/src/main/java/io/sirix/query/PartialCommitException.java)
+- **Verified by:** [FailedAutomaticCommitTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedAutomaticCommitTest.java) (a storage failure at every barrier of the commits)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2027-01-01. Before, the writers after the failed one stayed open with the changes of the query, so an embedded caller's next commit saved them, later writers of these resources waited in vain, and the error did not say that other resources were saved ([write-up](../docs/postmortems/2027-01-failed-commit-left-writers-open.md)). **Choice a maintainer could take differently:** a writer the caller held before the query is given up as well. It holds the changes of the query, which the automatic commit would have saved and closed with it.
+
+When the commit of one of the resources an updating query changed fails (QRY-812), the engine MUST roll back
+and close the writer of that resource and of every resource it has not committed yet. That includes a writer
+the caller held before the query. Nothing the query changed there MUST be visible later, in no revision and
+through no item that was read before, and the next writer of each resource MUST be admitted. A resource whose
+commit has an unknown outcome stays fenced (TXN-705).
+
+If at least one resource was committed, the failure MUST name each of them with its database and its new
+revision (`PartialCommitException`), and MUST carry the failure of the commit as its cause. An error of the
+machine keeps its type and carries this report as suppressed. If none was committed, the failure of the
+commit is reported as it is, so a failure that carries no such report says that the automatic commit saved
+nothing.
+
+The updates of the failed query MUST NOT be applied again when the same context applies updates later: what
+was committed would be changed twice.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -1293,11 +1335,12 @@ linear in the number of elements.
 ### QRY-940 — An index gives what the scan gives
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java), [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java), [JsonCASStep.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonCASStep.java), [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
-- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [RepeatedNamesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RepeatedNamesPropertyTest.java); [RepeatedNamesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RepeatedNamesTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java); [MinimumDocumentSizeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/walker/json/MinimumDocumentSizeTest.java)
+- **Code:** [RepeatedNames.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/RepeatedNames.java), [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java):`usesRepeatedName`, [TemporalAggregateRoute.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/TemporalAggregateRoute.java), [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java), [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java), [JsonCASStep.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonCASStep.java), [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
+- **Verified by:** [TemporalAggregateGroupTypesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TemporalAggregateGroupTypesTest.java); [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [RepeatedNamesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RepeatedNamesPropertyTest.java); [RepeatedNamesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RepeatedNamesTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java); [MinimumDocumentSizeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/walker/json/MinimumDocumentSizeTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* and the known gap under *Repeated names* below. The first could be closed by leaving every resource without DeweyIDs to
-  the scan; the second needs a stored fact ([REPEATED_NAMES.md](../docs/REPEATED_NAMES.md)).
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* below; it could be closed by leaving every resource without DeweyIDs to
+  the scan. In a resource without a path summary the vectorized executor still sees a later member of a repeated name; the costs
+  are in [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md#a-resource-without-a-path-summary).
 
 The optimizer MAY answer a path expression over a stored document, or a filter over one, from a CAS, PATH
 or NAME index. The answer MUST hold the items that the same query gives without the index, each as often,
@@ -1337,24 +1380,23 @@ one. A query that needs the order in such a document asks for it.
 **Repeated names.** If an object has a name twice, the first member in the order of the document counts, on every
 route. An item, a count, a sum, a filter and a group MUST NOT see a later one.
 
-- A CAS route MUST look for an earlier member of the same name at each step and leave the query to the scan if it
-  finds one.
-- A PATH or NAME route MUST give the member of the last name once, the first one. It sees a repetition without a
-  walk: the lookup holds all members of the name and path, so two of them have one parent if and only if an object
-  repeats the name. Only then it MAY walk the members in front of its results.
-- Known gap: three answers still have a hidden member. A PATH or NAME route does not see a repeated name in front of
-  the last one (`D.d[].a` over `{"d":[…],"d":[…]}`), nor a member that is no array and hides an array whose elements
-  are asked for (`D.a[]` over `{"a":5,"a":[1]}`). The vectorized executor and projection indexes count, sum, filter and
-  group by every member. Nothing that is stored says whether a name is repeated, and the walk that finds it costs more
-  than the lookup. [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md) has the measurements and the proposal.
+Nobody searches for a repetition when a query runs: the path class of a member says whether it may be repeated
+([FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name)).
+
+- A route that takes members by the class of their path, which are the CAS, PATH and NAME indexes, a projection
+  index and every form of the vectorized executor, MUST read the flag of each class of an object member along each path
+  that it uses, once for each query and revision. If one has the flag, the route MUST leave the query to the scan.
+- If a route knows its members by their name alone, the classes are all those with this name.
+- A CAS lookup that only chooses elements for a loop, whose condition the query still tests, need not read a flag: an
+  element that was found by a later member fails that test.
+- If no flag is set, the route MUST NOT look for a repetition in any other way.
 
 **Small documents.** Every lookup, of a path and of a filter, MUST be left to the scan if the document has fewer
 nodes below its document node than `org.sirix.xquery.optimize.min.node.number`. The default is 0, so that every
 document uses its indexes.
 
 **Work.** For each posting the route MUST NOT move the cursor more often than once for each step between
-the indexed node and the first position that has to be checked, plus the moves that a position or the
-search for a repeated name needs.
+the indexed node and the first position that has to be checked, plus the moves that a position needs.
 
 ### QRY-941 — An index does not change an update
 
@@ -1587,6 +1629,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-812 | `AutomaticCommitTest`; over the server jqwik `OverlappingUpdateProperty` | partial |
 | QRY-813 | `UpdatingQueryEvaluationTest`; over the server `UpdatingQueryAnswerHttpTest` | partial |
 | QRY-814 | `StaleUpdateTest`; `HeldWriterUpdateTest`; `RevisionOriginTest`; `ForwardedRevisionOriginTest`; `ChangeBasisTest`; `HistoryWalkOriginTest`; over the server `OverlappingUpdateHttpTest` and jqwik `OverlappingUpdateProperty` | partial |
+| QRY-815 | `WriterOrderTest`; over the server `WriterOrderOfAttemptTest` | partial |
+| QRY-816 | `FailedAutomaticCommitTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |

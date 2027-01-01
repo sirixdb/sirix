@@ -17,6 +17,7 @@ import io.sirix.node.RevisionReferencesNode;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -53,6 +54,15 @@ final class NodeHistoryCrashRecoveryTest {
 
   @TempDir
   Path directory;
+
+  /**
+   * The stores name their files by the real path, and the recording storage compares with it. On
+   * macOS the temporary directory lies behind a link.
+   */
+  @BeforeEach
+  void realDirectory() throws IOException {
+    directory = directory.toRealPath();
+  }
 
   @AfterEach
   void clearGlobalCaches() {

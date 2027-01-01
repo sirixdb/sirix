@@ -117,6 +117,18 @@
 - Amend [TXN-401](TXN-transactions-durability.md#txn-401--rollback-state): where the cursor stands after
   each call that puts a write transaction back on a retained revision. Inserting a subtree with the
   cursor on no node fails at once. No stored byte changes.
+- Add [FMT-505](FMT-disk-format.md#fmt-505--the-type-name-of-an-xml-resource): the name `xs:untyped`, the type of
+  every XML node, is entered once per resource, with the count 1 in each of the four name dictionaries,
+  where each commit counted it once more. Stored counts change, the form of a record does not. An XML
+  commit that changes no name writes no name page.
+- Add [FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name) and
+  [TXN-914](TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name). A path class says in a bit that
+  was always 0 whether an object has its name twice, and every write keeps it so. Amend FMT-701 and FMT-704: an export
+  carries the flag of each revision.
+- Add [FMT-504](FMT-disk-format.md#fmt-504--the-names-of-a-path-class): a path class stores -1 for a namespace it
+  does not have, where it stored 0, and for every other part of its name the key that the part has in the
+  dictionary. A key takes four bytes either way. [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails)
+  names JAPI-318 for what an XML import stores.
 - Add [JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition): one
   interpretation of a document type definition for every way in. The internal subset is applied as XML
   1.0 demands of a processor that does not validate; nothing outside the document is read; what is not
@@ -174,6 +186,42 @@
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and FMT-228 to FMT-230. The
   checksums of the older fragments of a page stand once, in the page that follows them, behind envelope flag
   `0x40`, and no longer in every parent page. Hash form 3 of a reference block replaces form 1.
+- Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
+  the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
+  writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact
+  parent pages a page stores a place in the file in as many bytes as the number needs, and a message of 32 KiB in
+  the predecessor moves the places of the next commit: its revision root page had 191 bytes instead of 186, every
+  other page was equal, and the message was not in it.
+- Amend [FMT-604](FMT-disk-format.md#fmt-604--aggregate-part-chunks-limits-and-refusals). A leaf of the aggregate
+  tree splits at 10,320 bytes of slots, five full chunks, and no longer at 4,128. With two chunks the trees of a
+  small store had 19,000 and 20,000 leaves of one or two slots after 10,000 publications, under roots of height 10
+  and 13; a publication of one record read more leaves and more nodes than without the compact form and took 5.0 %
+  and 3.6 % more instructions after 2,000 and 10,000 publications. With five chunks it takes 12.8 %, 1.6 %, 10.9 %
+  and 15.0 % fewer after 200, 800, 2,000 and 10,000, makes 4.5 % to 17.7 % fewer read calls, and the store grows by
+  89,194 bytes for one commit and its publication where it grew by 116,457 without the compact form; four chunks
+  made 4.1 % more read calls after 200 publications, six 1.6 %, and 16 chunks or no limit take 14 % to 37 % more
+  instructions at every mark. The requirement holds the whole table. The limit stays a rule of the writer: a reader
+  accepts a leaf of any size up to the size of a page, and no stored byte changes its meaning.
+- Add [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
+  An insert into a HOT index which makes a node judges what it made and proves that it kept every child it did not
+  change: there once, under the same reference, in the same order, with a partial key that says the same. It reads
+  a stored page for that only at the edge of a child it changed. The checks read every child of every node on the
+  route; a commit of one record read the more pages the more leaves the index had. The exhaustive form stays behind
+  a switch which the property, stress and power-loss tests turn on.
+- Add [MEM-205](MEM-memory-pool.md#mem-205--a-page-that-no-cache-admitted-is-not-searched-for). A page cache
+  that is asked for a page instance that no cache ever admitted answers without a walk over its entries. A
+  commit walked the whole HOT leaf cache for every leaf that a split had made.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 150 minutes for PIT and no longer 80. A mutant that hangs ends PIT's test process, and the next process runs
+  every test class that covers its mutants before it judges one; where nearly every test class covers the lines
+  that is 12 to 13 minutes for each such mutant, and one part of 98 held five of them.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A line of a source
+  whose mutants cost many times the usual counts as several lines when the parts of a mutation analysis are sized,
+  and a lane has at most 128 parts and no longer 64. Six of 43 parts of a large pull request held up to 400 lines
+  of such sources and ran out of 80 minutes.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 80 minutes for PIT and not the 40 of an undivided run: it collects the coverage of the whole test selection
+  again, which took a third of the 40 minutes and more.
 - Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
   was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
   checked the place of every byte of every word.
@@ -271,6 +319,25 @@
   `dropWhitespaceOnlyText`. An XML answer is no longer indented unless the request has `prettyPrint`.
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
   route that answers in XML.
+
+- Extend [TXN-407](TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all):
+  the memory of an import does not grow with its input (clause 10), and a table names every state that a
+  process that ends can leave, with what the next open does (clause 11). No stored byte changes its form.
+
+- Add [QRY-815](QRY-query-execution.md#qry-815--the-updates-of-one-query-take-their-writers-in-one-order).
+  A query that changes several resources takes their writers before the first update, in the order of the ids
+  of database and resource; the last attempt of a request keeps the same order. No stored byte changes its
+  form.
+
+- Add [QRY-816](QRY-query-execution.md#qry-816--a-failed-automatic-commit-leaves-no-writer-and-says-what-it-saved).
+  When the automatic commit of a query over several resources fails, the writers that are left are rolled back
+  and closed, and the error names the resources that are saved. No stored byte changes its form.
+
+- Add [TXN-407](TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all).
+  A store or load into an existing database adds all its resources, each complete, or none, also when the
+  process ends in the middle. While it runs its resources have internal names `$create-…`, and a store of
+  several has a record `.sirix-create-publish` in the first of them while it publishes. Both are gone when
+  it ends, or after the next open; a record that a crash left in a published resource has no effect. No stored byte of a resource changes its form.
 
 - Add [QRY-814](QRY-query-execution.md#qry-814--an-update-never-drops-a-revision-it-has-not-seen),
   [QRY-812](QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed) and
@@ -749,8 +816,8 @@
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
   the resource open and holds no transaction afterwards.
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
-  equals its source node by node, white space, empty comments and attribute order included. Imports
-  keep trimming character data; the requirement names the calls that do.
+  equals its source node by node, white space, empty comments and attribute order included. What an
+  import keeps is the subject of JAPI-318.
 - Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
   Every `create` of the library stores refuses the name of an existing database, before it reads its
   input. It used to remove that database first. A creation that fails leaves its name free.

@@ -2187,6 +2187,28 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   @Override
+  public void enterFirstName(final String name, final NodeKind nodeKind) {
+    requireNonNull(name);
+    // The highest key a dictionary has used says it without a page of the dictionary, and never falls.
+    if (namePageForLookup().getMaxNodeKey(NamePage.dictionaryOffset(nodeKind)) == 0) {
+      createNameKey(name, nodeKind);
+    }
+  }
+
+  @Override
+  public int reserveNameKey(final String name, final NodeKind nodeKind) {
+    storageEngineReader.assertNotClosed();
+    requireNonNull(name);
+    requireNonNull(nodeKind);
+    final NamePage current = namePageForLookup();
+    final int key = current.keyForName(name, nodeKind, this);
+    // A known name writes nothing: a move makes path classes of names that the resource has.
+    return current.getName(key, nodeKind, this) == null
+        ? getNamePage(newRevisionRootPage).reserveName(name, nodeKind, this)
+        : key;
+  }
+
+  @Override
   public int keyForName(final @Nullable String name, final NodeKind nodeKind) {
     storageEngineReader.assertNotClosed();
     requireNonNull(nodeKind);
@@ -6586,6 +6608,23 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   public StorageEngineReader getTransactionView() {
     storageEngineReader.assertNotClosed();
     return this;
+  }
+
+  @Override
+  public @Nullable PageContainer getChangedDocumentPage(final long recordPageKey) {
+    final int revision = newRevisionRootPage.getRevision();
+    PageContainer pages = getMostRecentPageContainer(IndexType.DOCUMENT, recordPageKey, -1, revision);
+    if (pages == null) {
+      // Asked first, because the way to a page that was never changed may lead over an index page on
+      // disk.
+      if (log.documentPagePutGeneration(recordPageKey) < 0) {
+        return null;
+      }
+      pages = resolvePageForRead(recordPageKey, -1, IndexType.DOCUMENT, revision).pageContainer;
+    }
+    return pages == null || pages.getModified() instanceof final KeyValueLeafPage page && page.isClosed()
+        ? null
+        : pages;
   }
 
   @Override

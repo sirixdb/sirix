@@ -514,6 +514,12 @@ public abstract class AbstractHOTIndexWriter<K> {
     private final Page[] visitedPages = new Page[MAX_BOUNDED_REBUILD_PAGES];
     private final int[] visitedPageOwnerSlots = new int[MAX_BOUNDED_REBUILD_PAGES];
 
+    /**
+     * Whether a child the resolver does not answer for lies outside what is measured, and is passed
+     * over; otherwise it makes the footprint unmeasurable. The caller sets it; {@link #reset} keeps it.
+     */
+    private boolean unresolvedChildrenAreOutside;
+
     private void reset() {
       Arrays.fill(visitedPages, 0, pages, null);
       Arrays.fill(visitedPageOwnerSlots, 0, pages, -1);
@@ -770,6 +776,9 @@ public abstract class AbstractHOTIndexWriter<K> {
       }
       final Page child = resolver.resolve(childReference);
       if (child == null) {
+        if (footprint.unresolvedChildrenAreOutside) {
+          continue;
+        }
         footprint.reject(RebuildFootprintStatus.UNRESOLVABLE_REFERENCE);
         return;
       }
@@ -1295,6 +1304,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     logRoute(route, depth);
     final PageReference reference = route.pathRefs[depth];
     reference.setPage(page);
+    replacedRoute = route;
     return reference;
   }
 
@@ -1318,6 +1328,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       result.touchedRef().setPageFragments(List.of());
     }
     refreshHeightsAboveTouched(route, depth, result.touchedRef());
+    replacedRoute = route;
     return result;
   }
 
@@ -1786,6 +1797,11 @@ public abstract class AbstractHOTIndexWriter<K> {
    * {@link #releasedLeafRefused} set because there is none.
    */
   private @Nullable Page resolveOneHopForTraversal(final PageReference ref, final @Nullable ChildPageGuards guards) {
+    if (residentOnly && isStored(ref)) {
+      // FMT-311 clause 2: a check after the pages entered the log judges what the transaction holds.
+      // A stored page is not read and its reference is not asked: the insert which wrote it judged it.
+      return null;
+    }
     final TransactionIntentLog log = storageEngineWriter.getLog();
     // Capture the identity BEFORE resolving: get() rewrites a reference whose shared handle has
     // published a durable offset into a pure disk reference, so asking it afterwards which entry it
@@ -1821,6 +1837,9 @@ public abstract class AbstractHOTIndexWriter<K> {
 
     if (ref.getKey() < 0 && ref.getLogKey() < 0) {
       return null;
+    }
+    if (residentOnly) {
+      return null; // a page of the log which gave way to its stored image is not read either
     }
 
     return reloadUnlessAlreadyMergedAway(log, ref, guards);
@@ -3184,6 +3203,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     }
 
     structuralValidationScope = null; // set by registerFreshSubtree iff this dispatch splices a subtree
+    replacedRoute = null; // a publication which failed before its registration must not be compared later
     lastDispatchHandler = merge
         ? "merge"
         : "branch";
@@ -3269,6 +3289,22 @@ public abstract class AbstractHOTIndexWriter<K> {
     if (!(scopeRoot instanceof HOTIndirectPage)) {
       throw new IllegalStateException("HOT structural validation scope is unresolvable or is not a HOT page");
     }
+    if (exhaustiveStructuralChecks) {
+      requirePublishedScopeWellFormed(scope, scopeRoot, keySlice);
+      return;
+    }
+    // FMT-311 clause 2: the pages the insert made are in the log; a stored page below them is not read.
+    residentOnly = true;
+    rebuildFootprintScratch.unresolvedChildrenAreOutside = true;
+    try {
+      requirePublishedScopeWellFormed(scope, scopeRoot, keySlice);
+    } finally {
+      rebuildFootprintScratch.unresolvedChildrenAreOutside = false;
+      residentOnly = false;
+    }
+  }
+
+  private void requirePublishedScopeWellFormed(final PageReference scope, final Page scopeRoot, final byte[] keySlice) {
     final RebuildFootprint footprint = measureBoundedRebuildFootprint(scopeRoot);
     if (!footprint.withinBudget()) {
       if (footprint.status().isBudgetLimit()) {
@@ -4272,10 +4308,20 @@ public abstract class AbstractHOTIndexWriter<K> {
    * sibling whose subtree spans past the next child's start). Returns {@code true} on the first
    * violation. The expensive I5 constancy walk is intentionally excluded here; the bounded full
    * detector covers it, while oversized scopes rely on the verified incremental primitives plus this
-   * mandatory local guard. These checks are O(children) / O(children×height). Used as a
-   * pre-publication combo-add guard (the ordering complement to the routing-only
-   * {@link #branchAddStrandsExisting}) and by the fail-closed post-publication validator. It is
-   * sufficient as a single-node scan because a fold leaves every existing child subtree untouched.
+   * mandatory local guard. Used as a pre-publication combo-add guard (the ordering complement to the
+   * routing-only {@link #branchAddStrandsExisting}), on every node an insert made before its pages
+   * enter the log, and by the fail-closed post-publication validator. It is sufficient as a
+   * single-node scan because a fold leaves every existing child subtree untouched.
+   *
+   * <p>
+   * The checks on the partial keys read the node. The checks on the children read pages, and judge
+   * the children the transaction changed ({@link #changedChildrenOutOfPlace}, FMT-311 clause 1.2):
+   * O(changed children × height). A stored child between two stored children was judged by the insert
+   * which put it there, and the insert at hand proves that it kept it
+   * ({@link #requireUntouchedChildrenKept}). Only the exhaustive form reads every child
+   * ({@link #childrenOutOfPlace}): O(children × height) page reads for each node, which made an
+   * insert of one key cost what its route has of siblings.
+   * </p>
    */
   // Sonar S3776: a per-insert publication guard kept as one compiled unit.
   // Splitting it changes what the compiler inlines on the write path.
@@ -4301,6 +4347,138 @@ public abstract class AbstractHOTIndexWriter<K> {
         return true; // I4: smallest stored partial must be 0
       }
     }
+    return exhaustiveStructuralChecks
+        ? childrenOutOfPlace(candidate, n)
+        : changedChildrenOutOfPlace(candidate, n);
+  }
+
+  /**
+   * FMT-311 clause 1.2: every child the transaction changed lies between its two neighbours, stands
+   * below the node's most significant bit, and the node routes the keys read for that to the children
+   * which hold them. Of a stored neighbour exactly the leaf at that edge is read; two stored children
+   * beside each other are not read at all, since the insert that put them there judged them.
+   */
+  // Sonar S3776, S135: a check of every structural insert kept as one compiled unit.
+  // Splitting it changes what the compiler inlines on the write path.
+  @SuppressWarnings({"java:S3776", "java:S135"})
+  private boolean changedChildrenOutOfPlace(final HOTIndirectPage candidate, final int n) {
+    final int parentMostSignificantBit = candidate.getMostSignificantBitIndex();
+    for (int i = 0; i < n; i++) {
+      final PageReference childRef = candidate.getChildReference(i);
+      if (childRef == null) {
+        return true;
+      }
+      if (isStored(childRef)) {
+        continue;
+      }
+      final Page childPage = resolveHOTPageForTraversal(childRef);
+      if (childPage == null) {
+        if (residentOnly) {
+          continue; // its log entry gave way to the stored image, which this walk does not read
+        }
+        return true;
+      }
+      if (parentMostSignificantBit >= 0 && childPage instanceof HOTIndirectPage childIndirect) {
+        final int childMostSignificantBit = childIndirect.getMostSignificantBitIndex();
+        if (childMostSignificantBit >= 0 && childMostSignificantBit <= parentMostSignificantBit) {
+          return true; // I11: child bits must be strictly less significant than the parent's
+        }
+      }
+      if (i > 0 && edgeOutOfPlace(candidate, i - 1)) {
+        return true;
+      }
+      // A changed child behind judges the edge it shares with this one itself.
+      if (i < n - 1 && isStoredChild(candidate, i + 1) && edgeOutOfPlace(candidate, i)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isStoredChild(final HOTIndirectPage node, final int slot) {
+    final PageReference childRef = node.getChildReference(slot);
+    return childRef != null && isStored(childRef);
+  }
+
+  /**
+   * Whether the last key below child {@code front} does not sort before the first key below the child
+   * behind it. Where an insert is judged before its pages enter the log ({@link #edgeKeysMustRoute}),
+   * the node also has to route both keys to the children which hold them: that is what a partial key
+   * of a child the insert never read can be judged by. An empty subtree says nothing, and the child
+   * on its other side counts in its place. A stored page which the walk after the log does not read
+   * says nothing either. A node of this transaction in front may be out of order itself, so its first
+   * key counts too (I8) where it is in memory; that of a stored one was judged when it was stored.
+   */
+  // Sonar S3776: a check of every structural insert kept as one compiled unit.
+  // Splitting it changes what the compiler inlines on the write path.
+  @SuppressWarnings("java:S3776")
+  private boolean edgeOutOfPlace(final HOTIndirectPage candidate, final int front) {
+    int inFront = front;
+    HOTLeafPage lastLeaf = extremeLeafOfSubtree(candidate.getChildReference(inFront), 1);
+    while (lastLeaf == null && inFront > 0 && !residentOnly) {
+      lastLeaf = extremeLeafOfSubtree(candidate.getChildReference(--inFront), 1);
+    }
+    if (lastLeaf == null) {
+      return false;
+    }
+    final int last = lastLeaf.getEntryCount() - 1;
+    final int lastLength = lastLeaf.getKeyLength(last);
+    // Copied before the next leaf is resolved, which may be the load that evicts this one.
+    previousLastKey = keyCopiedInto(previousLastKey, lastLeaf, last, lastLength);
+    if (edgeKeysMustRoute && candidate.findChildIndex(previousLastKey, lastLength) != inFront) {
+      return true;
+    }
+    int frontFirstLength = NO_KEY;
+    final PageReference frontRef = candidate.getChildReference(inFront);
+    if (frontRef != null && !isStored(frontRef)) {
+      final HOTLeafPage frontFirstLeaf = residentFirstLeaf(frontRef);
+      if (frontFirstLeaf != null && frontFirstLeaf != lastLeaf) {
+        frontFirstLength = frontFirstLeaf.getKeyLength(0);
+        previousFirstKey = keyCopiedInto(previousFirstKey, frontFirstLeaf, 0, frontFirstLength);
+      }
+    }
+    int behind = front + 1;
+    HOTLeafPage firstLeaf = extremeLeafOfSubtree(candidate.getChildReference(behind), 0);
+    while (firstLeaf == null && behind < candidate.getNumChildren() - 1 && !residentOnly) {
+      firstLeaf = extremeLeafOfSubtree(candidate.getChildReference(++behind), 0);
+    }
+    if (firstLeaf == null) {
+      return false;
+    }
+    if (firstLeaf.compareKeyWithBound(0, previousLastKey, lastLength) <= 0) {
+      return true; // I12: the ranges of the two children reach into each other
+    }
+    if (frontFirstLength != NO_KEY && firstLeaf.compareKeyWithBound(0, previousFirstKey, frontFirstLength) <= 0) {
+      return true; // I8: the children are not in the order of their first keys
+    }
+    if (!edgeKeysMustRoute) {
+      return false;
+    }
+    final int firstLength = firstLeaf.getKeyLength(0);
+    previousFirstKey = keyCopiedInto(previousFirstKey, firstLeaf, 0, firstLength);
+    return candidate.findChildIndex(previousFirstKey, firstLength) != behind;
+  }
+
+  /**
+   * The leaf with the smallest key below {@code ref}, if the way to it is in memory; nothing is read.
+   */
+  private @Nullable HOTLeafPage residentFirstLeaf(final PageReference ref) {
+    final boolean before = residentOnly;
+    residentOnly = true;
+    try {
+      return extremeLeafOfSubtree(ref, 0);
+    } finally {
+      residentOnly = before;
+    }
+  }
+
+  /**
+   * The exhaustive form (FMT-311 clause 5): every child is resolved, read from the store where it has
+   * to be, and compared with the one in front of it.
+   */
+  // Sonar S3776: a guard kept as one compiled unit, as it was before the check was divided.
+  @SuppressWarnings("java:S3776")
+  private boolean childrenOutOfPlace(final HOTIndirectPage candidate, final int n) {
     int previousFirstLength = NO_KEY;
     int previousLastLength = NO_KEY;
     final int parentMostSignificantBit = candidate.getMostSignificantBitIndex();
@@ -5521,7 +5699,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final byte[] keySlice = exactKeyForStructuralMutation(keyBuf, keyLen);
     // The attempt to store the entry has made the route private already.
     final HOTIncrementalInsert.BiNode biNode = splitRoutedLeaf(navResult, keySlice, valueSlice, revision);
-    try (final ChildPageGuards guards = ensurePathChildrenLoaded(navResult)) {
+    try (final ChildPageGuards _ = ensurePathChildrenLoaded(navResult, navResult.pathDepth() - 1)) {
 
       // Issue B (plan §4.3): if β = msdb(L ∪ {K}) is already a disc bit of L's parent N,
       // standard addEntry will reject. Apply the incremental off-path-overflow handler before
@@ -5870,7 +6048,7 @@ public abstract class AbstractHOTIndexWriter<K> {
           throw constructionFailure;
         }
         boolean published = false;
-        try (final ChildPageGuards guards = ensurePathChildrenLoaded(navResult)) {
+        try (final ChildPageGuards _ = ensurePathChildrenLoaded(navResult, insertDepth - 1)) {
           final HOTIncrementalInsert.IntegrationResult result = integrateAt(navResult, insertDepth, biNode);
           published = true;
           lastDispatchHandler = "h:integrate-existing-bit";
@@ -6078,7 +6256,7 @@ public abstract class AbstractHOTIndexWriter<K> {
           throw constructionFailure;
         }
         boolean published = false;
-        try (final ChildPageGuards guards = ensurePathChildrenLoaded(navResult)) {
+        try (final ChildPageGuards _ = ensurePathChildrenLoaded(navResult, pathDepth - 1)) {
           final HOTIncrementalInsert.IntegrationResult result = integrateAt(navResult, pathDepth, biNode);
           published = true;
           lastDispatchHandler = "h:pair-leaf";
@@ -6174,7 +6352,7 @@ public abstract class AbstractHOTIndexWriter<K> {
             ? new HOTIncrementalInsert.BiNode(beta, biHeight, childRef, newLeafRef)
             : new HOTIncrementalInsert.BiNode(beta, biHeight, newLeafRef, childRef);
         boolean published = false;
-        try (final ChildPageGuards guards = ensurePathChildrenLoaded(navResult)) {
+        try (final ChildPageGuards _ = ensurePathChildrenLoaded(navResult, childDepth - 1)) {
           final HOTIncrementalInsert.IntegrationResult result = integrateAt(navResult, childDepth, biNode);
           published = true;
           lastDispatchHandler = "h:wrap-full";
@@ -6261,7 +6439,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final HOTLeafPage keyLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
     putFreshSingleEntryOrThrow(keyLeaf, keySlice, valueSlice);
     boolean published = false;
-    try (final ChildPageGuards guards = ensurePathChildrenLoaded(navResult)) {
+    try (final ChildPageGuards _ = ensurePathChildrenLoaded(navResult, insertDepth)) {
       final HOTIncrementalInsert.BiNode biNode = HOTIncrementalInsert.splitIndirectWithEntry(node, info, beta,
           betaValue, swizzle(keyLeaf), revision, indexType, pageKeyAllocator);
       // Sparse partials order subtree paths, not every key in a multi-entry leaf. Folding K into
@@ -6559,7 +6737,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     }
     final HOTLeafPage keyLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
     putFreshSingleEntryOrThrow(keyLeaf, keySlice, valueSlice);
-    try (final ChildPageGuards guards = ensurePathChildrenLoaded(navResult)) {
+    try (final ChildPageGuards _ = ensurePathChildrenLoaded(navResult, insertDepth)) {
 
       // 1. Split the full node at its own MSB into BiNode(node.MSB, leftHalf, rightHalf).
       final HOTIncrementalInsert.BiNode split =
@@ -6838,17 +7016,23 @@ public abstract class AbstractHOTIndexWriter<K> {
    * taken in place here.
    *
    * <p>
-   * The room counts from the full page, not from the leaf's memory: a stored leaf is in memory of its
-   * exact size and gets a full page when it is written to. A packed one answers with the bytes its
-   * entries take at most once they are in ordinary slots.
+   * The room counts from the full page, or from the limit of the index ({@link #limitLeaves}), not
+   * from the leaf's memory: a stored leaf is in memory of its exact size and gets a full page when it
+   * is written to. A packed one answers with the bytes its entries take at most once they are in
+   * ordinary slots. Garbage counts as taken, for the leaf may not be this writer's to pack yet.
    * </p>
    */
-  private static boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
+  private boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
     final int prefixLength = leaf.getCommonPrefixLen();
-    return leaf.getEntryCount() < HOTLeafPage.MAX_ENTRIES && keySlice.length >= prefixLength
-        && Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) < 0
-        && HOTLeafPage.DEFAULT_SIZE - leaf.getUsedSlotsSize() >= 2 * Short.BYTES + keySlice.length - prefixLength
-            + valueSlice.length;
+    if (leaf.getEntryCount() >= HOTLeafPage.MAX_ENTRIES || keySlice.length < prefixLength
+        || Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) >= 0) {
+      return false;
+    }
+    final LeafLimit limit = leafLimit;
+    final int room = limit == null
+        ? HOTLeafPage.DEFAULT_SIZE
+        : Math.min(HOTLeafPage.DEFAULT_SIZE, limit.bytes(keySlice, prefixLength));
+    return room - leaf.getUsedSlotsSize() >= 2 * Short.BYTES + keySlice.length - prefixLength + valueSlice.length;
   }
 
   /**
@@ -6957,6 +7141,48 @@ public abstract class AbstractHOTIndexWriter<K> {
   private static final boolean VALIDATE_STRUCTURAL_MUTATIONS = !Boolean.getBoolean("hot.validate.structural.disable");
 
   /**
+   * Whether the structural checks judge every child of every node they see, reading it from the store
+   * where it has to be (FMT-311 clause 5). Off, they judge what an insert made or changed and that it
+   * kept the rest (clauses 1 and 2). Read on structural inserts only.
+   */
+  private static volatile boolean exhaustiveStructuralChecks = Boolean.getBoolean("hot.validate.structural.exhaustive");
+
+  /** Walks of a published route which ran exhaustively; a test reads it to prove the switch is on. */
+  public static final AtomicLong EXHAUSTIVE_STRUCTURAL_WALKS = new AtomicLong();
+
+  /**
+   * Inserts refused because a child they neither made nor changed was not where it had been (FMT-311
+   * clauses 1.3 and 1.4). Must stay zero.
+   */
+  public static final AtomicLong STRUCTURAL_CONSERVATION_FAILURE = new AtomicLong();
+
+  /**
+   * Turn the exhaustive structural checks on or off for every writer of this process.
+   *
+   * @return what the switch was before
+   */
+  public static boolean setExhaustiveStructuralChecks(final boolean exhaustive) {
+    final boolean before = exhaustiveStructuralChecks;
+    exhaustiveStructuralChecks = exhaustive;
+    return before;
+  }
+
+  /** Whether the exhaustive structural checks are on. */
+  public static boolean exhaustiveStructuralChecks() {
+    return exhaustiveStructuralChecks;
+  }
+
+  /** Set while a check runs that must not read a stored page (FMT-311 clause 2). */
+  private boolean residentOnly;
+
+  /**
+   * Set while the nodes an insert made are judged before they enter the log: a key read at the edge
+   * of a child then has to be routed to that child (FMT-311 clause 1.2). Off where a handler asks
+   * whether a candidate is in order, which is a choice between handlers and no refusal.
+   */
+  private boolean edgeKeysMustRoute;
+
+  /**
    * Full defense-in-depth detector passes skipped because their scope exceeded the universal bounded
    * source footprint. The route-local mandatory guard still runs and every observed defect remains
    * fail-closed.
@@ -7004,6 +7230,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    * @param keyMustBeInLeaf whether the terminal leaf must hold the key
    */
   private void validatePublishedStructuralPath(final byte[] keyBuf, final int keyLen, final boolean keyMustBeInLeaf) {
+    if (exhaustiveStructuralChecks) {
+      EXHAUSTIVE_STRUCTURAL_WALKS.incrementAndGet();
+    }
     try {
       PageReference cur = rootReference;
       if (cur == null) {
@@ -7025,7 +7254,7 @@ public abstract class AbstractHOTIndexWriter<K> {
               "HOT structural path validation cannot resolve a HOT page at depth " + depth + " (refKey=" + cur.getKey()
                   + ", logKey=" + cur.getLogKey() + ", generation=" + cur.getActiveTilGeneration() + ')');
         }
-        if (nodeStructurallyMalformed(indirect)) {
+        if (publishedNodeMalformed(indirect)) {
           STRUCTURAL_VALIDATION_FAILURE.incrementAndGet();
           throw new IllegalStateException(
               "HOT published structural path is malformed at page " + indirect.getPageKey());
@@ -7051,6 +7280,23 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
 
+
+  /**
+   * {@link #nodeStructurallyMalformed} for a node of a route whose pages are in the log: the pages of
+   * the route itself were resolved by the walk, and of the children beside it only those in memory
+   * are judged (FMT-311 clause 2). Exhaustively, every child is read.
+   */
+  private boolean publishedNodeMalformed(final HOTIndirectPage node) {
+    if (exhaustiveStructuralChecks) {
+      return nodeStructurallyMalformed(node);
+    }
+    residentOnly = true;
+    try {
+      return nodeStructurallyMalformed(node);
+    } finally {
+      residentOnly = false;
+    }
+  }
 
   /** Strand cases delegated to the complete structural-frontier primitive. */
   public static final AtomicLong STRAND_COMPLETE_FRONTIER = new AtomicLong();
@@ -7141,7 +7387,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final int revision = storageEngineWriter.getRevisionNumber();
     final HOTIncrementalInsert.BiNode biNode = splitRoutedLeaf(navResult, keySlice, valueSlice, revision);
     boolean published = false;
-    try (final ChildPageGuards guards = ensurePathChildrenLoaded(navResult)) {
+    try (final ChildPageGuards _ = ensurePathChildrenLoaded(navResult, navResult.pathDepth() - 1)) {
       lastDispatchHandler = "h:strand-split-integrate";
       final HOTIncrementalInsert.IntegrationResult result = integrateAt(navResult, navResult.pathDepth(), biNode);
       published = true;
@@ -7960,7 +8206,9 @@ public abstract class AbstractHOTIndexWriter<K> {
       final PageReference child = slot == replacedChildIndex
           ? replacement
           : node.getChildReference(slot);
-      if (child != null && resolveHOTPageForTraversal(child) instanceof HOTIndirectPage indirect
+      // A node of height 1 holds leaves only (FMT-306): none of its own children is read for this.
+      if (child != null && (slot == replacedChildIndex || node.getHeight() > 1)
+          && resolveHOTPageForTraversal(child) instanceof HOTIndirectPage indirect
           && indirect.getMostSignificantBitIndex() <= sliceMsb) {
         return false;
       }
@@ -9288,6 +9536,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       final HOTIndirectPage rebuiltAncestor = HOTBulkBuilder.assembleIndirect(discBits, partials, children,
           newAncestorHeight, revision, indexType, pageKeyAllocator);
       pathRefs[ancestorDepth].setPage(rebuiltAncestor);
+      replacedRoute = navResult;
       registerFreshSubtree(pathRefs[ancestorDepth]);
       STRUCTURAL_HEIGHT_REENCODE.incrementAndGet();
     }
@@ -9500,15 +9749,33 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * Resolve every direct child of the route's private nodes and retain cache-backed leaves until the
-   * caller finishes its split, integration or recompression. TIL-owned pages already have transaction
-   * lifetime. A stored node further down takes no part in the change and may be shared with readers.
+   * Resolve the direct children of the nodes of the route which the caller's split or integration may
+   * split, and retain cache-backed leaves until the caller is done. TIL-owned pages already have
+   * transaction lifetime.
+   *
+   * <p>
+   * A split makes two nodes out of a part of the children each and has to know the tallest of each
+   * part. Only a full node is split: the node at {@code deepest}, and the nodes above it as long as
+   * each is full, which is as far as a split is handed up. The children of a node of height 1 are
+   * leaves (FMT-306), and a fold into a node which is not full needs the pages of what is folded in
+   * and no other ({@link HOTIncrementalInsert#heightOfTallest}). So the children of a full node above
+   * height 1 on that way are the ones read (FMT-311 clause 3); those of every node of the route were,
+   * and an insert of one key read up to 32 pages for each level of the tree.
+   * </p>
+   *
+   * @param deepest depth of the deepest node which may be split
    */
-  private ChildPageGuards ensurePathChildrenLoaded(final LeafNavigationResult route) {
+  private ChildPageGuards ensurePathChildrenLoaded(final LeafNavigationResult route, final int deepest) {
     final ChildPageGuards guards = new ChildPageGuards();
     try {
-      for (int depth = 0; depth < route.privateDepth; depth++) {
-        requireNodeChildren(route.pathNodes[depth], guards);
+      for (int depth = Math.min(deepest, route.privateDepth - 1); depth >= 0; depth--) {
+        final HOTIndirectPage node = route.pathNodes[depth];
+        if (node.getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES) {
+          break;
+        }
+        if (node.getHeight() > 1) {
+          requireNodeChildren(node, guards);
+        }
       }
       return guards;
     } catch (final RuntimeException | Error failure) {
@@ -9666,8 +9933,490 @@ public abstract class AbstractHOTIndexWriter<K> {
     if (publicationTestHook != null) {
       publicationTestHook.run();
     }
+    final LeafNavigationResult route = replacedRoute;
+    replacedRoute = null;
+    if (route != null && VALIDATE_STRUCTURAL_MUTATIONS) {
+      requireUntouchedChildrenKept(route, touchedRef);
+    }
     structuralValidationScope = touchedRef;
     registerFreshPage(touchedRef, true);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // FMT-311 clauses 1.3 and 1.4: what an insert neither made nor changed is where it was.
+  // ---------------------------------------------------------------------------------------------
+
+  /** The route a part of which was just replaced; {@link #registerFreshSubtree} takes it. */
+  private @Nullable LeafNavigationResult replacedRoute;
+
+  /** The published children below the pages an insert made, in key order, with their new places. */
+  private PageReference[] keptRefs = new PageReference[2 * HOTIndirectPage.MAX_NODE_ENTRIES];
+  private HOTIndirectPage[] keptParents = new HOTIndirectPage[2 * HOTIndirectPage.MAX_NODE_ENTRIES];
+  private int[] keptSlots = new int[2 * HOTIndirectPage.MAX_NODE_ENTRIES];
+
+  /** Their places in the part that was replaced, known for the first {@link #keptMatched} of them. */
+  private HOTIndirectPage[] keptOldParents = new HOTIndirectPage[2 * HOTIndirectPage.MAX_NODE_ENTRIES];
+  private int[] keptOldSlots = new int[2 * HOTIndirectPage.MAX_NODE_ENTRIES];
+  private int keptCount;
+  private int keptMatched;
+
+  /** Discriminative bits of a new and of an old node, and a key of a leaf that was taken over. */
+  private final int[] keptBits = new int[Integer.SIZE];
+  private final int[] keptOldBits = new int[Integer.SIZE];
+  private byte[] keptKey = new byte[64];
+
+  /**
+   * Refuse an insert which did not keep a child it neither made nor changed (FMT-311 clauses 1.3 and
+   * 1.4). {@code touchedRef} holds the pages the insert made, none of them in the log yet; the route
+   * still holds the nodes they replace. Everything compared is in memory, except a child of the old
+   * part which the new part does not hold: it must have been taken over, and a handler which never
+   * read it cannot have done that, so it is read to say so.
+   *
+   * <p>
+   * The checks on a candidate judge what an insert made. They do not see a handler which swaps,
+   * drops, doubles or misplaces a child it only carried along: such a child is not read, and after
+   * the pages have entered the log the checks read no stored page either. Scratch space of the
+   * writer; no allocation unless the part is larger than any before.
+   * </p>
+   */
+  private void requireUntouchedChildrenKept(final LeafNavigationResult route, final PageReference touchedRef) {
+    final String defect;
+    try {
+      defect = untouchedChildrenDefect(route, touchedRef);
+    } catch (final RuntimeException | Error failure) {
+      markTransactionRollbackOnly(failure);
+      throw failure;
+    } finally {
+      Arrays.fill(keptRefs, 0, keptCount, null);
+      Arrays.fill(keptParents, 0, keptCount, null);
+      Arrays.fill(keptOldParents, 0, keptCount, null);
+      keptCount = 0;
+      keptMatched = 0;
+      keptBitsOf = null;
+      keptOldBitsOf = null;
+    }
+    if (defect != null) {
+      STRUCTURAL_CONSERVATION_FAILURE.incrementAndGet();
+      final IllegalStateException failure = new IllegalStateException(
+          "HOT insert did not keep what it did not change: " + defect + " (handler=" + lastDispatchHandler + ')');
+      LOG.error(failure.getMessage());
+      markTransactionRollbackOnly(failure);
+      throw failure;
+    }
+  }
+
+  private @Nullable String untouchedChildrenDefect(final LeafNavigationResult route, final PageReference touchedRef) {
+    int depth = 0;
+    while (depth < route.pathDepth && route.pathRefs[depth] != touchedRef) {
+      depth++;
+    }
+    if (depth == route.pathDepth && route.leafRef != touchedRef) {
+      return "the published reference is not on the route of the insert";
+    }
+    final Page made = touchedRef.getPage();
+    if (made == null) {
+      return "the published reference holds no page";
+    }
+    if (madeNodesMalformed(made, 0)) {
+      return "a node it made is out of order, or does not lead a key to the child which holds it";
+    }
+    keptCount = 0;
+    keptMatched = 0;
+    collectKept(made, 0);
+    // A node made above the replaced page may hold that page whole, under a copy of its reference;
+    // it then had no place in a node to keep. Otherwise the children of the replaced node are judged.
+    if (!keptHere(touchedRef, null, 0) && depth < route.pathDepth) {
+      final String defect = keptOfRouteNode(route, depth, made);
+      if (defect != null) {
+        return defect;
+      }
+    }
+    if (keptMatched != keptCount) {
+      return "a child which the replaced part did not hold there, or one child twice";
+    }
+    return keptPartialKeysDefect();
+  }
+
+  /**
+   * FMT-311 clauses 1.1 and 1.2 for every node the insert made: its own rules, and each child the
+   * transaction changed between its two neighbours. A handler asks the same of a candidate it may
+   * still decline; what {@link HOTIncrementalInsert#integrate} builds no handler has seen.
+   */
+  private boolean madeNodesMalformed(final @Nullable Page page, final int depth) {
+    if (!(page instanceof HOTIndirectPage node)) {
+      return false;
+    }
+    if (depth > MAX_PATH_DEPTH) {
+      return true;
+    }
+    edgeKeysMustRoute = true;
+    try {
+      if (nodeStructurallyMalformed(node)) {
+        return true;
+      }
+    } finally {
+      edgeKeysMustRoute = false;
+    }
+    for (int slot = 0, n = node.getNumChildren(); slot < n; slot++) {
+      final PageReference child = node.getChildReference(slot);
+      if (child != null && isUnpublished(child) && madeNodesMalformed(child.getPage(), depth + 1)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Note the published children below {@code page}, in key order; pages the insert made are passed.
+   */
+  // Sonar S135: an absent child and a page the insert made are both passed over; a single
+  // continue would nest the bookkeeping of a check of every structural insert.
+  @SuppressWarnings("java:S135")
+  private void collectKept(final @Nullable Page page, final int depth) {
+    if (!(page instanceof HOTIndirectPage node) || depth > MAX_PATH_DEPTH) {
+      return;
+    }
+    for (int slot = 0, n = node.getNumChildren(); slot < n; slot++) {
+      final PageReference child = node.getChildReference(slot);
+      if (child == null) {
+        continue;
+      }
+      if (isUnpublished(child)) {
+        collectKept(child.getPage(), depth + 1);
+        continue;
+      }
+      if (keptCount == keptRefs.length) {
+        final int larger = keptCount * 2;
+        keptRefs = Arrays.copyOf(keptRefs, larger);
+        keptParents = Arrays.copyOf(keptParents, larger);
+        keptSlots = Arrays.copyOf(keptSlots, larger);
+        keptOldParents = Arrays.copyOf(keptOldParents, larger);
+        keptOldSlots = Arrays.copyOf(keptOldSlots, larger);
+      }
+      keptRefs[keptCount] = child;
+      keptParents[keptCount] = node;
+      keptSlots[keptCount] = slot;
+      keptCount++;
+    }
+  }
+
+  /** The children of the route's old node at {@code level}, each kept or taken over. */
+  private @Nullable String keptOfRouteNode(final LeafNavigationResult route, final int level, final Page made) {
+    final HOTIndirectPage old = route.pathNodes[level];
+    final int routeSlot = route.pathChildIndices[level];
+    for (int slot = 0, n = old.getNumChildren(); slot < n; slot++) {
+      final PageReference child = old.getChildReference(slot);
+      if (child == null || keptHere(child, old, slot)) {
+        continue;
+      }
+      final String defect;
+      if (slot == routeSlot) {
+        // The child the insert went into: either the node below was replaced as well, and its
+        // children are judged in its place, or it is the leaf the insert changed.
+        defect = level + 1 < route.pathDepth
+            ? keptOfRouteNode(route, level + 1, made)
+            : null;
+      } else {
+        defect = takenOverDefect(child, made, 0);
+      }
+      if (defect != null) {
+        return defect;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Whether {@code child} is the next published child of the new part; its old place is noted then.
+   */
+  private boolean keptHere(final PageReference child, final @Nullable HOTIndirectPage oldParent, final int oldSlot) {
+    if (keptMatched < keptCount && keptRefs[keptMatched].refersToSamePage(child)) {
+      keptOldParents[keptMatched] = oldParent;
+      keptOldSlots[keptMatched] = oldSlot;
+      keptMatched++;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * A child of the old part which is not the next one of the new part. It may stand further on, which
+   * is another order; it may be a node the handler took apart, whose children are then judged in its
+   * place; or it is a leaf whose keys went into pages the insert made.
+   */
+  // Sonar S3776: a check of every structural insert kept as one compiled unit.
+  // Splitting it changes what the compiler inlines on the write path.
+  @SuppressWarnings("java:S3776")
+  private @Nullable String takenOverDefect(final PageReference child, final Page made, final int depth) {
+    if (isUnpublished(child)) {
+      return null; // staged in the old node by the handler itself
+    }
+    for (int later = keptMatched + 1; later < keptCount; later++) {
+      if (keptRefs[later].refersToSamePage(child)) {
+        return "children it did not change stand in another order";
+      }
+    }
+    if (depth > MAX_PATH_DEPTH) {
+      return "the replaced part is deeper than a HOT trie";
+    }
+    // In memory if the handler read it. If it did not, it cannot have taken the page over; the page
+    // is read then, once, on the way to the refusal.
+    final Page page = resolveHOTPageForTraversal(child);
+    if (page instanceof HOTIndirectPage node) {
+      for (int slot = 0, n = node.getNumChildren(); slot < n; slot++) {
+        final PageReference below = node.getChildReference(slot);
+        if (below == null || keptHere(below, node, slot)) {
+          continue;
+        }
+        final String defect = takenOverDefect(below, made, depth + 1);
+        if (defect != null) {
+          return defect;
+        }
+      }
+      return null;
+    }
+    if (!(page instanceof HOTLeafPage leaf)) {
+      return "a child of the replaced part is gone and cannot be resolved";
+    }
+    final int entries = leaf.getEntryCount();
+    if (entries == 0 || keyReadable(made, leaf, 0) && (entries == 1 || keyReadable(made, leaf, entries - 1))) {
+      return null;
+    }
+    return "a leaf it did not change is gone, and its keys cannot be read in what replaced it";
+  }
+
+  /**
+   * Whether the new part, on pages in memory, leads the key at {@code index} to a leaf holding it.
+   */
+  private boolean keyReadable(final Page made, final HOTLeafPage source, final int index) {
+    final int length = source.getKeyLength(index);
+    keptKey = keyCopiedInto(keptKey, source, index, length);
+    Page page = made;
+    for (int hop = 0; hop <= MAX_PATH_DEPTH; hop++) {
+      if (page instanceof HOTLeafPage leaf) {
+        return leaf.findEntry(keptKey, length) >= 0;
+      }
+      if (!(page instanceof HOTIndirectPage node)) {
+        return false;
+      }
+      final int slot = node.findChildIndex(keptKey, length);
+      if (slot < 0 || slot >= node.getNumChildren()) {
+        return false;
+      }
+      final PageReference child = node.getChildReference(slot);
+      if (child == null) {
+        return false;
+      }
+      page = residentPage(child);
+    }
+    return false;
+  }
+
+  /** The page of {@code ref} if it is in the log or on the reference; never read from the store. */
+  private @Nullable Page residentPage(final PageReference ref) {
+    final boolean before = residentOnly;
+    residentOnly = true;
+    try {
+      return resolveHOTPageForTraversal(ref);
+    } finally {
+      residentOnly = before;
+    }
+  }
+
+  /**
+   * FMT-311 clause 1.4 over the kept children. Two things prove in memory that a kept child stands
+   * where its keys lead. Each one of its partial key names a branch of the new node, or was a one of
+   * it before at the same key bit: a stored node may hold a one whose zero side an earlier cut took
+   * away, and it stays true of the keys below. And the bit which parts it from the kept child in
+   * front, a matter of their keys alone, is the bit which parted the two in the node they both came
+   * from. A child which that does not prove is read and judged by its keys
+   * ({@link #keptChildOutOfPlace}); nothing is refused on the partial keys alone.
+   */
+  private @Nullable String keptPartialKeysDefect() {
+    keptBitsOf = null;
+    keptOldBitsOf = null;
+    for (int kept = 0; kept < keptCount; kept++) {
+      final String defect = keptChildDefect(kept);
+      if (defect != null) {
+        return defect;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The nodes whose discriminative bits {@link #keptBits} and {@link #keptOldBits} hold, and how
+   * many.
+   */
+  private @Nullable HOTIndirectPage keptBitsOf;
+  private @Nullable HOTIndirectPage keptOldBitsOf;
+  private int keptBitCount;
+  private int keptOldBitCount;
+
+  // Sonar S3776: a check of every structural insert kept as one compiled unit.
+  // Splitting it changes what the compiler inlines on the write path.
+  @SuppressWarnings({"ReferenceEquality", "java:S3776"})
+  private @Nullable String keptChildDefect(final int kept) {
+    final HOTIndirectPage parent = keptParents[kept];
+    final HOTIndirectPage oldParent = keptOldParents[kept];
+    final int slot = keptSlots[kept];
+    final int unbranched = onesWithoutBranch(parent.getPartialKeysRef(), slot);
+    if (oldParent == null) {
+      // The replaced page itself, whole under a node made above it: it had no partial key there.
+      return unbranched != 0 && keptChildOutOfPlace(parent, slot)
+          ? KEPT_CHILD_MISLED + placeOf(parent, slot)
+          : null;
+    }
+    final int topBit = parent.getMostSignificantBitIndex();
+    // Below its old parent the child's top bit was in order. Under a parent whose own top bit is
+    // less significant that says nothing, and the child is read: the split of a full node whose
+    // children are nodes. A node of height 1 holds leaves only.
+    if (parent.getHeight() > 1 && topBit > oldParent.getMostSignificantBitIndex()
+        && resolveHOTPageForTraversal(keptRefs[kept]) instanceof HOTIndirectPage child
+        && child.getMostSignificantBitIndex() >= 0 && child.getMostSignificantBitIndex() <= topBit) {
+      return "a child it did not change has a top bit above that of its new parent";
+    }
+    final boolean paired = kept > 0 && keptParents[kept - 1] == parent && keptOldParents[kept - 1] == oldParent;
+    if (unbranched == 0 && !paired) {
+      return null;
+    }
+    if (parent != keptBitsOf) {
+      keptBitCount = parent.copyDiscriminativeBits(keptBits);
+      keptBitsOf = parent;
+    }
+    if (oldParent != keptOldBitsOf) {
+      keptOldBitCount = oldParent.copyDiscriminativeBits(keptOldBits);
+      keptOldBitsOf = oldParent;
+    }
+    final int oldSlot = keptOldSlots[kept];
+    boolean proven = unbranched == 0 || onesWereThere(unbranched, oldParent.getPartialKeysRef()[oldSlot]);
+    if (proven && paired && !partedAsBefore(kept)) {
+      proven = false;
+      final int inFront = keptSlots[kept - 1];
+      if (keptChildOutOfPlace(parent, inFront)) {
+        return KEPT_CHILD_MISLED + placeOf(parent, inFront) + ", before" + placeOf(oldParent, keptOldSlots[kept - 1]);
+      }
+    }
+    return !proven && keptChildOutOfPlace(parent, slot)
+        ? KEPT_CHILD_MISLED + placeOf(parent, slot) + ", before" + placeOf(oldParent, oldSlot)
+        : null;
+  }
+
+  /**
+   * Whether the kept child and the one in front of it, of one old and one new node, are parted by the
+   * same key bit.
+   */
+  private boolean partedAsBefore(final int kept) {
+    final int[] partials = keptParents[kept].getPartialKeysRef();
+    final int[] oldPartials = keptOldParents[kept].getPartialKeysRef();
+    return partingBit(keptBits, keptBitCount, partials[keptSlots[kept - 1]] ^ partials[keptSlots[kept]]) == partingBit(
+        keptOldBits, keptOldBitCount, oldPartials[keptOldSlots[kept - 1]] ^ oldPartials[keptOldSlots[kept]]);
+  }
+
+  private static final String KEPT_CHILD_MISLED = "a child it did not change does not stand where its keys lead";
+
+  /**
+   * Kept children which the partial keys did not prove in place and which were read for it (FMT-311
+   * clause 1.4): none in a trie whose nodes hold no one without a branch.
+   */
+  public static final AtomicLong STRUCTURAL_KEPT_CHILD_READ = new AtomicLong();
+
+  /**
+   * Judge a kept child by keys: the last key in front of it, its own first and last key and the first
+   * key behind it are in order, and the node leads each of them to the child which holds it. Reads
+   * the leaves at those edges; this is what the checks ask of a child the transaction changed.
+   */
+  private boolean keptChildOutOfPlace(final HOTIndirectPage parent, final int slot) {
+    STRUCTURAL_KEPT_CHILD_READ.incrementAndGet();
+    edgeKeysMustRoute = true;
+    try {
+      return slot > 0 && edgeOutOfPlace(parent, slot - 1)
+          || slot + 1 < parent.getNumChildren() && edgeOutOfPlace(parent, slot);
+    } finally {
+      edgeKeysMustRoute = false;
+    }
+  }
+
+  /**
+   * Whether each of {@code ones}, of a new partial key, was a one of the old one at the same key bit.
+   */
+  private boolean onesWereThere(final int ones, final int oldPartial) {
+    int left = ones;
+    while (left != 0) {
+      final int weight = Integer.lowestOneBit(left);
+      left ^= weight;
+      final int bit = keptBits[keptBitCount - 1 - Integer.numberOfTrailingZeros(weight)];
+      int column = 0;
+      while (column < keptOldBitCount && keptOldBits[column] != bit) {
+        column++;
+      }
+      if (column == keptOldBitCount || (oldPartial & 1 << keptOldBitCount - 1 - column) == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** For a refusal: the slot, the partial keys and the discriminative bits of {@code node}. */
+  private static String placeOf(final HOTIndirectPage node, final int slot) {
+    final int[] partials = node.getPartialKeysRef();
+    final StringBuilder text =
+        new StringBuilder(64 + 12 * node.getNumChildren()).append(" [slot ").append(slot).append(" of partial keys");
+    for (int i = 0, n = node.getNumChildren(); i < n; i++) {
+      text.append(' ').append(Integer.toBinaryString(partials[i]));
+    }
+    final int[] bits = new int[Integer.SIZE];
+    final int count = node.copyDiscriminativeBits(bits);
+    text.append(", bits");
+    for (int i = 0; i < count; i++) {
+      text.append(' ').append(bits[i]);
+    }
+    return text.append(", height ").append(node.getHeight()).append(']').toString();
+  }
+
+  /** The key bit of the most significant column in which two partial keys differ, or -1. */
+  private static int partingBit(final int[] bits, final int count, final int difference) {
+    if (difference == 0) {
+      return -1;
+    }
+    final int column = count - Integer.SIZE + Integer.numberOfLeadingZeros(difference);
+    return column >= 0 && column < count
+        ? bits[column]
+        : -1;
+  }
+
+  /**
+   * The ones of the partial key at {@code slot} which have no child in front that equals it at all
+   * more significant bits and has a zero there: ones which name no branch of the node. The partial
+   * keys ascend, so the children which share those bits stand directly in front.
+   */
+  // Sonar S135: the loop leaves at the first child that decides; a single exit would carry a flag
+  // through a check of every structural insert.
+  @SuppressWarnings("java:S135")
+  private static int onesWithoutBranch(final int[] partials, final int slot) {
+    final int partial = partials[slot];
+    int ones = partial;
+    int unbranched = 0;
+    while (ones != 0) {
+      final int weight = Integer.lowestOneBit(ones);
+      ones ^= weight;
+      final int above = -(weight << 1);
+      boolean branch = false;
+      for (int front = slot - 1; front >= 0; front--) {
+        final int other = partials[front];
+        if (((other ^ partial) & above) != 0) {
+          break;
+        }
+        if ((other & weight) == 0) {
+          branch = true;
+          break;
+        }
+      }
+      if (!branch) {
+        unbranched |= weight;
+      }
+    }
+    return unbranched;
   }
 
   /**

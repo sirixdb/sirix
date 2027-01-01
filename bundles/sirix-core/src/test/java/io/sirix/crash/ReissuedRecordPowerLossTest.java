@@ -9,6 +9,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.WriteDurability;
+import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.io.IOStorage;
 import io.sirix.io.StorageType;
 import io.sirix.spec.Verifies;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import static io.sirix.crash.PowerLossRecorder.TargetFile.DATA;
 import static io.sirix.crash.PowerLossRecorder.TargetFile.REVISIONS;
@@ -40,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 @Verifies("TXN-404")
 @Verifies("TXN-604")
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class ReissuedRecordPowerLossTest {
 
   private static final int TARGET = 2;

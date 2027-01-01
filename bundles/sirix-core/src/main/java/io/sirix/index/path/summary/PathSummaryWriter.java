@@ -20,6 +20,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import org.jspecify.annotations.Nullable;
 import io.sirix.node.interfaces.NameNode;
+import io.sirix.page.RevisionRootPage;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNameNode;
@@ -135,6 +136,14 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    */
   private final Long2ObjectOpenHashMap<PathStatsAccumulator> pendingStats;
 
+  /** Made with the first member that comes into an object, or never. */
+  private @Nullable RepeatedNames repeatedNames;
+
+  /** The highest keys of a node and of a path class when this writer began to note members. */
+  private long maxNodeKeyAtStart;
+  private long maxPathKeyAtStart = NOT_READ;
+  private static final long NOT_READ = -1;
+
   /** Hard cap on deferred entries — forces a flush when exceeded to bound memory. */
   private static final int MAX_PENDING_PATH_ENTRIES = 4096;
 
@@ -216,6 +225,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     this.nodeFactory = requireNonNull(nodeFactory);
     storeChildCount = resMgr.getResourceConfig().storeChildCount();
     withPathStatistics = resMgr.getResourceConfig().withPathStatistics;
+    maxNodeKeyAtStart = storageEngineWriter.getActualRevisionRootPage().getMaxNodeKeyInDocumentIndex();
     // Tiny initial capacity — real JSON schemas see O(10-100) distinct paths.
     pendingStats = withPathStatistics
         ? new Long2ObjectOpenHashMap<>(32)
@@ -335,6 +345,105 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     pathNode.addReferences(delta);
     persistPathSummaryRecord(pathNode);
     pathSummaryReader.putMapping(pathNode.getNodeKey(), pathNode);
+  }
+
+  /**
+   * Note that a member came into an object, and set the flag of its path class if it repeats a name
+   * of the object (TXN-914). To be called once for each such member, after it was linked and after
+   * {@link #getPathNodeKey} or {@link #addReferences} counted it.
+   *
+   * @param memberPathKey the path class of the member as its record has it: for an array that of the
+   *        array, for any other member that of its name
+   * @param objectKey the object
+   * @param memberKey the member
+   * @param lookup what the caller knows about the name
+   */
+  public void memberAdded(final long memberPathKey, final long objectKey, final long memberKey,
+      final MemberLookup lookup) {
+    final PathNode path = pathClassOfName(memberPathKey);
+    if (repeatedNames().memberAdded(path, objectKey, memberKey, lookup)) {
+      setNameRepeated(path.getNodeKey());
+    }
+  }
+
+  /**
+   * {@link #memberAdded} for an import: the object is new and gets one member after the other, and
+   * the path class may be counted later.
+   *
+   * @param pathNodeKey the path class of the member's name
+   * @param objectKey the object
+   */
+  public void memberOfNewObject(final long pathNodeKey, final long objectKey) {
+    if (repeatedNames().memberOfNewObject(pathNodeKey, objectKey) && !pathClassOfName(pathNodeKey).isNameRepeated()) {
+      setNameRepeated(pathNodeKey);
+    }
+  }
+
+  /**
+   * Note that a member is about to leave its object. To be called before its path class is counted
+   * down.
+   *
+   * @param memberPathKey the path class of the member as its record has it
+   * @param objectKey the object
+   */
+  public void memberRemoved(final long memberPathKey, final long objectKey) {
+    repeatedNames().memberRemoved(pathClassOfName(memberPathKey), objectKey);
+  }
+
+  /**
+   * Set the flag of a path class whose name is known to be repeated in an object (FMT-506).
+   *
+   * @param pathNodeKey the path class of a member's name
+   */
+  public void setNameRepeated(final long pathNodeKey) {
+    final PathNode path = storageEngineWriter.prepareRecordForModification(pathNodeKey, IndexType.PATH_SUMMARY, 0);
+    path.setNameRepeated();
+    persistPathSummaryRecord(path);
+    getPathSummary().putMapping(pathNodeKey, path);
+  }
+
+  /**
+   * Forget what is known about the members of objects, because members were stored without
+   * {@link #memberAdded}. Whoever stored them has set the flags.
+   */
+  public void forgetMembers() {
+    repeatedNames = null;
+    final RevisionRootPage root = storageEngineWriter.getActualRevisionRootPage();
+    maxNodeKeyAtStart = root.getMaxNodeKeyInDocumentIndex();
+    maxPathKeyAtStart = storageEngineWriter.getPathSummaryPage(root).getMaxNodeKey(0);
+  }
+
+  /**
+   * The first new path class may be made before the first member is noted, so this is called for
+   * both.
+   */
+  private long maxPathKeyAtStart() {
+    if (maxPathKeyAtStart == NOT_READ) {
+      maxPathKeyAtStart =
+          storageEngineWriter.getPathSummaryPage(storageEngineWriter.getActualRevisionRootPage()).getMaxNodeKey(0);
+    }
+    return maxPathKeyAtStart;
+  }
+
+  private RepeatedNames repeatedNames() {
+    RepeatedNames names = repeatedNames;
+    if (names == null) {
+      names = new RepeatedNames(storageEngineWriter, getPathSummary(), maxNodeKeyAtStart, maxPathKeyAtStart());
+      repeatedNames = names;
+    }
+    return names;
+  }
+
+  private PathNode pathClassOfName(final long memberPathKey) {
+    final PathSummaryReader paths = getPathSummary();
+    final PathNode path = paths.getPathNodeForPathNodeKey(memberPathKey);
+    final PathNode ofName = path != null && path.getPathKind() == NodeKind.ARRAY
+        ? paths.getPathNodeForPathNodeKey(path.getParentKey())
+        : path;
+    if (ofName == null) {
+      throw new IllegalStateException("The member's path class does not exist: " + memberPathKey);
+    }
+    return ofName;
   }
 
   /** Canonical name of the synthetic {@code __array__/ARRAY} path-summary layer. */
@@ -603,6 +712,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     final long parentKey = pathSummaryReader.getNodeKey();
     final long leftSibKey = Fixed.NULL_NODE_KEY.getStandardProperty();
     final long rightSibKey = pathSummaryReader.getFirstChildKey();
+    maxPathKeyAtStart();
     final PathNode node = nodeFactory.createPathNode(parentKey, leftSibKey, rightSibKey, name, pathKind, level);
 
     pathSummaryReader.removeFromCache(name);
@@ -699,8 +809,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * Remap every record with a path in the subtree of the cursor's record, parents before children,
    * namespaces and attributes right after their element.
    */
-  private void remapStructuralSubtree(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences,
-      final @Nullable XmlPathIndexRemap indexRemap) {
+  private void remapStructuralSubtree(final long rootNodeKey, final LongArrayList oldPaths,
+      final Long2LongOpenHashMap oldReferences, final @Nullable XmlPathIndexRemap indexRemap) {
     final DescendantAxis descendants = new DescendantAxis(nodeRtx, IncludeSelf.YES);
     while (descendants.hasNext()) {
       descendants.nextLong();
@@ -708,7 +818,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       final NodeKind kind = nodeRtx.getKind();
       if (kind == NodeKind.ELEMENT || kind == NodeKind.PROCESSING_INSTRUCTION || kind.playsObjectKeyRole()
           || kind == NodeKind.ARRAY) {
-        remapMovedPath(oldPaths, oldReferences, indexRemap);
+        remapMovedPath(rootNodeKey, oldPaths, oldReferences, indexRemap);
       } else if (indexRemap != null) {
         indexRemap.remapInheritedValue(nodeRtx, nodeKey, kind);
       }
@@ -718,12 +828,12 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
         final int attributes = xml.getAttributeCount();
         for (int i = 0; i < namespaces; i++) {
           xml.moveToNamespace(i);
-          remapMovedPath(oldPaths, oldReferences, indexRemap);
+          remapMovedPath(rootNodeKey, oldPaths, oldReferences, indexRemap);
           xml.moveTo(nodeKey);
         }
         for (int i = 0; i < attributes; i++) {
           xml.moveToAttribute(i);
-          remapMovedPath(oldPaths, oldReferences, indexRemap);
+          remapMovedPath(rootNodeKey, oldPaths, oldReferences, indexRemap);
           xml.moveTo(nodeKey);
         }
       }
@@ -744,9 +854,9 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     if (rootKind == NodeKind.ATTRIBUTE || rootKind == NodeKind.NAMESPACE) {
       // A renamed attribute or namespace is a subtree of its own, which the structural walk never
       // visits.
-      remapMovedPath(oldPaths, oldReferences, indexRemap);
+      remapMovedPath(rootNodeKey, oldPaths, oldReferences, indexRemap);
     } else {
-      remapStructuralSubtree(oldPaths, oldReferences, indexRemap);
+      remapStructuralSubtree(rootNodeKey, oldPaths, oldReferences, indexRemap);
     }
     for (int i = oldPaths.size() - 1; i >= 0; i--) {
       final long oldPath = oldPaths.getLong(i);
@@ -782,8 +892,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     }
   }
 
-  private void remapMovedPath(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences,
-      final @Nullable XmlPathIndexRemap indexRemap) {
+  private void remapMovedPath(final long rootNodeKey, final LongArrayList oldPaths,
+      final Long2LongOpenHashMap oldReferences, final @Nullable XmlPathIndexRemap indexRemap) {
     final PathSummaryReader pathSummaryReader = getPathSummary();
     final long nodeKey = nodeRtx.getNodeKey();
     final long oldPath = nodeRtx.getPathNodeKey();
@@ -795,6 +905,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
         ? NodeKind.OBJECT_NAMED_OBJECT
         : kind;
     nodeRtx.moveToParent();
+    final long directParentKey = nodeRtx.getNodeKey();
     // Anonymous objects contribute no path step. Arrays do, including the virtual array layer
     // represented by a fused named-array record's pathNodeKey.
     while (nodeRtx.getKind() == NodeKind.OBJECT) {
@@ -813,6 +924,14 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       return;
     }
     final long newFieldPath = getPathNodeKey(parentPath, name, pathKind);
+    if (kind.isFusedAnyNamed() && nodeKey != rootNodeKey) {
+      // The root came into another object or has another name, which its caller notes. Everything
+      // below it stays in its object, with the repetitions that the object had.
+      if (pathClassOfName(oldFieldPath).isNameRepeated()) {
+        setNameRepeated(newFieldPath);
+      }
+      repeatedNames().memberReclassified(newFieldPath, directParentKey);
+    }
     rememberOldPath(oldPaths, oldReferences, oldFieldPath);
     final long newPath;
     if (kind == NodeKind.OBJECT_NAMED_ARRAY) {

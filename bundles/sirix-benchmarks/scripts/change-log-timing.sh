@@ -340,11 +340,16 @@ PY
 }
 
 # ------------------------------------------------------------------ timing
+# The heap of a timed process is touched before its first operation (-XX:+AlwaysPreTouch), in both arms. Without
+# it a read that allocates into heap memory no collection has freed yet takes one page fault for every 4 KB it
+# allocates and a third more time, until the first large young collection; where that collection falls among the
+# measured shots differs by arm and by process (warm-point-tail, 700 KB a read: +5 % and +10 % for an arm that does
+# less work).
 jmh() { # <arm> <result file> <jmh arguments...>
   local arm=$1 result=$2
   shift 2
   "${pin[@]}" "$java" "${flags[@]}" -Djmh.ignoreLock=true -jar "$out/$arm.jar" "$@" -f 1 -t 1 -foe true \
-    -jvmArgsAppend "${flags[*]} -Xms$heap -Xmx$heap -Dsirix.changeLog.store=$out/store-$arm" \
+    -jvmArgsAppend "${flags[*]} -Xms$heap -Xmx$heap -XX:+AlwaysPreTouch -Dsirix.changeLog.store=$out/store-$arm" \
     -rf json -rff "$result" > "${result%.json}.log" 2>&1 || die "a benchmark failed, see ${result%.json}.log"
 }
 

@@ -20,7 +20,6 @@ import io.sirix.query.function.sdb.explain.QueryPlan;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -74,12 +73,6 @@ final class RepeatedNamesTest {
     check(index, query, expected);
   }
 
-  /**
-   * What the routes still answer wrongly. They cannot know that a name is repeated without a walk
-   * over the members of every object, which would make every read slower; see QRY-940, <i>Repeated
-   * names</i>, and docs/REPEATED_NAMES.md.
-   */
-  @Disabled("known gap of QRY-940: needs a fact in the path summary that no store has yet")
   @ParameterizedTest(name = "{0}: {2}")
   @CsvSource(delimiter = '|', quoteCharacter = '`',
       textBlock = """
@@ -93,6 +86,8 @@ final class RepeatedNamesTest {
           none       | ARRAYS  | count(for $r in D.d[] where $r.a gt 1 return $r)                           | 0
           PROJECTION | NUMBERS | sum(for $r in D[] return $r.a)                                             | 5
           PROJECTION | NUMBERS | count(for $r in D[] where $r.a eq 2 return $r)                             | 0
+          CAS        | NUMBERS | sum(for $r in D[] where $r.a eq 2 return $r.b)                             | 0
+          CAS        | NUMBERS | sum(for $r in D[] where $r.a eq 4 return $r.b)                             | 5
           PATH       | ARRAYS  | D.d[].a                                                                    | 1
           NAME       | ARRAYS  | D.d[].a                                                                    | 1
           """)
@@ -143,6 +138,23 @@ final class RepeatedNamesTest {
   @DisplayName("a count without an index does not have the hidden member")
   void aCountWithoutAnIndex(final String query, final String expected) {
     create("LISTS", "none");
+    check(null, query, expected);
+  }
+
+  /**
+   * The executor joins the names of a chain with a slash, which a name and an empty name may look
+   * like.
+   */
+  @ParameterizedTest(name = "{0}: {1}")
+  @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+      [{"v/w":1,"v/w":100},{"v/w":2}]                 | sum(for $r in D[] return $r."v/w")   | 3
+      [{"":{"w":1,"w":100}},{"":{"w":2}}]             | sum(for $r in D[] return $r."".w)    | 3
+      [{"":{"x":1},"":{"w":100}},{"":{"w":2}}]        | sum(for $r in D[] return $r."".w)    | 2
+      [{"v":{"":1,"":100}},{"v":{"":2}}]              | sum(for $r in D[] return $r.v."")    | 3
+      """)
+  @DisplayName("a repeated name is seen with a slash in it and in a chain with an empty name")
+  void aNameWithASlashAndAnEmptyName(final String document, final String query, final String expected) {
+    create(document, "none");
     check(null, query, expected);
   }
 
@@ -201,6 +213,8 @@ final class RepeatedNamesTest {
   private static IndexDef definition(final String index) {
     return switch (index) {
       case "PATH" -> IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON);
+      case "CAS" -> IndexDefs.createCASIdxDef(false, Type.INR, Set.of(parse("/[]/a", PathParser.Type.JSON)), 0,
+          IndexDef.DbType.JSON);
       case "NAME" -> IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON);
       default -> IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
           List.of(parse("/[]/a", PathParser.Type.JSON), parse("/[]/b", PathParser.Type.JSON)),

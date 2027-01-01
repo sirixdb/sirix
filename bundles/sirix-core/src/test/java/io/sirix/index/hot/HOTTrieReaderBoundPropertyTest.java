@@ -5,6 +5,7 @@ package io.sirix.index.hot;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * list below as a permanent regression entry.
  * </p>
  */
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class HOTTrieReaderBoundPropertyTest {
 
   /** 1427 is the tracking issue; the others were drawn once and kept. */

@@ -108,6 +108,12 @@ concurrently, and MUST report any creation failure that is not a name collision.
 A `load` MUST acquire and retain every source before preparing a target or writing, so
 that an unavailable source leaves existing content and revisions unchanged (REST-210).
 
+A `store` or `load` into an existing database adds all its resources, each complete, or none
+([TXN-407](../spec/TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all)).
+Malformed content in any input, a failure while writing and a process that ends in the middle
+MUST leave no resource of the call behind, and the same call MUST be possible again under the
+same name. No other caller sees a resource of the call before all of them are complete.
+
 ### Replace: replace-resource and replace-resource-from
 
 `jn:replace-resource`/`xn:replace-resource` take the new content inline; the `-from`
@@ -358,6 +364,7 @@ before any database, resource or source is touched, like every other refused opt
 | --- | --- |
 | `store`/`load` with a taken `$res` | `SIRIXDBF0006`, nothing written |
 | `store`/`load` automatic naming hits a failure that is not a name collision | reported, not retried under another name |
+| `store`/`load` of malformed content, or a failure or crash while writing | reported; no resource of the call stays, its name is free again (TXN-407) |
 | `replace-resource*` with an absent database or `$res` | `SIRIXDBF0007`, nothing written |
 | `drop-resource` with an absent database or `$res` | `SIRIXDBF0007`, nothing removed |
 | `replace-resource*` while another session holds the resource | refused naming the resource, resource unchanged |

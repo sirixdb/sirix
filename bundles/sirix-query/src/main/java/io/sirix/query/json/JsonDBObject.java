@@ -1,7 +1,9 @@
 package io.sirix.query.json;
 
 import io.sirix.utils.ChildCounts;
+import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -493,6 +495,7 @@ public final class JsonDBObject extends AbstractItem
     return this;
   }
 
+  /** Inserts a field that the object does not have, as the writer has just looked up. */
   private void insert(QNm field, Sequence value, JsonNodeTrx trx) {
     final var fieldName = field.getLocalName();
     // An object shows a member without a value as null.
@@ -500,18 +503,26 @@ public final class JsonDBObject extends AbstractItem
         ? Null.INSTANCE
         : ExprUtil.asItem(value);
     if (!(item instanceof Array) && !(item instanceof Object)) {
-      trx.insertObjectRecordAsLastChild(fieldName, AtomicValues.of(item));
+      insertAbsent(fieldName, AtomicValues.of(item), trx);
     } else {
 
       if (item.itemType() == ArrayType.ARRAY) {
-        trx.insertObjectRecordAsLastChild(fieldName, new ArrayValue());
+        insertAbsent(fieldName, new ArrayValue(), trx);
       } else if (item.itemType() == ObjectType.OBJECT) {
-        trx.insertObjectRecordAsLastChild(fieldName, new ObjectValue());
+        insertAbsent(fieldName, new ObjectValue(), trx);
       }
       // The fused OBJECT_NAMED_OBJECT/ARRAY IS the container — cursor already lands on it after
       // insertObjectRecordAsLastChild. Insert inner contents directly as first child.
       trx.insertSubtreeAsFirstChild(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES,
           JsonNodeTrx.SkipRootToken.YES);
+    }
+  }
+
+  private static void insertAbsent(final String name, final ObjectRecordValue<?> value, final JsonNodeTrx trx) {
+    if (trx instanceof final InternalJsonNodeTrx internal) {
+      internal.insertAbsentMemberAsLastChild(name, value, trx.getRevisionNumber());
+    } else {
+      trx.insertObjectRecordAsLastChild(name, value);
     }
   }
 

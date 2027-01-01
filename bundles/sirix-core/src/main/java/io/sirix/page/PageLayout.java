@@ -633,6 +633,19 @@ public final class PageLayout {
   }
 
   /**
+   * Where the record of a populated slot starts, counted from the start of its page, for a loop that
+   * checks the place itself.
+   *
+   * @param memory a segment that has the whole page
+   * @param pageAt where the page starts in it
+   * @param slotIndex the slot index (0-1023)
+   */
+  public static long getRecordOffset(final MemorySegment memory, final long pageAt, final int slotIndex) {
+    return HEAP_START + Integer.toUnsignedLong(
+        memory.get(JAVA_INT_UNALIGNED, pageAt + dirEntryOffset(slotIndex) + DIRENTRY_OFF_HEAP_OFFSET));
+  }
+
+  /**
    * Read the data length from a slot directory entry. The length is stored in 3 bytes (unsigned,
    * big-endian packing within the 4-byte field). Byte layout:
    * [dataLength_b2][dataLength_b1][dataLength_b0][nodeKindId]

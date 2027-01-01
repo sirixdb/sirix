@@ -614,6 +614,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private ImplicitRevisionResolver implicitRevisions = ImplicitRevisionResolver.MOST_RECENT;
 
+  /**
+   * The member names of {@link #revision} that an object may have twice; {@code null} until it is
+   * asked for.
+   */
+  private volatile @Nullable Set<String> repeatedNames;
+
   /** Omitted root count, resolved only when a route needs exact cardinality. */
   private volatile long unstoredTopLevelRecordCount = -1L;
   private final ExecutionLifecycle executionLifecycle;
@@ -1881,6 +1887,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   @Override
   public Sequence executeGroupByCount(QueryContext ctx, String[] sourcePath, String groupField) throws QueryException {
+    refuseRepeatedNames(sourcePath, null, groupField);
     // An absent source path selects nothing. Brackit's VectorizedGroupByExpr treats null as
     // "unsupported", so return a supported empty result. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -2158,6 +2165,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executePredicateCount(QueryContext ctx, String[] sourcePath, PredicateNode predicate)
       throws QueryException {
+    refuseRepeatedNames(sourcePath, predicate);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return new Int64(0L);
@@ -2325,6 +2333,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executePredicateGroupByCount(QueryContext ctx, String[] sourcePath, PredicateNode predicate,
       String groupField) throws QueryException {
+    refuseRepeatedNames(sourcePath, predicate, groupField);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return new ItemSequence();
@@ -2406,6 +2415,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executeGroupByCountMulti(QueryContext ctx, String[] sourcePath, String[] groupFields,
       String[] outNames, String countName, PredicateNode predicate) throws QueryException {
+    refuseRepeatedNames(sourcePath, predicate, groupFields);
     // An absent source path selects nothing. Brackit's VectorizedGroupByExpr treats null as
     // "unsupported", so return a supported empty result. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -5747,6 +5757,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executePredicateAggregate(QueryContext ctx, String[] sourcePath, PredicateNode predicate, String func,
       String field) throws QueryException {
+    refuseRepeatedNames(sourcePath, predicate, field);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return statsToSequence(func, EMPTY_SOURCE_STATS);
@@ -6387,6 +6398,104 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final boolean present = computeSourcePathIsPresent(named);
     sourcePathPresenceCache.putIfAbsent(cacheKey, Boolean.valueOf(present));
     return present;
+  }
+
+  /**
+   * Whether an object may have a name twice that this evaluation uses, in its source path, its
+   * predicate or its fields (QRY-940). The kernels and the projection columns have both members, a
+   * query sees the first one; so every entry point leaves such an evaluation to the generic pipeline.
+   *
+   * <p>
+   * The names count wherever they stand in the document, because a kernel may know its fields by
+   * their name alone. A document without a repeated name costs one read of a field.
+   *
+   * @param fields the fields, each the names of a dereference chain joined with slashes
+   */
+  private boolean usesRepeatedName(final String @Nullable [] sourcePath, final @Nullable PredicateNode predicate,
+      final String @Nullable... fields) {
+    if (!hasPathSummary) {
+      return false; // Nothing knows it, see docs/KNOWN_LIMITATIONS.md.
+    }
+    final Set<String> repeated = repeatedNames();
+    if (repeated.isEmpty()) {
+      return false;
+    }
+    if (sourcePath != null) {
+      for (final String step : sourcePath) {
+        if (repeated.contains(step)) {
+          return true;
+        }
+      }
+    }
+    if (fields != null) {
+      for (final String field : fields) {
+        if (field != null && hasRepeatedStep(field, repeated)) {
+          return true;
+        }
+      }
+    }
+    if (predicate != null) {
+      final Set<String> used = new HashSet<>();
+      predicate.collectFields(used);
+      for (final String field : used) {
+        if (hasRepeatedStep(field, repeated)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * {@link #usesRepeatedName} for the entry points that Brackit calls: its expressions take
+   * {@code null} for an error, and only this signal makes them evaluate the generic pipeline.
+   */
+  private void refuseRepeatedNames(final String @Nullable [] sourcePath, final @Nullable PredicateNode predicate,
+      final String @Nullable... fields) {
+    if (usesRepeatedName(sourcePath, predicate, fields)) {
+      throw new VectorizedRouteRefusedException("an object may have a name of the query twice");
+    }
+  }
+
+  /**
+   * {@link #usesRepeatedName(String[], PredicateNode, String...)} for what a routed grouping adds.
+   */
+  private boolean usesRepeatedName(final String[] sourcePath, final GroupRouting routing) {
+    if (routing.membership() != null && usesRepeatedName(sourcePath, null, routing.membership().field())) {
+      return true;
+    }
+    if (routing.computed() != null) {
+      for (final ComputedLane lane : routing.computed()) {
+        if (usesRepeatedName(sourcePath, null, lane.fields())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean hasRepeatedStep(final String field, final Set<String> repeated) {
+    for (final String step : field.split("/", -1)) {
+      if (repeated.contains(step)) {
+        return true;
+      }
+    }
+    return repeated.contains(field); // A name may have a slash.
+  }
+
+  private Set<String> repeatedNames() {
+    if (wtx != null) {
+      return wtx.getPathSummary().repeatedNames();
+    }
+    final Set<String> known = repeatedNames;
+    if (known != null) {
+      return known;
+    }
+    try (var summary = session.openPathSummary(revision)) {
+      final Set<String> names = summary.repeatedNames();
+      repeatedNames = names;
+      return names;
+    }
   }
 
   /**
@@ -9684,6 +9793,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public @Nullable MaskedColumns maskedColumns(final String[] sourcePath, final long @Nullable [] rowKeys,
       final String[] fields, final boolean ownLanes) {
+    if (usesRepeatedName(sourcePath, null, fields)) {
+      return null;
+    }
     if (rowKeys != null && rowKeys.length == 0) {
       return maskedColumnsDecline("empty row mask");
     }
@@ -12562,6 +12674,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   @Override
   public Sequence executeCountDistinct(QueryContext ctx, String[] sourcePath, String field) throws QueryException {
+    refuseRepeatedNames(sourcePath, null, field);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return new Int64(0L);
@@ -13791,6 +13904,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executeBinaryAggregate(final QueryContext ctx, final String[] sourcePath, final String func,
       final String leftField, final String op, final String rightField) throws QueryException {
+    if (usesRepeatedName(sourcePath, null, leftField, rightField)) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -13944,6 +14060,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executeAggregate(QueryContext ctx, String[] sourcePath, String func, String field)
       throws QueryException {
+    refuseRepeatedNames(sourcePath, null, field);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return statsToSequence(func, EMPTY_SOURCE_STATS);
@@ -15595,6 +15712,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final String @Nullable [] keyRegexPattern, final String @Nullable [] keyRegexRepl,
       final long @Nullable [] keyDivMod, final boolean @Nullable [] keyStringify, final long @Nullable [] having,
       final @Nullable GroupRouting routing) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, groupFields) || usesRepeatedName(sourcePath, null, aggFields)
+        || (keyCondFields != null && usesRepeatedName(sourcePath, null, keyCondFields))
+        || (routing != null && usesRepeatedName(sourcePath, routing))) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -19222,6 +19344,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   public Sequence executeConstGroupAggregate(final QueryContext ctx, final String[] sourcePath,
       final PredicateNode predicateOrNull, final String[] funcs, final String[] aggFields, final long[] offsets,
       final String[] outNames) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, aggFields)) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -21692,6 +21817,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public long[] predicateScanRecordKeys(final String[] sourcePath, final PredicateNode predicateOrNull,
       final long limit) {
+    if (usesRepeatedName(sourcePath, predicateOrNull)) {
+      return null;
+    }
     try {
       if (projectionRegistryKey == null || !anyProjectionAvailable() || predicateOrNull == null) {
         return null;
@@ -21779,6 +21907,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public Sequence predicateScanFieldValues(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String returnField, final long limit) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, returnField)) {
+      return null;
+    }
     try {
       if (projectionRegistryKey == null || !anyProjectionAvailable() || predicateOrNull == null || returnField == null
           || wtx != null) {
@@ -21921,6 +22052,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   public long[] sortedScanRecordKeys(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String[] orderFields, final boolean[] descending, final long limit) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, orderFields)) {
+      return null;
+    }
     return sortedScanRecordKeys(sourcePath, predicateOrNull, orderFields, descending, limit, false);
   }
 
@@ -22378,6 +22512,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public Sequence executeRowMaterialize(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String[] fields, final String[] outNames, final int[] direct, final int[][] codes, final long[][] consts) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, fields)) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -22571,6 +22708,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public Sequence executeComputedAggregate(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String func, final String[] fields, final int[] code, final long[] consts) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, fields)) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {

@@ -16,6 +16,7 @@ import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.page.pax.RegionTable;
+import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -27,6 +28,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -101,8 +103,37 @@ final class RecordPageHeadConformanceTest {
       final byte[] changed = image.clone();
       changed[TEMPLATE_COUNT + 1] |= (byte) 0x80;
       changed[TEMPLATE_COUNT + 2] = (byte) extended;
-      assertRefused(changed, "extended structural");
+      // Each refusal names its cause: a byte that turns nothing on, or a bit that no reader knows.
+      assertRefused(changed, extended == 0
+          ? "extended structural-flags byte that turns nothing on"
+          : "unknown extended structural flags 0x" + Integer.toHexString(extended));
     }
+  }
+
+  @Test
+  @DisplayName("a page with its sibling keys in columns says so in the extended byte and gives the same records")
+  void siblingKeyColumnsInTheExtendedFlags() throws IOException {
+    final boolean before = PageKind.SIBLING_KEY_COLUMNS_ENABLED;
+    final byte[] image;
+    PageKind.SIBLING_KEY_COLUMNS_ENABLED = true;
+    try {
+      image = image("database-columns", true);
+    } finally {
+      PageKind.SIBLING_KEY_COLUMNS_ENABLED = before;
+    }
+    assertNotEquals(0, image[TEMPLATE_COUNT + 1] & 0x80, "the structural flags announce a second byte");
+    final int extended = image[TEMPLATE_COUNT + 2] & 0xFF;
+    assertNotEquals(0, extended, "the second byte turns a column on");
+    assertEquals(0, extended & ~0x03, "and nothing but the two sibling columns");
+    assertReadable(image);
+
+    // Read with the columns off for writing: a reader goes by the flags of the page alone.
+    final StringWriter records = new StringWriter();
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(temporary.resolve("database-columns"));
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      JsonSerializer.newBuilder(session, records).build().call();
+    }
+    assertEquals(json(), records.toString());
   }
 
   @ParameterizedTest(name = "chunked={0}")
@@ -157,7 +188,7 @@ final class RecordPageHeadConformanceTest {
   @Test
   @DisplayName("an intact page of another place is refused by the record read and the column read")
   void intactPageOfAnotherPlace() {
-    final Path database = create(true);
+    final Path database = create("database-true", true);
     for (final boolean columns : new boolean[] {false, true}) {
       Databases.clearGlobalCaches();
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
@@ -187,7 +218,7 @@ final class RecordPageHeadConformanceTest {
   @Test
   @DisplayName("a page of another place that several revisions wrote is refused, and nothing keeps hold of it")
   void intactPageOfAnotherPlaceInSeveralFragments() {
-    final Path database = create(true);
+    final Path database = create("database-true", true);
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
         final JsonResourceSession session = db.beginResourceSession(RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -267,7 +298,12 @@ final class RecordPageHeadConformanceTest {
 
   /** The stored image of document page 1. */
   private byte[] image(final boolean chunked) throws IOException {
-    final Path database = create(chunked);
+    return image("database-" + chunked, chunked);
+  }
+
+  /** The stored image of document page 1 of a new database with this directory name. */
+  private byte[] image(final String name, final boolean chunked) throws IOException {
+    final Path database = create(name, chunked);
     final long position;
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
         final JsonResourceSession session = db.beginResourceSession(RESOURCE);
@@ -284,8 +320,7 @@ final class RecordPageHeadConformanceTest {
     }
   }
 
-  private Path create(final boolean chunked) {
-    final Path database = temporary.resolve("database-" + chunked);
+  private static String json() {
     final StringBuilder json = new StringBuilder("[");
     for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
       json.append(recordIndex == 0
@@ -297,6 +332,11 @@ final class RecordPageHeadConformanceTest {
           .append(recordIndex)
           .append('}');
     }
+    return json.append(']').toString();
+  }
+
+  private Path create(final String name, final boolean chunked) {
+    final Path database = temporary.resolve(name);
     final boolean previous = ChunkedBodyConfig.setEnabledForTesting(chunked);
     try {
       Databases.createJsonDatabase(new DatabaseConfiguration(database));
@@ -304,7 +344,7 @@ final class RecordPageHeadConformanceTest {
         db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
         try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
             final JsonNodeTrx writer = session.beginNodeTrx()) {
-          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()));
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json()));
         }
       }
     } finally {

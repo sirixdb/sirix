@@ -46,6 +46,24 @@ final class HOTStraddlingLastChildTest {
   }
 
   /**
+   * The last key goes to a leaf with keys on both sides of a bit in front of its node's first one:
+   * {2095, 22b2} at bit 6 below a node on bits 7 and 8. The page has room for the key, but the limit
+   * splits the leaf, and its halves have no place below the node. The second stream does so with the
+   * limit of the aggregate tree.
+   */
+  @ParameterizedTest
+  @CsvSource({"4128, 22b2 517c 53e6 533e 2575 25c4 2325 23df 238a 2095 25fe 25b0 24da 206f",
+      "8256, 53a0 5508 5459 4ba7 4103 4bc6 4ba2 4bfb 531b 5d46 5692 59ec 4bc1 53dc 597e 5358 5cb4 524c 5351 4293 "
+          + "50ed 522e"})
+  @Verifies("FMT-604")
+  void aLeafThatIsFullByItsLimitDoesNotTakeAKeyInPlace(final int limit, final String keys) {
+    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), IndexType.TEMPORAL_AGGREGATE,
+        VersioningType.SLIDING_SNAPSHOT, limit)) {
+      trie.play(keys.replace(" ", "/2040 ") + "/2040 C");
+    }
+  }
+
+  /**
    * A node with {@code children} children: small leaves 4600, 4601, … and as the last one a leaf with
    * keys below 50 and above. The node branches on bit 7 first (01 of the first byte), the last leaf
    * spans bit 3 (10).

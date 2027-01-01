@@ -24,6 +24,7 @@ package io.sirix.access.trx.node.json;
 import io.sirix.access.trx.node.NodeRevisions;
 import io.sirix.cache.PageGuard;
 import io.sirix.service.FailedLoad;
+import io.sirix.service.json.JsonText;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import io.sirix.utils.Utf8;
 import com.fasterxml.jackson.core.JsonParser;
@@ -137,6 +138,7 @@ import io.sirix.service.json.replay.JsonReplaySideState;
 import io.sirix.service.json.replay.JsonRevisionStream;
 import io.sirix.service.json.replay.JsonSourceSideState;
 import io.sirix.index.projection.ProjectionIndexChangeListener;
+import io.sirix.index.path.summary.MemberLookup;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.interval.json.JsonValidTimeIndexListener;
 import io.sirix.service.json.replay.JsonReplayTransitionValidator;
@@ -224,6 +226,9 @@ final class JsonNodeTrxImpl extends
    * Determines if a value can be replaced, used for replacing an object record.
    */
   private boolean canRemoveValue;
+
+  /** What the caller of the running insert knows about the new member's name. */
+  private MemberLookup memberLookup = MemberLookup.NONE;
 
   /**
    * @return {@code true} when the cursor is positioned on the synthetic primitive-value child of a
@@ -401,7 +406,7 @@ final class JsonNodeTrxImpl extends
     }
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootJsonToken, () -> {
-      final var peekedJsonToken = reader.peek();
+      final var peekedJsonToken = JsonText.strict(reader).peek();
       if (peekedJsonToken != JsonToken.BEGIN_OBJECT && peekedJsonToken != JsonToken.BEGIN_ARRAY) {
         throw new SirixUsageException("JSON to insert must begin with an array or object.");
       }
@@ -1076,6 +1081,27 @@ final class JsonNodeTrxImpl extends
     throw new IllegalArgumentException("Unexpected ObjectRecordValue kind: " + value.getKind());
   }
 
+  @Override
+  public JsonNodeTrx insertAbsentMemberAsLastChild(final String key, final ObjectRecordValue<?> value,
+      final int lookedUpIn) {
+    if (lock != null) {
+      lock.lock();
+    }
+    try {
+      memberLookup = lookedUpIn == getRevisionNumber()
+          ? MemberLookup.ABSENT_NOW
+          : lookedUpIn == storageEngineWriter.getRevisionToRepresent()
+              ? MemberLookup.ABSENT_BEFORE
+              : MemberLookup.NONE;
+      return insertObjectRecordAsLastChild(key, value);
+    } finally {
+      memberLookup = MemberLookup.NONE;
+      if (lock != null) {
+        lock.unlock();
+      }
+    }
+  }
+
   /**
    * P2 fused-structural emission: insert a single OBJECT_NAMED_OBJECT (kindId 52) or
    * OBJECT_NAMED_ARRAY (kindId 53) record as the first child of the current OBJECT cursor.
@@ -1129,6 +1155,7 @@ final class JsonNodeTrxImpl extends
       }
 
       adaptNodesAndHashesForInsertAsChild(nodeKey, parentKey, leftSibKey, rightSibKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       moveTo(nodeKey);
 
@@ -1150,6 +1177,15 @@ final class JsonNodeTrxImpl extends
       if (lock != null) {
         lock.unlock();
       }
+    }
+  }
+
+  /**
+   * A member was linked into an object: its path class gets the flag if it repeats a name (TXN-914).
+   */
+  private void noteMemberAdded(final long pathNodeKey, final long objectKey, final long memberKey) {
+    if (buildPathSummary) {
+      pathSummaryWriter.memberAdded(pathNodeKey, objectKey, memberKey, memberLookup);
     }
   }
 
@@ -1502,6 +1538,7 @@ final class JsonNodeTrxImpl extends
       }
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       if (!nodeHashing.isBulkInsert()) {
         adaptUpdateOperationsForInsert(id, nodeKey);
@@ -1748,6 +1785,7 @@ final class JsonNodeTrxImpl extends
       }
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       if (!nodeHashing.isBulkInsert()) {
         adaptUpdateOperationsForInsert(id, nodeKey);
@@ -1802,6 +1840,7 @@ final class JsonNodeTrxImpl extends
           createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       adaptNodesAndHashesForInsertAsChild(nodeKey, parentKey, leftSibKey, rightSibKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       if (indexController.hasAnyPrimitiveIndex()) {
         notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT,
@@ -1868,6 +1907,7 @@ final class JsonNodeTrxImpl extends
           createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       // Fused records carry the inline primitive on the same slot; path-statistics must observe
       // the value exactly like the non-fused insertPrimitiveAsSibling path does.
@@ -2043,6 +2083,7 @@ final class JsonNodeTrxImpl extends
           createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       recordFusedPrimitiveStat(pathNodeKey, value, text, nodeKey);
 
@@ -3065,6 +3106,21 @@ final class JsonNodeTrxImpl extends
     return null;
   }
 
+  /**
+   * The moved subtree is linked at its new place, and its records still have their old path classes.
+   */
+  private void adaptPathsForMove(final long movedNodeKey, final long formerParentKey, final long newParentKey) {
+    final boolean member = nodeReadOnlyTrx.getKind().playsObjectKeyRole();
+    if (member) {
+      pathSummaryWriter.memberRemoved(nodeReadOnlyTrx.getPathNodeKey(), formerParentKey);
+    }
+    pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
+    if (member) {
+      nodeReadOnlyTrx.moveTo(movedNodeKey);
+      noteMemberAdded(nodeReadOnlyTrx.getPathNodeKey(), newParentKey, movedNodeKey);
+    }
+  }
+
   @Override
   public JsonNodeTrx moveSubtreeToFirstChild(final long fromKey) {
     if (lock != null) {
@@ -3148,7 +3204,7 @@ final class JsonNodeTrxImpl extends
 
           // Re-attribute every path-bearing record, including anonymous and fused arrays.
           if (buildPathSummary && originalParentKey != nodeAnchor.getNodeKey()) {
-            pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
+            adaptPathsForMove(movedNodeKey, originalParentKey, newParentKey);
           }
 
           // Adapt index-structures (after move).
@@ -3276,7 +3332,7 @@ final class JsonNodeTrxImpl extends
 
           // Re-attribute every path-bearing record, including anonymous and fused arrays.
           if (buildPathSummary && originalParentKey != parentKey) {
-            pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
+            adaptPathsForMove(movedNodeKey, originalParentKey, newParentKey);
           }
 
           // Adapt index-structures (after move).
@@ -3689,6 +3745,9 @@ final class JsonNodeTrxImpl extends
         }
 
         if (node.getKind().playsObjectKeyRole()) {
+          if (buildPathSummary) {
+            pathSummaryWriter.memberRemoved(((NameNode) node).getPathNodeKey(), removedParentKey);
+          }
           removeName();
         } else {
           removeValue();
@@ -4193,6 +4252,7 @@ final class JsonNodeTrxImpl extends
 
       // Adapt path summary.
       if (buildPathSummary) {
+        pathSummaryWriter.memberRemoved(oldPathNodeKey, node.getParentKey());
         // OBJECT_NAMED_ARRAY's pathNodeKey points at the `__array__/ARRAY`
         // layer (one level deeper than the field-name OBJECT_KEY entry). Renaming the field
         // means renaming the OBJECT_KEY parent of that ARRAY entry — the ARRAY entry itself
@@ -4229,6 +4289,7 @@ final class JsonNodeTrxImpl extends
       if (updateHashes) {
         hashes.finish();
       }
+      noteMemberAdded(nameNode.getPathNodeKey(), node.getParentKey(), node.getNodeKey());
       if (buildPathSummary) {
         for (final var listener : indexController.getChangeListenerSnapshot()) {
           listener.pathSummaryImported(true);
@@ -5020,6 +5081,7 @@ final class JsonNodeTrxImpl extends
     final var importedPaths = side.importPaths(storageEngineWriter);
     if (pathSummaryWriter != null) {
       pathSummaryWriter.getPathSummary().applyImportedChanges(importedPaths.records(), importedPaths.logicalRoots());
+      pathSummaryWriter.forgetMembers();
     }
     return importedPaths;
   }

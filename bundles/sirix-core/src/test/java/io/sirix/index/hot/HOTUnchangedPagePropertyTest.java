@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.LongStream;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 /**
  * TXN-313 and the index contents over generated histories. {@link HOTIndexHistory} compares each
@@ -29,6 +30,7 @@ import java.util.stream.LongStream;
  * content changed, found by reading the trie after every operation instead of asking the writer.
  */
 @Verifies("TXN-313")
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class HOTUnchangedPagePropertyTest {
 
   /** Dense ids over several leaves, whose nodes tell only the low bits apart. */

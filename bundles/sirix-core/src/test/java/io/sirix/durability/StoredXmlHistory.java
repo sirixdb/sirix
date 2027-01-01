@@ -59,6 +59,10 @@ public final class StoredXmlHistory implements ModelledHistory {
   /** The elements of a record that the projection holds, in stores that have one. */
   private static final List<String> PROJECTED = List.of("name", "note");
 
+  /** FMT-505: the type name of the resource has one occurrence in each of them. */
+  private static final List<NodeKind> TYPE_NAME_DICTIONARIES =
+      List.of(NodeKind.ELEMENT, NodeKind.ATTRIBUTE, NodeKind.NAMESPACE, NodeKind.PROCESSING_INSTRUCTION);
+
   private final Plan plan;
   /** Whether the store has a projection. */
   private final boolean projection;
@@ -455,6 +459,9 @@ public final class StoredXmlHistory implements ModelledHistory {
               ? reader.getDeweyID()
               : null;
           same(true, reader.moveToFirstChild(), "the document has a node");
+          for (final NodeKind kind : TYPE_NAME_DICTIONARIES) {
+            same(1L, reader.getNameCount("xs:untyped", kind), "the type name among the names of " + kind);
+          }
           node(reader, root, 0, -1);
           same(false, reader.moveToRightSibling(), "the document has a second node");
           for (final Node node : root.all()) {

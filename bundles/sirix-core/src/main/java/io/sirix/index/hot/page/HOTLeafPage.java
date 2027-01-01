@@ -5195,19 +5195,53 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Last reference this page was cached under. Volatile: written by the caching thread, read by the
-   * transaction tearing down its page containers, with no lock between them.
+   * The key of a page that no cache has admitted (MEM-205). A field of its own for that would make
+   * every leaf eight bytes larger; the key field has room for it: it holds this reference from the
+   * birth of the page to its first admission and never again. No cache holds a page under it.
    */
-  private volatile PageReference lastCacheKey;
+  private static final PageReference NEVER_CACHED = new PageReference();
+
+  /**
+   * Last reference this page was cached under, {@code null} after its mapping was removed, and
+   * {@link #NEVER_CACHED} before the first admission. Volatile: written by the caching thread, read
+   * by the transaction tearing down its page containers, with no lock between them.
+   *
+   * <p>
+   * Writers are the cache alone: the admission, inside the per-key compute that publishes the
+   * mapping, and the detachments that forget the key. Readers hold no lock. What they get is the
+   * reference and nothing behind it that changes: they compare it by identity, or hand it to the
+   * cache's map as a key, which reads the five numbers of its identity. Those were written before the
+   * reference became a key and stay as they are while it is one, and this field is written after
+   * that, so the volatile read that brings the reference brings them too. No reader follows the
+   * reference to its page, its fragments or its log entry.
+   */
+  // Sonar S3077 asks for more than a volatile reference when the object behind it is shared and
+  // changes. Here only the reference is published; see above. An atomic holder would be one more
+  // object for every leaf.
+  @SuppressWarnings("java:S3077")
+  private volatile PageReference lastCacheKey = NEVER_CACHED;
 
   @Override
   public PageReference lastCacheKey() {
-    return lastCacheKey;
+    final PageReference key = lastCacheKey;
+    return key == NEVER_CACHED
+        ? null
+        : key;
   }
 
   @Override
   public void setLastCacheKey(final PageReference cacheKey) {
+    // To forget a key is no admission: a page that was never cached stays one. Only the thread that
+    // admits a page takes it out of that state, before its mapping is published.
+    if (cacheKey == null && lastCacheKey == NEVER_CACHED) {
+      return;
+    }
     this.lastCacheKey = cacheKey;
+  }
+
+  @Override
+  public boolean neverCached() {
+    return lastCacheKey == NEVER_CACHED;
   }
 
   @Override
