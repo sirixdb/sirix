@@ -32,6 +32,10 @@ import java.util.Set;
  * <p>
  * Registered signatures are defined in {@link XMLFun}.
  * </p>
+ * <p>
+ * The index becomes part of the write transaction of the resource and is saved by its commit. A query
+ * that changes nothing else has to call {@code sdb:commit($doc)} afterwards to keep it.
+ * </p>
  *
  * @author Max Bechtold
  * @author Johannes Lichtenberger

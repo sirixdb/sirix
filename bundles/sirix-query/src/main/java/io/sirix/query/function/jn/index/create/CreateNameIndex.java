@@ -37,6 +37,11 @@ import java.util.Optional;
  * <li><code>jn:create-name-index($doc as json-item()) as json-item()</code></li>
  * </ul>
  *
+ * <p>
+ * The index becomes part of the write transaction of the resource and is saved by its commit. A query
+ * that changes nothing else has to call {@code sdb:commit($doc)} afterwards to keep it.
+ * </p>
+ *
  * @author Johannes Lichtenberger
  *
  */

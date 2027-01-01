@@ -10,6 +10,10 @@
   A rename that gives descendants new path classes also moves their PATH and CAS postings.
   No stored byte changes its form.
 
+- Add [REST-227](REST-api.md#rest-227--a-query-request-that-fails-saves-nothing). A query request that
+  ends with an error saves nothing it has not committed itself, whoever opened the writer. Successful
+  requests, embedded callers and the command line are not affected. No stored byte changes its form.
+
 - Add [REST-226](REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes). The rights
   of a REST query are decided where the engine admits a writer or creates, replaces or removes a
   resource or a database, per database and without naming a function. A query opens no file, directory

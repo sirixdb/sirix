@@ -229,8 +229,12 @@ paths:
         (or `If-None-Match`, or a request `ETag`) is refused with 400; send a
         conditional query to `/{database}/{resource}`. A query without a precondition may not write
         to a resource configured with `requirePreconditions`: the write is
-        refused with 428 before it starts, and everything the query had not
-        yet committed is rolled back.
+        refused with 428 before it starts.
+
+        A query that fails or is refused saves nothing it has not committed
+        itself (REST-227): everything else is rolled back before the answer. An
+        index created by a query that changes nothing else is saved only when
+        the query commits it with `sdb:commit`.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.

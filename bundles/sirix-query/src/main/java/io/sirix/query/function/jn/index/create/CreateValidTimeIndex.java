@@ -49,6 +49,10 @@ import java.util.Set;
  * {@code /[]/<validFrom>} and {@code /[]/<validTo>} built from the resource's valid-time field
  * names. The index uses the canonical HOT trie and its order-preserving range scans.
  * </p>
+ * <p>
+ * The index becomes part of the write transaction of the resource and is saved by its commit. A query
+ * that changes nothing else has to call {@code sdb:commit($doc)} afterwards to keep it.
+ * </p>
  *
  * @author Johannes Lichtenberger
  */

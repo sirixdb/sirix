@@ -16,7 +16,8 @@
 - Fix: `SirixQueryContext.applyUpdates` refuses a timestamp the automatic commit could not record before it
   opens a writer, and `PUT` reads the parameter before it touches the storage.
 - Not fixed: the JSON store still commits staged changes on close when an automatic commit fails for
-  another reason, such as an I/O error.
+  another reason, such as an I/O error. The server no longer does since
+  [REST-227](../../spec/REST-api.md#rest-227--a-query-request-that-fails-saves-nothing).
 - Why tests missed it: tests of a refused timestamp looked at the status of the update route. None asked
   what a refused query or `PUT` left behind, and none closed the store before reading the history.
 - Regression test: `QueryCommitTimestampTest` reads the history after the stores are closed, and
