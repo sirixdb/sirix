@@ -27,6 +27,7 @@ import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 
 import java.io.IOException;
+import java.lang.management.CompilationMXBean;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
@@ -41,6 +42,9 @@ import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.ToLongFunction;
+import java.util.regex.Pattern;
+
+import javax.management.ObjectName;
 
 /**
  * Counts what a read costs on pages of today's form and on row pages (FMT-272, <em>Work</em>): the
@@ -59,6 +63,12 @@ import java.util.function.ToLongFunction;
  * {@code allocation} prints the bytes that the thread allocates.
  */
 public final class RowReadCounts {
+
+  private static final int WARMUP_PARTS = 4;
+  private static final int MOST_ATTEMPTS = 30;
+  private static final int ROUNDS_ALONE = 10;
+  /** What the diagnostic command says when no compilation runs and none waits. */
+  private static final Pattern QUIET = Pattern.compile("Current compiles:\\s+C1 compile queue:\\s+Empty\\s+C2 compile queue:\\s+Empty");
 
   /** Operations of a batch. */
   static final int OPERATIONS = 2_048;
@@ -252,11 +262,13 @@ public final class RowReadCounts {
   }
 
   private static long openEveryPage(final JsonResourceSession session, final int pages, final String[] arguments,
-      final boolean callgrind, final int warmup, final int batches) throws IOException, InterruptedException {
+      final boolean callgrind, final int warmup, final int batches) throws Exception {
     long sum = 0;
-    for (int round = 0; round < warmup; round++) {
-      sum += open(session, pages);
-    }
+    settle(() -> {
+      for (int round = 0; round < warmup; round++) {
+        open(session, pages);
+      }
+    });
     if (callgrind) {
       System.gc();
       control("--instr=on");
@@ -312,10 +324,14 @@ public final class RowReadCounts {
       final Map<String, Work> works = arguments[3].equals("OPEN")
           ? Map.of("nothing", new Work((_, key) -> key, new long[OPERATIONS]))
           : works(cursor, arguments[3]);
-      for (int round = 0; round < warmup; round++) {
-        for (final Work work : works.values()) {
-          sum += run(work, cursor);
-        }
+      for (int part = 0; part < WARMUP_PARTS; part++) {
+        settle(() -> {
+          for (int round = 0; round < warmup / WARMUP_PARTS; round++) {
+            for (final Work work : works.values()) {
+              run(work, cursor);
+            }
+          }
+        });
       }
       if (callgrind) {
         // The first round with instrumentation also pays for starting the control process.
@@ -328,7 +344,11 @@ public final class RowReadCounts {
         if (arguments[3].equals("OPEN")) {
           break;
         }
-        sum += run(work.getValue(), cursor);
+        settle(() -> {
+          for (int round = 0; round < ROUNDS_ALONE; round++) {
+            run(work.getValue(), cursor);
+          }
+        });
         if (callgrind) {
           System.gc();
           final long collections = collections();
@@ -336,9 +356,11 @@ public final class RowReadCounts {
           // The simulated caches start empty; what fills them belongs to no operation.
           sum += run(work.getValue(), cursor);
           control("--dump=warm"); // zero would leave what the compiler thread has done so far in the count
+          final long compilation = compilation();
           for (int batch = 0; batch < batches; batch++) {
             sum += run(work.getValue(), cursor);
           }
+          requireNoCompilation(compilation, work.getKey());
           control("--dump=" + work.getKey());
           control("--instr=off");
           if (collections() != collections) {
@@ -368,6 +390,50 @@ public final class RowReadCounts {
 
   static long allocated() {
     return ((ThreadMXBean) ManagementFactory.getThreadMXBean()).getCurrentThreadAllocatedBytes();
+  }
+
+  /** Some rounds of what is counted. */
+  @FunctionalInterface
+  interface Rounds {
+    void run() throws Exception;
+  }
+
+  /**
+   * Run until the compiler makes nothing more of it. Under valgrind a compilation takes many seconds, and on one processor the
+   * thread that runs the operations leaves little of it to the compiler. Without waiting, a count has a part in which
+   * code of the first compiler still runs, and that part is another one in each process.
+   */
+  static void settle(final Rounds rounds) throws Exception {
+    final CompilationMXBean compiler = ManagementFactory.getCompilationMXBean();
+    long before;
+    int attempts = 0;
+    do {
+      before = compiler.getTotalCompilationTime();
+      rounds.run();
+      while (compiles()) {
+        Thread.sleep(50);
+      }
+      attempts++;
+    } while (compiler.getTotalCompilationTime() != before && attempts < MOST_ATTEMPTS);
+  }
+
+  private static boolean compiles() throws Exception {
+    final String queues = (String) ManagementFactory.getPlatformMBeanServer()
+                                                    .invoke(
+                                                        new ObjectName("com.sun.management:type=DiagnosticCommand"),
+                                                        "compilerQueue", null, null);
+    return !QUIET.matcher(queues).find();
+  }
+
+  /** Time that the compiler has used. When a count changes it, the count has a part in other code. */
+  static long compilation() {
+    return ManagementFactory.getCompilationMXBean().getTotalCompilationTime();
+  }
+
+  static void requireNoCompilation(final long before, final String operation) {
+    if (compilation() != before) {
+      System.out.println("compiled while " + operation + " was counted");
+    }
   }
 
   static long collections() {

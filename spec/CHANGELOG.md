@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-263](FMT-disk-format.md#fmt-263--value-classes): what a read of a stored time may cost, and that a comparison
+  with one makes no array. No image changes.
 - Add [FMT-278](FMT-disk-format.md#fmt-278--packed-text-columns): a text column of a row page can have the numbers or the
   letters of its texts in bits. Bits 1 and 6 of a text descriptor, which FMT-262 and FMT-269 kept free, say so. Amend FMT-272, rule 3: every thread can read and
   release a page that another one opened, whatever its size.

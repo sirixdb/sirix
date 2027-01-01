@@ -51,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * opened does not grow with its records.
  */
 @Isolated
+@Verifies("FMT-263")
 @Verifies("FMT-272")
 final class RowReadAllocationBudgetTest {
 

@@ -183,27 +183,35 @@ final class RowAxisCounts {
           ? max + 1
           : from + PAGE;
       final Map<String, Walk> walks = walks(cursor, from, to);
-      for (int round = 0; round < warmup; round++) {
-        for (final Walk walk : walks.values()) {
-          run(walk, cursor, from, to);
-        }
+      for (int part = 0; part < 4; part++) {
+        RowReadCounts.settle(() -> {
+          for (int round = 0; round < Math.max(1, warmup / 4); round++) {
+            for (final Walk walk : walks.values()) {
+              run(walk, cursor, from, to);
+            }
+          }
+        });
       }
       control("--instr=on");
       control("--dump=settle");
       control("--instr=off");
       for (final Map.Entry<String, Walk> walk : walks.entrySet()) {
         // Alone, too: the compiler looks at a walk again when no other one comes between, and that must not be counted.
-        for (int round = 0; round <= warmup; round++) {
-          run(walk.getValue(), cursor, from, to);
-        }
+        RowReadCounts.settle(() -> {
+          for (int round = 0; round <= warmup / 4; round++) {
+            run(walk.getValue(), cursor, from, to);
+          }
+        });
         System.gc();
         control("--instr=on");
         run(walk.getValue(), cursor, from, to);
         control("--dump=warm"); // zero would leave what the compiler thread has done so far in the count
+        final long compilation = RowReadCounts.compilation();
         long nodes = 0;
         for (int batch = 0; batch < batches; batch++) {
           nodes += run(walk.getValue(), cursor, from, to);
         }
+        RowReadCounts.requireNoCompilation(compilation, walk.getKey());
         control("--dump=" + walk.getKey() + "/" + nodes);
         control("--instr=off");
       }

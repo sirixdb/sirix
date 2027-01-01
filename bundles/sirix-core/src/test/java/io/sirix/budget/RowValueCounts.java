@@ -220,13 +220,21 @@ public final class RowValueCounts {
         final JsonResourceSession session = database.beginResourceSession("resource");
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
       final Map<String, Work> works = works(cursor);
-      for (int round = 0; round < warmup; round++) {
-        for (final Work work : works.values()) {
-          sum += run(work, cursor);
-        }
+      for (int part = 0; part < 4; part++) {
+        RowReadCounts.settle(() -> {
+          for (int round = 0; round < warmup / 4; round++) {
+            for (final Work work : works.values()) {
+              run(work, cursor);
+            }
+          }
+        });
       }
       for (final Map.Entry<String, Work> work : works.entrySet()) {
-        sum += run(work.getValue(), cursor);
+        RowReadCounts.settle(() -> {
+          for (int round = 0; round < 10; round++) {
+            run(work.getValue(), cursor);
+          }
+        });
         if (callgrind) {
           System.gc();
           final long collections = RowReadCounts.collections();
@@ -234,9 +242,11 @@ public final class RowValueCounts {
           // The simulated caches start empty; what fills them belongs to no operation.
           sum += run(work.getValue(), cursor);
           RowReadCounts.control("--dump=warm"); // zero would leave what the compiler thread has done so far in the count
+          final long compilation = RowReadCounts.compilation();
           for (int batch = 0; batch < batches; batch++) {
             sum += run(work.getValue(), cursor);
           }
+          RowReadCounts.requireNoCompilation(compilation, work.getKey());
           RowReadCounts.control("--dump=" + work.getKey());
           RowReadCounts.control("--instr=off");
           if (RowReadCounts.collections() != collections) {
