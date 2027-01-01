@@ -65,7 +65,6 @@ all forms are equal.
 
 Only for keys without any gap is the portable form shorter, because it stores a run as its two ends.
 
-
 **Whole stores.** The 71 databases of the format corpus take 10,310,457 bytes instead of 10,428,156 (−1.1 %); 69 are smaller, none is larger. Few lists there are long: 153 of 7,270.
 As they are stored, after their changes, these take 30,409 bytes instead of 119,975. For the other forms the lists of 70 databases were written anew:
 
@@ -151,8 +150,14 @@ No index reads that way today, and none does with the candidate.
 None of these reads takes more instructions than today. For a common key one of the lists is compared as its keys come out of the packed bits; when both
 were written out first, two lists of 1,000 with gaps to 1,000 took 12,177.
 
-**Keys of the live names** (reading the list of one dictionary when it is opened): 20 names 2,724 → 1,407 instructions, 200 names 12,854 → 7,767, 2,000 names 112,456 → 71,344;
-allocated 816 → 144, 1,176 → 144, 4,776 → 144.
+**Keys of the live names**, the list of one dictionary, read when it is opened:
+
+| Names | Instructions | Allocated |
+|---|---:|---:|
+| 20, every second number | 2,631 → 1,331 | 816 → 192 |
+| 200 | 12,761 → 7,492 | 1,176 → 192 |
+| 2,000 | 112,370 → 69,258 | 4,776 → 192 |
+| 200, gaps to 30 | 12,760 → 11,466 | 1,176 → 192 |
 
 ## The writer
 
