@@ -291,11 +291,14 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     final List<XmlNodeTrx> xmlWriters;
     try {
       WriterAdmission.prepare(pending.list(), withoutWriter, evaluationRecord);
-      final boolean xml = hasXmlTargets;
       final Map<ResourceId, NodeTrx> taken = WriterAdmission.takeInOrder(pending.list(), withoutWriter);
-      xmlWriters = taken.isEmpty()
-          ? applyTo(pending.list(), xml, taken)
-          : WriterAdmission.applyWith(taken, () -> applyTo(pending.list(), xml, taken));
+      if (hasXmlTargets) {
+        xmlWriters = applyXmlUpdates(pending.list(), taken);
+      } else {
+        queryContextDelegate.applyUpdates();
+        xmlWriters = Collections.emptyList();
+      }
+      WriterAdmission.giveBackUnused(taken);
     } catch (final RuntimeException | Error failure) {
       for (final ResourceSession<?, ?> session : withoutWriter) {
         final Optional<? extends NodeTrx> opened = session.getNodeTrx();
@@ -361,19 +364,6 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
             "commitTimestamp: resource '" + config.getName() + "' is not configured for custom commit timestamps.");
       }
     }
-  }
-
-  /**
-   * @param taken the writers that are open already for these updates
-   * @return the writers of the changed XML resources
-   */
-  private List<XmlNodeTrx> applyTo(final List<UpdateOp> operations, final boolean hasXmlTargets,
-      final Map<ResourceId, NodeTrx> taken) {
-    if (hasXmlTargets) {
-      return applyXmlUpdates(operations, taken);
-    }
-    queryContextDelegate.applyUpdates();
-    return Collections.emptyList();
   }
 
   /** Hold every XML writer through operation application and final text normalization. */
@@ -511,7 +501,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
 
   /** Saves every resource the updates changed, one after the other (QRY-812). */
   private void commitChanges(final List<UpdateOp> updateList, final List<XmlNodeTrx> xmlWriters) {
-    final List<CommittedResource> committed = new ArrayList<>(1);
+    final List<SavedResource> committed = new ArrayList<>(1);
     try {
       for (final UpdateOp operation : updateList) {
         // The session has none once it is committed, so a further update of the resource finds none.
@@ -530,7 +520,12 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
       if (committed.isEmpty()) {
         throw failure;
       }
-      final PartialCommitException report = new PartialCommitException(committed, givenUp, failure);
+      final List<CommittedResource> saved = new ArrayList<>(committed.size());
+      for (final SavedResource resource : committed) {
+        final ResourceConfiguration settings = resource.session().getResourceConfig();
+        saved.add(new CommittedResource(WriterAdmission.databaseOf(settings), settings.getName(), resource.revision()));
+      }
+      final PartialCommitException report = new PartialCommitException(saved, givenUp, failure);
       if (failure instanceof Error error) {
         error.addSuppressed(report);
         throw error;
@@ -539,12 +534,13 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     }
   }
 
-  private void commit(final NodeTrx writer, final List<CommittedResource> committed) {
+  /** What a commit has saved. The names are only needed if a later commit fails. */
+  private record SavedResource(ResourceSession<?, ?> session, int revision) {}
+
+  private void commit(final NodeTrx writer, final List<SavedResource> committed) {
     writer.commit(commitMessage, commitTimestamp);
     final ResourceSession<?, ?> session = writer.getResourceSession();
-    final ResourceConfiguration resource = session.getResourceConfig();
-    committed.add(new CommittedResource(WriterAdmission.databaseOf(resource), resource.getName(),
-        session.getMostRecentRevisionNumber()));
+    committed.add(new SavedResource(session, session.getMostRecentRevisionNumber()));
     evaluationRecord.committed(session);
     invalidateStatisticsForResource(writer);
     writer.close();
@@ -562,7 +558,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
    * @return the resources whose changes are given up, as the report of the failure names them
    */
   private static List<String> giveUpChanges(final List<UpdateOp> updateList, final List<XmlNodeTrx> xmlWriters,
-      final List<CommittedResource> committed, final Throwable failure) {
+      final List<SavedResource> committed, final Throwable failure) {
     final Set<ResourceSession<?, ?>> givenUp = Collections.newSetFromMap(new IdentityHashMap<>());
     final List<String> names = new ArrayList<>();
     for (final UpdateOp operation : updateList) {
@@ -580,22 +576,21 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     return names;
   }
 
-  private static void giveUp(final NodeTrx writer, final List<CommittedResource> committed,
+  private static void giveUp(final NodeTrx writer, final List<SavedResource> committed,
       final Set<ResourceSession<?, ?>> givenUp, final List<String> names, final Throwable failure) {
     final ResourceSession<?, ?> session = writer.getResourceSession();
     if (!givenUp.add(session)) {
       return;
     }
     WriterRelease.rollbackAndClose(writer, failure);
-    final ResourceConfiguration resource = session.getResourceConfig();
-    final String database = WriterAdmission.databaseOf(resource);
-    for (final CommittedResource saved : committed) {
+    for (final SavedResource saved : committed) {
       // Saved, and only its writer could not be closed.
-      if (saved.databaseName().equals(database) && saved.resourceName().equals(resource.getName())) {
+      if (saved.session() == session) {
         return;
       }
     }
-    names.add("resource '" + resource.getName() + "' in database '" + database + "'");
+    final ResourceConfiguration resource = session.getResourceConfig();
+    names.add("resource '" + resource.getName() + "' in database '" + WriterAdmission.databaseOf(resource) + "'");
   }
 
   /**

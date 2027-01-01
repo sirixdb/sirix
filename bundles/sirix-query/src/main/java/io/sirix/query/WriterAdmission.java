@@ -15,9 +15,9 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.query.function.sdb.SDBFun;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.XmlDBNode;
+import io.sirix.settings.Fixed;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -27,7 +27,6 @@ import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.function.Supplier;
 
 /**
  * The one way in which a query takes the writer of a resource ({@code spec: QRY-811}).
@@ -44,8 +43,8 @@ public final class WriterAdmission {
   /** In the place of a revision: the change continues what the writer holds. */
   private static final int WRITER_CONTENT = -1;
 
-  /** The writers taken before the updates are applied that none of them has asked for yet. */
-  private static final ScopedValue<Set<NodeTrx>> UNUSED = ScopedValue.newInstance();
+  /** The revision before the first content. No item was read from it, so no writer continues it. */
+  private static final int EMPTY_REVISION = 0;
 
   private WriterAdmission() {
     throw new AssertionError();
@@ -88,27 +87,19 @@ public final class WriterAdmission {
   }
 
   /**
-   * Applies updates whose writers are taken already. A JSON update that finds nothing to change does not
-   * ask for its writer; a writer that none has asked for is given back, so that its resource gets no
-   * revision, as if it had not been taken.
+   * Gives back the JSON writers of {@link #takeInOrder} that no update has asked for: an update that finds
+   * nothing to change does not ask. Its resource gets no revision, as if the writer had not been taken. A
+   * writer that was asked for stands on the item to change, or holds a change.
    *
-   * @param taken what {@link #takeInOrder} has returned
-   * @param updates applies the updates
-   * @param <V> the type of the result
-   * @return the result of {@code updates}
+   * @param taken the writers by resource, after the updates are applied
    */
-  static <V> V applyWith(final Map<ResourceId, NodeTrx> taken, final Supplier<V> updates) {
-    final Set<NodeTrx> unused = Collections.newSetFromMap(new IdentityHashMap<>(taken.size()));
+  static void giveBackUnused(final Map<ResourceId, NodeTrx> taken) {
     for (final NodeTrx writer : taken.values()) {
-      if (writer instanceof JsonNodeTrx) {
-        unused.add(writer);
+      if (writer instanceof JsonNodeTrx json && json.getNodeKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()
+          && json.basisFor(EMPTY_REVISION, true) == ChangeBasis.REVERTS) {
+        json.close();
       }
     }
-    final V result = ScopedValue.where(UNUSED, unused).call(updates::get);
-    for (final NodeTrx writer : unused) {
-      writer.close();
-    }
-    return result;
   }
 
   /**
@@ -153,9 +144,6 @@ public final class WriterAdmission {
       final NodeReadOnlyTrx source, final boolean changedByQuery) {
     final Optional<W> held = session.getNodeTrx();
     if (held.isPresent()) {
-      if (UNUSED.isBound()) {
-        UNUSED.get().remove(held.get());
-      }
       align(held.get(), source, changedByQuery);
       return held.get();
     }

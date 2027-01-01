@@ -929,7 +929,7 @@ was committed would be changed twice.
 ### QRY-815 — The updates of one query take their writers in one order
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** `takeInOrder` and `applyWith` of [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [ResourceId.java](../bundles/sirix-query/src/main/java/io/sirix/query/ResourceId.java); `takeWriters` of [QueryAttempts.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryAttempts.kt)
+- **Code:** `takeInOrder` and `giveBackUnused` of [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [ResourceId.java](../bundles/sirix-query/src/main/java/io/sirix/query/ResourceId.java); `takeWriters` of [QueryAttempts.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryAttempts.kt)
 - **Verified by:** [WriterOrderTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/WriterOrderTest.java); the last attempt of a request [WriterOrderOfAttemptTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WriterOrderOfAttemptTest.kt)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Added on 2027-01-01. Before, each update took its writer when it was applied, in the order of the query text. Two queries that named the same resources in opposite orders each held what the other one waited for, until the bounded wait of five seconds ended and one of them failed. Two cases keep no order, because what they need is not known before: functions that change several resources while the query is evaluated take the writers one by one, and a caller that holds a writer already takes the others after it.
