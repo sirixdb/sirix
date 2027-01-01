@@ -40,7 +40,6 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.StringCompressionType;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -95,7 +94,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 1: a commit without a message stores the message of an older commit")
   void aCommitWithoutAMessageHasNone() {
     withSession(settings(), session -> {
       try (JsonNodeTrx trx = session.beginNodeTrx()) {
@@ -107,7 +105,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 2: a compressed XML text too long for its page cannot be read after the commit")
   void aLongCompressedXmlTextIsReadable() {
     final File store = new File(directory, "xml");
     // Letters without a pattern, so that the compressed form is long as well.
@@ -131,7 +128,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 3: the commit refuses an insert made after a projection index over long strings")
   void aTransactionThatCreatesAProjectionAndThenInsertsCanCommit() {
     withSession(settings(), session -> {
       try (JsonNodeTrx trx = session.beginNodeTrx()) {
@@ -151,7 +147,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 4: a text that is merged away keeps its entry in the value index")
   void aTextMergedAwayLeavesTheValueIndex() {
     final File store = new File(directory, "xml");
     Databases.createXmlDatabase(new DatabaseConfiguration(store.toPath()));
@@ -178,7 +173,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 5: a path summary answers for a revision number that was given out again")
   void aRevisionNumberGivenOutAgainHasItsOwnPathSummary() {
     withSession(settings().storeDiffs(true), session -> {
       try (JsonNodeTrx trx = session.beginNodeTrx()) {
@@ -197,7 +191,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 7: a pooled reader of a truncated revision ends the writer after a commit")
   void aWriterGoesOnAfterItReachesATruncatedRevisionNumber() {
     withSession(settings(), session -> {
       try (JsonNodeTrx trx = session.beginNodeTrx()) {
@@ -225,7 +218,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 8: a name that gets the key of a removed one changes neither hash nor diff")
   void aRenameToANameWithTheSameHashCodeIsADifference() {
     withSession(settings(), session -> {
       try (JsonNodeTrx trx = session.beginNodeTrx()) {
@@ -241,8 +233,25 @@ final class LossSearchFindingsTest {
     });
   }
 
+  /** The entry of the first name is gone before the second one comes, so the second one gets its key. */
   @Test
-  @Disabled("LOSS-SEARCH.md finding 9: one Deflater and one Inflater without a lock serve the whole process")
+  void aNameThatGetsTheKeyOfARemovedOneIsADifference() {
+    withSession(settings(), session -> {
+      try (JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"AaBB\":28}"), JsonNodeTrx.Commit.NO).commit();
+        trx.moveTo(2);
+        final long before = trx.getHash();
+        trx.setObjectKeyName("other");
+        trx.setObjectKeyName("BBBB").commit();
+        trx.moveTo(2);
+        assertEquals("BBBB", trx.getName().getLocalName());
+        assertNotEquals(before, trx.getHash(), "TXN-909 clause 4");
+        assertTrue(new BasicJsonDiff("database").generateDiff(session, 1, 2).contains("BBBB"), "JAPI-306");
+      }
+    });
+  }
+
+  @Test
   @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
   void compressedTextsOfTwoResourcesAreWrittenSideBySide() {
     final int texts = 3_000;
@@ -303,7 +312,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 9: one Deflater and one Inflater without a lock serve the whole process")
   @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
   void compressedTextsAreReadSideBySide() {
     final int texts = 3_000;
@@ -361,7 +369,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 6: an array put among the records after the projection was built gets no row")
   void everyItemOfTheRecordArrayHasARow() {
     withSession(settings(), session -> {
       try (JsonNodeTrx trx = session.beginNodeTrx()) {
@@ -380,13 +387,11 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 6: an array removed from the records of a projection keeps its row")
   void aRemovedItemOfTheRecordArrayHasNoRow() {
     removeTheSecondItem("[1]");
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 6: the removal of an array with a record in it cannot be committed")
   void anItemWithAnObjectInItCanBeRemoved() {
     removeTheSecondItem("[{\"id\":5}]");
   }
@@ -425,7 +430,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 10: a bulk import after the first commit records that nothing changed")
   void aBulkImportIntoAnEmptyDocumentIsInTheChangesOfItsRevision() {
     withSession(settings().hashType(HashType.NONE), session -> {
       try (JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -444,7 +448,6 @@ final class LossSearchFindingsTest {
   }
 
   @Test
-  @Disabled("LOSS-SEARCH.md finding 11: a column reader takes the header of an FSST value for its first symbol")
   void aCompressedTextReadsTheSameForAColumnScan() {
     withSession(settings().stringCompressionType(StringCompressionType.FSST), session -> {
       final StringBuilder json = new StringBuilder("[");

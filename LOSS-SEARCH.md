@@ -25,6 +25,30 @@ another process compares every revision with the model. Product code is not chan
 | 10 | A bulk import that is not the first commit writes a change file that says nothing changed | yes | yes |
 | 11 | With FSST text compression, grouping and distinct values count texts twice: the column reader puts a wrong beginning before each compressed text | yes | yes |
 
+## Which cases still fail
+
+Every test of `LossSearchFindingsTest` is enabled. Run on the joined format with the repairs collected so far
+(`f67ba023`) and on main (`622ca44054`), on 1 January 2027:
+
+| No. | Case | Joined state | main |
+| --- | --- | --- | --- |
+| 1 | commit message of an older commit | passes | passes |
+| 2 | long compressed XML text cannot be read | passes | **fails** |
+| 3 | new projection index, then an insert, cannot commit | **fails** | **fails** |
+| 4 | merged text stays in the value index | passes | passes |
+| 5 | path summary of a truncated revision answers | passes | **fails** |
+| 6 | arrays among the records of a projection index (three tests) | passes | passes |
+| 7 | writer unusable after a truncation | passes | **fails** |
+| 8 | rename between names with the same hash code, directly | passes | **fails** |
+| 8 | the same with a third name in between | **fails** | **fails** |
+| 9 | compressed XML texts of two writers mixed up | passes | **fails** |
+| 10 | change file of a bulk import that is not the first commit | **fails** | **fails** |
+| 11 | FSST texts read wrong by a column scan | passes | **fails** |
+
+Case 8 passes for the direct rename only because FMT-504 gives the new name its key before the old name is
+released. When the old name goes first, the new one gets its key, and neither hash nor diff changes. The test
+`aNameThatGetsTheKeyOfARemovedOneIsADifference` was added for it. To repair: 8, 10 and 3.
+
 ### 1. A commit without a message stores the message of an older commit
 
 - Wrong: `RevisionInfo.getCommitMessage` of a revision that was committed without a message returns
