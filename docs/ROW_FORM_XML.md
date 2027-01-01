@@ -4,7 +4,17 @@ The row form of document pages ([ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), 
 [FMT-260 to FMT-278](../spec/FMT-disk-format.md#fmt-260--row-page)) was built for JSON. This document says what it needs for XML, for stored
 node hashes and for stored DeweyIDs (*labels* below). It decides nothing by itself: what is accepted here goes into the specification before code.
 
-**State:** part 1 is the answer for the freeze of 10 January 2027.
+**State:** design, before the specification and before code. Part 1 is the answer for the freeze of 10 January 2027. All sizes are counts of
+stored bytes, see [part 5](#5-what-it-saves); nothing here was timed.
+
+In short:
+
+- XML, labels and hashes fit without a changed byte of a JSON page or of the shape table.
+- Labels are what matters most: every XML resource that a *query* creates has them, and they keep it in the slotted form today. In rows they
+  cost 0.1 to 0.4 bytes a node in place of 3.7 to 7.1.
+- Rows save 31 % for DBLP-like records, and 27 to 53 % for records, plays and a fact book when labels are stored. **Without labels they save
+  next to nothing for documents of text**, because rows keep a text as it is and the slotted form of XML compresses it. Bit 0 of a text
+  descriptor, which is reserved already, would change that: 21 % less for the plays instead of 2 %.
 
 ## 1. What must be described now
 
@@ -24,7 +34,7 @@ emits them, [FMT-404](../spec/FMT-disk-format.md#fmt-404--one-form-of-every-pers
 | 1 | page kind 22 is allowed for the document index of an XML resource | page | FMT-260 | none |
 | 2 | record kinds `1` element, `2` attribute, `3` text, `7` processing instruction, `8` comment, `9` document root, `13` namespace | shape | FMT-261, FMT-266, FMT-268 rule for known kinds | none: kinds are refused today |
 | 3 | the fields of these kinds in a stored shape, [below](#fields-of-the-xml-kinds-in-a-shape) | shape | FMT-266 | none |
-| 4 | the division of XML records into rows | page | FMT-261, one rule for elements beside rules 1 to 7 | none: the rule names kind 1 only |
+| 4 | the division of XML records into rows, [part 3](#3-how-an-xml-record-becomes-a-row) | page | FMT-261, one rule for elements beside rules 1 to 7, and kind 9 in the rule of the document root | none: the rule names kinds 1 and 9 only |
 | 5 | value classes 3 to 7, 10 and 12 for kinds 2, 3, 7 and 8 | shape | FMT-263, FMT-266 | none: no new class |
 | 6 | the path of a text or comment for the division into columns | page | FMT-262 *Columns* | none: both kinds have no path of their own |
 | 7 | listed value `7`: the key of an attribute or namespace | page | FMT-262 *Listed values* | none: codes 0 to 6 are in use, 7 is refused |
@@ -107,3 +117,155 @@ The flag is set exactly when a hash of the page is not 0. Without the flag every
 
 Reserve by name in FMT-269, with a refusal that says the purpose: header flags `0x10` (labels) and `0x20` (hashes), listed value `7`, and the seven record kinds in a shape.
 Ten values, no layout. That is all the freeze needs.
+
+## 2. What is neutral and what is bound to JSON
+
+Counted in `io.sirix.page.row` (45 files, 13,347 lines): seven classes name a record kind at all.
+
+| Part | Today | For XML |
+|---|---|---|
+| envelope, checksums, references (`RowPageImage`) | neutral | nothing |
+| shape table, appender, credits, loader, page kind 23 | neutral: a shape is longs | `ShapeCodec` and `ShapeReader` write and read the new fields, by the bits of the kind |
+| shape in memory (`ShapeEntry`, 4 longs a record) | neutral; 32 bits of the last long are free | the free bits say where the further fields of a record are, behind the records of its shape. A JSON shape has none |
+| row words, gaps, revisions, listed values | neutral | listed value 7 |
+| columns, packed columns, dictionaries | neutral: (path, class) | the path of a text is that of its parent |
+| value classes | neutral | the text classes, for kinds 2, 3, 7, 8 |
+| description of a kind (`RowRecordKinds`) | **the one table**, JSON kinds only | seven more entries, three more bits: only a parent; a qualified name; lists of attributes and namespaces |
+| slotted image to records and back (`RowRecords`) | **JSON order of fields** | XML has another order of the same fields: the order becomes a part of the description |
+| division into rows (`RowSplitter`) | rule 4 and the root by kind | the rule for elements |
+| opener, fragments, merge, frame of row pages (`RowPageOpener`, `RowPage`) | neutral | sections for labels and hashes, only if the flag is set |
+| cursor on a row (`RowRecord`) | neutral: link, count, name, path, text | prefix, URI, n-th attribute, label, hash |
+| runs of a whole page (`RowLanes`) | one test for a named array | nothing |
+| choice of the form (`RowFormChoice`) | neutral, but for hashes and labels | the two conditions go |
+| writer (`NodeStorageEngineWriter`) | `documentPageForms` for JSON databases only | for both |
+| cursor of the transaction | `JsonNodeReadOnlyTrxImpl` binds 13 node views to a row, `AbstractNodeReadOnlyTrx` is shared | the XML cursor does the same with 7 views |
+| 13 node views in `node/json` | each has its own `bindRow`, `copyRow`, `referToRow` | `node/xml` has none |
+| scans and aggregates over regions | JSON paths | nobody asks them for XML |
+
+So nearly all of it is shared as it stands. What step 2 takes apart is `RowRecords` (order of the fields), `RowSplitter` (which kind starts a row)
+and the two conditions of the choice; the 7 views of XML are work of step 3.
+
+## 3. How an XML record becomes a row
+
+**A record** is an element with more than one child, with all that lies behind it in document order up to the next one: its attributes and
+namespaces, its texts, the elements with at most one child (its *fields*) and their texts.
+
+*Rule for elements.* An element starts a row if it has more than one child, or if four elements of the row in front of it have its path node key. The rules that
+hold for JSON stay: a gap, a change of a revision, and a record whose parent is neither in the row nor that of its root start one as well.
+
+It was chosen by counts, for the DBLP-like records and the plays of Shakespeare; bytes of pages and shape table against slotted pages:
+
+| An element starts a row … | DBLP-like | plays, texts coded (see part 5) |
+|---|---|---|
+| always | 86.0 % | 88.6 % |
+| if its path was in the row before | 73.7 % | 86.4 % |
+| if it is that of the root of the row again | 100.0 % | - |
+| with more than one child, or 1 of its path in front | 73.6 % | 84.1 % |
+| the same with 2 | 70.0 % | 80.4 % |
+| **the same with 4** | **68.8 %** | **79.4 %** |
+| the same with 8 | 68.5 % | 81.5 % |
+| only with more than one child, and its path was in the row before | 92.0 % | - |
+
+| In the document | In the row |
+|---|---|
+| qualified name | three name keys in the shape: prefix, local name, URI, and the path node key. Equal names cost a row nothing |
+| attribute, namespace | a record of its own as today, with a value and without siblings. The element lists their keys in its shape, in its order; the keys are at the same distance in every row, so they cost a row nothing |
+| text, comment | a record with a value. Its column is that of the path of its parent if the parent is in the row, and the column of path 0 otherwise. The path is not stored: it follows from the shape |
+| text between elements (`\n` and blanks), kept by default | the same. It is its parent's column, which has few different texts, so a code of 0 to 2 bits. The DBLP-like store has 241,000 of them |
+| mixed content | texts and elements in turn, in the row of the paragraph. Hardly two paragraphs have one shape, so such a page keeps the slotted form unless it pays for its shapes |
+| processing instruction | a record with a name and a value |
+| empty element | a record with a child count of 0 and no links |
+| date, time, number | a text that is a date or a time has its class as in JSON, and a column of whole numbers is packed. Both give back the exact text, which is checked when the page is written |
+| text above the limit of a record | the record lies in an overflow page as today; the row page names it |
+| document without repeated elements | the rows share no shape, the page does not pay for its shapes, and stays slotted ([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form)) |
+
+What keeps the slotted form: a text compressed with FSST under a page without its table, a processing instruction with a child, and a text record written in the general
+form because it almost reaches the limit of 1,023 bytes (6 pages of 52 in XMark, 1 of 526 in the plays).
+
+## 4. Hashes and labels
+
+Which XML resources have them, from the code:
+
+| Created by | Node hashes | Labels |
+|---|---|---|
+| `ResourceConfiguration` without settings, `XmlShredder` | none | no |
+| REST, `PUT` and `POST` of a document | none, a parameter asks for them | no, a parameter asks for them |
+| REST, a query | none | **yes** (`AbstractGetHandler`) |
+| CLI `create` | none, an option asks for them | no, and there is no option |
+| CLI `query`, query functions (`BasicXmlDBStore`) | none | **yes**, unless `-DstoreDeweyIds=false` |
+| JSON, all of these | none | no; REST queries **yes** |
+
+So hashes are rare, and labels are the normal case for XML that comes in through a query. Without labels in rows, the row form would not reach these resources.
+
+What they cost, as bytes for each node of the store:
+
+| | DBLP-like | fact book | plays | XMark | mixed text |
+|---|---|---|---|---|---|
+| labels in slotted pages | 3.75 | 4.67 | 4.75 | 7.14 | 4.40 |
+| labels in rows, on the pages that have rows | 0.13 | 0.25 | 0.32 | 0.39 | - |
+| hashes in slotted pages | 3.34 | 2.32 | 3.60 | 3.42 | 3.09 |
+| hashes in rows, on the pages that have rows | 2.51 | 1.86 | 2.67 | 2.49 | - |
+
+**Labels are derived** from the label of the root of the row ([part 1](#labels-flag-0x10)). For loaded documents the derived label is right for every record of a row, so only
+the rows pay: the number of a prefix and the distance. An insert between two siblings gives a label that is not the derived one; that record starts a row.
+A read of a label is the label of the root and one division for each step from it to the record, all found in the shape.
+
+**Hashes are stored as they are**, 8 bytes for each element. They are the hash of a subtree and look like random numbers, so nothing makes them
+smaller. To leave them out and compute them from the children was rejected: a read of one hash would walk the subtree, which today costs one load.
+A leaf has no stored hash in either form.
+
+## 5. What it saves
+
+The estimate loads each document into a real store (sliding snapshot, window 3), reads back every stored page, and runs the encoder of rows that is in the code over it, with the fields and the rule of
+parts 1 and 3 patched in, the choice of FMT-265 and the accounts for shapes. Labels and hashes are added by their layout in part 1. It is an
+estimate because no row page of XML is stored or read back yet.
+
+| Document | Nodes | Setting | Slotted pages | With rows | Shape table | Together | Pages with rows |
+|---|---|---|---|---|---|---|---|
+| DBLP-like, 20,000 records | 705,563 | plain | 5,411,449 | 3,558,758 | 162,826 | 68.8 % | 687 of 691 |
+| | | labels | 8,053,870 | 3,647,406 | 162,826 | **47.3 %** | 690 of 691 |
+| | | hashes | 7,770,330 | 5,333,487 | 162,826 | 70.7 % | 688 of 691 |
+| plays of Shakespeare | 537,218 | plain | 5,267,781 | 5,077,050 | 108,097 | 98.4 % | 287 of 526 |
+| | | labels | 7,820,935 | 5,203,227 | 183,766 | **68.9 %** | 522 of 526 |
+| | | hashes | 7,203,808 | 6,480,137 | 168,223 | 92.3 % | 504 of 526 |
+| fact book | 104,795 | plain | 555,760 | 552,658 | 6,796 | 100.7 % | 4 of 104 |
+| | | labels | 1,045,318 | 544,918 | 213,678 | **72.6 %** | 94 of 104 |
+| | | hashes | 798,727 | 752,602 | 40,890 | 99.3 % | 28 of 104 |
+| XMark, scale 0.01 | 52,110 | plain | 817,063 | 806,672 | 10,298 | 100.0 % | 6 of 52 |
+| | | labels | 1,189,017 | 1,053,435 | 74,072 | 94.8 % | 21 of 52 |
+| | | hashes | 995,250 | 964,593 | 19,790 | 98.9 % | 12 of 52 |
+| chapters of mixed text | 62,047 | plain | 1,442,580 | 1,442,388 | 6 | 100.0 % | 1 of 62 |
+| | | labels | 1,715,622 | 1,715,445 | 6 | 100.0 % | 1 of 62 |
+| | | hashes | 1,634,133 | 1,633,949 | 6 | 100.0 % | 1 of 62 |
+
+The DBLP-like records and the mixed text are generated, with words of the plays; the others are the files of the tests. The stores are small, so the shape table weighs
+more here than in a large store: it grows with the kinds of records and not with their number. A page is charged for a new shape only in part, as the accounts of FMT-265
+expect others to use it, which is how the fact book can become 0.7 % larger.
+
+**Why documents of text gain so little.** In rows, everything that is not text takes about one byte a node (plays: 502,000 bytes for 537,000 nodes). But the texts
+are stored as they are, 4,446,000 bytes, and the slotted form compresses them together with its records. The row form can reach no more than
+it does, unless its texts are coded:
+
+| Texts that are not in a dictionary twice, bytes | as they are | coded with a symbol table for each page | general compression of a page (deflate, for comparison) |
+|---|---|---|---|
+| plays | 4,445,666 | 3,422,371 | 2,293,827 |
+| mixed text | 1,465,652 | 1,012,178 | 762,649 |
+| XMark | 668,131 | 460,009 | 346,879 |
+| DBLP-like | 3,193,631 | 3,193,631 (no table pays) | 1,730,849 |
+
+With the middle column the plays come to 79.4 %, XMark to 97.8 % and the mixed text to 100 %. Bit 0 of a text descriptor is reserved for exactly this, and one text can still be
+read by itself. General compression would save more, but a read of one text would then unpack the page, as it does in the slotted form today.
+
+## 6. Order of work and what can be chosen differently
+
+1. Specification: FMT-260 to FMT-269 with the list of part 1, then tests from it.
+2. Shared code: order of fields and start of a row as part of the description of a kind. Bytes of JSON pages stay the same, which the tests of the format check, and the counts of JSON within 0.5 %.
+3. Labels and hashes in the shared part, for JSON first, because its reader and writer exist.
+4. XML: writer, reader, cursor, views; then updates, versioning, history, diff and indexes.
+
+Open for the project owner:
+
+- **In 1.0 or not.** If XML rows are not ready on 10 January, ten values are reserved and nothing else is lost. Labels and hashes also keep JSON resources slotted, and could come first.
+- **Labels on by default in queries.** They cost 3.7 to 7.1 bytes a node in slotted pages. Rows take that down to a few tenths; switching them off where no query needs them would do it at once.
+- **Coded texts.** For documents of text they are worth more than the rest of this design without labels. They would serve JSON as well, and no byte has to be decided for them now.
+- **The limit 4** of elements with one path: 2 gives fewer shapes, 8 longer rows; between them lie 3 % of the bytes.
