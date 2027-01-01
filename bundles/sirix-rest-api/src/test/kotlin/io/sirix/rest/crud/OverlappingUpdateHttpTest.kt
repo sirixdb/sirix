@@ -205,13 +205,17 @@ class OverlappingUpdateHttpTest {
     /** A writer taken for the last attempt and not used saves nothing and is given back. */
     @Test
     fun aLastAttemptThatChangesNothingSavesNothing() = live {
-        restore(100)
-        val answer = query("let \$d := ov:after(jn:doc('j','r')) return if (sdb:revision(\$d) lt 3) then insert json 5 into \$d else ()")
-        assertEquals(200, answer.statusCode(), answer.bodyAsString())
-        Overlap.settle()
-        assertFalse(Regex("\\b5\\b") in content("j"), content("j"))
-        assertEquals(1 + Overlap.saved.size, revisions("j"))
-        assertEquals(200, query("insert json 6 into jn:doc('j','r')").statusCode())
+        for ((route, document) in listOf(Route.POST_ALL to "jn:doc('j','r')", Route.POST_JSON_RESOURCE to "$$")) {
+            restore(100)
+            val answer = query(
+                "let \$d := ov:after($document) return if (sdb:revision(\$d) lt 3) then insert json 5 into \$d else ()", route
+            )
+            assertEquals(200, answer.statusCode(), answer.bodyAsString())
+            Overlap.settle()
+            assertFalse(Regex("\\b5\\b") in content("j"), content("j"))
+            assertEquals(1 + Overlap.saved.size, revisions("j"))
+            assertEquals(200, query("insert json 6 into jn:doc('j','r')").statusCode())
+        }
     }
 
     /** A request that changes two resources is refused at the first one and has to hold both in the end. */
@@ -234,8 +238,9 @@ class OverlappingUpdateHttpTest {
     fun theLastAttemptHoldsWhatAnyEarlierOneNamed() = live {
         restore(100)
         val answer = query(
-            "let \$n := ov:next() let \$o := ov:after(jn:doc(if (\$n eq 'j') then 'j' else 'k','r')) " +
-                "return (insert json 5 into jn:doc('j','r'), insert json 6 into jn:doc('k','r'))"
+            "let \$n := ov:next() return if (\$n eq 'l') " +
+                "then (insert json 5 into jn:doc('j','r'), insert json 6 into ov:after(jn:doc('k','r'))) " +
+                "else insert json 4 into ov:after(jn:doc(\$n,'r'))"
         )
         Overlap.settle()
         assertEquals(200, answer.statusCode(), answer.bodyAsString())

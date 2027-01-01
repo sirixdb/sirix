@@ -2,11 +2,9 @@ package io.sirix.rest.crud
 
 import io.sirix.access.ResourceAccessScope
 import io.sirix.access.ResourceConfiguration
-import io.sirix.api.NodeTrx
 import io.sirix.api.ResourceSession
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.query.RevisionConflictException
-import io.sirix.query.WriterRelease
 import io.sirix.query.json.JsonDBStore
 import io.sirix.query.node.XmlDBStore
 
@@ -42,7 +40,7 @@ internal class QueryAttempt(
  * (QRY-811), as long as the request itself has committed, created and removed nothing.
  *
  * The last attempt gets the resources the earlier ones wrote to, and takes their writers before it
- * evaluates ([WritersTaken]): nobody can commit to them meanwhile, so the request cannot starve.
+ * evaluates ([takeWriters]): nobody can commit to them meanwhile, so the request cannot starve.
  *
  * @param evaluate evaluates the query once and closes everything it opened, whether it fails or not
  */
@@ -69,43 +67,28 @@ internal fun revisionConflictIn(failure: Throwable?): RevisionConflictException?
     generateSequence(failure) { it.cause }.filterIsInstance<RevisionConflictException>().firstOrNull()
 
 /**
- * The writers an attempt holds from before its evaluation. They are taken in the order of the resource
- * directories, which is the same for all requests, so two last attempts do not wait for each other.
+ * Takes the writers of [resources] for an attempt that holds them from before its evaluation, in the order
+ * of the resource directories. That order is the same for all requests, so two last attempts do not wait
+ * for each other. Each writer is asked for and admitted under [policy], as one the query takes itself.
+ *
+ * They belong to the sessions of the stores and of the route. Closing these, which the attempt does however
+ * it ends, rolls back and gives back what the query did not commit.
  */
-internal class WritersTaken(
-    private val jsonStore: JsonDBStore,
-    private val xmlStore: XmlDBStore,
-    private val route: ResourceSession<*, *>?
-) : AutoCloseable {
-    private val writers = ArrayList<NodeTrx>()
-
-    /** Each writer is asked for and admitted under [policy], as one the query takes itself. */
-    fun take(policy: QueryWritePolicy, resources: List<WrittenResource>) {
-        ResourceAccessScope.where(policy).run {
-            resources.sortedBy { it.settings.resource.toString() }.forEach { resource ->
-                sessionOf(resource)?.let { writers.add(it.beginNodeTrx() as NodeTrx) }
-            }
-        }
+internal fun takeWriters(
+    resources: List<WrittenResource>, policy: QueryWritePolicy, jsonStore: JsonDBStore, xmlStore: XmlDBStore,
+    route: ResourceSession<*, *>?
+): Unit = ResourceAccessScope.where(policy).run {
+    for (resource in resources.sortedBy { it.settings.resource.toString() }) {
+        (if (resource.ofRoute) route else sessionOf(resource, jsonStore, xmlStore))?.beginNodeTrx()
     }
+}
 
-    /** `null` for a resource that has been removed since: the evaluation finds out and says so. */
-    private fun sessionOf(resource: WrittenResource): ResourceSession<*, *>? {
-        if (resource.ofRoute) return route
-        val name = resource.settings.name
-        val databaseName = resource.settings.resource.parent.parent.fileName.toString()
-        val database =
-            if (resource.isJson) jsonStore.lookup(databaseName)?.getDatabase()
-            else xmlStore.lookup(databaseName)?.getDatabase()
-        return if (database != null && database.existsResource(name)) database.beginResourceSession(name) else null
-    }
-
-    /** Gives back what the query did not use; what it committed is closed already. */
-    override fun close() {
-        if (writers.isEmpty()) return
-        val unused = IllegalStateException("A writer that was taken for a query was not used")
-        writers.filterNot { it.isClosed }.forEach { WriterRelease.rollbackAndClose(it, unused) }
-        // The compile chain closes the stores; it does not exist if the evaluation never began.
-        jsonStore.close()
-        xmlStore.close()
-    }
+/** `null` for a resource that has been removed since: the evaluation finds out and says so. */
+private fun sessionOf(resource: WrittenResource, jsonStore: JsonDBStore, xmlStore: XmlDBStore): ResourceSession<*, *>? {
+    val name = resource.settings.name
+    val databaseName = resource.settings.resource.parent.parent.fileName.toString()
+    val database =
+        if (resource.isJson) jsonStore.lookup(databaseName)?.getDatabase()
+        else xmlStore.lookup(databaseName)?.getDatabase()
+    return if (database != null && database.existsResource(name)) database.beginResourceSession(name) else null
 }

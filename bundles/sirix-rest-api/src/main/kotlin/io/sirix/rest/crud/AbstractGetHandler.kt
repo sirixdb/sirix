@@ -207,46 +207,29 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         )
         if (!mutationRefused) queryCtx.deferEvaluationUpdates()
         var body: Buffer? = null
-        WritersTaken(jsonDBStore, xmlDBStore, manager).use { writers ->
-            queryCtx.use {
-                if (writersToTake.isNotEmpty()) writers.take(writePolicy, writersToTake)
-                // REST-403: without revision or revision-timestamp the context item is an implicit
-                // selection and reads the pinned revision, and without a snapshot the newest one, which a
-                // repeated evaluation reads anew. An explicit one is served as without a snapshot, so it
-                // must not resolve - and thereby record - a pin for its resource.
-                val contextRevision = when {
-                    manager == null || revisionNumber == null || !contextRevisionImplicit -> revisionNumber
-                    snapshot != null -> intArrayOf(snapshot.revisionFor(manager))
-                    else -> intArrayOf(manager.mostRecentRevisionNumber)
-                }
-                if (manager != null && dbCollection != null && contextRevision != null) {
-                    @Suppress("UNCHECKED_CAST") val rtx =
-                        openingPinned(snapshot) { manager.beginNodeReadOnlyTrx(contextRevision[0]) } as R
-                    // QRY-811: an update of the context item starts from a revision the request names.
-                    if (!contextRevisionImplicit) (rtx as NodeReadOnlyTrx).markRevisionRequested()
+        queryCtx.use {
+            if (writersToTake.isNotEmpty()) takeWriters(writersToTake, writePolicy, jsonDBStore, xmlDBStore, manager)
+            // REST-403: without revision or revision-timestamp the context item is an implicit
+            // selection and reads the pinned revision, and without a snapshot the newest one, which a
+            // repeated evaluation reads anew. An explicit one is served as without a snapshot, so it
+            // must not resolve - and thereby record - a pin for its resource.
+            val contextRevision = when {
+                manager == null || revisionNumber == null || !contextRevisionImplicit -> revisionNumber
+                snapshot != null -> intArrayOf(snapshot.revisionFor(manager))
+                else -> intArrayOf(manager.mostRecentRevisionNumber)
+            }
+            if (manager != null && dbCollection != null && contextRevision != null) {
+                @Suppress("UNCHECKED_CAST") val rtx =
+                    openingPinned(snapshot) { manager.beginNodeReadOnlyTrx(contextRevision[0]) } as R
+                // QRY-811: an update of the context item starts from a revision the request names.
+                if (!contextRevisionImplicit) (rtx as NodeReadOnlyTrx).markRevisionRequested()
 
-                    rtx.use {
-                        bindQueryContext(
-                            rtx, nodeId, manager, dbCollection, queryCtx, jsonDBStore,
-                            snapshot != null && contextRevisionImplicit && contextRevision[0] == 0
-                        )
+                rtx.use {
+                    bindQueryContext(
+                        rtx, nodeId, manager, dbCollection, queryCtx, jsonDBStore,
+                        snapshot != null && contextRevisionImplicit && contextRevision[0] == 0
+                    )
 
-                        body = evaluating(writePolicy, snapshot) {
-                            executeQueryAndSerialize(
-                                routingContext,
-                                xmlDBStore,
-                                jsonDBStore,
-                                createOutputStream(),
-                                startResultSeqIndex,
-                                query,
-                                queryCtx,
-                                endResultSeqIndex,
-                                manager,
-                                contextRevision
-                            )
-                        }
-                    }
-                } else {
                     body = evaluating(writePolicy, snapshot) {
                         executeQueryAndSerialize(
                             routingContext,
@@ -257,10 +240,25 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                             query,
                             queryCtx,
                             endResultSeqIndex,
-                            null,
-                            null
+                            manager,
+                            contextRevision
                         )
                     }
+                }
+            } else {
+                body = evaluating(writePolicy, snapshot) {
+                    executeQueryAndSerialize(
+                        routingContext,
+                        xmlDBStore,
+                        jsonDBStore,
+                        createOutputStream(),
+                        startResultSeqIndex,
+                        query,
+                        queryCtx,
+                        endResultSeqIndex,
+                        null,
+                        null
+                    )
                 }
             }
         }
