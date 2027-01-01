@@ -287,9 +287,7 @@ public final class ReplacementNames {
         }
         creations.add(new Creation(internal, target));
       }
-      final String name = resource.getFileName().toString();
-      final Creation first = creations.getFirst();
-      if (!name.equals(first.internal()) && !name.equals(first.target())) {
+      if (!resource.getFileName().toString().equals(creations.getFirst().internal())) {
         throw new SirixIOException("The record of another resource in " + resource);
       }
       return creations;

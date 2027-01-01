@@ -511,7 +511,8 @@ malformed content, for a failure of the storage, and for a process that ends at 
 5. One resource without a derived companion is published by one durable rename. When more has to move, a
    record in the first resource of the call MUST name every internal name with its target, and MUST be
    durable before the first rename: it is the decision for all of them. That resource is renamed last and
-   the record is removed after it.
+   the record is removed after it. Opening a database MUST NOT look into any resource for a record but one
+   with an internal name, and a record that stayed in a published resource MUST have no effect.
 6. An interrupted call MUST be resolved when the database is next opened, before anything is served. With a
    record the remaining renames are carried out. Without one every internal resource of the call is removed.
 7. A publication that fails while the database is open MUST move everything back and remove the record

@@ -64,7 +64,7 @@
   A store or load into an existing database adds all its resources, each complete, or none, also when the
   process ends in the middle. While it runs its resources have internal names `$create-…`, and a store of
   several has a record `.sirix-create-publish` in the first of them while it publishes. Both are gone when
-  it ends, or after the next open. No stored byte of a resource changes its form.
+  it ends, or after the next open; a record that a crash left in a published resource has no effect. No stored byte of a resource changes its form.
 
 - Add [QRY-811](QRY-query-execution.md#qry-811--an-update-never-drops-a-revision-it-has-not-seen),
   [QRY-812](QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed) and

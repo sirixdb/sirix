@@ -341,8 +341,14 @@ final class ResourceCreationTest {
         assertTrue(found.contains(name) || name.endsWith(DerivedIndexMaintainer.SUFFIX)
             && found.contains(name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())), name);
       }
-      for (final String name : found) {
-        assertFalse(Files.exists(resourceDirectory(crashed).resolve(name).resolve(ReplacementNames.CREATION_RECORD_FILE)));
+      // Whatever record the crash left behind, it decides nothing any more.
+      if (published) {
+        try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, crashed)) {
+          database.removeResource("r0");
+        }
+        final Set<String> without = new TreeSet<>(all);
+        without.remove("r0");
+        assertEquals(without, reopened(crashed), "barrier " + i);
       }
     }
     assertTrue(published);
@@ -429,7 +435,6 @@ final class ResourceCreationTest {
       assertEquals(Set.of(KEPT, "a"), completeResources(database));
     }
     assertEquals(Set.of(KEPT, "a"), reopened(databasePath));
-    assertFalse(Files.exists(first.resolve(ReplacementNames.CREATION_RECORD_FILE)));
   }
 
   /** A record that names anything but the resources of a store is not followed. */
@@ -448,6 +453,24 @@ final class ResourceCreationTest {
     assertEquals(Set.of(KEPT, internal), directories(databasePath));
     SirixFiles.recursiveRemove(leftover);
     assertEquals(Set.of(KEPT), reopened(databasePath));
+  }
+
+  /** What a link in the directory of the resources points to is no resource, whatever is found there. */
+  @Test
+  void aLinkIsNeitherFollowedNorInTheWay() throws IOException {
+    final Path resources = resourceDirectory(databasePath);
+    final Path outside = Files.createDirectory(directory.resolve("outside"));
+    final Path record = Files.writeString(outside.resolve(ReplacementNames.CREATION_RECORD_FILE), "{");
+    Files.createSymbolicLink(resources.resolve("loop"), Path.of("loop"));
+    Files.createSymbolicLink(resources.resolve("dangling"), Path.of("missing"));
+    Files.createSymbolicLink(resources.resolve("outside"), outside);
+    Files.createFile(resources.resolve("file"));
+    Databases.clearGlobalCaches();
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      assertTrue(database.existsResource(KEPT));
+    }
+    assertEquals("{", Files.readString(record));
+    assertEquals(Set.of(KEPT, "loop", "dangling", "outside", "file"), directories(databasePath));
   }
 
   /** Only the exact form is internal: a resource somebody gave a similar name is listed and stays. */
