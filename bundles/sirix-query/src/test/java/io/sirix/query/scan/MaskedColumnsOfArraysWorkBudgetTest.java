@@ -113,6 +113,12 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
     assertNull(askAll().rows());
   }
 
+  @Test
+  void anArrayUnderTheFirstFieldCountsToo() throws Exception {
+    store("[{\"n\":1,\"v\":5},{\"n\":[3],\"v\":9}]");
+    assertNull(askAll().rows());
+  }
+
   /** A field may be a chain of names; an array under another member of the same name is not its own. */
   @Test
   void aFieldBelowAnotherOneHasItsOwnArrays() throws Exception {
@@ -122,6 +128,26 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
     update("append json {\"m\":{\"v\":[9]}} into $doc");
     assertEquals(2, ask(new String[] {"m/v"}, keys(0, 2)).rows());
     assertNull(ask(new String[] {"m/v"}, keys(0, 1)).rows());
+  }
+
+  /** A record of the first row group needs nothing of the later ones, which the last commits wrote. */
+  @Test
+  void aSelectionReadsItsOwnRowGroupsOnly() throws Exception {
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < 3000; i++) {
+      json.append(i == 0
+          ? ""
+          : ",").append("{\"n\":").append(i).append(",\"v\":").append(i * 7919L % 100003).append('}');
+    }
+    store(json.append(']').toString());
+    for (int i = 0; i < 3; i++) {
+      update("append json {\"n\":5,\"v\":" + i + "} into $doc");
+    }
+
+    final Answer first = ask(0);
+
+    assertEquals(1, first.rows());
+    assertEquals(4, first.read().get("OverflowPage"), () -> first.read().toString());
   }
 
   /** What was read for the answer goes back to the pool, whether the summary declines or cannot be read. */
@@ -227,7 +253,9 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
       try {
         counts.take();
         counts.takeReaders();
+        final int open = counts.openReaders();
         final Long rows = rowsOf(executor, keys, fields);
+        assertEquals(open, counts.openReaders(), "a question leaves no reader open");
         return new Answer(rows, counts.take(), counts.takeReaders());
       } finally {
         executor.close();

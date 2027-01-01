@@ -1,6 +1,7 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.JsonTestHelper;
 import io.sirix.api.json.JsonResourceSession;
@@ -17,7 +18,9 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -157,6 +160,35 @@ public final class JsonBenchShapeServingTest extends AbstractJsonTest {
     ProjectionIndexRegistry.clear();
     ProjectionIndexCatalog.clearCache();
     assertSummaryServesUnfilteredCount();
+  }
+
+  /** QRY-208, rule 10: the summary counts a record with an array as one without the field, and must not answer. */
+  @Test
+  public void aSummaryDoesNotCountAFieldThatHoldsAnArray() throws IOException {
+    query(UNTIED_STORE);
+    query(INDEX);
+    query("""
+          let $doc := jn:doc('json-path1','jbshape.jn')
+          return replace json value of $doc[0].commit.collection with ["likes"]
+        """);
+    ProjectionIndexRegistry.clear();
+    ProjectionIndexCatalog.clearCache();
+    final List<String> answers = new ArrayList<>(2);
+    withFixture((chain, ctx, _) -> {
+      final long before = SirixVectorizedExecutor.groupAggSummaryServedCount();
+      answers.add(answerOrError(chain, ctx, group("")));
+      Assertions.assertEquals(before, SirixVectorizedExecutor.groupAggSummaryServedCount());
+    });
+    Assertions.assertEquals(answers.getFirst(), answers.getLast());
+  }
+
+  private static String answerOrError(final SirixCompileChain chain, final SirixQueryContext ctx, final String query)
+      throws IOException {
+    try {
+      return evaluateQuery(chain, ctx, query);
+    } catch (final QueryException refused) {
+      return String.valueOf(refused.getCode());
+    }
   }
 
   private void assertSummaryServesUnfilteredCount() throws IOException {

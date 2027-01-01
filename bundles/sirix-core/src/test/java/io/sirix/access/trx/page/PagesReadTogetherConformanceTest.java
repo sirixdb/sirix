@@ -14,6 +14,8 @@ import io.sirix.budget.EngineWorkCounters;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.FrameSlotAllocator;
+import io.sirix.exception.SirixCorruptionException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.hot.page.HOTIndirectPage;
@@ -22,9 +24,11 @@ import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.PageReadCounts;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.NamePage;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.Page;
+import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -40,16 +44,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Consumer;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 /**
  * Pages that are read together, ahead of the reads that need them, have one owner each, whatever happens
@@ -223,18 +228,70 @@ final class PagesReadTogetherConformanceTest {
 
   @Test
   @Verifies("FMT-605")
-  @DisplayName("an older fragment that no cache takes ends the common read and gives the others back")
+  @DisplayName("an older fragment that cannot be kept ends the common read, and the others go back")
   void anOlderFragmentThatCannotBeKept() {
     leaves((session, reader, counts) -> {
       final PageReference[] two = twoLeaves(reader, 2);
-      atRead(counts, 2, pages -> pages[0].close());
-      try {
-        reader.loadHOTPagesTogether(two, 2);
-      } catch (final RuntimeException refused) {
-        assertNotNull(refused.getMessage());
-      }
+      final Page broken = mock(Page.class);
+      doThrow(new SirixIOException("cannot be closed")).when(broken).close();
+      atRead(counts, 2, pages -> {
+        pages[0].close();
+        pages[0] = broken;
+      });
+      assertThrows(SirixIOException.class, () -> reader.loadHOTPagesTogether(two, 2));
       assertNothingIsGuarded(reader);
       assertLeaves(reader, two);
+    });
+  }
+
+  @Test
+  @Verifies("FMT-605")
+  @DisplayName("a leaf with another number of older fragments than its reference names is refused by name")
+  void aLeafWithAnotherNumberOfOlderFragments() {
+    leaves((session, reader, counts) -> {
+      final PageReference[] two = twoLeaves(reader, 2);
+      final List<PageFragmentKey> oneMore = new ArrayList<>(two[0].getPageFragments());
+      oneMore.add(oneMore.getFirst());
+      two[0].setPageFragments(oneMore);
+      assertThrows(SirixCorruptionException.class, () -> reader.loadHOTPagesTogether(two, 2));
+      assertNothingIsGuarded(reader);
+      assertLeaves(reader, twoLeaves(reader, 2));
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 1})
+  @Verifies("FMT-277")
+  @DisplayName("a page of names with another number of older fragments than its reference names is refused when it is read")
+  void aPageOfNamesWithAnotherNumberOfOlderFragments(final int difference) {
+    names((session, reader, counts) -> {
+      final PageReference leaf = requireNonNull(reader.getLeafPageReference(0, 0, IndexType.PATH_SUMMARY));
+      final List<PageFragmentKey> others = new ArrayList<>(leaf.getPageFragments());
+      if (difference < 0) {
+        others.removeLast();
+      } else {
+        others.add(others.getFirst());
+      }
+      leaf.setPageFragments(others);
+      reader.readPathSummaryWithNames();
+      assertNothingIsGuarded(reader);
+      assertThrows(SirixCorruptionException.class, () -> assertNames(reader));
+    });
+  }
+
+  @Test
+  @Verifies("FMT-277")
+  @DisplayName("a page that hangs on its reference is not fetched")
+  void aPageOnItsReferenceIsNotFetched() {
+    names((session, reader, counts) -> {
+      final PageReference leaf = requireNonNull(
+          reader.getLeafPageReference(0, NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET, IndexType.NAME));
+      leaf.setPage(new UberPage());
+      counts.take();
+      reader.readPathSummaryWithNames();
+      assertFalse(counts.take().containsKey("KeyValueLeafPage"));
+      leaf.setPage(null);
+      assertNames(reader);
     });
   }
 
@@ -395,7 +452,7 @@ final class PagesReadTogetherConformanceTest {
 
   /** References of their own to the second and third leaf, which have a fragment in each revision. */
   private static PageReference[] twoLeaves(final StorageEngineReader reader, final int fragments) {
-    final HOTIndirectPage root = assertInstanceOf(HOTIndirectPage.class, reader.loadHOTPage(Objects.requireNonNull(
+    final HOTIndirectPage root = assertInstanceOf(HOTIndirectPage.class, reader.loadHOTPage(requireNonNull(
         reader.getTemporalAggregateIndexPage(reader.getActualRevisionRootPage()).getIndexReference(0))));
     final PageReference[] references = new PageReference[2];
     for (int i = 0; i < references.length; i++) {

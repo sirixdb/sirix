@@ -9842,15 +9842,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         path = Arrays.copyOf(sourcePath, sourcePath.length + parents.length);
         System.arraycopy(parents, 0, path, sourcePath.length, parents.length);
       }
-      final String name = chain.substring(last + 1);
-      if (!hasPathSummary) {
-        return false; // a projection index needs the summary, so there is none to ask about
-      }
+      // A projection index needs the summary, so without one there is no array to ask about.
+      return hasPathSummary && scope(path, chain.substring(last + 1)).anonymousArrayPathNodeKey() >= 0L;
+    }
+
+    private CountPathScope scope(final String[] path, final String name) {
       // An open write transaction has arrays that no revision knows; the caller holds its lock.
-      final CountPathScope scope = wtx == null
+      return wtx == null
           ? committedScope(path, name)
           : countPathScopeIn(wtx.getPathSummary(), path, name);
-      return scope.anonymousArrayPathNodeKey() >= 0L;
     }
 
     private CountPathScope committedScope(final String[] path, final String name) {

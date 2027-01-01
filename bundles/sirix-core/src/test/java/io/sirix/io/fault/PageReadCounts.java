@@ -23,6 +23,7 @@ import java.util.Deque;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -38,6 +39,7 @@ public final class PageReadCounts implements AutoCloseable {
   private final Deque<Consumer<Page[]>> batches = new ArrayDeque<>();
   private @Nullable String refused;
   private int readers;
+  private int open;
   private final StorageProvider provider = new StorageProvider() {
     @Override
     public String getName() {
@@ -56,7 +58,13 @@ public final class PageReadCounts implements AutoCloseable {
         case final Writer writer -> proxy(Writer.class, writer, PageReadCounts.this::count);
         case final Reader reader -> {
           addReader();
-          yield proxy(Reader.class, reader, PageReadCounts.this::count);
+          final AtomicBoolean closed = new AtomicBoolean();
+          yield proxy(Reader.class, reader, (call, read) -> {
+            if (call.equals("close") && closed.compareAndSet(false, true)) {
+              closeReader();
+            }
+            return count(call, read);
+          });
         }
         case null, default -> result;
       });
@@ -92,6 +100,11 @@ public final class PageReadCounts implements AutoCloseable {
     refused = simpleName;
   }
 
+  /** How many readers of the storage are open now, of those that were opened since this was installed. */
+  public synchronized int openReaders() {
+    return open;
+  }
+
   /** How many readers of the storage were opened since the last call. */
   public synchronized int takeReaders() {
     final int opened = readers;
@@ -99,8 +112,13 @@ public final class PageReadCounts implements AutoCloseable {
     return opened;
   }
 
+  private synchronized void closeReader() {
+    open--;
+  }
+
   private synchronized void addReader() {
     readers++;
+    open++;
   }
 
   /** The pages read since the last call, by the simple name of their class. */

@@ -2472,7 +2472,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   @Override
   public void readPathSummaryWithNames() {
-    assertNotClosed();
     if (trxIntentLog != null || databaseId == 0 || pageReader.returnsSharedPages()
         || resourceBufferManager.getRecordPageCache() instanceof EmptyCache<?, ?>) {
       return;
@@ -2528,7 +2527,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       newest.add(new PageReference(leaf).setDatabaseId(databaseId).setResourceId(resourceId));
     }
     adoptRecordPages(newest, false, (reference, page) -> {
-      requireChecksumList(reference, page.getOlderFragmentChecksums());
       if (isStoredInFragments(reference) && page.size() != Constants.NDP_NODE_COUNT) {
         addMissingFragments(reference, page.getOlderFragmentChecksums(), older);
       }
