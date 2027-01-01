@@ -1314,16 +1314,15 @@ the contract admits. The legal short read the loop does admit resumes at the off
 and completes the record, so it does not reach the mutated return either. No result, error, persisted
 state or cost differs on a regular file."""
 
-# TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
 [[mutant]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
 method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
 indexes = [65]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "15f5ee2fa37008d3e483afca50f97b12ed66f8d2"
+checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
 justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
@@ -4266,21 +4265,6 @@ writer stores one: every change adds at its start and takes the same away at its
 endpoint without a difference is absent, so the differences of a part add up to 0 and it has no
 endpoint or two at least. For such bytes from elsewhere the answer and the refusals are the same, and
 the mutant allocates one row that it does not read, once for the part."""
-
-# TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
-[[mutant]]
-class = "io.sirix.index.path.summary.PathSummaryWriter"
-method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [64]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
-justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
--1 for no child or the key of a child path node from the child lookup, and only path nodes
-below the document root are children: the document root has key 0 and is nobody's child. The
-lookup therefore never returns 0, and both comparisons take the same branch for every input."""
 
 # REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
 [[mutant]]
