@@ -31,18 +31,19 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Random paths of several steps over a stored document and over the same document constructed by the
- * query. Each node carries its number in document order, so that the answer itself shows a node that
- * comes twice or too late.
+ * Random paths of several steps over a stored document and over the same document constructed by
+ * the query. Each node carries its number in document order, so that the answer itself shows a node
+ * that comes twice or too late.
  */
 final class StoredXmlPathPropertyTest {
 
   private static final int QUERIES_PER_DOCUMENT = Integer.getInteger("sirix.paths.queries", 60);
 
-  private static final List<String> AXES = List.of("child", "child", "child", "descendant", "descendant-or-self",
-      "parent", "ancestor", "ancestor-or-self", "following-sibling", "preceding-sibling", "following", "preceding",
-      "following", "preceding", "self");
-  private static final List<String> TESTS = List.of("node()", "node()", "node()", "node()", "*", "*", "*", "e", "e", "f", "text()", "comment()");
+  private static final List<String> AXES =
+      List.of("child", "child", "child", "descendant", "descendant-or-self", "parent", "ancestor", "ancestor-or-self",
+          "following-sibling", "preceding-sibling", "following", "preceding", "following", "preceding", "self");
+  private static final List<String> TESTS =
+      List.of("node()", "node()", "node()", "node()", "*", "*", "*", "e", "e", "f", "text()", "comment()");
 
   /** The number of a node in document order; the document node has none. */
   private static final String NUMBER =
@@ -180,7 +181,9 @@ final class StoredXmlPathPropertyTest {
       element.append('>');
       boolean afterText = false;
       // The root element always has children.
-      for (int i = depth == DEPTH ? 4 : random.nextInt(5); i > 0 && depth > 0; i--) {
+      for (int i = depth == DEPTH
+          ? 4
+          : random.nextInt(5); i > 0 && depth > 0; i--) {
         final int kind = random.nextInt(4);
         // Two texts side by side would be one node.
         if (kind == 0 && !afterText) {

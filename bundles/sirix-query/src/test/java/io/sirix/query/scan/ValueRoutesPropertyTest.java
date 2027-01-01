@@ -229,8 +229,8 @@ final class ValueRoutesPropertyTest {
           + " return {\"id\": $r.id, \"c\": count($a), \"m\": max($a)}";
       case 21 -> "for $r in SRC" + where + " let $a := let $b := for $x in SRC where $x.i eq $r.i return $x.id"
           + " return count($b) return {\"id\": $r.id, \"a\": $a}";
-      case 22 -> "for $r in SRC" + where + " return $r{" + oneOf(List.of("id", "id, n", "s, id", "id, id", "none"), random)
-          + "}";
+      case 22 -> "for $r in SRC" + where + " return $r{"
+          + oneOf(List.of("id", "id, n", "s, id", "id, id", "none"), random) + "}";
       case 23 -> "for $r in SRC" + where + " let $k := $r.s group by $k return {\"c\": count($r), \"a\": "
           + oneOf(List.of("sum", "min", "max"), random) + "($r." + oneOf(List.of("i", "none"), random) + ", 'none')}";
       default -> "subsequence(for $r in SRC" + where + " order by $r." + member + direction(random)
