@@ -236,6 +236,134 @@ public final class PackedGaps {
     return (list[block] & 0xFF) + 1;
   }
 
+  /**
+   * Goes through the blocks of packed gaps and compares their keys with others as they come out of the packed bits, so
+   * that only one of two lists is written out.
+   */
+  static final class Walk {
+    private byte[] list;
+    private int lastWord;
+    private int part;
+    /** The block: where its bits begin, its gaps, the width of their numbers and the least gap. */
+    private int bits;
+    private int gaps;
+    private int width;
+    private int least;
+    /** How many gaps were passed, and the key behind them. */
+    private int passed;
+    private int key;
+    /** The place among the other keys. */
+    int at;
+
+    /** Begin a list of packed gaps that starts an array. */
+    void start(final byte[] gapsList, final int length) {
+      requireHead(gapsList, 0, length);
+      list = gapsList;
+      lastWord = length - Long.BYTES;
+      part = -1;
+      at = 0;
+    }
+
+    /** Go to the next block, and leave out those that end below a key. Returns false if there is none. */
+    boolean nextBlock(final int from) {
+      final byte[] stored = list;
+      final int blocks = u16(stored, HEAD + 2) / ENTRY;
+      int next = part + 1;
+      while (next + 1 < blocks && firstOf(stored, next + 1) <= from) {
+        next++;
+      }
+      if (next >= blocks) {
+        return false;
+      }
+      final int entry = HEAD + next * ENTRY;
+      final int block = blockOf(stored, HEAD, entry);
+      requireBlock(stored, block, lastWord + Long.BYTES);
+      part = next;
+      gaps = stored[block] & 0xFF;
+      width = stored[block + 1];
+      least = gap(stored, block + 2);
+      bits = block + 2 + gapBytes(least);
+      passed = 0;
+      key = u16(stored, entry);
+      return true;
+    }
+
+    /** The key that was reached. */
+    int key() {
+      return key;
+    }
+
+    /**
+     * Go on to the next key that the block has in common with others.
+     *
+     * @param keys the others, ascending, from {@link #at} on; the place behind them must be free
+     * @param count where they end
+     * @return true if there is one: it is at {@link #at}. False if the others are used up, and {@code at} is
+     *         {@code count}, or else the block
+     */
+    boolean meets(final char[] keys, final int count) {
+      // Ends the search for the next key without a look at the number of keys.
+      keys[count] = KEYS - 1;
+      int reached = key;
+      int place = at;
+      while (keys[place] < reached) {
+        place++;
+      }
+      at = place;
+      if (place == count || keys[place] == reached) {
+        return place < count;
+      }
+      final byte[] stored = list;
+      final int bitsOfNumber = width;
+      final int mask = (1 << bitsOfNumber) - 1;
+      final int inWord = bitsOfNumber == 0
+          ? MAX_BLOCK
+          : WORD_BITS / bitsOfNumber;
+      final int step = least;
+      int index = passed;
+      while (index < gaps) {
+        final int before = reached;
+        long word = word(stored, bits, index * bitsOfNumber, lastWord);
+        final int until = Math.min(gaps, index + inWord);
+        for (int gap = index; gap < until; gap++) {
+          reached += step + ((int) word & mask);
+          word >>>= bitsOfNumber;
+          // Cut to 16 bits, so that a damaged gap cannot lead behind the last of the other keys.
+          final int wanted = (char) reached;
+          while (keys[place] < wanted) {
+            place++;
+          }
+          if (keys[place] == wanted && place < count) {
+            requireKey(reached);
+            passed = gap + 1;
+            key = reached;
+            at = place;
+            return true;
+          }
+        }
+        requireKey(reached);
+        if (place == count) {
+          // Other keys that follow can lie between the last ones that were passed.
+          passed = index;
+          key = before;
+          at = count;
+          return false;
+        }
+        index = until;
+      }
+      passed = index;
+      key = reached;
+      at = place;
+      return false;
+    }
+  }
+
+  private static void requireKey(final int key) {
+    if (key >= KEYS) {
+      throw malformed("key " + key + " is above " + (KEYS - 1));
+    }
+  }
+
   /** Whether a payload with this tag is a long list. */
   public static boolean isLong(final byte tag) {
     return tag == GAPS_FORMAT || tag == BITMAP_FORMAT;
@@ -408,9 +536,7 @@ public final class PackedGaps {
         }
       }
     }
-    if (key >= KEYS) {
-      throw malformed("key " + key + " is above " + (KEYS - 1));
-    }
+    requireKey(key);
     return key;
   }
 

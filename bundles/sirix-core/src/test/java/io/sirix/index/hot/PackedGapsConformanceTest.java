@@ -386,6 +386,88 @@ final class PackedGapsConformanceTest {
     assertEquals(-1, PackedGaps.change(list, 0, list.length, new char[] {0, 3}, removals, 2, target, scratch, 64));
   }
 
+  private static PackedGaps.Walk walk(final byte[] list, final int from) {
+    final PackedGaps.Walk walk = new PackedGaps.Walk();
+    walk.start(list, list.length);
+    assertTrue(walk.nextBlock(from));
+    return walk;
+  }
+
+  @Test
+  @DisplayName("FMT-269: a comparison stops at each common ordinal, where the others end, and where a block ends")
+  void comparesAsTheBlockIsRead() {
+    final PackedGaps.Walk walk = walk(HEX.parseHex(PINNED), 0);
+    final char[] others = {1, 2, 3, 7, 999, 1_000, 0};
+    assertTrue(walk.meets(others, 6));
+    assertEquals(1, walk.at);
+    assertEquals(2, walk.key());
+    walk.at++;
+    assertTrue(walk.meets(others, 6));
+    assertEquals(7, walk.key());
+    walk.at++;
+    assertFalse(walk.meets(others, 6));
+    assertEquals(4, walk.at, "the block is used up before 999");
+    assertTrue(walk.nextBlock(999));
+    assertTrue(walk.meets(others, 6));
+    assertEquals(1_000, walk.key());
+    walk.at++;
+    assertFalse(walk.meets(others, 6));
+    assertEquals(6, walk.at, "the others are used up");
+    walk.at = 0;
+    others[0] = 65_535;
+    assertFalse(walk.meets(others, 1));
+    assertEquals(0, walk.at);
+    assertTrue(walk.nextBlock(65_535));
+    assertTrue(walk.meets(others, 1), "the greatest ordinal");
+    assertFalse(walk.nextBlock(65_535));
+  }
+
+  @Test
+  @DisplayName("FMT-269: ordinals that were passed when the others ended are compared with those that follow")
+  void comparesWithOthersThatFollow() {
+    final PackedGaps.Walk walk = walk(stored(every(3, 100)), 0);
+    final char[] others = {1, 0, 0};
+    assertFalse(walk.meets(others, 1));
+    assertEquals(1, walk.at);
+    walk.at = 0;
+    others[0] = 4;
+    others[1] = 6;
+    assertTrue(walk.meets(others, 2));
+    assertEquals(6, walk.key());
+    final PackedGaps.Walk last = walk(stored(every(5, 13_108)), 65_533);
+    others[0] = 65_533;
+    assertFalse(last.meets(others, 1));
+    assertEquals(1, last.at, "the free place behind the others is none of them");
+    last.at = 0;
+    others[0] = 65_535;
+    assertTrue(last.meets(others, 1));
+  }
+
+  @ParameterizedTest(name = "FMT-269: a gap that leads to {0} is refused by a comparison with {1}")
+  @CsvSource({"65538, 2", "65538, 1", "65536, 9", "65538, 65535"})
+  void aComparisonRefusesAnOrdinalAboveTheLimit(final int key, final int other) {
+    final byte[] list = HEX.parseHex("01" + "4000" + "ffff" + "00000400" + "0110030000");
+    ByteBuffer.wrap(list).order(ByteOrder.LITTLE_ENDIAN).putShort(12, (short) (key - 3));
+    final PackedGaps.Walk walk = walk(list, 0);
+    assertThrows(IllegalArgumentException.class, () -> walk.meets(new char[] {(char) other, 0}, 1));
+  }
+
+  @Test
+  @DisplayName("FMT-269: a comparison refuses a list and a block that do not end in the value")
+  void aComparisonRefusesABlockBehindTheEnd() {
+    final byte[] width = HEX.parseHex(PINNED);
+    width[18] = 16;
+    width[17] = 100;
+    final PackedGaps.Walk walk = new PackedGaps.Walk();
+    walk.start(width, width.length);
+    assertThrows(IllegalArgumentException.class, () -> walk.nextBlock(0));
+    assertThrows(IllegalArgumentException.class, () -> walk.start(width, 8));
+    final byte[] inDirectory = HEX.parseHex(PINNED);
+    inDirectory[15] = 4;
+    walk.start(inDirectory, inDirectory.length);
+    assertThrows(IllegalArgumentException.class, () -> walk.nextBlock(2_001));
+  }
+
   @Test
   @DisplayName("FMT-269: only 01 and 02 are long lists")
   void tags() {

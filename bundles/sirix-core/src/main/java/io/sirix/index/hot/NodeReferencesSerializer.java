@@ -888,6 +888,7 @@ public final class NodeReferencesSerializer {
     /** The keys of the part of a list that {@link #nextPart} read. */
     private char[] part = new char[0];
     private int partCount;
+    private PackedGaps.@Nullable Walk walk;
 
     /** Drop all accumulated state (also called implicitly by {@link #toNodeReferencesAndReset}). */
     public void reset() {
@@ -1041,6 +1042,59 @@ public final class NodeReferencesSerializer {
 
     /** Whether the lists without what the deltas add have a key in common. */
     private boolean sharesStored(final ChunkAccumulator other) {
+      if (other.hasGaps()) {
+        return meets(other);
+      }
+      return hasGaps()
+          ? other.meets(this)
+          : sharesPart(other);
+    }
+
+    private boolean hasGaps() {
+      return list != null && list[0] == PackedGaps.GAPS_FORMAT;
+    }
+
+    /** {@link #sharesStored} with a list of packed gaps, whose keys are not written out. */
+    private boolean meets(final ChunkAccumulator other) {
+      int part = nextPart(-1, 0);
+      if (part < 0) {
+        return false;
+      }
+      final char[] keysOfPart = this.part;
+      final PackedGaps.Walk walk = other.walk();
+      walk.start(other.list, other.listLength);
+      boolean inBlock = walk.nextBlock(keysOfPart[0]);
+      while (inBlock) {
+        if (walk.meets(keysOfPart, partCount)) {
+          if (!removes(walk.key()) && !other.removes(walk.key())) {
+            return true;
+          }
+          walk.at++;
+        } else if (walk.at == partCount) {
+          part = nextPart(part, walk.key());
+          if (part < 0) {
+            return false;
+          }
+          walk.at = 0;
+        } else {
+          inBlock = walk.nextBlock(keysOfPart[walk.at]);
+        }
+      }
+      return false;
+    }
+
+    private boolean removes(final int key) {
+      return list != null && deltas.removes(key);
+    }
+
+    private PackedGaps.Walk walk() {
+      if (walk == null) {
+        walk = new PackedGaps.Walk();
+      }
+      return walk;
+    }
+
+    private boolean sharesPart(final ChunkAccumulator other) {
       int part = nextPart(-1, 0);
       int otherPart = other.nextPart(-1, 0);
       final char[] keysOfPart = this.part;
@@ -1074,7 +1128,7 @@ public final class NodeReferencesSerializer {
           otherPart = other.nextPart(otherPart, key);
           otherCount = other.partCount;
           otherAt = 0;
-        } else if (!(list != null && deltas.removes(key)) && !(other.list != null && other.deltas.removes(key))) {
+        } else if (!removes(key) && !other.removes(key)) {
           return true;
         } else if (++at == count) {
           part = nextPart(part, otherKey + 1);
@@ -1485,7 +1539,7 @@ public final class NodeReferencesSerializer {
 
     private char[] partKeys() {
       if (part.length == 0) {
-        part = new char[PackedGaps.MAX_BLOCK];
+        part = new char[PackedGaps.MAX_BLOCK + 1];
       }
       return part;
     }
