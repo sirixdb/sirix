@@ -86,8 +86,7 @@ final class RevisionInfoCacheTest {
     assertSame(ofFirst, first.getHistory().getFirst());
 
     final ResourceConfiguration configuration = first.getResourceConfig();
-    AbstractResourceSession.invalidateRevisionInfoCache(configuration.getDatabaseId(),
-        configuration.getCacheIdentity());
+    Databases.clearCachesForResource(configuration.getDatabaseId(), configuration.getCacheIdentity());
 
     assertNotSame(ofFirst, first.getHistory().getFirst());
     assertSame(ofSecond, second.getHistory().getFirst());

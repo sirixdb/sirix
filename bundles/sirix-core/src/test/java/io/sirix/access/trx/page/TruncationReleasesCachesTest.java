@@ -31,6 +31,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -86,6 +87,10 @@ final class TruncationReleasesCachesTest {
   }
 
   private long pagesUnderTheIdentity() {
+    return pagesUnder(identity);
+  }
+
+  private long pagesUnder(final long identity) {
     final BufferManager caches = Databases.getGlobalBufferManager();
     long pages = caches.getRevisionRootPageCache()
                        .asMap()
@@ -120,6 +125,46 @@ final class TruncationReleasesCachesTest {
 
     assertEquals(0, pagesUnderTheIdentity());
     assertNull(PageSkipRegistry.lookup(resource));
+  }
+
+  /** Pages it read from the old history must not wait for a reader of the new one. */
+  @Test
+  @DisplayName("a reader that stays open keeps its pages under the identity it opened with")
+  void anOpenReaderKeepsItsIdentity() {
+    final int records = 5_000;
+    truncateToTheFirstRevision();
+    try (JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      for (int i = 0; i < records; i++) {
+        writer.insertNullValueAsFirstChild();
+        writer.moveToParent();
+      }
+      writer.commit();
+      writer.insertNullValueAsFirstChild();
+      writer.commit();
+    }
+    final long opened = session.getResourceConfig().getCacheIdentity();
+    Databases.clearGlobalCaches();
+    try (var reader = session.beginNodeReadOnlyTrx(2)) {
+      assertTrue(reader.moveToFirstChild());
+      try (JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.truncateTo(2);
+      }
+      final long present = session.getResourceConfig().getCacheIdentity();
+      assertNotEquals(opened, present);
+      final long before = pagesUnder(present);
+
+      assertTrue(reader.moveToFirstChild());
+      int read = 1;
+      while (reader.moveToRightSibling()) {
+        read++;
+      }
+
+      assertEquals(records, read);
+      assertTrue(pagesUnder(opened) > 2, "the pages were read after the truncation");
+      assertEquals(before, pagesUnder(present));
+    }
   }
 
   /**

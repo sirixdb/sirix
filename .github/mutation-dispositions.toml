@@ -4354,23 +4354,24 @@ class = "io.sirix.access.trx.node.SharedTrxKey"
 method = "hashCode"
 descriptor = "()I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [11]
-description = "Replaced long addition with subtraction"
-kind = "equivalent"
-checked_at = "e953038188a8122cad8053878b9b463460366146"
-justification = """A hash has to be the same for equal keys and to spread different ones. With the revision subtracted
-instead of added both hold as before: the values are those of the addition mirrored, so as many keys share each
-of them. SharedTrxKeyTest bounds that number."""
-
-[[mutant]]
-class = "io.sirix.access.trx.node.SharedTrxKey"
-method = "hashCode"
-descriptor = "()I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [15]
 description = "Replaced long addition with subtraction"
 kind = "equivalent"
 checked_at = "e953038188a8122cad8053878b9b463460366146"
-justification = """A hash has to be the same for equal keys and to spread different ones. With the identity of the history subtracted
-instead of added both hold as before: the values are those of the addition mirrored, so as many keys share each
-of them. SharedTrxKeyTest bounds that number."""
+justification = """A hash has to be the same for equal keys and to spread different ones. The identity is the same for all
+keys of one history, so adding or subtracting it moves every hash by one constant: as many keys share a value as
+before. SharedTrxKeyTest bounds that number."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeReadOnlyTrx"
+method = "moveToSingleton"
+descriptor = "(JLio/sirix/access/trx/page/NodeStorageEngineReader;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [164]
+description = "replaced boolean return with true for io/sirix/access/trx/node/AbstractNodeReadOnlyTrx::moveToSingleton"
+kind = "equivalent"
+checked_at = "b04963bf9d54bf450d9fb9533b24ce917207d5b6"
+justification = """The line returns what the slow way gives for a slot that holds an overflow descriptor. The slow way still runs,
+only its answer is replaced. It reads the same slot of the same revision: a descriptor with its companion gives
+true, and one without it is refused with an exception (KeyValueLeafPage.isFusedOverflowDescriptor). It never
+gives false there."""
