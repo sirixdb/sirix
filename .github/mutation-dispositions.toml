@@ -1713,13 +1713,13 @@ class = "io.sirix.io.filechannel.FileChannelReader"
 method = "readRegionsFromChunk"
 descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/access/ResourceConfiguration;II)Lio/sirix/page/RegionsOnlyPage;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [27]
+indexes = [33]
 description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
+checked_at = "4da52b2b03c4e3a7cc14e87ed2509b32f7866d38"
 justification = """The sum is the least capacity asked of borrow(), which takes the larger one of it and BUFFER_BYTES.
 BUFFER_BYTES is at least 64 KiB for every value of its property. regionProbeBytes() is at most
-256 + 8 * (255 - 4) = 2,264, so 4 + probe is at most 2,268 and 4 - probe is negative: both borrow
+2,048 + 8 * (255 - 4) = 4,056, so 4 + probe is at most 4,060 and 4 - probe is negative: both borrow
 BUFFER_BYTES, the same buffer at the same cost. The limit of the read is set from its own sum."""
 
 [[mutant]]

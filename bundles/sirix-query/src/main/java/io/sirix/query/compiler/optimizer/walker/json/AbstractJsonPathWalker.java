@@ -29,7 +29,8 @@ import java.util.Optional;
  */
 abstract class AbstractJsonPathWalker extends Walker {
 
-  private static final int MIN_NODE_NUMBER = Cfg.asInt("org.sirix.xquery.optimize.min.node.number", 0);
+  /** A document with fewer nodes below its document node keeps its scan (QRY-940). */
+  static final int MIN_NODE_NUMBER = Cfg.asInt("org.sirix.xquery.optimize.min.node.number", 0);
 
   private static final QNm DOC = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "doc");
 
@@ -121,10 +122,8 @@ abstract class AbstractJsonPathWalker extends Walker {
     }
     final JsonResourceSession session = jsonCollection.getDatabase().beginResourceSession(revisionData.resourceName());
     final int revision = revisionData.probeRevision(jsonDBStore.implicitRevisions(), session);
-    try (final var rtx = session.beginNodeReadOnlyTrx(revision)) {
-      if (DocumentNodeCount.estimate(rtx) < minimumNodes) {
-        return node;
-      }
+    if (isSmallerThan(minimumNodes, session, revision)) {
+      return node;
     }
     final Optional<IndexDef> definition = findIndex(session.getRtxIndexController(revision).getIndexes(), indexedSteps);
     if (definition.isPresent()) {
@@ -148,6 +147,16 @@ abstract class AbstractJsonPathWalker extends Walker {
       return empty;
     }
     return node;
+  }
+
+  /** Whether the document has fewer nodes than {@code minimum}; none has fewer than 0. */
+  static boolean isSmallerThan(final int minimum, final JsonResourceSession session, final int revision) {
+    if (minimum <= 0) {
+      return false;
+    }
+    try (final var rtx = session.beginNodeReadOnlyTrx(revision)) {
+      return DocumentNodeCount.estimate(rtx) < minimum;
+    }
   }
 
   /** One name, or the elements of the root array, are as near from the document as from an index. */
