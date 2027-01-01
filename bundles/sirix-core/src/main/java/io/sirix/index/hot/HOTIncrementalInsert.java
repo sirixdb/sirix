@@ -452,11 +452,12 @@ public final class HOTIncrementalInsert {
       throw new IllegalArgumentException("node.MSB does not discriminate the children — not a valid HOT node");
     }
 
+    final int sourceHeight = node.getHeight();
     final PageReference left = compressHalf(sliceChildren(node, 0, s), Arrays.copyOfRange(partials, 0, s), discBits,
-        revision, indexType, pageKeyAllocator);
+        sourceHeight, revision, indexType, pageKeyAllocator);
     final PageReference right = compressHalf(sliceChildren(node, s, n - s), Arrays.copyOfRange(partials, s, n),
-        discBits, revision, indexType, pageKeyAllocator);
-    final int height = 1 + Math.max(heightOf(left.getPage()), heightOf(right.getPage()));
+        discBits, sourceHeight, revision, indexType, pageKeyAllocator);
+    final int height = 1 + Math.max(heightOf(left, sourceHeight), heightOf(right, sourceHeight));
     return new BiNode(discBits[0], height, left, right);
   }
 
@@ -502,7 +503,8 @@ public final class HOTIncrementalInsert {
    * @return the assembled half (a fresh swizzled compound node, or the lone child reference)
    */
   private static PageReference compressHalf(final PageReference[] halfChildren, final int[] halfPartials,
-      final int[] discBits, final int revision, final IndexType indexType, final LongSupplier pageKeyAllocator) {
+      final int[] discBits, final int sourceHeight, final int revision, final IndexType indexType,
+      final LongSupplier pageKeyAllocator) {
     final int n = halfChildren.length;
     if (n == 1) {
       return halfChildren[0]; // 1:31 — a lone child is pulled up bare, no compound wrapper.
@@ -551,7 +553,7 @@ public final class HOTIncrementalInsert {
     }
     int maxChildHeight = 0;
     for (final PageReference child : halfChildren) {
-      maxChildHeight = Math.max(maxChildHeight, heightOf(child.getPage()));
+      maxChildHeight = Math.max(maxChildHeight, heightOf(child, sourceHeight));
     }
     return swizzle(HOTBulkBuilder.assembleIndirect(liveDiscBits, newPartials, halfChildren, maxChildHeight + 1,
         revision, indexType, pageKeyAllocator));
@@ -625,16 +627,16 @@ public final class HOTIncrementalInsert {
     final PageReference right;
     if (info.firstAffected() >= splitPoint) {
       left = compressHalf(sliceChildren(node, 0, splitPoint), Arrays.copyOfRange(partials, 0, splitPoint), discBits,
-          revision, indexType, pageKeyAllocator);
+          node.getHeight(), revision, indexType, pageKeyAllocator);
       right = compressRangeWithEntry(discBits, partials, node, splitPoint, n - splitPoint, info, beta, betaValue,
           newChildRef, revision, indexType, pageKeyAllocator);
     } else {
       left = compressRangeWithEntry(discBits, partials, node, 0, splitPoint, info, beta, betaValue, newChildRef,
           revision, indexType, pageKeyAllocator);
       right = compressHalf(sliceChildren(node, splitPoint, n - splitPoint), Arrays.copyOfRange(partials, splitPoint, n),
-          discBits, revision, indexType, pageKeyAllocator);
+          discBits, node.getHeight(), revision, indexType, pageKeyAllocator);
     }
-    final int height = 1 + Math.max(heightOf(left.getPage()), heightOf(right.getPage()));
+    final int height = 1 + Math.max(heightOf(left, node.getHeight()), heightOf(right, node.getHeight()));
     return new BiNode(nodeMsb, height, left, right);
   }
 
@@ -755,7 +757,7 @@ public final class HOTIncrementalInsert {
 
     int maxChildHeight = 0;
     for (final PageReference child : newChildren) {
-      maxChildHeight = Math.max(maxChildHeight, heightOf(child.getPage()));
+      maxChildHeight = Math.max(maxChildHeight, heightOf(child, node.getHeight()));
     }
     return swizzle(HOTBulkBuilder.assembleIndirect(finalDiscBits, newPartials, newChildren, maxChildHeight + 1,
         revision, indexType, pageKeyAllocator));
@@ -1001,7 +1003,7 @@ public final class HOTIncrementalInsert {
       newChildren[target] = node.getChildReference(source);
       newPartials[target++] = partials[source];
     }
-    return compressHalf(newChildren, newPartials, discBits, revision, indexType, pageKeyAllocator);
+    return compressHalf(newChildren, newPartials, discBits, node.getHeight(), revision, indexType, pageKeyAllocator);
   }
 
   /**
@@ -1190,8 +1192,8 @@ public final class HOTIncrementalInsert {
     }
     final int count = toExclusive - fromInclusive;
     return compressHalf(sliceChildren(node, fromInclusive, count),
-        Arrays.copyOfRange(node.getPartialKeysRef(), fromInclusive, toExclusive), discriminativeBits(node), revision,
-        indexType, pageKeyAllocator);
+        Arrays.copyOfRange(node.getPartialKeysRef(), fromInclusive, toExclusive), discriminativeBits(node),
+        node.getHeight(), revision, indexType, pageKeyAllocator);
   }
 
   /**
@@ -1237,7 +1239,8 @@ public final class HOTIncrementalInsert {
       }
     }
     dropCutAwayBranches(partials);
-    return compressHalf(children, partials, discriminativeBits(node), revision, indexType, pageKeyAllocator);
+    return compressHalf(children, partials, discriminativeBits(node), node.getHeight(), revision, indexType,
+        pageKeyAllocator);
   }
 
   /**
@@ -1684,7 +1687,6 @@ public final class HOTIncrementalInsert {
     final int[] oldPartials = node.getPartialKeysRef();
     final PageReference[] newChildren = new PageReference[n + 1];
     final int[] newPartials = new int[n + 1];
-    int maxChildHeight = 0;
     for (int j = 0; j < n + 1; j++) {
       final int oldIndex;
       final int betaValue;
@@ -1711,10 +1713,8 @@ public final class HOTIncrementalInsert {
           ? oldPartials[oldIndex]
           : oldPartials[oldIndex] & -(1 << (m - betaColumn));
       newPartials[j] = reencodeWithNewBit(inherited, m, betaColumn, betaValue);
-      final int h = heightOf(newChildren[j].getPage());
-      if (h > maxChildHeight)
-        maxChildHeight = h;
     }
+    final int maxChildHeight = heightOfTallest(newChildren, node.getHeight());
     return HOTBulkBuilder.assembleIndirect(newDiscBits, newPartials, newChildren, maxChildHeight + 1, revision,
         indexType, pageKeyAllocator);
   }
@@ -1946,10 +1946,7 @@ public final class HOTIncrementalInsert {
     }
     newChildren[affectedChildIndex] = canonicalHalf;
     newChildren[upperSlot] = straddleHalf;
-    int maxChildHeight = 0;
-    for (final PageReference child : newChildren) {
-      maxChildHeight = Math.max(maxChildHeight, heightOf(child.getPage()));
-    }
+    final int maxChildHeight = heightOfTallest(newChildren, node.getHeight());
 
     return HOTBulkBuilder.assembleIndirect(discBits, newPartials, newChildren, maxChildHeight + 1, revision, indexType,
         pageKeyAllocator);
@@ -2289,11 +2286,12 @@ public final class HOTIncrementalInsert {
           "node.MSB does not discriminate the wide children — invariant violated by the insertion");
     }
 
+    final int sourceHeight = node.getHeight();
     final PageReference leftHalf = compressHalf(Arrays.copyOfRange(wideChildren, 0, s),
-        Arrays.copyOfRange(widePartials, 0, s), discBits, revision, indexType, pageKeyAllocator);
+        Arrays.copyOfRange(widePartials, 0, s), discBits, sourceHeight, revision, indexType, pageKeyAllocator);
     final PageReference rightHalf = compressHalf(Arrays.copyOfRange(wideChildren, s, wideN),
-        Arrays.copyOfRange(widePartials, s, wideN), discBits, revision, indexType, pageKeyAllocator);
-    final int height = 1 + Math.max(heightOf(leftHalf.getPage()), heightOf(rightHalf.getPage()));
+        Arrays.copyOfRange(widePartials, s, wideN), discBits, sourceHeight, revision, indexType, pageKeyAllocator);
+    final int height = 1 + Math.max(heightOf(leftHalf, sourceHeight), heightOf(rightHalf, sourceHeight));
     return new BiNode(discBits[0], height, leftHalf, rightHalf);
   }
 
@@ -2612,8 +2610,8 @@ public final class HOTIncrementalInsert {
       }
       final int splitPoint = indirectSplitPoint(parent);
       final BiNode parentSplit = splitIndirect(parent, revision, indexType, pageKeyAllocator);
-      cascaded = foldIntoHalf(parentSplit, splitPoint, parent.getNumChildren(), affectedChildIndex, biNode, revision,
-          indexType, pageKeyAllocator);
+      cascaded = foldIntoHalf(parentSplit, splitPoint, parent.getNumChildren(), parent.getHeight(), affectedChildIndex,
+          biNode, revision, indexType, pageKeyAllocator);
     }
     return integrate(spineNodes, spineRefs, childSlots, parentDepth, cascaded, revision, indexType, pageKeyAllocator);
   }
@@ -2627,8 +2625,8 @@ public final class HOTIncrementalInsert {
    * exactly that child — replaces it directly.
    */
   private static BiNode foldIntoHalf(final BiNode parentSplit, final int splitPoint, final int parentChildCount,
-      final int affectedChildIndex, final BiNode biNode, final int revision, final IndexType indexType,
-      final LongSupplier pageKeyAllocator) {
+      final int parentHeight, final int affectedChildIndex, final BiNode biNode, final int revision,
+      final IndexType indexType, final LongSupplier pageKeyAllocator) {
     final boolean inLeftHalf = affectedChildIndex < splitPoint;
     final int halfChildCount = inLeftHalf
         ? splitPoint
@@ -2657,7 +2655,8 @@ public final class HOTIncrementalInsert {
     final PageReference right = inLeftHalf
         ? otherRef
         : rebuiltRef;
-    final int height = 1 + Math.max(heightOf(left.getPage()), heightOf(right.getPage()));
+    // The other half can be a lone child of the parent, pulled up bare and never read.
+    final int height = 1 + Math.max(heightOf(left, parentHeight), heightOf(right, parentHeight));
     return new BiNode(parentSplit.discriminativeBitIndex(), height, left, right);
   }
 
@@ -2746,13 +2745,15 @@ public final class HOTIncrementalInsert {
    * <p>
    * A null swizzle is not a leaf. Treating it as height zero publishes a stale-low parent when a
    * durable/TIL-only child is the unique tallest child of a split half. The orchestration layer must
-   * resolve every direct child before invoking a height-sensitive primitive; this method enforces
-   * that contract fail-closed.
+   * resolve the direct children of a node of height above 1 before it has that node split; this
+   * method enforces that contract fail-closed. The children of a node of height 1 are leaves and are
+   * not read for their height ({@link #heightOf(PageReference, int)}), and a fold into a parent needs
+   * the pages of what it folds in only ({@link #heightOfTallest}).
    * </p>
    */
   static int heightOf(final @Nullable Page page) {
     if (page == null) {
-      throw new IllegalStateException("HOT structural height requires a resolved child page");
+      throw new IllegalStateException(UNRESOLVED_CHILD);
     }
     if (page instanceof HOTIndirectPage indirect) {
       return indirect.getHeight();
@@ -2761,6 +2762,45 @@ public final class HOTIncrementalInsert {
       return 0;
     }
     throw new IllegalStateException("Unexpected HOT child page type: " + page.getClass().getName());
+  }
+
+  private static final String UNRESOLVED_CHILD = "HOT structural height requires a resolved child page";
+
+  /**
+   * Exact height of a child which a node of height {@code sourceHeight} held or gets. A node of
+   * height 1 holds leaves only (FMT-306), so its child needs no page to be known as one; the page of
+   * a child a taller node held has to be in memory.
+   */
+  static int heightOf(final PageReference child, final int sourceHeight) {
+    final Page page = child.getPage();
+    return page == null && sourceHeight == 1
+        ? 0
+        : heightOf(page);
+  }
+
+  /**
+   * The height of the tallest of {@code children}: those a node of height {@code sourceHeight} held,
+   * all but one of them, and what replaces that one. A child it held is at most
+   * {@code sourceHeight - 1} high. Where the pages in memory already reach that, the others cannot
+   * change the answer and are not read; that is the case whenever a split is folded into its parent,
+   * which {@link #integrate} does only for a split at least as high as the parent. Otherwise every
+   * page has to be in memory, as {@link #heightOf(Page)} demands.
+   */
+  static int heightOfTallest(final PageReference[] children, final int sourceHeight) {
+    int tallest = 0;
+    boolean unread = false;
+    for (final PageReference child : children) {
+      final Page page = child.getPage();
+      if (page == null) {
+        unread = true;
+      } else {
+        tallest = Math.max(tallest, heightOf(page));
+      }
+    }
+    if (unread && sourceHeight > 1 && tallest < sourceHeight - 1) {
+      throw new IllegalStateException(UNRESOLVED_CHILD);
+    }
+    return tallest;
   }
 
   private static PageReference swizzle(final Page page) {

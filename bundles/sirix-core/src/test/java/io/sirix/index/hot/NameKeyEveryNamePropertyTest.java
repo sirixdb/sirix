@@ -15,11 +15,13 @@ import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 /**
  * The rules FMT-305 sets for the key of a local name: every name has one, reads back, and is
  * separable.
  */
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class NameKeyEveryNamePropertyTest {
 
   @Property

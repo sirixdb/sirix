@@ -3925,6 +3925,70 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
    telemetry setting. A publication failure MUST mark the writer for rollback and prevent
    further maintenance in the failed transaction.
 
+### FMT-311 — What a HOT insert checks before its pages enter the transaction log
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`registerFreshSubtree`, `requireUntouchedChildrenKept`, `madeNodesMalformed`, `changedChildrenOutOfPlace`, `keptPartialKeysDefect`, `keptChildOutOfPlace`, `validatePublishedStructuralPath`, `validatePublishedStructuralScopeBounded`, `ensurePathChildrenLoaded`, `setExhaustiveStructuralChecks`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`heightOfTallest`
+- **Verified by:** [HOTInsertConservationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertConservationTest.java); [HOTInsertComparisonAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertComparisonAllocationBudgetTest.java) (clause 6, an exact-zero budget of CONV-306 in a JVM of its own); [HOTExhaustiveStructuralChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTExhaustiveStructuralChecksTest.java); [TemporalAggregatePublicationWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePublicationWorkBudgetTest.java); [HOTLoneHalfFoldPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLoneHalfFoldPublicationTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java)
+- **Evidence class:** code+test (counted page reads)
+- **Gap/note:** Partial until a passing default-lane result is attributed to the tests (CONV-102). No stored byte changes its form. An untouched child is judged by its partial key as it was and by its place among the other children, and where those do not decide by the keys at its two edges; no check, the exhaustive one of clause 5 included, reads every key below a child. The height of the tree itself grows with a history of ascending keys (clause 3 bounds the pages by it, and does not bound it).
+
+A *structural* insert is one that makes a node: a split of a leaf or of a node, a new branch, a
+rebuilt part. It replaces a part of the tree by pages it made, and hangs children it never read below
+them. A child is *changed* when the insert made it or the transaction log holds it, and *untouched*
+when its reference names a stored page only. The checks of an insert were once made on every child of
+every node of the route, each read from the store; a commit of one record then read the more pages
+the more leaves the index had, although it changed one of them.
+
+1. **Before the pages enter the log.** Before the pages that a structural insert made enter the
+   transaction log, the writer MUST have shown, on pages in memory:
+   1. every node it made has 2 to 32 children, partial keys which ascend strictly and the smallest of
+      which is zero, and a most significant bit above that of every changed child node;
+   2. every changed child of such a node lies, by its keys, behind the last key of the child in front
+      of it and before the first key of the child behind it, and the node leads each of the keys read
+      for that to the child which holds it. Of an untouched neighbour exactly the leaf at that edge
+      is read, by one descent; two untouched children side by side are not read;
+   3. every untouched child of the part which the insert replaced is in the new part exactly once,
+      under the same reference (page key, log key and checksum), and in the same order. A child of the
+      old part which is not there MUST have been taken over: if it is a node, its children are judged
+      in its place; if it is a leaf, its first and its last key MUST be readable in the new part on
+      pages in memory. An insert which did not read a page cannot have taken it over; that page is
+      read once, for the refusal;
+   4. an untouched child stands where its keys lead. Two things show that on pages in memory. Each
+      one of its partial key has its branch in the node (a child in front, equal at all more
+      significant bits of the node, with a zero there), or was a one of that child before, at the same
+      key bit: a stored node may hold a one whose zero side an earlier cut took away, and it stays
+      true of the keys below the child. And two untouched children which stood in one node and stand
+      in one node again are told apart by the same key bit as before: which bit parts two ranges of
+      keys is a matter of the keys alone. A child for which the two do not hold is read: the last key
+      in front of it, its own first and last key and the first key behind it MUST be in order, and
+      the node MUST lead each of them to the child which holds it. No insert is refused for a partial
+      key alone. An untouched child node below a new parent whose most significant bit is less
+      significant than that of its old parent is read, and its own most significant bit MUST be
+      below the parent's.
+2. **After the pages entered the log.** The writer walks the route of the key once more: every node
+   on it MUST satisfy clause 1.1, and after a put that made a node the leaf at its end MUST hold
+   the key. The walk and the check of the replaced part after it MUST NOT read a page from the store
+   which is neither on the route nor in memory.
+3. **Cost.** The pages which an insert reads from the store for these checks and for the heights of
+   the nodes it makes MUST be bounded by the height of the tree and by the pages the insert made, and
+   MUST NOT grow with the number of children of the nodes on the route or with the number of earlier
+   commits. A node of height 1 holds leaves only (FMT-306), so neither its split nor a fold into it
+   reads a child; a fold into a taller node needs the pages of what is folded in and no other. Two
+   things read more and are not part of this bound: the split of a full node whose children are
+   nodes reads those children, for their most significant bits and their heights; and the handlers
+   which rebuild a part of the tree between two keys read the pages of that part.
+4. **A violation** of clause 1 or 2 MUST fail the put and mark the transaction for rollback. Nothing
+   is repaired and no check is skipped for it (FMT-309, clause 4).
+5. **The exhaustive check.** With the switch `hot.validate.structural.exhaustive` the writer
+   additionally judges every child of every node on the route and every page of the replaced part, as
+   it did before this requirement, reading what it needs. The property, stress and crash tests of the
+   HOT index MUST run with it, and a test MUST prove that they do.
+6. **Allocation.** A put which makes no node MUST NOT allocate for these checks. A put which makes
+   one uses scratch space of the writer which does not grow with the index.
+
 ### FMT-401 — 1.0 format baseline
 
 - **Level:** MUST
@@ -4521,17 +4585,41 @@ part lies in its last chunk, and a reader MUST NOT ask for a chunk behind that o
 always lie in chunk 0: with 16 lanes they take at most 818 bytes.
 
 **Size of a leaf.** If a slot would give its leaf of the aggregate tree an ordinary size (FMT-211) of
-more than 8,256 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. A half
+more than 10,320 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. A half
 that the new slot joins may be larger by that slot. A value that replaces one at least as long splits
 no leaf. Whatever else the writer decides from the room of a leaf MUST count with this limit, not with
 the size of a page. Leaf consolidation MUST decline a pair whose merged ordinary size, calculated with the
-common prefix of the combined keys, exceeds 8,256 bytes. A declined pair retains both source leaves.
-The limit is four full chunks, each with 16 bytes for its key and lengths. A commit stores the
-slots of its leaves again that are about to leave the versioning window, so what the publication of
-one changed record stores grows with the leaf it ends in: 6,328 bytes with this limit and 22,978
-without it in a store of 1,500 rows, where the eight-byte form stored 15,402. A query of all groups
-reads each leaf once, so a smaller limit costs page reads. The limit is a rule of the writer alone: a
-reader reads a leaf of any size.
+common prefix of the combined keys, exceeds 10,320 bytes. A declined pair retains both source leaves.
+The limit is five times a full chunk with 16 bytes for its key and lengths. It is a rule of
+the writer and no part of the stored form: a reader MUST accept a leaf of any size up to the size of
+a page, no reader and no decoder knows the number (one test of the writer reads its constant), and a
+later writer MAY split at another size without a new format version.
+
+The limit weighs three costs. A query of all groups reads each leaf once, so a smaller limit costs page reads. A commit stores the slots of its leaves again that are about to leave the
+versioning window, so what the publication of one changed record stores grows with the leaf it ends
+in. And the smaller the leaves, the more of them and the more nodes above them a publication reads:
+with a limit of two chunks (4,128 bytes) the two trees of a store of 1,500 records held 19,127 and
+19,968 leaves of 1.7 and 1.2 slots after 10,000 publications, under roots of height 10 and 13, where
+the eight-byte form held 3,815 and 1,258 leaves under roots of height 9 and 8. Counted for one
+publication of one changed record after 200, 800, 2,000 and 10,000 publications, against the
+eight-byte form without a limit (instructions of the publishing thread, mean of 100 publications;
+read calls; growth of the store for one commit and its publication between 2,000 and 10,000):
+
+| Limit | Instructions | Read calls | Store growth |
+|---|---|---|---:|
+| eight-byte form, no limit | 4.51, 3.16, 2.91, 2.69 million | 61.7, 78.5, 80.4, 81.4 | 116,457 |
+| 2 chunks | −14.1 %, −5.6 %, +5.0 %, +3.6 % | +3.1 %, −10.3 %, +3.2 %, −0.5 % | 88,146 |
+| 4 chunks | −4.8 %, −8.3 %, −9.7 %, −2.5 % | +4.1 %, −17.3 %, −13.3 %, −1.6 % | 89,194 |
+| **5 chunks** | −12.8 %, −1.6 %, −10.9 %, −15.0 % | −4.5 %, −17.6 %, −17.7 %, −13.5 % | 89,194 |
+| 6 chunks | −2.5 %, −1.9 %, −6.4 %, −13.8 % | +1.6 %, −20.1 %, −15.5 %, −9.5 % | 90,243 |
+| 8 chunks | +3.8 %, −13.0 %, −4.1 %, −10.5 % | −0.2 %, −24.1 %, −18.5 %, −12.0 % | 90,243 |
+| 16 chunks | +15.0 %, +33.1 %, +13.9 %, +22.5 % | −5.8 %, −22.8 %, −20.6 %, −16.2 % | 95,486 |
+| no limit | +23.2 %, +30.7 %, +19.5 %, +37.0 % | −14.6 %, −30.7 %, −27.6 %, −21.7 % | 99,680 |
+
+Five chunks is the smallest limit at which the instructions are at or below those of the eight-byte
+form at all four marks and the read calls at the first. A second count of the eight-byte form gave
+4.33, 3.12, 2.93 and 2.73 million instructions, so a difference of up to 4 % between two limits says
+nothing.
 
 **Overflow of a narrow column.** No value is ever cut, rounded or saturated. A writer computes base and
 width from the values it stores, and takes the width they need: up to 64 bits for a number and up to
@@ -4584,8 +4672,8 @@ coordinate tried. A part of exactly 2,048 bytes and one of 4,088 whose last endp
 8 bytes are read. Two parts whose rows pass the limit of a count between them, and whose sum does not,
 are folded. A value one above the range of a column widens it and reads back. After a
 history whose parts take many times the limit of a leaf, under every versioning strategy, no leaf with
-several slots takes more than 8,256 bytes and the largest takes more than half of that. For
-consolidation under each versioning strategy, a pair at 8,256 bytes merges, pairs above the limit
+several slots takes more than 10,320 bytes and the largest takes more than half of that. For
+consolidation under each versioning strategy, a pair at 10,320 bytes merges, pairs above the limit
 (including those whose prefixes shrink on merging) stay separate, and repeated publications
 preserve that shape and every stored slot.
 
@@ -5023,6 +5111,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-308 | [GlobalValueDictionaryWriteWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/GlobalValueDictionaryWriteWorkBudgetTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryProbeFrontTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryProbeFrontTest.java); [ProjectionStreamingGlobalDictionaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStreamingGlobalDictionaryTest.java); [GlobalValueDictionaryWriterBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryWriterBudgetTest.java) | partial |
 | FMT-309 | [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java); [HOTUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUpperHalfTest.java); [HOTNodeCutPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTNodeCutPropertyTest.java); [HOTSmallValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSmallValueInsertTest.java); [HOTSubInsertAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertAllocationTest.java); [HOTStoredNodeSpliceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredNodeSpliceTest.java); [HOTKeyInFrontOfUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeyInFrontOfUpperHalfTest.java) | partial |
 | FMT-310 | See [Order labels of projection rows](#fmt-310--order-labels-of-projection-rows) for verification and remaining gaps. | partial |
+| FMT-311 | See [What a HOT insert checks before its pages enter the transaction log](#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log) for verification and remaining gaps. | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |

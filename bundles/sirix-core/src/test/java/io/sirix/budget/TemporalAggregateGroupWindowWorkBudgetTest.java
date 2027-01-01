@@ -69,7 +69,10 @@ final class TemporalAggregateGroupWindowWorkBudgetTest {
     final Scan scan = scan(3 * MAXIMUM_GROUPS, 1, false);
 
     assertEquals(MAXIMUM_GROUPS, scan.largestRequestForParts());
-    assertTrue(scan.onlyGroupWithALoneRead() <= MAXIMUM_GROUPS);
+    // The request behind the groups among which a page was missing is the first for parts.
+    final int alone = scan.onlyGroupWithALoneRead();
+    final int asked = scan.forParts().getFirst().groupsBefore();
+    assertTrue(asked - MAXIMUM_GROUPS < alone && alone <= asked, () -> alone + " before the request at " + asked);
   }
 
   @Test
@@ -89,7 +92,7 @@ final class TemporalAggregateGroupWindowWorkBudgetTest {
   @Verifies("FMT-605")
   @DisplayName("the leaves of the heads come two at first, then twice as many, sixteen at most")
   void theLeavesOfTheHeadsComeWithTheirSiblings() {
-    final List<Integer> ofOneLevel = sizesOfRequestsForHeads(6_000);
+    final List<Integer> ofOneLevel = sizesOfRequestsForHeads(8_000);
     assertEquals(List.of(2, 4, 8), ofOneLevel.subList(0, 3), ofOneLevel::toString);
     final List<Integer> ofTwoLevels = sizesOfRequestsForHeads(12_000);
     assertEquals(16, ofTwoLevels.stream().mapToInt(Integer::intValue).max().orElseThrow(), ofTwoLevels::toString);

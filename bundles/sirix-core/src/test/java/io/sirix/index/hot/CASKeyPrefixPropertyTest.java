@@ -20,10 +20,12 @@ import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
 
 import java.util.Arrays;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class CASKeyPrefixPropertyTest {
   @Provide
   Arbitrary<String> strings() {

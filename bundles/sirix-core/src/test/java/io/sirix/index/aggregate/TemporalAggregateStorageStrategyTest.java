@@ -46,8 +46,8 @@ final class TemporalAggregateStorageStrategyTest {
   private static final List<Lane> LANES = List.of(new Lane(true, true), new Lane(true, false));
   private static final int HEIGHT = 49;
   private static final byte[][] GROUPS = {{1, 0}, {1, 0x40}, {1, 0x41, 9}};
-  /** FMT-604: the most bytes that the slots of a leaf with several slots take, four full chunks. */
-  private static final int LEAF_LIMIT = 8_256;
+  /** FMT-604: the most bytes that the slots of a leaf with several slots take, five full chunks. */
+  private static final int LEAF_LIMIT = 10_320;
 
   @TempDir
   File directory;

@@ -17,10 +17,12 @@ import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
 import io.sirix.crash.PowerLossSimulationTest.CrashCandidate;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -51,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * Instants are sampled; {@code -Dsirix.crash.run=true} takes every one.
  */
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class RemovalPowerLossTest {
 
   /** Enough for a flush: without an index only the pages of the document count. */

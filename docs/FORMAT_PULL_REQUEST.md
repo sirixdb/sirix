@@ -123,9 +123,10 @@ cannot be read (2026-12-26); see [Decisions of the maintainer](FORMAT_INTEGRATIO
 3. **Two changes of the aggregates after the 12 choices accepted on 2026-12-25**, both made for the requirement of
    2026-12-30 that the compact form be as fast as it can be. A part now states its widths as octets and the lengths of
    its numbers as half bytes at fixed places (FMT-601), which took 5 to 11 % of the instructions off four reads. And a
-   leaf of the aggregate tree splits at 8,256 bytes, four full chunks (FMT-604), a rule of the writer and no change of the format: the
-   publication of one record took 40 % more instructions than on main without it
-   ([numbers](FORMAT_INTEGRATION.md#small-aggregate-trees)).
+   leaf of the aggregate tree splits at 10,320 bytes, five full chunks (FMT-604), a rule of the writer and no change
+   of the format: the publication of one record took 40 % more instructions than on main without a limit, and with
+   the first limit of 4,128 bytes 5 % more after 2,000 publications, because the trees then hold many leaves of one
+   or two slots ([numbers](FORMAT_INTEGRATION.md#small-aggregate-trees)).
 4. **VER-104, VER-207 and TXN-406**, the three requirements of pull request #1673 that are still `proposed`: node keys
    are allocated once, the history of a node across reverts, and a history copy that carries the last-revert revision.
    VER-208 was decided on 2026-12-24. The code depends on all three.

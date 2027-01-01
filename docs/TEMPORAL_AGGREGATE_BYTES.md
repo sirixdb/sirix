@@ -266,9 +266,11 @@ against 26,863 at 300 rows.
 
 This part alone does not remove it. TXN-313 and the leaf sections remove the case of 20,000 rows and most of the
 others. What is left goes with a limit on the leaves of the aggregate tree (FMT-604): a leaf splits before its slots
-take more than 8,256 bytes, four full chunks. With it a publication of one record stores 6,328 bytes at 1,500 rows
-where main stores 15,402, and 12,182 against 35,194 at 20,000 rows; the instructions, and what the limit costs reads,
-are [counted with the joined format](FORMAT_INTEGRATION.md#small-aggregate-trees). The publication runs after the
+take more than 10,320 bytes, five full chunks. With a limit of two chunks (4,128 bytes), the first one tried, a
+publication of one record stored 6,117 bytes at 1,500 rows where main stores 15,402, and 11,050 against 35,194 at
+20,000 rows; with five chunks the store grows by 1 % more for each commit than with two, and by 23 % less than on
+main. The instructions, and what the limit costs reads, are
+[counted with the joined format](FORMAT_INTEGRATION.md#small-aggregate-trees). The publication runs after the
 commit has returned. The kit times this case as `commit/1500/1` and `publish/1500/1`; 1,500 rows are the worst size
 of the table.
 

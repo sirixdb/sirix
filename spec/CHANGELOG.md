@@ -172,6 +172,22 @@
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and FMT-228 to FMT-230. The
   checksums of the older fragments of a page stand once, in the page that follows them, behind envelope flag
   `0x40`, and no longer in every parent page. Hash form 3 of a reference block replaces form 1.
+- Amend [FMT-604](FMT-disk-format.md#fmt-604--aggregate-part-chunks-limits-and-refusals). A leaf of the aggregate
+  tree splits at 10,320 bytes of slots, five full chunks, and no longer at 4,128. With two chunks the trees of a
+  small store had 19,000 and 20,000 leaves of one or two slots after 10,000 publications, under roots of height 10
+  and 13; a publication of one record read more leaves and more nodes than without the compact form and took 5.0 %
+  and 3.6 % more instructions after 2,000 and 10,000 publications. With five chunks it takes 12.8 %, 1.6 %, 10.9 %
+  and 15.0 % fewer after 200, 800, 2,000 and 10,000, makes 4.5 % to 17.7 % fewer read calls, and the store grows by
+  89,194 bytes for one commit and its publication where it grew by 116,457 without the compact form; four chunks
+  made 4.1 % more read calls after 200 publications, six 1.6 %, and 16 chunks or no limit take 14 % to 37 % more
+  instructions at every mark. The requirement holds the whole table. The limit stays a rule of the writer: a reader
+  accepts a leaf of any size up to the size of a page, and no stored byte changes its meaning.
+- Add [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
+  An insert into a HOT index which makes a node judges what it made and proves that it kept every child it did not
+  change: there once, under the same reference, in the same order, with a partial key that says the same. It reads
+  a stored page for that only at the edge of a child it changed. The checks read every child of every node on the
+  route; a commit of one record read the more pages the more leaves the index had. The exhaustive form stays behind
+  a switch which the property, stress and power-loss tests turn on.
 - Add [MEM-205](MEM-memory-pool.md#mem-205--a-page-that-no-cache-admitted-is-not-searched-for). A page cache
   that is asked for a page instance that no cache ever admitted answers without a walk over its entries. A
   commit walked the whole HOT leaf cache for every leaf that a split had made.
@@ -600,7 +616,7 @@
   places that its kind and the declared lanes fix, so a reader checks them eight bytes at a time and
   finds a number by adding lengths. A point read names the lanes it asks for and reads no base, sum,
   vector or candidate of another, and it takes the totals of a part of one chunk where the leaf holds
-  the chunk, without a copy. A leaf of the aggregate tree splits at 8,256 bytes of slots, four full chunks.
+  the chunk, without a copy. A leaf of the aggregate tree splits at 10,320 bytes of slots, five full chunks.
 - Add [FMT-241](FMT-disk-format.md#fmt-241--node-history-page),
   [FMT-242](FMT-disk-format.md#fmt-242--refusal-of-a-damaged-node-history-page) and
   [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place).

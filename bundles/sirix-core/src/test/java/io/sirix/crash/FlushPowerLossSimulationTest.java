@@ -9,8 +9,10 @@ import io.sirix.crash.PowerLossRecorder.Milestone;
 import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
 import io.sirix.crash.PowerLossSimulationTest.CrashCandidate;
+import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -44,6 +46,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @Verifies("TXN-302")
 @Verifies("TXN-303")
 @Verifies("TXN-314")
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class FlushPowerLossSimulationTest {
 
   private static final int HISTORIES = Integer.getInteger("sirix.crash.flush.histories", 1);

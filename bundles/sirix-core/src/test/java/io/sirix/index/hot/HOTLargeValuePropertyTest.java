@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 /**
  * FMT-309 over generated histories: an index of any kind holds what a sorted map holds and is a
@@ -37,6 +38,7 @@ import java.util.Set;
  * </p>
  */
 @Verifies("FMT-309")
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class HOTLargeValuePropertyTest {
 
   enum Action {

@@ -12,7 +12,9 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.cache.PageContainer;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
@@ -23,6 +25,10 @@ import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.VersioningType;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -316,6 +322,29 @@ final class HOTRawTrie implements AutoCloseable {
         transaction.getStorageEngineWriter().getRevisionNumber(), kind, this::nextPageKey));
   }
 
+  /** The reference of the root of the open transaction. */
+  PageReference rootReference() {
+    return Objects.requireNonNull(writer.getRootReference());
+  }
+
+  /**
+   * A node of the open transaction which no log holds, as a handler builds one before it publishes.
+   */
+  HOTIndirectPage assemble(final int[] bits, final int[] partials, final PageReference[] children, final int height) {
+    return HOTBulkBuilder.assembleIndirect(bits, partials, children, height,
+        transaction.getStorageEngineWriter().getRevisionNumber(), kind, this::nextPageKey);
+  }
+
+  /** A put which the map does not take: one the writer is expected to refuse. */
+  void putUnrecorded(final byte[] key, final byte[] value) {
+    writer.put(key, value);
+  }
+
+  /** The commit is refused, because a put before it ended the transaction; answers with its cause. */
+  Throwable refusedCommit() {
+    return assertThrows(SirixIOException.class, transaction::commit).getCause();
+  }
+
   /**
    * What the writer's own check of a node says about an assembled one, before and after it publishes.
    */
@@ -324,6 +353,49 @@ final class HOTRawTrie implements AutoCloseable {
         AbstractHOTIndexWriter.class.getDeclaredMethod("nodeStructurallyMalformed", HOTIndirectPage.class);
     check.setAccessible(true);
     return (boolean) check.invoke(writer, transaction.getStorageEngineWriter().loadHOTPage(node));
+  }
+
+  /**
+   * The writer's comparison of what an insert made with the part it replaces, as a measured path
+   * (FMT-311 clause 6, CONV-306). For the publication hook: the pages of the insert hang on
+   * {@code published} and are not in the log, and the writer still holds the route. A window returns
+   * how many of its runs found a defect.
+   */
+  ZeroAllocationBudget.Workload comparison(final PageReference published) {
+    try {
+      final Field routeField = AbstractHOTIndexWriter.class.getDeclaredField("replacedRoute");
+      routeField.setAccessible(true);
+      final Object route = Objects.requireNonNull(routeField.get(writer), "no route is replaced here");
+      final Method comparison = AbstractHOTIndexWriter.class.getDeclaredMethod("untouchedChildrenDefect",
+          routeField.getType(), PageReference.class);
+      comparison.setAccessible(true);
+      final MethodHandle handle =
+          MethodHandles.lookup()
+                       .unreflect(comparison)
+                       .asType(MethodType.methodType(Object.class, Object.class, Object.class, Object.class));
+      final Object target = writer;
+      final Object reference = published;
+      return (operations, plantedObjects) -> {
+        long defects = 0;
+        try {
+          for (int i = 0; i < operations; i++) {
+            if (i < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+            if ((Object) handle.invokeExact(target, route, reference) != null) {
+              defects++;
+            }
+          }
+        } catch (final Exception | Error failure) {
+          throw failure;
+        } catch (final Throwable failure) {
+          throw new IllegalStateException("the comparison could not be run", failure);
+        }
+        return defects;
+      };
+    } catch (final ReflectiveOperationException failure) {
+      throw new AssertionError("the comparison could not be reached", failure);
+    }
   }
 
   /** Make the assembled trie the index, and commit it as its first revision. */
