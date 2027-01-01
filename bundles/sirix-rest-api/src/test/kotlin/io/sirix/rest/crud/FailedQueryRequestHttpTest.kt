@@ -10,12 +10,15 @@ import io.brackit.query.jdm.type.SequenceType
 import io.brackit.query.module.Functions
 import io.brackit.query.module.Namespaces
 import io.brackit.query.module.StaticContext
+import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.ResourceConfiguration
 import io.sirix.access.trx.node.json.JsonIndexController
 import io.sirix.access.trx.node.xml.XmlIndexController
 import io.sirix.index.IndexType
 import io.sirix.io.fault.ForceFaults
 import io.sirix.rest.OfflineIdentityProvider
+import io.sirix.service.json.shredder.JsonShredder
 import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpMethod
@@ -84,9 +87,8 @@ class FailedQueryRequestHttpTest {
         /** The resources every case starts from, each with one revision. */
         suspend fun restore() {
             Files.createDirectories(storage)
-            assertEquals(204, send(HttpMethod.DELETE, "/").statusCode())
+            for (database in listOf("j", "k", "x", "y")) assertTrue(send(HttpMethod.DELETE, "/$database").statusCode() in listOf(204, 404))
             for (database in listOf("j", "k")) put("/$database/r", "application/json", """[{"a":1,"g":"x"},{"a":2,"g":"y"}]""")
-            put("/strict/r?requirePreconditions=true", "application/json", "[1]")
             for (database in listOf("x", "y")) put("/$database/r", "application/xml", "<a><b>1</b><c>2</c></a>")
         }
 
@@ -95,7 +97,7 @@ class FailedQueryRequestHttpTest {
             assertTrue(answer.statusCode() in 200..201, "$uri: ${answer.bodyAsString()}")
         }
 
-        suspend fun saved(): Map<String, Saved> = (JSON + XML).associateWith { database ->
+        suspend fun saved(): Map<String, Saved> = (JSON + XML).filter { Files.exists(storage.resolve(it)) }.associateWith { database ->
             val xml = database in XML
             val history = send(HttpMethod.GET, "/$database/r/history").bodyAsJsonObject()!!.getJsonArray("history")
             val type = if (xml) "application/xml" else "application/json"
@@ -124,6 +126,18 @@ class FailedQueryRequestHttpTest {
         GET_ALL_XML(HttpMethod.GET, "/", "application/xml"),
         GET_JSON_RESOURCE(HttpMethod.GET, "/j/r", null),
         GET_XML_RESOURCE(HttpMethod.GET, "/x/r", "application/xml")
+    }
+
+    /** A resource that refuses a change without a precondition; no route of the server creates one. */
+    private fun createStrict() {
+        val path = storage.resolve("strict")
+        Databases.createJsonDatabase(DatabaseConfiguration(path))
+        Databases.openJsonDatabase(path).use { database ->
+            database.createResource(ResourceConfiguration.newBuilder("r").requirePreconditions(true).build())
+            database.beginResourceSession("r").use { session ->
+                session.beginNodeTrx().use { it.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1]")) }
+            }
+        }
     }
 
     private fun indexes(database: String, xml: Boolean): List<String> = storage.resolve(database).let { path ->
@@ -169,11 +183,16 @@ class FailedQueryRequestHttpTest {
             savesNothing(400, opened(NAME_INDEX, CHANGE_J, OUT_OF_RANGE_K)),
             savesNothing(400, opened(NAME_INDEX, CHANGE_J, *CONFLICT_Y)),
             savesNothing(400, opened(NAME_INDEX, CHANGE_J, CHANGE_K, *CONFLICT_Y)),
-            savesNothing(403, opened(NAME_INDEX, CHANGE_J, CHANGE_K), roles = "view,j-modify"),
-            savesNothing(428, opened(NAME_INDEX, CHANGE_J, "insert json 9 into jn:doc('strict','r')"))
+            savesNothing(403, opened(NAME_INDEX, CHANGE_J, CHANGE_K), roles = "view,j-modify")
         )
         val token = send(HttpMethod.GET, "/j/r").getHeader("ETag")
         assertAll(failures + savesNothing(409, opened(NAME_INDEX, CHANGE_J, CHANGE_K), Route.POST_JSON_RESOURCE, match = token))
+    }
+
+    @Test
+    fun aRefusalForAMissingPrecondition() = live {
+        createStrict()
+        savesNothing(428, opened(NAME_INDEX, CHANGE_J, "delete json jn:doc('strict','r')[0]")).execute()
     }
 
     /** The evaluated change is pending until the whole request succeeds, and applied like any other. */
@@ -234,30 +253,38 @@ class FailedQueryRequestHttpTest {
         }
     }
 
-    /** The evaluation goes on without its client and decides alone: failed, nothing is saved; succeeded, everything is. */
+    /** The evaluation goes on without its client and decides alone: a failure saves nothing. */
     @Test
-    fun aClientThatGoesAway() = live {
-        for ((steps, saved) in listOf(listOf(CHANGE_J, OUT_OF_RANGE_K) to false, listOf(CHANGE_J) to true)) {
-            val before = saved().getValue("j")
-            val body = JsonObject().put("query", "let \$i := $NAME_INDEX let \$t := fqr:pause() return (${steps.joinToString()})").encode()
-            Socket(InetAddress.getLoopbackAddress(), port).use { socket ->
-                socket.getOutputStream().write(
-                    ("POST / HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $administrator\r\n" +
-                        "Content-Length: ${body.length}\r\n\r\n$body").toByteArray()
-                )
-                assertTrue(Pause.reached.tryAcquire(20, TimeUnit.SECONDS), "the query never reached its pause")
-            }
-            Pause.proceed.release()
-            // Admitted only once the abandoned request has given up its writer on the resource.
-            assertEquals(200, query("insert json 7 into jn:doc('j','r')").statusCode())
-            val after = saved().getValue("j")
-            Pause.reached.drainPermits()
-            Pause.proceed.drainPermits()
-            val content = if (saved) before.content.replaceFirst("\"a\":1", "\"a\":9") else before.content
-            assertEquals(content.removeSuffix("]") + ",7]", after.content)
-            if (!saved) assertEquals(Saved(before.revisions + 1, after.content, before.indexes), after)
-            restore()
+    fun aFailureAfterTheClientWentAway() = live {
+        val before = saved().getValue("j")
+        abandoned("let \$i := $NAME_INDEX let \$t := fqr:pause() return ($CHANGE_J, $OUT_OF_RANGE_K)")
+        // Admitted only once the abandoned request has given up its writer on the resource.
+        assertEquals(200, query("insert json 7 into jn:doc('j','r')").statusCode())
+        assertEquals(before.copy(revisions = 2, content = before.content.removeSuffix("]") + ",7]"), saved().getValue("j"))
+    }
+
+    @Test
+    fun aSuccessAfterTheClientWentAway() = live {
+        val before = saved().getValue("j")
+        abandoned("let \$t := fqr:pause() return ($CHANGE_J)")
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (saved().getValue("j").revisions == 1 && System.nanoTime() < deadline) Thread.sleep(20)
+        assertEquals(before.copy(revisions = 2, content = before.content.replaceFirst("\"a\":1", "\"a\":9")), saved().getValue("j"))
+    }
+
+    /** Sends a query that calls `fqr:pause()` and closes the connection while it is evaluated. */
+    private fun Server.abandoned(query: String) {
+        Pause.reached.drainPermits()
+        Pause.proceed.drainPermits()
+        val body = JsonObject().put("query", query).encode()
+        Socket(InetAddress.getLoopbackAddress(), port).use { socket ->
+            socket.getOutputStream().write(
+                ("POST / HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $administrator\r\n" +
+                    "Content-Length: ${body.length}\r\n\r\n$body").toByteArray()
+            )
+            assertTrue(Pause.reached.tryAcquire(20, TimeUnit.SECONDS), "the query never reached its pause")
         }
+        Pause.proceed.release()
     }
 
     /** What a function committed by itself stays; what the request has not committed does not. */

@@ -287,7 +287,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
       for (final JsonResourceSession session : jsonSessionsWithoutWriter) {
         final Optional<JsonNodeTrx> opened = session.getNodeTrx();
         if (opened.isPresent()) {
-          release(opened.get(), failure);
+          WriterRelease.rollbackAndClose(opened.get(), failure);
         }
       }
       clearRolledBackJsonTargets(pending.list(), jsonSessionsWithoutWriter);
@@ -426,27 +426,8 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     // resource. Release the writers this apply opened; supplied writers stay with their owner.
     if (failed != null) {
       for (final XmlNodeTrx writer : createdWriters) {
-        release(writer, failed);
+        WriterRelease.rollbackAndClose(writer, failed);
       }
-    }
-  }
-
-  /**
-   * Rolls back and closes a writer opened by a failed update application. A failure to release is
-   * attached to the original failure, which stays the one reported.
-   */
-  private static void release(final NodeTrx writer, final Throwable failure) {
-    try {
-      writer.rollback();
-    } catch (final RuntimeException releaseFailure) {
-      // A refused rollback (spec: TXN-705: the commit outcome is unknown) must not leave the writer
-      // open on its session.
-      failure.addSuppressed(releaseFailure);
-    }
-    try {
-      writer.close();
-    } catch (final RuntimeException releaseFailure) {
-      failure.addSuppressed(releaseFailure);
     }
   }
 

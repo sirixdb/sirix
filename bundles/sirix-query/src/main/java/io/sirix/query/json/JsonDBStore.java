@@ -48,6 +48,17 @@ public interface JsonDBStore extends JsonStore, AutoCloseable {
 
   void registerWriteSession(JsonResourceSession session);
 
+  /**
+   * Roll back and close every writer this store holds through {@link #registerWriteSession}, and
+   * forget their sessions. {@link #close()} commits such a writer, because an embedded caller may own
+   * it; a caller that owns the store for one request calls this method before the close when the
+   * request failed (REST-227). What is committed already stays. The store remains usable.
+   *
+   * @param failure why the changes are given up; a failure to roll back is attached to it as
+   *        suppressed and leaves the writer uncommitted
+   */
+  void rollbackWriters(Throwable failure);
+
   @Override
   JsonDBCollection lookup(String name);
 

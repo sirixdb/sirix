@@ -18,6 +18,7 @@ import io.sirix.query.XmlDBSerializer
 import io.sirix.rest.crud.AbstractGetHandler
 import io.sirix.rest.crud.OutputWrapper
 import io.sirix.rest.crud.requireLongParam
+import io.sirix.rest.crud.savingNothingOnFailure
 import io.sirix.query.node.XmlDBCollection
 import io.sirix.query.node.XmlDBCollectionImpl
 import io.sirix.query.node.XmlDBNode
@@ -137,23 +138,25 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         // with the PLATFORM charset.
         PrintStream(byteArrayOutputStream, false, StandardCharsets.UTF_8).use { printStream ->
             SirixCompileChain.createWithNodeAndJsonStore(xmlDBStore, jsonDBStore).use { sirixCompileChain ->
-                if (startResultSeqIndex == null) {
-                    PermissionCheckingQuery(
-                        sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
-                    ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
-                } else {
-                    val more = QuerySerializer.serializePaginated(
-                        sirixCompileChain,
-                        query,
-                        queryCtx,
-                        startResultSeqIndex,
-                        endResultSeqIndex,
-                        keycloak,
-                        authz,
-                        routingContext.get("user")!!,
-                        XmlDBSerializer(printStream, true, true),
-                    ) { serializer, startItem -> serializer.serialize(startItem) }
-                    routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
+                savingNothingOnFailure(jsonDBStore) {
+                    if (startResultSeqIndex == null) {
+                        PermissionCheckingQuery(
+                            sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
+                        ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
+                    } else {
+                        val more = QuerySerializer.serializePaginated(
+                            sirixCompileChain,
+                            query,
+                            queryCtx,
+                            startResultSeqIndex,
+                            endResultSeqIndex,
+                            keycloak,
+                            authz,
+                            routingContext.get("user")!!,
+                            XmlDBSerializer(printStream, true, true),
+                        ) { serializer, startItem -> serializer.serialize(startItem) }
+                        routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
+                    }
                 }
             }
         }

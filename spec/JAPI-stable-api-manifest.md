@@ -1574,6 +1574,7 @@ Source: [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/j
 [internal] JsonDBStore addDatabase(JsonDBCollection jsonDBCollection, Database<JsonResourceSession> database);
 [internal] JsonDBStore removeDatabase(Database<JsonResourceSession> database);
 [internal] void registerWriteSession(JsonResourceSession session);
+[internal] void rollbackWriters(Throwable failure);
 [stable] @Override JsonDBCollection lookup(String name);
 [stable] @Override JsonDBCollection create(String name);
 [stable] @Override JsonDBCollection create(String collName, Path path);
@@ -1665,6 +1666,7 @@ Source: [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/qu
 [stable] @Override public void drop(final String name, final Path databasePath);
 [stable] @Override public void makeDir(final String path);
 [internal] @Override public void registerWriteSession(final JsonResourceSession session);
+[internal] @Override public void rollbackWriters(final Throwable failure);
 [stable] @Override public void close();
 ```
 

@@ -19,6 +19,7 @@ import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.NewDatabase;
+import io.sirix.query.WriterRelease;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -1277,6 +1278,23 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public void registerWriteSession(final JsonResourceSession session) {
     sessionsWithWriteTrx.add(requireNonNull(session));
+  }
+
+  @Override
+  public void rollbackWriters(final Throwable failure) {
+    requireNonNull(failure);
+    // Forget the sessions first: whatever fails below, the close no longer commits their writers.
+    final JsonResourceSession[] sessions = sessionsWithWriteTrx.toArray(new JsonResourceSession[0]);
+    sessionsWithWriteTrx.clear();
+    for (final JsonResourceSession session : sessions) {
+      try {
+        if (!session.isClosed()) {
+          session.getNodeTrx().ifPresent(writer -> WriterRelease.rollbackAndClose(writer, failure));
+        }
+      } catch (final RuntimeException releaseFailure) {
+        failure.addSuppressed(releaseFailure);
+      }
+    }
   }
 
   @Override

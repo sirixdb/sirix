@@ -10,6 +10,7 @@ import io.sirix.api.json.JsonResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
 import io.sirix.rest.crud.QuerySnapshot
+import io.sirix.rest.crud.savingNothingOnFailure
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.sirix.query.SirixCompileChain
 import io.sirix.query.function.sdb.explain.QueryPlanSerializer
@@ -61,30 +62,32 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
         createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
             .use { sirixCompileChain ->
-            if (startResultSeqIndex == null) {
-                val serializer = JsonDBSerializer(stringBuilder, false, includeNodeIdentity)
-                val unpagedQuery = PermissionCheckingQuery(
-                    sirixCompileChain,
-                    query,
-                    keycloak,
-                    routingContext.get("user")!!,
-                    authz
-                )
-                permissionCheckingQuery = unpagedQuery
-                unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
-            } else {
-                val more = QuerySerializer.serializePaginated(
-                    sirixCompileChain,
-                    query,
-                    queryCtx,
-                    startResultSeqIndex,
-                    endResultSeqIndex,
-                    keycloak,
-                    authz,
-                    routingContext.get("user")!!,
-                    JsonDBSerializer(stringBuilder, true, includeNodeIdentity)
-                ) { serializer, startItem -> serializer.serialize(startItem) }
-                routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
+            savingNothingOnFailure(jsonDBStore) {
+                if (startResultSeqIndex == null) {
+                    val serializer = JsonDBSerializer(stringBuilder, false, includeNodeIdentity)
+                    val unpagedQuery = PermissionCheckingQuery(
+                        sirixCompileChain,
+                        query,
+                        keycloak,
+                        routingContext.get("user")!!,
+                        authz
+                    )
+                    permissionCheckingQuery = unpagedQuery
+                    unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
+                } else {
+                    val more = QuerySerializer.serializePaginated(
+                        sirixCompileChain,
+                        query,
+                        queryCtx,
+                        startResultSeqIndex,
+                        endResultSeqIndex,
+                        keycloak,
+                        authz,
+                        routingContext.get("user")!!,
+                        JsonDBSerializer(stringBuilder, true, includeNodeIdentity)
+                    ) { serializer, startItem -> serializer.serialize(startItem) }
+                    routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
+                }
             }
         }
 
