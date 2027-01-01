@@ -67,6 +67,7 @@
     "io.sirix.budget.SuccessorPathSummaryWorkBudgetTest",
     "io.sirix.budget.TemporalAggregateCatalogueWorkBudgetTest",
     "io.sirix.budget.TemporalAggregateGroupScanWorkBudgetTest",
+    "io.sirix.budget.TemporalAggregateGroupWindowWorkBudgetTest",
     "io.sirix.budget.TemporalAggregateMaintenanceWorkBudgetTest",
     "io.sirix.budget.TemporalAggregatePointWorkBudgetTest",
     "io.sirix.budget.TemporalAggregateRootResolutionWorkBudgetTest",

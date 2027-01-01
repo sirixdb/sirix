@@ -234,11 +234,17 @@ final class PagesReadTogetherConformanceTest {
       final PageReference[] two = twoLeaves(reader, 2);
       final Page broken = mock(Page.class);
       doThrow(new SirixIOException("cannot be closed")).when(broken).close();
+      final List<Page> others = new ArrayList<>();
       atRead(counts, 2, pages -> {
         pages[0].close();
         pages[0] = broken;
+        others.addAll(List.of(pages).subList(1, pages.length));
       });
       assertThrows(SirixIOException.class, () -> reader.loadHOTPagesTogether(two, 2));
+      assertFalse(others.isEmpty());
+      for (final Page other : others) {
+        assertTrue(other.isClosed(), "a page that was read with it goes back");
+      }
       assertNothingIsGuarded(reader);
       assertLeaves(reader, two);
     });

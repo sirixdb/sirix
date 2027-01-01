@@ -4102,12 +4102,12 @@ the columns is the order of first use, so the bytes are the same, with the same 
 [[mutant]]
 class = "io.sirix.access.trx.page.ResourceShapes"
 method = "read"
-descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/io/Reader;Lio/sirix/access/ResourceConfiguration;)Lio/sirix/page/row/ShapeTable;"
+descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/page/ShapeTablePage;Lio/sirix/io/Reader;Lio/sirix/access/ResourceConfiguration;)Lio/sirix/page/row/ShapeTable;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [97]
+indexes = [108]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
+checked_at = "ccb67134a8109ea18c44a7d877a65ca9a89b4fb0"
 justification = """The two differ only for a table that was read with as many shapes as the newest one in memory and is not
 that table. Every page of a shape table adds at least one shape to the one before it, so two tables of
 one history never have the same size, and tables of a history that was cut off are forgotten at the
@@ -4283,12 +4283,12 @@ for each class in both programs. All bits start equal, so the guesses are the sa
 [[mutant]]
 class = "io.sirix.page.RowFormChoice"
 method = "takesRows"
-descriptor = "(J)Z"
+descriptor = "(JJ)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [38]
+indexes = [45]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "656387290f35606ef2a65166692cacd19f3ad5c7"
+checked_at = "ccb67134a8109ea18c44a7d877a65ca9a89b4fb0"
 justification = """The programs differ for a page whose bound is exactly what the body may have. The bound counts the header,
 the number of a shape and the values. A body also has a descriptor of at least two bytes for each of its
 link lanes, so it is larger than its bound, and such a page is declined by both. The one given declines it a
@@ -5880,19 +5880,6 @@ asked & askedSums is not the set of all lanes, and keep sets those sums to 0 bef
 Answers and refusals are the same; the mutant reads one or two fields more for each such sum."""
 
 [[mutant]]
-class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-method = "getSlottedValue"
-descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [79]
-description = "negated conditional"
-kind = "equivalent"
-checked_at = "5abc53e9c18da7d5fd9742e3d526f0a2f6d0983b"
-justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
-property sets, and all it guards is one line in the log about a record that a page does not have. The method
-returns null behind it either way."""
-
-[[mutant]]
 class = "io.sirix.io.SegmentXxh3"
 method = "hash"
 descriptor = "(Ljava/nio/ByteBuffer;II)J"
@@ -6047,21 +6034,6 @@ replays insertions on either side of a replaced root, retained neighbours, moves
 and both revision directions against the independently stored target revision."""
 
 [[mutant]]
-class = "io.sirix.access.trx.node.json.JsonHashingMutation"
-method = "addToParent"
-descriptor = "(JLjava/lang/Runnable;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [113]
-description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
-kind = "equivalent"
-checked_at = "118e6711bf2c6df997658bace9ae2be46d0bae60"
-justification = """TXN-709: the hash of a container after an import. The node comes from
-prepareRecordForModification in the same method. It is either the writer's node bound to the page, which has
-stored the count and the hash at once and for which persistRecord returns without a change, or the object
-that already stands in the records of the page, which persistRecord puts into the same place again. The
-record of a container does not grow past the inline limit, so no other storage of it depends on the call."""
-
-[[mutant]]
 class = "io.sirix.access.trx.page.NodeStorageEngineWriter$SnapshotAppendExecutor"
 method = "acquireOccupiedAdmission"
 descriptor = "(JJJ)Z"
@@ -6166,3 +6138,28 @@ BaseContinuationImpl.resumeWith wraps as Result.success(object). For the inline 
 same failure, and evaluateUntilApplied, which resumes with it, raises the same exception from its own
 throwOnFailure inside the same try block. UpdatingQueryResultWindowTest observes status and body of refusals
 on this route and passes with the mutant."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineReader"
+method = "readPathSummaryWithNames"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [76]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ccb67134a8109ea18c44a7d877a65ca9a89b4fb0"
+justification = """The mutant asks NamePage.hasNames for one number more than there are dictionaries of
+names of paths. hasNames answers false for a number without a dictionary, from memory, so no reference is looked up
+and no page is added to the read."""
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor$ArrayPaths"
+method = "isUnder"
+descriptor = "([Ljava/lang/String;Ljava/lang/String;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [72]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ccb67134a8109ea18c44a7d877a65ca9a89b4fb0"
+justification = """The two differ for the node key 0 alone. That is the root of the path summary, which is no
+array; a path without an array has -1, and the key of an array is at least 1."""
