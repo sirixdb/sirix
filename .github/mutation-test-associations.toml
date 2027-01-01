@@ -367,7 +367,7 @@ tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.i
 
 [[association]]
 class = "io.sirix.index.hot.reader.HOTTrieReader"
-tests = ["io.sirix.budget.HOTBoundSeekReadAheadWorkBudgetTest", "io.sirix.budget.TemporalAggregateGroupScanWorkBudgetTest"]
+tests = ["io.sirix.budget.HOTBoundSeekReadAheadWorkBudgetTest", "io.sirix.budget.TemporalAggregateGroupScanWorkBudgetTest", "io.sirix.budget.TemporalAggregateGroupWindowWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.index.name.NameIndex"
@@ -1379,7 +1379,7 @@ tests = ["io.sirix.index.aggregate.TemporalAggregatePartFormatConformanceTest", 
 
 [[association]]
 class = "io.sirix.index.aggregate.TemporalAggregateStorage"
-tests = ["io.sirix.index.aggregate.TemporalAggregateHeadFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateStorageStrategyTest", "io.sirix.budget.TemporalAggregateRootResolutionWorkBudgetTest", "io.sirix.index.aggregate.TemporalAggregateLentChunkTest", "io.sirix.budget.TemporalAggregateGroupScanWorkBudgetTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest"]
+tests = ["io.sirix.index.aggregate.TemporalAggregateHeadFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateStorageStrategyTest", "io.sirix.budget.TemporalAggregateRootResolutionWorkBudgetTest", "io.sirix.index.aggregate.TemporalAggregateLentChunkTest", "io.sirix.budget.TemporalAggregateGroupScanWorkBudgetTest", "io.sirix.budget.TemporalAggregateGroupWindowWorkBudgetTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.TemporalAggregateColumns"

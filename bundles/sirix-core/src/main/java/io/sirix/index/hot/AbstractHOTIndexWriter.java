@@ -6846,8 +6846,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    */
   private boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
     final int prefixLength = leaf.getCommonPrefixLen();
-    if (leaf.getEntryCount() >= HOTLeafPage.MAX_ENTRIES || keySlice.length < prefixLength
-        || Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) >= 0) {
+    // A key that ends within the prefix mismatches where it ends.
+    if (leaf.getEntryCount() >= HOTLeafPage.MAX_ENTRIES || Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength,
+        keySlice, 0, Math.min(prefixLength, keySlice.length)) >= 0) {
       return false;
     }
     final LeafLimit limit = leafLimit;

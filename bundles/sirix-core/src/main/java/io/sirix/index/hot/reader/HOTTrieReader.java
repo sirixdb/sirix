@@ -1421,13 +1421,12 @@ public final class HOTTrieReader implements AutoCloseable {
         references[missing++] = reference;
       }
     }
-    if (missing < 2) {
-      return end;
-    }
-    try {
-      storageEngineReader.loadHOTPagesTogether(references, missing);
-    } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {
-      return end;
+    if (missing > 1) {
+      try {
+        storageEngineReader.loadHOTPagesTogether(references, missing);
+      } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {
+        // Work done ahead: the read that needs such a page refuses it.
+      }
     }
     return end;
   }
@@ -1543,7 +1542,7 @@ public final class HOTTrieReader implements AutoCloseable {
     Arrays.fill(frontier, rootRef);
     int read = 0;
     try {
-      boolean below = count > 0;
+      boolean below = true;
       for (int depth = 0; depth < MAX_TREE_HEIGHT && below; depth++) {
         read += storageEngineReader.loadHOTPagesTogether(frontier, count);
         below = false;
@@ -1555,7 +1554,7 @@ public final class HOTTrieReader implements AutoCloseable {
         }
       }
     } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {
-      return read;
+      // Work done ahead: the read that needs such a page refuses it.
     }
     return read;
   }
