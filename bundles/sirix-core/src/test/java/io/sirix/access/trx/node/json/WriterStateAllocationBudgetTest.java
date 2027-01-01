@@ -10,12 +10,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.Proxy;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 
 /**
  * CONV-301: every commit makes a new writer with its transaction log and its hash maintenance. What
@@ -29,7 +29,8 @@ import static org.mockito.Mockito.mock;
  *
  * <p>
  * Runs in the allocation task, in a process of its own: Mockito rewrites a class for the whole
- * process when another test mocks it, and the constructor of a mocked log takes 24 bytes more.
+ * process when another test mocks it, and the constructor of a mocked log takes 24 bytes more. For
+ * the same reason nothing is mocked here.
  */
 @Isolated
 final class WriterStateAllocationBudgetTest {
@@ -40,18 +41,25 @@ final class WriterStateAllocationBudgetTest {
 
   @Test
   void aNewTransactionLogHasNoStateForParkedLeaves() {
-    final BufferManager buffers = mock(BufferManager.class);
+    final BufferManager buffers = unused(BufferManager.class);
     requireAtMost("transaction log", LOG_BYTES, () -> new TransactionIntentLog(buffers, 64));
   }
 
   @Test
   void newHashMaintenanceHasNoStateForSubtrees() {
-    final StorageEngineWriter writer = mock(StorageEngineWriter.class);
-    final InternalJsonNodeReadOnlyTrx cursor = mock(InternalJsonNodeReadOnlyTrx.class);
-    final BytesOut<?> bytes = mock(BytesOut.class);
+    final StorageEngineWriter writer = unused(StorageEngineWriter.class);
+    final InternalJsonNodeReadOnlyTrx cursor = unused(InternalJsonNodeReadOnlyTrx.class);
+    final BytesOut<?> bytes = unused(BytesOut.class);
     final JsonNodeHashing hashing = null;
     requireAtMost("hash maintenance", HASHING_BYTES,
         () -> new JsonHashingMutation(writer, cursor, HashType.ROLLING, bytes, hashing));
+  }
+
+  /** An instance that a constructor may keep and must not call. */
+  private static <T> T unused(final Class<T> type) {
+    return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (_, method, _) -> {
+      throw new AssertionError("a constructor called " + method);
+    }));
   }
 
   /** The least of several rounds: only the first ones load classes. */

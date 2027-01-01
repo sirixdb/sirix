@@ -114,8 +114,8 @@ final class JsonDocumentNodeOutputTest {
   @EnumSource(Output.class)
   void aDocumentNodeIsPrintedAsItsValue(final Output output) {
     final String[] documents = {"{\"a\":[1,{\"b\":\"x\\\"y\"}],\"c\":null}", "[1,\"two\",[],{}]", "{}", "[]"};
-    final String[] queries = {"%s", "[[%s], [[%s], 1], {\"a\": [%s]}]", "(%s, %s)", "(1, %s, \"x\", %s)", "{\"k\": %s}", "[%s, 2]",
-        "{\"k\": {\"l\": [%s, {\"m\": %s}]}, \"n\": %s, \"o\": [[%s]]}",
+    final String[] queries = {"%s", "[[%s], [[%s], 1], {\"a\": [%s]}]", "(%s, %s)", "(1, %s, \"x\", %s)", "{\"k\": %s}",
+        "[%s, 2]", "{\"k\": {\"l\": [%s, {\"m\": %s}]}, \"n\": %s, \"o\": [[%s]]}",
         "for $i in (1, 2) return {\"i\": $i, \"d\": %s}", "{\"s\": (%s, 3, %s)}",
         "{\"s\": ([1, %s], [2, %s], {\"t\": (%s, [%s])})}", "({\"k\": [1, %s]}, [%s], %s, \"z\")"};
     final List<Consumer<JsonNodeTrx>> scalars = List.of(writer -> writer.insertStringValueAsFirstChild("te\"x t"),
