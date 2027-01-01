@@ -97,9 +97,13 @@ final class PathClassNamesTest {
       try (final XmlResourceSession session = database.beginResourceSession("data")) {
         final StorageEngineWriter names;
         try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertElementAsFirstChild(new QNm("known"));
+          writer.commit();
           names = writer.getStorageEngineWriter();
+          assertEquals("known", names.getName(names.reserveNameKey("known", NodeKind.ELEMENT), NodeKind.ELEMENT));
         }
-        assertThrows(AssertionError.class, () -> names.reserveNameKey("a", NodeKind.ELEMENT));
+        assertThrows(AssertionError.class, () -> names.reserveNameKey("known", NodeKind.ELEMENT));
+        assertThrows(AssertionError.class, () -> names.reserveNameKey("new", NodeKind.ELEMENT));
       }
     }
   }

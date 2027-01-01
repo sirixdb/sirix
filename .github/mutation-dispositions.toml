@@ -4370,3 +4370,19 @@ justification = """RoutingContext.queryParam returns a list, which is empty for 
 have; it never returns null. Removing this check, which the
 Kotlin compiler adds for a value from Java, changes no answer, refusal, stored byte or allocation. The
 offline PIT report measured SURVIVED."""
+
+# FMT-504: the name of a path class on a closed writer, from the changed-line PIT report of this change.
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "reserveNameKey"
+descriptor = "(Ljava/lang/String;Lio/sirix/node/NodeKind;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [5]
+description = "removed call to io/sirix/access/trx/page/NodeStorageEngineReader::assertNotClosed"
+kind = "equivalent"
+checked_at = "e9e3f4e26aeb8d770fee927801ddfb4796e28c92"
+justification = """A writer drops its name page when it closes. A closed writer that is asked for a name
+must therefore load the page through the same reader, whose getNamePage makes the same assertion with
+the same message before it reads. PathClassNamesTest.aClosedWriterTakesNoNameForAPathClass passes with
+the mutant for a name that was loaded before and for a new one. No answer, refusal, stored byte or page
+read differs."""
