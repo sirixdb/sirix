@@ -3,6 +3,7 @@
  */
 package io.sirix.io;
 
+import io.sirix.node.LE;
 import net.openhft.hashing.Access;
 
 import java.lang.foreign.MemorySegment;
@@ -33,6 +34,12 @@ import java.nio.ByteOrder;
  * <p>
  * The {@code MemorySegment} access serves native and heap segments uniformly; bounds are enforced
  * by the segment itself.
+ *
+ * <p>
+ * The segment accesses name the layouts of {@link LE} directly and keep none of their own. A native
+ * image compiles a segment access to a plain load only when the layout is a constant while the
+ * method is parsed, and only a class initialized at build time provides that; {@code LE} is listed
+ * for it. A layout held here cost about 1,000 instructions for every eight bytes of a page checksum.
  */
 public final class HashAccesses {
 
@@ -40,13 +47,6 @@ public final class HashAccesses {
   private static final VarHandle INT_LE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
   private static final VarHandle SHORT_LE =
       MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-
-  private static final ValueLayout.OfLong SEGMENT_LONG_LE =
-      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
-  private static final ValueLayout.OfInt SEGMENT_INT_LE =
-      ValueLayout.JAVA_INT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
-  private static final ValueLayout.OfShort SEGMENT_SHORT_LE =
-      ValueLayout.JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
 
   /** Little-endian byte-array access; offsets are byte offsets into the array. */
   public static final Access<byte[]> BYTES = new ByteArrayAccess();
@@ -108,7 +108,7 @@ public final class HashAccesses {
   private static final class SegmentAccess extends Access<MemorySegment> {
     @Override
     public long getLong(final MemorySegment input, final long offset) {
-      return input.get(SEGMENT_LONG_LE, offset);
+      return input.get(LE.LONG, offset);
     }
 
     @Override
@@ -118,7 +118,7 @@ public final class HashAccesses {
 
     @Override
     public int getInt(final MemorySegment input, final long offset) {
-      return input.get(SEGMENT_INT_LE, offset);
+      return input.get(LE.INT, offset);
     }
 
     @Override
@@ -128,7 +128,7 @@ public final class HashAccesses {
 
     @Override
     public int getShort(final MemorySegment input, final long offset) {
-      return input.get(SEGMENT_SHORT_LE, offset);
+      return input.get(LE.SHORT, offset);
     }
 
     @Override
@@ -196,17 +196,17 @@ public final class HashAccesses {
   private static final class ReversedSegmentAccess extends Access<MemorySegment> {
     @Override
     public long getLong(final MemorySegment input, final long offset) {
-      return Long.reverseBytes(input.get(SEGMENT_LONG_LE, offset));
+      return Long.reverseBytes(input.get(LE.LONG, offset));
     }
 
     @Override
     public int getInt(final MemorySegment input, final long offset) {
-      return Integer.reverseBytes(input.get(SEGMENT_INT_LE, offset));
+      return Integer.reverseBytes(input.get(LE.INT, offset));
     }
 
     @Override
     public int getShort(final MemorySegment input, final long offset) {
-      return Short.reverseBytes(input.get(SEGMENT_SHORT_LE, offset));
+      return Short.reverseBytes(input.get(LE.SHORT, offset));
     }
 
     @Override
