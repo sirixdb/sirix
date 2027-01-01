@@ -330,13 +330,11 @@ public class SirixTranslator extends TopDownTranslator {
 
   /** Whether a count over {@code argument}, grouped keys or distinct values, reaches the executor. */
   private static boolean isRoutedDistinctCount(final AST argument) {
-    if (argument.getType() == XQ.PipeExpr) {
-      return Boolean.TRUE.equals(argument.getProperty("VECTORIZED_COUNT_DISTINCT"));
-    }
-    return argument.getType() == XQ.FunctionCall && argument.getChildCount() == 1
-        && argument.getValue() instanceof QNm function && "distinct-values".equals(function.getLocalName())
-        && argument.getChild(0).getType() == XQ.PipeExpr
-        && Boolean.TRUE.equals(argument.getChild(0).getProperty("VECTORIZED_AGGREGATE"));
+    final int type = argument.getType();
+    return (type == XQ.PipeExpr && Boolean.TRUE.equals(argument.getProperty("VECTORIZED_COUNT_DISTINCT")))
+        || (type == XQ.FunctionCall && argument.getChildCount() == 1 && argument.getValue() instanceof QNm function
+            && "distinct-values".equals(function.getLocalName()) && argument.getChild(0).getType() == XQ.PipeExpr
+            && Boolean.TRUE.equals(argument.getChild(0).getProperty("VECTORIZED_AGGREGATE")));
   }
 
   private Expr computedAggregateOrFunction(final AST node) {
@@ -347,9 +345,9 @@ public class SirixTranslator extends TopDownTranslator {
           new Expr[] {expr(node.getChild(0), true)});
     }
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
-        && "count".equals(function.getLocalName()) && isRoutedDistinctCount(node.getChild(0))
+        && "count".equals(function.getLocalName())
         && SequentialPipelineStrategy.getVectorizedExecutor() instanceof SirixVectorizedExecutor executor
-        && executor.readsLiveWriter()) {
+        && executor.readsLiveWriter() && isRoutedDistinctCount(node.getChild(0))) {
       // A committed revision answers each of these; a live writer refuses what its projection lacks.
       final AST genericCall = node.copyTree();
       final AST argument = genericCall.getChild(0);

@@ -6,7 +6,9 @@ package io.sirix.query.scan;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
+import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.brackit.query.jdm.Item;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
@@ -39,6 +41,10 @@ import java.util.Map;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -121,6 +127,116 @@ final class LiveWriterArrayFieldPropertyTest {
         writer.compare();
         assertTrue(SirixVectorizedExecutor.projectionAggregatesServed() > aggregates, source + " aggregates");
         assertTrue(SirixVectorizedExecutor.groupAggServedCount() > groups, source + " groups");
+      }
+    }
+  }
+
+  /** A bound writer must not change the standard count of a single item. */
+  void anOrdinaryCountOnALiveWriterReturnsOne() throws Exception {
+    try (Writer writer = new Writer(Source.ROOT)) {
+      assertEquals("1", writer.run(writer.served, writer.kept, "count($doc)"));
+    }
+  }
+
+  /** The SPI must distinguish a served fold from a request that needs the document. */
+  void liveWriterSpiKeepsItsRefusalContract() throws Exception {
+    try (Writer fixture = new Writer(Source.ROOT)) {
+      assertTrue(fixture.kept.readsLiveWriter());
+      final String[] source = {"[]"};
+      final PredicateNode predicate = new PredicateNode.NumCmp("a", "eq", 1L);
+      assertNotNull(fixture.kept.executeConstGroupAggregate(fixture.context, source, null, new String[] {"sum"},
+          new String[] {"a"}, new long[] {0L}, new String[] {"s"}));
+      assertNotNull(fixture.kept.executeGroupByCount(fixture.context, source, "d"));
+      assertNull(fixture.kept.executeConstGroupAggregate(fixture.context, source, predicate, new String[] {"sum"},
+          new String[] {"a"}, new long[] {0L}, new String[] {"s"}));
+      final long declined = SirixVectorizedExecutor.groupAggregateDeclinedCount();
+      assertNull(fixture.kept.executeGroupByAggregate(fixture.context, source, predicate, new String[] {"d"},
+          new String[] {"d"}, new String[] {"sum"}, new String[] {"a"}, new String[] {"s"}, null, null, null,
+          Long.MAX_VALUE, null, null, null, null, null, null, null, null, null, null));
+      assertEquals(declined + 1L, SirixVectorizedExecutor.groupAggregateDeclinedCount(),
+          "one refused grouped SPI request contributes one decline");
+      assertThrows(VectorizedRouteRefusedException.class,
+          () -> fixture.kept.executeAggregate(fixture.context, source, "sum", "missing"));
+      assertThrows(VectorizedRouteRefusedException.class,
+          () -> fixture.kept.executeGroupByCount(fixture.context, source, "missing"));
+    }
+  }
+
+  /** A non-integral edit cannot be silently folded as a long projection value. */
+  void aFractionalEditAnswersLikeTheDocument() throws Exception {
+    for (final Source source : Source.values()) {
+      try (Writer writer = new Writer(source)) {
+        writer.insert("{\"a\":2.5,\"b\":2,\"d\":\"x\"}");
+        writer.compare();
+      }
+    }
+  }
+
+  /** Summary answers belong to an exact source; ambiguous membership must use the document. */
+  void committedScopesKeepAbsenceAndAmbiguityDistinct() throws Exception {
+    try (Writer fixture = new Writer(Source.NAMED)) {
+      final SirixVectorizedExecutor committed =
+          new SirixVectorizedExecutor(fixture.session, fixture.session.getMostRecentRevisionNumber(), 2);
+      try {
+        assertFalse(committed.readsLiveWriter());
+        final String[] records = {"recs", "[]"};
+        final String[] other = {"other", "[]"};
+        assertEquals(0L,
+            ((Int64) committed.executeAggregate(fixture.context, records, "count", "missing")).longValue());
+        assertEquals(1L, ((Int64) committed.executeAggregate(fixture.context, other, "count", "a")).longValue());
+        assertEquals(3L, ((Int64) committed.executeAggregate(fixture.context, records, "count", "a")).longValue());
+        assertEquals(0L, ((Int64) committed.executeAggregate(fixture.context, new String[] {"absent", "[]"}, "sum",
+            "a")).longValue());
+      } finally {
+        committed.close();
+      }
+    }
+    try (Writer fixture = new Writer(Source.ROOT)) {
+      fixture.replaceSource("[{\"a\":[\"x\"]},[{\"a\":[\"y\"]}]]");
+      fixture.commit();
+      final SirixVectorizedExecutor committed =
+          new SirixVectorizedExecutor(fixture.session, fixture.session.getMostRecentRevisionNumber(), 2);
+      try {
+        assertFalse(committed.acceptsPredicate(new String[] {"[]"}, new PredicateNode.ArrayContains("a", "x")));
+      } finally {
+        committed.close();
+      }
+    }
+  }
+
+  /** A known empty array is a supported zero-total complement, rather than an unknown total. */
+  void emptyArrayNegatedCountsRemainServable() throws Exception {
+    try (Writer fixture = new Writer(Source.ROOT)) {
+      fixture.replaceSource("[]");
+      fixture.commit();
+      final SirixVectorizedExecutor committed =
+          new SirixVectorizedExecutor(fixture.session, fixture.session.getMostRecentRevisionNumber(), 2);
+      try {
+        final String[] source = {"[]"};
+        final PredicateNode predicate = new PredicateNode.Not(new PredicateNode.NumCmp("a", "eq", 1L));
+        assertTrue(committed.acceptsPredicate(source, predicate));
+        assertEquals(0L, ((Int64) committed.executePredicateCount(fixture.context, source, predicate)).longValue());
+      } finally {
+        committed.close();
+      }
+    }
+  }
+
+  void aDoubleProjectionServesItsLiveWriterFieldCount() throws Exception {
+    try (Writer fixture = new Writer(Source.ROOT, true)) {
+      assertEquals(3L,
+          ((Int64) fixture.kept.executeAggregate(fixture.context, new String[] {"[]"}, "count", "a")).longValue());
+      assertEquals(fixture.run(fixture.generic, null, "count(for $r in SRC return $r.a)"),
+          fixture.run(fixture.served, fixture.kept, "count(for $r in SRC return $r.a)"));
+    }
+  }
+
+  /** TXN-914: a fixed array-valued edit must preserve document answers and errors. */
+  void anUncommittedArrayFieldAnswersLikeTheDocument() throws Exception {
+    for (final Source source : Source.values()) {
+      try (Writer writer = new Writer(source)) {
+        writer.insert("{\"a\":[1,2],\"b\":2,\"d\":\"x\"}");
+        writer.compare();
       }
     }
   }
@@ -217,6 +333,10 @@ final class LiveWriterArrayFieldPropertyTest {
     private final StringBuilder history = new StringBuilder();
 
     private Writer(final Source source) throws Exception {
+      this(source, false);
+    }
+
+    private Writer(final Source source, final boolean doubleProjection) throws Exception {
       this.source = source;
       root = Files.createTempDirectory("sirix-live-arrays-");
       store = BasicJsonDBStore.newBuilder().location(root).buildPathStatistics(true).build();
@@ -231,7 +351,10 @@ final class LiveWriterArrayFieldPropertyTest {
             "let $d := jn:doc('" + DATABASE + "','" + RESOURCE + "') "
                 + "let $i := jn:create-projection-index($d,'PATH/[]',('PATH/[]/a','PATH/[]/b','PATH/[]/d'),".replace(
                     "PATH", source.path)
-                + "('long','long','string')) return sdb:commit($d)").evaluate(setup);
+                + (doubleProjection
+                    ? "('double','long','string'))"
+                    : "('long','long','string'))")
+                + " return sdb:commit($d)").evaluate(setup);
       }
       context = SirixQueryContext.createWithJsonStore(store);
       served = SirixCompileChain.createWithJsonStore(store);

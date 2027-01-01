@@ -92,6 +92,7 @@
     "io.sirix.query.budget.RegionPredicatedAggregateAllocationBudgetTest",
     "io.sirix.query.budget.RegionPredicatedAggregateWorkBudgetTest",
     "io.sirix.query.budget.RootArrayGateAllocationBudgetTest",
+    "io.sirix.query.budget.RootArrayGateWorkBudgetTest",
     "io.sirix.query.budget.StoredDateTimeAllocationBudgetTest",
     "io.sirix.query.TemporalAggregateBoundPresenceTest",
     "io.sirix.query.budget.TemporalAggregateCatchUpWorkBudgetTest",

@@ -2008,8 +2008,8 @@ kind = "equivalent"
 checked_at = "cfc19f60406d968948c624d811dabd408efb940f"
 justification = """TXN-914. The boundary >= 0 versus > 0 differs only for key zero.
 CountPathScope.UNSCOPED and ABSENT both carry -1 as the anonymous array path key.
-The other scope uses uniqueAnonymousArrayChild, which returns -1 for no array, -2 for ambiguity
-(converted to UNSCOPED), or the positive key of a real ARRAY child of a named path node.
+The other scope uses the exact path-summary child lookup, which returns -1 for no array or the
+positive key of the anonymous ARRAY child interned below a named path node.
 Zero is the path-summary document root, never an ARRAY child. Both forms take the same branch
 for every admissible path, with identical results, errors, work and allocation."""
 
@@ -2070,3 +2070,36 @@ records use the structural sibling/child generators instead. Thus no admissible 
 reaches the guard with a zero final division. The two comparisons execute the same branch and the
 same encoding and refusal operations, with identical persisted bytes, work and allocation. The
 protected helper is internal to the two node transaction implementations."""
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor"
+method = "anyFieldHoldsNonArrayValues"
+descriptor = "([Ljava/lang/String;Ljava/util/Set;Lio/brackit/query/compiler/optimizer/PredicateNode;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [32]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2dab256d61b6c0e152f68275e9ec789d4260a995"
+justification = """TXN-914. CountPathScope is created only by computeCountPathScope or its ABSENT/UNSCOPED constants.
+The constants carry named key -1; a resolved named field comes from findPathsByLocalName and has a
+positive path key. Key 0 is the path-summary document root, which has no field name and cannot be
+returned as a matching field. Thus < 0 and <= 0 differ only for an unreachable named key 0. Every
+admitted scope takes the same branch with identical results, errors, persisted state, work and
+allocation."""
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor"
+method = "groupByAggregateInWorkspace"
+descriptor = "(Lio/sirix/index/projection/GroupWorkspace;Lio/brackit/query/QueryContext;[Ljava/lang/String;Lio/brackit/query/compiler/optimizer/PredicateNode;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[Z[ZJ[J[I[Ljava/lang/String;[J[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[J[Z[JZZLio/sirix/query/scan/SirixVectorizedExecutor$GroupRouting;)Lio/sirix/query/scan/SirixVectorizedExecutor$ServedGroups;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [79]
+description = "replaced return value with null for io/sirix/query/scan/SirixVectorizedExecutor::groupByAggregateInWorkspace"
+kind = "equivalent"
+checked_at = "2dab256d61b6c0e152f68275e9ec789d4260a995"
+justification = """TXN-914. This return invokes declineGroupAgg, which increments the decline counter,
+optionally emits a diagnostic, and unconditionally returns null. PIT 1.30.2's NullReturnMethodVisitor
+replaces ARETURN with POP, ACONST_NULL, ARETURN, retaining the invocation and all its effects.
+The original and mutant both return null after exactly one decline, or propagate the same thrown
+exception from the call. The extra stack operations introduce no page operations or allocation;
+all application work, persisted state and answers are identical. The direct SPI refusal regression
+checks the counter as well as the null result."""

@@ -24,11 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -51,8 +48,6 @@ final class RootArrayGateAllocationBudgetTest {
 
   private static final String[] SOURCE = {"[]"};
   private static final int OPERATIONS = 2_000;
-  /** To the document root, to its child and back. */
-  private static final int ROOT_CHECK_MOVES = 3;
   private static final PredicateNode NUMBER = new PredicateNode.NumCmp("age", "eq", 30L);
   private static final PredicateNode NUMBERS = new PredicateNode.And(
       List.of(NUMBER, new PredicateNode.NumCmp("level", "eq", 2L), new PredicateNode.StrEq("dept", "d1")));
@@ -185,101 +180,4 @@ final class RootArrayGateAllocationBudgetTest {
     }
   }
 
-  @Test
-  @DisplayName("TXN-914: a live writer's root is looked up once for each state")
-  void theRootOfALiveWriterIsLookedUpOnceForEachState() {
-    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-      final AtomicInteger moves = new AtomicInteger();
-      final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(countingMoves(writer, moves), 1);
-      try {
-        final int first = movesOfACall(executor, moves, 61L);
-        final int repeated = movesOfACall(executor, moves, 61L);
-        assertEquals(first - ROOT_CHECK_MOVES, repeated, "a repeated call moves the cursor to the root again");
-        writer.moveToDocumentRoot();
-        writer.moveToFirstChild();
-        writer.moveToFirstChild();
-        writer.moveToFirstChild();
-        writer.setNumberValue(40);
-        assertEquals(repeated + ROOT_CHECK_MOVES, movesOfACall(executor, moves, 71L),
-            "a change of the document must have the root checked again");
-        assertEquals(repeated, movesOfACall(executor, moves, 71L));
-      } finally {
-        executor.close();
-      }
-      writer.rollback();
-    }
-  }
-
-  @Test
-  @DisplayName("TXN-914: the first query opens one transaction for all of its fields")
-  void theFirstQueryOpensOneTransactionForAllOfItsFields() {
-    final PredicateNode covered = new PredicateNode.And(List.of(NUMBER, new PredicateNode.StrEq("dept", "d1")));
-    // The columns are read once for all executors; what is counted here is what each of them asks.
-    final SirixVectorizedExecutor earlier = committed();
-    try {
-      assertEquals(1L, ((Int64) earlier.executePredicateCount(null, SOURCE, covered)).longValue());
-    } finally {
-      earlier.close();
-    }
-    final PredicateNode ordered = new PredicateNode.NumCmp("level", "ge", 2L);
-    final List<PredicateNode> predicates = List.of(NUMBER, covered, NUMBERS, ordered,
-        new PredicateNode.And(List.of(NUMBER, ordered, new PredicateNode.StrNe("dept", "d2"))),
-        new PredicateNode.Or(List.of(NUMBER, new PredicateNode.StrEq("dept", "d1"))),
-        new PredicateNode.And(List.of(NUMBER, new PredicateNode.ArrayContains("tags", "x"))),
-        new PredicateNode.And(List.of(NUMBER, new PredicateNode.NumCmp("level", "eq", 2L),
-            new PredicateNode.StrEq("dept", "d1"), new PredicateNode.NumCmp("absent", "eq", 1L))));
-    for (final PredicateNode predicate : predicates) {
-      final AtomicInteger opened = new AtomicInteger();
-      final SirixVectorizedExecutor executor =
-          new SirixVectorizedExecutor(countingTransactions(opened), session.getMostRecentRevisionNumber(), 1);
-      try {
-        assertTrue(executor.acceptsPredicate(SOURCE, predicate), predicate::toString);
-        assertEquals(1, opened.get(), () -> "transactions for the shape of " + predicate);
-        assertTrue(executor.acceptsPredicate(SOURCE, predicate), predicate::toString);
-        assertEquals(1, opened.get(), () -> "transactions for the known shape of " + predicate);
-        if (predicate == NUMBER || predicate == covered) {
-          assertEquals(1L, ((Int64) executor.executePredicateCount(null, SOURCE, predicate)).longValue());
-          assertEquals(1, opened.get(), () -> "transactions for the first answer of " + predicate);
-        }
-      } finally {
-        executor.close();
-      }
-    }
-  }
-
-  /** The session, with the transactions and path summaries counted that the executor opens itself. */
-  private JsonResourceSession countingTransactions(final AtomicInteger opened) {
-    return (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(),
-        new Class<?>[] {JsonResourceSession.class}, (_, method, arguments) -> {
-          if (method.getName().equals("beginNodeReadOnlyTrx") || method.getName().equals("openPathSummary")) {
-            opened.incrementAndGet();
-          }
-          try {
-            return method.invoke(session, arguments);
-          } catch (final InvocationTargetException failure) {
-            throw failure.getCause();
-          }
-        });
-  }
-
-  private static int movesOfACall(final SirixVectorizedExecutor executor, final AtomicInteger moves, final long sum) {
-    moves.set(0);
-    assertEquals(sum, ((Int64) executor.executeAggregate(null, SOURCE, "sum", "age")).longValue());
-    return moves.get();
-  }
-
-  /** The writer, with the moves counted that the executor asks for. */
-  private static JsonNodeTrx countingMoves(final JsonNodeTrx writer, final AtomicInteger moves) {
-    return (JsonNodeTrx) Proxy.newProxyInstance(JsonNodeTrx.class.getClassLoader(), new Class<?>[] {JsonNodeTrx.class},
-        (_, method, arguments) -> {
-          if (method.getName().startsWith("moveTo")) {
-            moves.incrementAndGet();
-          }
-          try {
-            return method.invoke(writer, arguments);
-          } catch (final InvocationTargetException failure) {
-            throw failure.getCause();
-          }
-        });
-  }
 }

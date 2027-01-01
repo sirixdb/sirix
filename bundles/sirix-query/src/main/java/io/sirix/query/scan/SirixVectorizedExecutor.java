@@ -6377,39 +6377,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return CountPathScope.ABSENT;
     }
     final long namedPathNodeKey = onlyMatch.getNodeKey();
-    final long anonymousArrayPathNodeKey = uniqueAnonymousArrayChild(summary, namedPathNodeKey);
-    if (anonymousArrayPathNodeKey == CountPathScope.AMBIGUOUS_ARRAY_CHILD) {
-      return CountPathScope.UNSCOPED;
-    }
-    final long arrays = anonymousArrayPathNodeKey < 0L
+    // The writer interns exactly one ARRAY_PATH_QNM child for this named path.
+    final long anonymousArrayPathNodeKey =
+        summary.findChild(namedPathNodeKey, PathSummaryWriter.ARRAY_PATH_QNM, NodeKind.ARRAY);
+    final long arrays = anonymousArrayPathNodeKey == -1L
         ? 0L
         : summary.getPathNodeForPathNodeKey(anonymousArrayPathNodeKey).getReferences();
     return new CountPathScope(namedPathNodeKey, anonymousArrayPathNodeKey, false, onlyMatch.getReferences() > arrays,
         onlyMatch.getStatsNullCount() > 0L);
-  }
-
-  /** Return the sole anonymous ARRAY child, {@code -1} when absent, or the ambiguity sentinel. */
-  private static long uniqueAnonymousArrayChild(final PathSummaryReader summary, final long namedPathNodeKey) {
-    final long saved = summary.getNodeKey();
-    try {
-      if (!summary.moveTo(namedPathNodeKey) || !summary.moveToFirstChild()) {
-        return -1L;
-      }
-      long onlyChild = -1L;
-      do {
-        final PathNode child = summary.getPathNode();
-        if (child.getPathKind() != NodeKind.ARRAY || resolvedLocalName(summary, child) != null) {
-          continue;
-        }
-        if (onlyChild != -1L) {
-          return CountPathScope.AMBIGUOUS_ARRAY_CHILD;
-        }
-        onlyChild = child.getNodeKey();
-      } while (summary.moveToRightSibling());
-      return onlyChild;
-    } finally {
-      summary.moveTo(saved);
-    }
   }
 
   /**
@@ -6420,7 +6395,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private record CountPathScope(long namedPathNodeKey, long anonymousArrayPathNodeKey, boolean absent,
       boolean holdsOtherThanArrays, boolean holdsNull) {
-    private static final long AMBIGUOUS_ARRAY_CHILD = -2L;
     private static final CountPathScope UNSCOPED = new CountPathScope(-1L, -1L, false, false, false);
     private static final CountPathScope ABSENT = new CountPathScope(-1L, -1L, true, false, false);
 

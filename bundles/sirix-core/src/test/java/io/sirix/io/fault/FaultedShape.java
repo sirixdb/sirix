@@ -285,6 +285,9 @@ public enum FaultedShape {
     final DerivedIndexMaintainer.Resource derived =
         requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource());
     derived.pause();
+    // Opening the session may already have scheduled maintenance. Settle the same frontier
+    // before recording a reference trace or arming a replay fault.
+    derived.drain();
     return derived;
   }
 
