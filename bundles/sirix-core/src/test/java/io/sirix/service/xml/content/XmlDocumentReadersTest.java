@@ -1,6 +1,8 @@
 package io.sirix.service.xml.content;
 
+import com.sun.management.ThreadMXBean;
 import io.sirix.service.xml.shredder.XmlDocumentReaders;
+import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -9,6 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.InputSource;
 
 import javax.xml.namespace.QName;
+import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
@@ -24,6 +27,7 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.Reader;
 import java.io.StringReader;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -526,5 +530,34 @@ final class XmlDocumentReadersTest {
     while (reader.hasNext()) {
       reader.next();
     }
+  }
+
+  /**
+   * JAPI-320, <em>Work</em>. A standalone document may name an external subset, which the load does
+   * not read. The parser must not get ready to read it either: that took 17 to 22 KB for a document.
+   */
+  @Test
+  @Verifies("JAPI-320")
+  void anExternalSubsetThatIsNotReadIsNotPreparedFor() throws XMLStreamException {
+    final String head = "<?xml version='1.0' standalone='yes'?><!DOCTYPE r ";
+    final String tail = "[<!ENTITY e 'v'>]><r>&e;</r>";
+    final long without = leastAllocated(head + tail);
+    final long named = leastAllocated(head + "SYSTEM 'x.dtd' " + tail);
+    assertTrue(named - without < 4_096, named + " bytes instead of " + without);
+  }
+
+  private static long leastAllocated(final String document) throws XMLStreamException {
+    final ThreadMXBean counter = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    long least = Long.MAX_VALUE;
+    for (int i = 0; i < 100; i++) {
+      final long before = counter.getCurrentThreadAllocatedBytes();
+      final XMLEventReader reader = XmlShredder.createStringReader(document);
+      while (reader.hasNext()) {
+        reader.nextEvent();
+      }
+      reader.close();
+      least = Math.min(least, counter.getCurrentThreadAllocatedBytes() - before);
+    }
+    return least;
   }
 }

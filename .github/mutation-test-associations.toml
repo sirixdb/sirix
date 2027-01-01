@@ -221,7 +221,7 @@ tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
-tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest"]
+tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest", "io.sirix.query.function.ImportInputTest"]
 
 # REST-101 createMultipleResources / REST-210: the multipart bulk-creation contract of these
 # classes is specified by one suite whose name matches none of them.
@@ -1668,6 +1668,10 @@ tests = ["io.sirix.cli.commands.XmlContentCommandTest"]
 
 # JAPI-320: the readers of XML documents are tested through the ways that use them.
 [[association]]
+class = "io.sirix.service.xml.shredder.XmlLoadOptions"
+tests = ["io.sirix.service.xml.shredder.XmlLoadOptionsTest"]
+
+[[association]]
 class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
 tests = ["io.sirix.service.xml.content.XmlDocumentReadersTest", "io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
 
@@ -1686,6 +1690,10 @@ tests = ["io.sirix.service.xml.content.XmlDocumentReadersTest", "io.sirix.servic
 [[association]]
 class = "io.sirix.service.xml.shredder.XmlShredder"
 tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+
+[[association]]
+class = "io.sirix.diff.service.FMSEImport"
+tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.diff.importing.ImportConformanceTest", "io.sirix.diff.importing.ImportCommitFailureTest"]
 
 [[association]]
 class = "io.sirix.service.xml.shredder.WikipediaImport"

@@ -3968,10 +3968,12 @@ checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
 justification = """JAPI-320: a second lock behind two that hold. The
 property restricts which protocols an external subset or an external parameter entity
 may use. DocumentTypeDeclarations has refused a document that refers to such an entity
-before this factory is made; the parser ignores the external subset of a standalone
-document by its own property; and the resolver of the factory refuses every external
-entity before a protocol is looked at. No document reaches the check, so no result,
-refusal, connection or cost differs. XmlDocumentTypeTest and XmlDocumentTypeQueryTest
+before this factory is made, unless the caller asked to load without the external
+definitions; the parser ignores the external subset of a standalone document by its own
+property; and the resolver of the factory answers every external entity itself, with a
+refusal in content and with an empty stream for a parameter entity, before a protocol is
+looked at. No document reaches the check, so no result, refusal, connection or cost
+differs. XmlDocumentTypeTest and XmlDocumentTypeQueryTest
 run all of these with a file and a server that must not be asked."""
 
 [[mutant]]
