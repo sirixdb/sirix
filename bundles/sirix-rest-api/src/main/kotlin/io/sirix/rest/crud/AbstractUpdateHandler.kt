@@ -20,7 +20,7 @@ import io.vertx.core.http.HttpHeaders
  * @param insert the insertion mode as the request writes it
  * @throws IllegalArgumentException (400) naming the mode, the node and the reason, if the engine refuses the place
  */
-internal inline fun stageAt(wtx: NodeCursor, insert: String, change: () -> Unit) {
+internal fun stageAt(wtx: NodeCursor, insert: String, change: () -> Unit) {
     // The cursor moves with the change.
     val key = wtx.nodeKey
     val kind = wtx.kind
