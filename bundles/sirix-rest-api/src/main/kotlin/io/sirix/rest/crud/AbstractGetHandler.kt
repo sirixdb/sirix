@@ -325,7 +325,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
 
     abstract fun openDatabase(dbFile: Path): Database<T>
 
-    protected abstract suspend fun getDBCollection(databaseName: String?, database: Database<T>): W
+    protected abstract fun getDBCollection(databaseName: String?, database: Database<T>): W
 
     protected abstract fun handleQueryExtra(
         rtx: R,

@@ -238,6 +238,19 @@ public final class WriterAdmission {
     }
   }
 
+  /**
+   * Asks for the right to change every resource the updates name. A conflict is raised at the first one,
+   * and whoever evaluates the query again has to know all of them (REST-228).
+   */
+  static void checkRights(final List<UpdateOp> operations) {
+    for (final UpdateOp operation : operations) {
+      final NodeReadOnlyTrx source = readerOf(operation);
+      if (source != null) {
+        ResourceAccessScope.checkWrite(source.getResourceSession());
+      }
+    }
+  }
+
   private static @Nullable NodeReadOnlyTrx readerOf(final UpdateOp operation) {
     return switch (operation.getTarget()) {
       case JsonDBItem item -> item.getTrx();

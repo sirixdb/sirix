@@ -23,6 +23,9 @@
   the newest when the writer is taken, and is refused with `sdb:SIRIXDBF0008` otherwise. A reader of
   unknown origin counts as one that wanted the newest revision, so a forgotten mark is a refusal and never
   a loss. The server evaluates a refused request again and takes the writers before the third attempt.
+  The random concurrent test showed that a request refused at the first of two resources did not hold
+  the second one's writer in that attempt and could be answered 409 without having saved anything. A
+  refused change now names every resource it writes to.
 - Found while proving it, same loss by another way, fixed with it:
   - A query that selects a resource twice computed a value on one revision and wrote it into the next. The
     evaluation now keeps the oldest revision it has read of each resource.

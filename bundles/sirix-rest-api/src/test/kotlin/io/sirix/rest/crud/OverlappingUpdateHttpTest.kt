@@ -214,6 +214,63 @@ class OverlappingUpdateHttpTest {
         assertEquals(200, query("insert json 6 into jn:doc('j','r')").statusCode())
     }
 
+    /** A request that changes two resources is refused at the first one and has to hold both in the end. */
+    @Test
+    fun theLastAttemptHoldsEveryResourceARefusedOneWouldHaveChanged() = live {
+        for (second in listOf("insert json 6 into ov:after(jn:doc('k','r'))", "insert node <n/> into ov:after(xn:doc('x','r'))/a")) {
+            restore(100)
+            val answer = query("(insert json 5 into ov:after(jn:doc('j','r')), $second)")
+            Overlap.settle()
+            assertEquals(200, answer.statusCode(), answer.bodyAsString())
+            assertEquals(6, Overlap.calls.get())
+            assertTrue(Regex("\\b5\\b") in content("j"), content("j"))
+            assertTrue(if ("xn:doc" in second) "<n" in content("x") else Regex("\\b6\\b") in content("k"), second)
+            assertEquals(5 + Overlap.saved.size, revisions("j") + revisions("k") + revisions("x"))
+        }
+    }
+
+    /** The last attempt holds the writers of every resource an earlier one was refused at, not only the first. */
+    @Test
+    fun theLastAttemptHoldsWhatAnyEarlierOneNamed() = live {
+        restore(100)
+        val answer = query(
+            "let \$n := ov:next() let \$o := ov:after(jn:doc(if (\$n eq 'j') then 'j' else 'k','r')) " +
+                "return (insert json 5 into jn:doc('j','r'), insert json 6 into jn:doc('k','r'))"
+        )
+        Overlap.settle()
+        assertEquals(200, answer.statusCode(), answer.bodyAsString())
+        assertEquals(3, Overlap.calls.get())
+        assertTrue(Regex("\\b5\\b") in content("j"), content("j"))
+        assertTrue(Regex("\\b6\\b") in content("k"), content("k"))
+        assertEquals(4 + Overlap.saved.size, revisions("j") + revisions("k"))
+    }
+
+    /** The node the request starts from is gone before the last attempt evaluates: its writers are given back. */
+    @Test
+    fun aLastAttemptThatCannotBeginGivesItsWritersBack() = live {
+        restore(100)
+        val node = query("sdb:nodekey(jn:doc('j','r')[1])").bodyAsJsonObject()!!.getJsonArray("rest").getValue(0)
+        Overlap.onSaved = {
+            if (Overlap.saved.size == 2) runBlocking { assertEquals(204, send(HttpMethod.DELETE, "/j/r?nodeId=$node").statusCode()) }
+        }
+        val update = "(insert node <n/> into xn:doc('x','r')/a, insert json 6 into jn:doc('k','r'), " +
+            "insert json 5 into ov:after(jn:doc('j','r')))"
+        val answer = try {
+            send(HttpMethod.GET, "/j/r?nodeId=$node&query=${URLEncoder.encode(update, Charsets.UTF_8)}")
+        } finally {
+            Overlap.onSaved = {}
+        }
+        Overlap.settle()
+        assertEquals(404, answer.statusCode(), answer.bodyAsString())
+        assertEquals(2, Overlap.calls.get())
+        assertEquals(1 to 1, revisions("k") to revisions("x"))
+        for (change in listOf("insert json 7 into jn:doc('k','r')", "insert node <o/> into xn:doc('x','r')/a")) {
+            val next = query(change)
+            assertEquals(200, next.statusCode(), next.bodyAsString())
+        }
+        for (database in listOf("k", "x")) assertEquals(204, send(HttpMethod.DELETE, "/$database").statusCode())
+    }
+
     @Test
     fun aRequestWhoseLastAttemptConflictsIsRefused() = live {
         restore(100)

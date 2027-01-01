@@ -969,7 +969,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         ReplacementNames.writePublishMarker(resourceDirectory(target), target);
         ReplacementNames.writePublishMarker(stagedPath, target);
         completeResourceReplacement(staged, target);
-        ResourceAccessScope.replaced(dbConfig.getDatabaseFile(), target);
       }
     }
   }

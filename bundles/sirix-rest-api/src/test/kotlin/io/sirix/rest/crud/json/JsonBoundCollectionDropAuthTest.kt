@@ -16,7 +16,6 @@ import io.vertx.ext.auth.authorization.RoleBasedAuthorization
 import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
-import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -34,7 +33,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
 @Tag("offline")
 class JsonBoundCollectionDropAuthTest {
@@ -189,11 +187,7 @@ class JsonBoundCollectionDropAuthTest {
         val sessionStore = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
         val handler = JsonGet(store.location, Mockito.mock(OAuth2Auth::class.java), authz)
         Databases.openJsonDatabase(target).use { database ->
-            val collection = runBlocking {
-                suspendCoroutineUninterceptedOrReturn<JsonDBCollection> { continuation ->
-                    JsonGetTestBinding.collection(handler, name, database, continuation)
-                }
-            }
+            val collection = JsonGetTestBinding.collection(handler, name, database)
             SirixQueryContext.createWithJsonStore(sessionStore).use { context ->
                 database.beginResourceSession("resource1").use { session ->
                     session.beginNodeReadOnlyTrx().use { reader ->

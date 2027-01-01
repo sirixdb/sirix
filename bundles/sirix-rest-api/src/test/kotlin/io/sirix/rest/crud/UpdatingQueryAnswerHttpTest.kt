@@ -95,7 +95,7 @@ class UpdatingQueryAnswerHttpTest {
     private fun empty(accept: String) = if (accept == "application/json") {
         """{"rest":[]}"""
     } else {
-        "<rest:sequence xmlns:rest=\"https://sirix.io/rest\">\n</rest:sequence>"
+        "<rest:sequence xmlns:rest=\"https://sirix.io/rest\"></rest:sequence>"
     }
 
     /** An updating expression answers nothing. Its evaluation must not be repeated for that answer. */

@@ -26,6 +26,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -164,6 +167,12 @@ final class HeldWriterUpdateTest {
       "let $i := jn:create-name-index(jn:doc('j','r'),'a') return insert json 9 into jn:doc('j','r',1)"})
   void theChangesOfTheQueryAreNotGivenUp(final String query) {
     assertRefused(MIXED, () -> run(context(CommitStrategy.EXPLICIT), query));
+    try (final JsonNodeTrx writer = session.getNodeTrx().orElseThrow()) {
+      writer.commit();
+    }
+    assertEquals(query.contains("insert json 8")
+        ? "[1,2,8]"
+        : "[1,2]", serialized("jn:doc('j','r')"));
   }
 
   @Test
@@ -171,6 +180,10 @@ final class HeldWriterUpdateTest {
     assertRefused(MIXED, () -> run(context(CommitStrategy.EXPLICIT),
         "let $e := bit:eval(\"insert nodes <n/> as last into xn:doc('x','r')/r\") "
             + "return xn:create-name-index(xn:doc('x','r',1),())"));
+    try (final XmlNodeTrx writer = xmlSession.getNodeTrx().orElseThrow()) {
+      writer.commit();
+    }
+    assertEquals("<r><a/><b xmlns=\"\"/><n xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
   }
 
   /** An index function sees what the writer of the query holds, before it is committed. */
@@ -228,6 +241,55 @@ final class HeldWriterUpdateTest {
       writer.close();
     }
     assertEquals("[1,2,3]", serialized("jn:doc('j','s')"));
+  }
+
+  /** Whoever evaluates a refused query again is told every resource it writes to, not only the first. */
+  @Test
+  void aConflictNamesEveryResourceToTheWriteBoundary() {
+    final JsonDBItem stale = json.lookup("j").getDocument("r");
+    run("insert json 3 into jn:doc('j','r')");
+    final List<String> asked = new ArrayList<>();
+    final Policy policy = new Policy() {
+      @Override
+      public void checkDatabase(final Path database, final boolean write) {}
+
+      @Override
+      public void checkResource(final Path database, final String resource, final boolean write) {}
+
+      @Override
+      public void checkWrite() {}
+
+      @Override
+      public void checkWrite(final ResourceSession<?, ?> written) {
+        final Path resource = written.getResourceConfig().getResource();
+        asked.add(resource.getParent().getParent().getFileName() + "/" + resource.getFileName());
+      }
+    };
+    final SirixQueryContext context = context(CommitStrategy.AUTO);
+    context.setContextItem(stale);
+    ResourceAccessScope.where(policy).run(() -> assertRefused(CONFLICT, () -> run(context,
+        "(insert json 9 into $$, insert json 9 into jn:doc('j','s'), insert nodes <n/> into xn:doc('x','r')/r)")));
+    assertEquals(Set.of("j/r", "j/s", "x/r"), Set.copyOf(asked));
+    assertEquals("[1,2]", serialized("jn:doc('j','s')"));
+    assertEquals("<r><a/><b xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
+  }
+
+  /** QRY-813: what a writer holds is not applied to it again by a nested evaluation or the next query. */
+  @Test
+  @Verifies("QRY-813")
+  void anUpdateIsAppliedOnceBeforeItsCommit() {
+    run(context(CommitStrategy.EXPLICIT), "let $e := bit:eval(\"insert json 8 into jn:doc('j','r')\") return 1");
+    final SirixQueryContext context = context(CommitStrategy.EXPLICIT);
+    for (final int value : new int[] {8, 9}) {
+      run(context, "insert json " + value + " into jn:doc('j','s')");
+      run(context, "insert nodes <n" + value + "/> as last into xn:doc('x','r')/r");
+    }
+    session.getNodeTrx().orElseThrow().commit();
+    json.lookup("j").getDatabase().beginResourceSession("s").getNodeTrx().orElseThrow().commit();
+    xmlSession.getNodeTrx().orElseThrow().commit();
+    assertEquals("[1,2,8]", serialized("jn:doc('j','r')"));
+    assertEquals("[1,2,8,9]", serialized("jn:doc('j','s')"));
+    assertEquals("<r><a/><b xmlns=\"\"/><n8 xmlns=\"\"/><n9 xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
   }
 
   private static void append(final JsonNodeTrx writer, final int value) {

@@ -757,12 +757,6 @@ final class ResourceAccessScopeWriteBoundaryTest {
       }
 
       @Override
-      public void replaced(final Path path, final String resource) {
-        assertEquals(database, path);
-        calls.add("replaced " + resource);
-      }
-
-      @Override
       public void removed(final Path path, final @Nullable String resource) {
         assertEquals(database, path);
         assertFalse(Files.exists(resource == null
@@ -801,7 +795,6 @@ final class ResourceAccessScopeWriteBoundaryTest {
               final JsonNodeTrx writer = session.beginNodeTrx()) {
             writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[5]"));
           }
-          assertFalse(policy.calls.contains("replaced " + RESOURCE));
           replacement.publish();
         }
         policy.calls.add("-");
@@ -811,7 +804,7 @@ final class ResourceAccessScopeWriteBoundaryTest {
       Databases.removeDatabase(database);
       Databases.removeDatabase(database);
     });
-    assertEquals(List.of("-", "begins", "saved " + RESOURCE, "-", "begins", "-", "begins", "replaced " + RESOURCE, "-",
+    assertEquals(List.of("-", "begins", "saved " + RESOURCE, "-", "begins", "-", "begins", "-",
         "removed " + RESOURCE, "removed null"), policy.calls.stream().filter(call -> !call.equals("write")).toList());
 
     policy.calls.clear();

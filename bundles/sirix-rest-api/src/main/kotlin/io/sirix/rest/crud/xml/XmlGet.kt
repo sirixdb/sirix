@@ -198,7 +198,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         return Databases.openXmlDatabase(dbFile)
     }
 
-    override suspend fun getDBCollection(
+    override fun getDBCollection(
         databaseName: String?, database: Database<XmlResourceSession>
     ): XmlDBCollection {
         return XmlDBCollectionImpl(databaseName, database)

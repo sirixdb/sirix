@@ -887,9 +887,9 @@ The resources are committed one after the other. There is no transaction over se
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [EvaluatedOnceModule.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/EvaluatedOnceModule.java); `compile` of [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java); [EvalQuery.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/EvalQuery.java); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt)
-- **Verified by:** [UpdatingQueryEvaluationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UpdatingQueryEvaluationTest.java); over the server [UpdatingQueryAnswerHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryAnswerHttpTest.kt)
+- **Verified by:** [UpdatingQueryEvaluationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UpdatingQueryEvaluationTest.java); [HeldWriterUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HeldWriterUpdateTest.java) (the explicit commit strategy); over the server [UpdatingQueryAnswerHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryAnswerHttpTest.kt)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** The query library reads the lazy result of an updating query once to collect its updates and returns the same lazy result, so whoever wrote it out evaluated the query again, after the commit. That repeated every side effect, could raise an error for a change that was already saved, and created an index a second time: the server saved it in a revision of its own, and an embedded caller was left with an open writer it had not asked for ([write-up](../docs/postmortems/2027-01-updating-query-evaluated-twice.md)). A query compiled with the chain of the library itself is not covered.
+- **Gap/note:** The query library reads the lazy result of an updating query once to collect its updates and returns the same lazy result, so whoever wrote it out evaluated the query again, after the commit. That repeated every side effect, could raise an error for a change that was already saved, and created an index a second time: the server saved it in a revision of its own, and an embedded caller was left with an open writer it had not asked for. Under the explicit commit strategy the applied updates stayed in the list of the context, so the next query of the context, or the end of a query that had evaluated one with `bit:eval`, applied them again ([write-up](../docs/postmortems/2027-01-updating-query-evaluated-twice.md)). A query compiled with the chain of the library itself is not covered.
 
 Running a query that a `SirixCompileChain` compiled and whose body is an updating expression, or evaluating
 such a query with `bit:eval`, MUST evaluate the body exactly once, whether its result is executed,
@@ -897,6 +897,9 @@ serialized or read several times. Every side effect of a function happens once, 
 applied after the evaluation has ended. An index created in such a query together with an update of the
 same resource is part of the one revision the query saves. A variable the query declares has one value in
 one run.
+
+Updates are applied once under either commit strategy. What the writers hold after a query, or after a
+nested evaluation, MUST NOT be applied to them again when the same context applies updates later.
 
 A query that is not updating stays lazy, and MUST NOT pay for this.
 

@@ -436,6 +436,24 @@ final class StaleUpdateTest {
     assertEquals("2", serialized("count(jn:doc('p','rows')[])"));
   }
 
+  /** A query that names a point in time gets the value of then, and may write it into the newest revision. */
+  @Test
+  void aValueAnIndexAnsweredForAPointInTimeIsNotStale() {
+    createRows();
+    run("let $d := jn:doc('p','rows') let $i := jn:create-cas-index($d,'xs:integer','/[]/n') return sdb:commit($d)");
+    reopenStores();
+    final String timestamp;
+    try (final var reader = json.lookup("p").getDatabase().beginResourceSession("rows").beginNodeReadOnlyTrx()) {
+      timestamp = reader.getRevisionTimestamp().toString();
+    }
+    run("insert json {'n':1} into jn:doc('p','rows')");
+    final String rows = "count(for $i in jn:open('p','rows',xs:dateTime('" + timestamp
+        + "'))[] where $i.n eq 1 return $i)";
+    assertEquals("1", serialized(rows));
+    run("let $v := " + rows + ", $f := t:commit('p/rows') return insert json {'then':$v} into jn:doc('p','rows')");
+    assertEquals("1", serialized("for $i in jn:doc('p','rows')[] where exists($i.then) return $i.then"));
+  }
+
   /** As above, for the rows, the groups and the values a projection answers without the documents. */
   @ParameterizedTest
   @ValueSource(strings = {

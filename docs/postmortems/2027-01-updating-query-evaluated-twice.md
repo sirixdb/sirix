@@ -19,6 +19,10 @@
 - A saved change whose answer fails: an updating expression answers nothing, so writing its answer cannot
   fail on the result. A query that commits by a function can fail later. The answer now carries
   `commitOutcome` `"committed"` beside the status of the error.
+- Applied twice: found while testing this repair. Under the explicit commit strategy the query context kept
+  the updates it had applied. The next query of that context, or the outer query of a `bit:eval`, applied
+  them to the same writer again. The list is now emptied once the writers hold them, as it was under the
+  automatic strategy. `HeldWriterUpdateTest` fails without it with a value inserted twice.
 - XML and MCP: the XML handler used the same copy and is repaired with it. The query tool of the MCP server
   refuses updating queries; its write tools evaluate none.
 - Why tests missed it: the tests compared the answer, which is empty for an updating expression both times,

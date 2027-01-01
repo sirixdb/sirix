@@ -150,12 +150,9 @@ public final class ResourceAccessScope {
     /**
      * The commit of {@code writer} on the calling thread is durable and no longer depends on how the
      * caller ends. Not called for a commit in the background, and not for the content a replacement
-     * stages.
+     * stages: that is a created resource, and {@link #removed} tells when it is given up.
      */
     default void saved(NodeTrx writer) {}
-
-    /** The new content of {@code resource} is published in the place of its old one. */
-    default void replaced(Path database, String resource) {}
 
     /** {@code resource}, or the whole {@code database} when it is {@code null}, was there and is gone. */
     default void removed(Path database, @Nullable String resource) {}
@@ -253,13 +250,6 @@ public final class ResourceAccessScope {
     if (POLICY.isBound() && !PrivateStagingDatabase.owns(writer)
         && !ReplacementNames.isReplacementName(writer.getResourceSession().getResourceConfig().getName())) {
       POLICY.get().saved(writer);
-    }
-  }
-
-  /** Tells the bound policy that {@code resource} has its new content; see {@link Policy#replaced}. */
-  static void replaced(final Path database, final String resource) {
-    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
-      POLICY.get().replaced(database, resource);
     }
   }
 

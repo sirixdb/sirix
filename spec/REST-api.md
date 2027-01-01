@@ -653,7 +653,7 @@ name the parameter on every route that answers in XML.
 - **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [QueryAttempts.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryAttempts.kt); [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt)
 - **Verified by:** [OverlappingUpdateHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/OverlappingUpdateHttpTest.kt); [OverlappingUpdateProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/OverlappingUpdateProperty.kt); the write tools of the MCP server [OverlappingWriteToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/OverlappingWriteToolTest.java)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** The engine rule is QRY-811. **Choices a maintainer could take differently:** three attempts, and the writers taken before the third. Holding them during the evaluation makes other writers of these resources wait for it, with the same bounded wait as for any other writer. A request that gives up that wait saves nothing and fails as before. A request whose attempts each change a resource no earlier attempt has named can use up all three; it is the only one that conflicts without having committed.
+- **Gap/note:** The engine rule is QRY-811. **Choices a maintainer could take differently:** three attempts, and the writers taken before the third. Holding them during the evaluation makes other writers of these resources wait for it, with the same bounded wait as for any other writer. A request that gives up that wait saves nothing and fails as before. A request whose attempts each change a resource no earlier attempt has named can use up all three: one that names another resource each time, or one whose functions change several resources while it is evaluated, which become known one by one. Only such a request conflicts without having committed.
 
 A change that a request was told is saved MUST be part of the newest revision when no later request
 changed the same content: overlapping requests have the effect of some order in which each one ran
@@ -665,7 +665,8 @@ When a query request fails with `sdb:SIRIXDBF0008` (QRY-811) and has committed n
 MUST roll back what it holds and evaluate the request again from the start on the newest revision. The
 client is not told. The third attempt is the last. It MUST take the writers of the resources the earlier
 attempts wrote to, in one order for all requests, before it evaluates, so that no other request can
-commit to them in between and the request cannot starve.
+commit to them in between and the request cannot starve. An attempt whose updates were refused wrote to
+every resource these updates name, not only to the one the conflict was raised for.
 
 A request that has committed something itself, or created, replaced or removed a resource or a database,
 MUST NOT be evaluated again. It, and a request whose last attempt conflicts, is answered 409 with the
@@ -684,7 +685,7 @@ over two resources, so a failure between two of these commits leaves the earlier
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`routerFailureHandler`; [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt):`hasSavedSomething`; `saved`, `replaced` and `removed` of [ResourceAccessScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceAccessScope.java)
+- **Code:** [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`routerFailureHandler`; [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt):`hasSavedSomething`; `saved` and `removed` of [ResourceAccessScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceAccessScope.java)
 - **Verified by:** [UpdatingQueryAnswerHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryAnswerHttpTest.kt); [ResourceAccessScopeWriteBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceAccessScopeWriteBoundaryTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** **What HTTP allows.** The status line is sent first and cannot be taken back. A server that streams an answer can only cut it off afterwards, or name the failure in a trailer, which most clients do not read. This server writes the whole answer into memory before it sends the status, so status and body can still tell. HTTP has no status for "done, but I cannot show you the result". A 2xx would claim a complete answer. **Choice a maintainer could take differently:** the status stays the one of the error, 400 when the query asked for something that cannot be written, and the member tells the rest. A 500 for every such case would invite clients and proxies that repeat a request after a 5xx to repeat the change.

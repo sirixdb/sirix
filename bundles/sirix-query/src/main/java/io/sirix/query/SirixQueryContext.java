@@ -279,11 +279,11 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
       }
     }
     final Set<ResourceSession<?, ?>> withoutWriter = sessionsWithoutWriter(pending.list());
-    WriterAdmission.prepare(pending.list(), withoutWriter, evaluationRecord);
     // A failed apply must not leave behind a JSON writer it opened: a later query would reuse that
     // writer and commit this query's partial changes. Writers held before the apply stay open.
     final List<XmlNodeTrx> xmlWriters;
     try {
+      WriterAdmission.prepare(pending.list(), withoutWriter, evaluationRecord);
       if (hasXmlTargets) {
         xmlWriters = applyXmlUpdates(pending.list());
       } else {
@@ -300,6 +300,9 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
         }
       }
       clearRolledBackJsonTargets(pending.list(), withoutWriter);
+      if (failure instanceof RevisionConflictException) {
+        WriterAdmission.checkRights(pending.list());
+      }
       throw failure;
     }
 
@@ -321,6 +324,9 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
           evaluationRecord.changed(node.getTrx().getResourceSession());
         }
       }
+      // The writers hold them now: a nested evaluation or a later query of this context must not apply
+      // them once more (QRY-813).
+      pending.list().clear();
     }
   }
 

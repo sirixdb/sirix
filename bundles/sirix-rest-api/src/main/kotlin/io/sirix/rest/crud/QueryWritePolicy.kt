@@ -88,10 +88,13 @@ internal class QueryWritePolicy(
     var hasChangedSomething = false
         private set
 
-    /** The directories of what this request created and has not removed again. */
+    /**
+     * The directories of what this request created and has not removed again. The staged content of a
+     * replacement is one of them: it is removed unless it takes the place of the old content.
+     */
     private var created: MutableSet<Path>? = null
 
-    /** Whether the request committed to, replaced or removed something it had not created. */
+    /** Whether the request committed to or removed something it had not created. */
     private var savedElsewhere = false
 
     /**
@@ -201,10 +204,6 @@ internal class QueryWritePolicy(
     override fun saved(writer: NodeTrx) {
         val resource = writer.resourceSession.resourceConfig
         changed(resource.name, resource.resource)
-    }
-
-    override fun replaced(database: Path, resource: String) {
-        changed(resource, resourceDirectory(database, resource))
     }
 
     override fun removed(database: Path, resource: String?) {
