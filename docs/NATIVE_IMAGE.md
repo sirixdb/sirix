@@ -35,7 +35,7 @@ latency bar.
 `./gradlew :sirix-native:verifyNativeLibrary` builds `libsirix.so.0`, the JVM-free shared library
 of the [NATIVE chapter](../spec/NATIVE-embedded-c-api.md#25-shared-library-build-artifact), and
 checks the built file. It is a separate target: its options live in the module's own
-`native-image.properties`, its CPU target is the portable `x86-64-v3`, and nothing below about
+`native-image.properties`, its CPU target is the portable `x86-64-v3` with CLMUL, and nothing below about
 `sirix-bench` applies to it. Build, outputs and checks: [tests/native/LIBRARY.md](../tests/native/LIBRARY.md).
 
 ## Build modes
@@ -97,6 +97,36 @@ how they are tested is specified in [OPS-101 to OPS-104](../spec/OPS-operations.
 [release workflow](../.github/workflows/release.yml) builds each of them twice: instrumented, to
 collect a profile, and then with that profile. The profile belongs to one commit and is never
 stored or reused.
+
+### Processor and virtual machine
+
+An x64 binary, and `libsirix.so.0`, needs a processor that shows AVX2 and CLMUL. Every Intel processor
+from Haswell and every AMD processor from Excavator on has both. A virtual machine shows its guest
+only what its CPU type lists, and a type that is named after the level `x86-64-v3` can leave CLMUL
+out, because the level does not contain it. Set the CPU type to `host`, or to `Haswell` or a later
+model when guests must move between machines. In the guest this prints both words when it is right:
+
+```bash
+grep -m1 -owE 'avx2|pclmulqdq' /proc/cpuinfo
+```
+
+Otherwise `sirix-cli` and `sirix-rest-api` end with status 1 before they open a store, and write
+
+```text
+The current machine does not support all of the following CPU features that are required by the image: [CX8, CMOV, FXSR, MMX, SSE, SSE2, SSE3, SSSE3, SSE4_1, SSE4_2, POPCNT, LZCNT, AVX, AVX2, CLMUL, BMI1, BMI2, FMA, F16C].
+Please rebuild the executable with an appropriate setting of the -march option.
+```
+
+The list is what the binary requires, not what is missing. With `libsirix.so.0` no runtime can be
+created and the host process goes on. The jars have no such need: the JVM chooses its instructions
+when it starts, so they are the way out where the CPU type cannot be changed.
+
+The build adds CLMUL (`-H:CPUFeatures=CLMUL`) because without it GraalVM compiles
+`java.util.zip.CRC32C` as a table loop instead of the processor's instruction. The choice is made
+when the image is built. [`cpu_features.py`](../tests/native/cpu_features.py) checks the built files
+([OPS-101](../spec/OPS-operations.md#ops-101--supported-platforms),
+[NATIVE-503](../spec/NATIVE-embedded-c-api.md#native-503--pinned-toolchain-dependencies-and-cpu-target)).
+An arm64 build needs no option.
 
 **The training workload** is [`tests/release/train-profile.sh`](../tests/release/train-profile.sh).
 It generates its input, 20,000 JSON products and 2,001 XML products, the same on every run, and
