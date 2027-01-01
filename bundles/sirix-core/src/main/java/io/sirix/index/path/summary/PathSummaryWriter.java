@@ -398,7 +398,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   public void setNameRepeated(final long pathNodeKey) {
     final PathNode path = storageEngineWriter.prepareRecordForModification(pathNodeKey, IndexType.PATH_SUMMARY, 0);
     path.setNameRepeated();
-    persistPathSummaryRecord(path);
     getPathSummary().putMapping(pathNodeKey, path);
   }
 
