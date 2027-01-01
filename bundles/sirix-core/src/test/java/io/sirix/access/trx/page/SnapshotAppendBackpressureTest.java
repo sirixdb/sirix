@@ -174,8 +174,8 @@ final class SnapshotAppendBackpressureTest {
 
   /**
    * A writer that finds the places taken and no thread at work looks again 50 milliseconds later, and
-   * then writes its flush itself. Every flush pays for these waits as long as the places are lost. The
-   * test counts the waits that the writer asks for, not the time that they take.
+   * then writes its flush itself. Every flush pays for these waits as long as the places are lost.
+   * The test counts the waits that the writer asks for, not the time that they take.
    */
   @Test
   @Verifies("TXN-708")
