@@ -24,10 +24,11 @@ import java.time.Instant;
  */
 public final class LawInForce {
 
+  /** A line ends with a backslash so that the law has no white space between its elements: a load would keep it. */
   private static final String LAW = """
-      <law>
-        <section n="1" from="2026-01-01T00:00:00Z" to="2027-01-01T00:00:00Z">Shops close at 20:00.</section>
-        <section n="2" from="2027-01-01T00:00:00Z" to="2028-01-01T00:00:00Z">Shops never close.</section>
+      <law>\
+      <section n="1" from="2026-01-01T00:00:00Z" to="2027-01-01T00:00:00Z">Shops close at 20:00.</section>\
+      <section n="2" from="2027-01-01T00:00:00Z" to="2028-01-01T00:00:00Z">Shops never close.</section>\
       </law>""";
 
   public static void main(final String[] args) throws IOException {

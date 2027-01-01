@@ -30,7 +30,6 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
@@ -46,7 +45,6 @@ import javax.xml.XMLConstants;
 import javax.xml.namespace.QName;
 import javax.xml.stream.XMLEventFactory;
 import javax.xml.stream.XMLEventReader;
-import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.events.Attribute;
@@ -206,9 +204,9 @@ public final class WikipediaImport implements Import<StartElement> {
   }
 
   private static XMLEventReader createReader(final FileInputStream input) throws XMLStreamException {
-    final XMLInputFactory xmlif = XMLInputFactory.newInstance();
-    xmlif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-    return xmlif.createXMLEventReader(input);
+    // The pages are found by their tags, so the import leaves out the indentation; it is an importer of
+    // records, and no text loses a character.
+    return XmlShredder.dropWhitespaceOnlyText(XmlDocumentReaders.events(XmlDocumentReaders.open(input, false)));
   }
 
   /**
@@ -273,12 +271,7 @@ public final class WikipediaImport implements Import<StartElement> {
       while (mReader.hasNext()) {
         final XMLEvent event = mReader.nextEvent();
 
-        if (isWhitespace(event)) {
-          continue;
-        }
-
-        // Add event to page or revision metadata list if it's not a
-        // whitespace.
+        // Add event to page or revision metadata list.
         mPageEvents.add(event);
 
         switch (event.getEventType()) {
@@ -365,7 +358,7 @@ public final class WikipediaImport implements Import<StartElement> {
         rtx.moveToFirstChild();
         rtx.moveToFirstChild();
         final long nodeKey = mWtx.getNodeKey();
-        try (final FMSE fmse = FMSE.createInstance(new DefaultNodeComparisonFactory())) {
+        try (final FMSE fmse = FMSE.createInstance()) {
           fmse.diff(mWtx, rtx);
         }
         mWtx.moveTo(nodeKey);
@@ -494,16 +487,6 @@ public final class WikipediaImport implements Import<StartElement> {
     }
 
     return sb.toString();
-  }
-
-  /**
-   * Determines if the current event is a whitespace event.
-   *
-   * @param event {@link XMLEvent} to check.
-   * @return true if it is whitespace, otherwise false.
-   */
-  private boolean isWhitespace(final XMLEvent event) {
-    return event.isCharacters() && event.asCharacters().isWhiteSpace();
   }
 
   /**

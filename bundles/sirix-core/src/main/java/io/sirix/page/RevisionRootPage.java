@@ -654,10 +654,12 @@ public final class RevisionRootPage extends AbstractForwardingPage {
     return revision;
   }
 
+  /** VER-209: a copied root holds the message of the older revision until this replaces it. */
   public void setCommitMessage(final @Nullable String commitMessage) {
     this.commitMessage = commitMessage;
   }
 
+  /** VER-209: a copied root holds the author of the older revision until this replaces it. */
   public void setUser(final @Nullable User user) {
     this.user = user;
   }

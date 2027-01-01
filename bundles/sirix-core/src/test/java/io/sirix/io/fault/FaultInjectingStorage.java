@@ -13,6 +13,7 @@ import io.sirix.io.StorageType;
 import io.sirix.io.Writer;
 import io.sirix.io.bytepipe.ByteHandler;
 
+import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -64,10 +65,12 @@ public final class FaultInjectingStorage implements IOStorage {
 
   private final IOStorage delegate;
   private final Path resource;
+  private final String resourceName;
 
   private FaultInjectingStorage(final IOStorage delegate, final Path resource) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
     this.resource = Objects.requireNonNull(resource, "resource");
+    this.resourceName = resource.getFileName().toString();
   }
 
   @Override
@@ -82,12 +85,20 @@ public final class FaultInjectingStorage implements IOStorage {
     }
     final FaultInjectingWriter writer = new FaultInjectingWriter(delegate.createWriter(), this::sync);
     final PlannedFault planned = PLANNED.get();
-    if (planned != null && planned.resourceName.equals(resource.getFileName().toString())
-        && PLANNED.compareAndSet(planned, null)) {
+    if (planned != null && planned.resourceName.equals(resourceName) && PLANNED.compareAndSet(planned, null)) {
       writer.injectAt(planned.point, planned.afterNCalls);
       FAIL_NEXT_WRITER.set(planned.successorFails);
     }
     LAST_WRITER.set(writer);
+    final Fault fault = FAULT_OF_NEXT_WRITER.get();
+    if (fault != null && fault.resourceName.equals(resourceName)
+        && FAULT_OF_NEXT_WRITER.compareAndSet(fault, fault.afterOneWriter()) && fault.writersBefore == 0) {
+      writer.injectAt(fault.point, fault.afterNCalls);
+      if (fault.followUp != null) {
+        writer.thenAt(fault.followUp);
+      }
+      FAULTY_WRITER.set(writer);
+    }
     return writer;
   }
 
@@ -103,6 +114,10 @@ public final class FaultInjectingStorage implements IOStorage {
   @Override
   public void close() {
     delegate.close();
+    final String armed = FAIL_STORAGE_CLOSE_OF.get();
+    if (resourceName.equals(armed) && FAIL_STORAGE_CLOSE_OF.compareAndSet(armed, null)) {
+      throw new SimulatedCrashException("close of the storage of " + resourceName);
+    }
   }
 
   @Override
@@ -130,6 +145,93 @@ public final class FaultInjectingStorage implements IOStorage {
   private static final String PROVIDER_NAME = "FILE_CHANNEL";
 
   private static final AtomicBoolean FAIL_NEXT_WRITER = new AtomicBoolean();
+
+  /** The fault for one of the next writers of one resource. */
+  private record Fault(String resourceName, FaultInjectingWriter.Point point, int afterNCalls,
+      FaultInjectingWriter.@Nullable Point followUp, int writersBefore) {
+
+    /** What is left to arm once the resource got one more writer. */
+    private @Nullable Fault afterOneWriter() {
+      return writersBefore == 0
+          ? null
+          : new Fault(resourceName, point, afterNCalls, followUp, writersBefore - 1);
+    }
+  }
+
+  private static final AtomicReference<Fault> FAULT_OF_NEXT_WRITER = new AtomicReference<>();
+
+  private static final AtomicReference<FaultInjectingWriter> FAULTY_WRITER = new AtomicReference<>();
+
+  /**
+   * Arms the next writer of a resource that somebody else begins, such as a query function. Writers
+   * of other resources are left alone.
+   *
+   * @param resourceName the resource
+   * @param point the operation that fails
+   * @param afterNCalls which call of it fails, from 1
+   */
+  public static void failInNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
+      final int afterNCalls) {
+    FAULTY_WRITER.set(null);
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, afterNCalls, null, 0));
+  }
+
+  /**
+   * The same for the first call of {@code point}, and then the first call of {@code followUp} fails.
+   */
+  public static void failInNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
+      final FaultInjectingWriter.Point followUp) {
+    FAULTY_WRITER.set(null);
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, 1, followUp, 0));
+  }
+
+  /**
+   * Arms the close of the next write transaction of a resource, after its only commit. A commit
+   * closes the writer it used and goes on with a new one, so the close of the transaction meets the
+   * second writer.
+   *
+   * @param resourceName the resource
+   * @param point {@code BEFORE_CLOSE} or {@code AFTER_CLOSE}
+   */
+  public static void failInCloseAfterCommitOf(final String resourceName, final FaultInjectingWriter.Point point) {
+    failInCloseAfterCommitOf(resourceName, point, 1);
+  }
+
+  /**
+   * The same when more writers come before the one that the close meets.
+   *
+   * @param writersBefore one for a commit, one more for a revert before it, and two for each earlier
+   *        write transaction, for example that of a staged document in a resource of the same name
+   */
+  public static void failInCloseAfterCommitOf(final String resourceName, final FaultInjectingWriter.Point point,
+      final int writersBefore) {
+    FAULTY_WRITER.set(null);
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, 1, null, writersBefore));
+  }
+
+  /**
+   * @return whether the fault of {@link #failInNextWriterOf} or {@link #failInCloseAfterCommitOf}
+   *         happened
+   * @throws IllegalStateException if the resource had no new writer since
+   */
+  public static boolean hasFailedInWriter() {
+    final FaultInjectingWriter writer = FAULTY_WRITER.get();
+    if (writer == null) {
+      throw new IllegalStateException("The resource had no new writer");
+    }
+    return !writer.isArmed();
+  }
+
+  private static final AtomicReference<String> FAIL_STORAGE_CLOSE_OF = new AtomicReference<>();
+
+  /** The next close of the storage of a resource, which its last session does, fails once. */
+  public static void failNextStorageCloseOf(final String resourceName) {
+    FAIL_STORAGE_CLOSE_OF.set(resourceName);
+  }
+
+  public static boolean isStorageCloseFailureArmed() {
+    return FAIL_STORAGE_CLOSE_OF.get() != null;
+  }
 
   public static void failNextWriterCreation() {
     FAIL_NEXT_WRITER.set(true);
@@ -233,6 +335,9 @@ public final class FaultInjectingStorage implements IOStorage {
       providersMap().remove(PROVIDER_NAME, installed);
     }
     FAIL_NEXT_WRITER.set(false);
+    FAIL_STORAGE_CLOSE_OF.set(null);
+    FAULT_OF_NEXT_WRITER.set(null);
+    FAULTY_WRITER.set(null);
     PLANNED.set(null);
     SYNC_OBSERVER.set(null);
     INJECTING_ROOT.set(null);

@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.api.Database
 import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.Auth
@@ -74,6 +75,8 @@ class RevertHandler(private val location: Path, private val authz: Authorization
                             throw HttpException(410, "Target revision $targetRevision was pruned")
                         }
                         wtx.commit(message as String?)
+                        // TXN-307: a close that fails after the commit does not fail the request.
+                        CommittedWriter.close(wtx)
                         // REST-205: the restoration publishes exactly one surviving resource head.
                         ctx.response().putHeader(
                             HttpHeaders.ETAG,

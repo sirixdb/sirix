@@ -6,7 +6,7 @@ import io.vertx.core.http.HttpMethod
 /** One operation of the bundled `openapi.yaml`: the subject of the suites that hold every operation to a rule. */
 internal class DocumentedOperation private constructor(
     val method: HttpMethod, val path: String, val id: String,
-    val statuses: List<Int>, val bodyTypes: List<String>, private val parameters: List<Map<*, *>>
+    val statuses: List<Int>, val bodyTypes: List<String>, val answerTypes: Set<String>, private val parameters: List<Map<*, *>>
 ) {
     val queryParameters: List<String> get() = named("query")
     val headerParameters: List<String> get() = named("header")
@@ -36,6 +36,10 @@ internal class DocumentedOperation private constructor(
                         HttpMethod.valueOf((method as String).uppercase()), path as String, operation["operationId"] as String,
                         (operation["responses"] as Map<*, *>).keys.map { (it as String).toInt() },
                         content?.keys.orEmpty().map { it as String },
+                        (operation["responses"] as Map<*, *>).values.flatMap { response ->
+                            val answer = DescendantCountRestSupport.resolve(document, response!!)["content"] as? Map<*, *>
+                            answer?.keys.orEmpty().map { it as String }
+                        }.toSet(),
                         parameters.map { DescendantCountRestSupport.resolve(document, it!!) }
                     )
                 }

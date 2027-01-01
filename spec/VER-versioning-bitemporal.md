@@ -66,7 +66,7 @@ This requirement covers the node keys of the document tree. Path node keys, name
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`setCommitTimestamp`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`setCommitMessageAndTimestampIfRequired`; [IOStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/IOStorage.java):`decodeRevisionRecord`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`getRevisionTimestamp`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`getHistoryTimestampsMicros`; [RevisionIndex.java](../bundles/sirix-core/src/main/java/io/sirix/io/RevisionIndex.java):`findRevision`
+- **Code:** [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`setCommitTimestamp`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`assignCommitMetadata`; [IOStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/IOStorage.java):`decodeRevisionRecord`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`getRevisionTimestamp`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`getHistoryTimestampsMicros`; [RevisionIndex.java](../bundles/sirix-core/src/main/java/io/sirix/io/RevisionIndex.java):`findRevision`
 - **Verified by:** [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java): commits inside one millisecond, a tie and a backwards clock step, open-by-time at an exact microsecond, a user-supplied sub-millisecond instant round-tripped across cold reopen, sub-microsecond truncation toward the past, an out-of-range instant rejected without consuming a revision, and disabled custom timestamps; [CommitTimestampsTest.java](../bundles/sirix-core/src/test/java/io/sirix/utils/CommitTimestampsTest.java) (conversion unit, truncation direction and range contract); [PathSummaryReaderTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryReaderTest.java) (exact historical/current path-summary timestamps for JSON/XML and all supported backends); [CommitTimestampProbeAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CommitTimestampProbeAllocationBudgetTest.java) (the probe conversion allocates nothing); [RevisionIndexIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexIntegrationTest.java) [CommitTimestampOutputTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampOutputTest.java) executes all JSON serializers and XML metadata outputs; the owning [REST](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CommitTimestampOutputTest.kt), [MCP](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/CommitTimestampOutputTest.java), and [query](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/CommitTimestampOutputTest.java) tests execute public timestamp outputs for whole-second, millisecond and microsecond fixtures. **Planned:** tail-log recovery at microsecond precision.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Maintainer decisions of 17 and 21 November 2026 supersede the draft millisecond/equality contract and fix the stored unit at epoch microseconds. The unit, its truncation direction and its range check are implemented by `CommitTimestamps`, which every write and read site of the timestamp word now uses; the unchanged 64-bit field spans roughly ±292,000 years in microseconds, so the range check rejects only instants far outside any revision timeline. `getHistoryTimestampsMicros` replaces the millisecond accessor name outright, so no caller can reinterpret the unit silently. Because 1.0 has exactly one format, FMT-401 refuses unsupported format versions and no millisecond-store conversion path exists; [FMT-402](FMT-disk-format.md#fmt-402--history-preserving-export-and-import) owns historical-import coverage and remaining gaps. Status stays `partial` rather than `enforced` until a passing default-lane result is attributed to it (CONV-102).
@@ -205,6 +205,34 @@ A temporal axis over node k MUST yield exactly the revisions of its range in whi
 A *gap* is a run of revisions without k between two revisions with k. Within one resource incarnation a key is allocated once (VER-104), so only a revert opens or closes a gap: k can come back only in a revision that published a revert, and a past axis can find k below a revision without it only when the revision above the gap published a revert. A gap MUST NOT end an axis. This holds for JSON and XML and for the prefetching axes.
 
 Cost. In a resource whose store features announce no last-revert entry (FMT-205, FMT-209), a ranged axis MUST open the revisions it opened before this requirement and read no further page: a future or all-time axis ends at the first revision without k after one with k. Otherwise, at such a revision, a future or all-time axis continues at the next revision that published a revert. It MAY read one revision root for each revert up to its bound to find them, and MUST NOT read them again for a later gap of the same walk. A past axis ends at a revision without k whose node-key frontier lies below k, which the root of that revision tells: k was not allocated yet, so no older revision can hold it (VER-104). Without a revert that is the first revision without k. An axis MUST close every read transaction it opened and did not yield, at the latest when it reports its end or when a failure ends the walk, also a failure while it looks for the next revert or the frontier (QRY-804); the caller closes the yielded ones.
+
+### VER-209 — Commit metadata belongs to its own revision
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`assignCommitMetadata`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java)
+- **Verified by:** [CommitMetadataConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CommitMetadataConformanceTest.java) (JSON and XML, every versioning type, cold reopen, automatic commits, revert, truncate, a failed attempt, bytes per commit); [CommitMetadataPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CommitMetadataPropertyTest.java) (random commits, reverts, truncates, users and reopens against a list as the model); [CommitMessageFunctionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/CommitMessageFunctionTest.java); [ToolHandlersIntegrationTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/ToolHandlersIntegrationTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The clause on automatic commits states what the engine did before: it labels them `autoCommit`. Stores written before this requirement keep the copied messages they hold; no reader can tell a copied message from a repeated one.
+
+The commit message, the author and the commit timestamp of a revision MUST describe the commit that
+published it, and MUST NOT be taken from the revision its content started from. That holds for a
+revision on top of the head, for one that publishes a revert, and for the first one after a truncate.
+
+- A commit without a message MUST have none: every interface reports it as absent, or in the form
+  that interface uses for an absent message. An empty message is a message and stays distinct from
+  none in the Java API.
+- The author MUST be the user of the session that committed.
+- An automatic commit MUST carry the message `autoCommit`, and a later explicit commit of the same
+  transaction MUST NOT inherit it.
+- A commit attempt that failed before publication MUST NOT leave its message to the retry.
+- A revision without a message MUST NOT store another revision's message: such a commit writes the
+  same number of bytes whatever message its predecessor has.
+
+The last-revert revision of FMT-209 is state of the resource and not metadata of one commit, so later
+revisions carry it forward. A revision committed before this requirement was implemented keeps the
+message it stored, because no commit overwrites data.
 
 ### VER-301 — Versioning-strategy equivalence
 
@@ -662,6 +690,7 @@ Let `L` be the number of vectors on a layer that are not deleted and `B` the bou
 | VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
 | VER-207 | See [VER-207 verification](#ver-207--node-history-across-reverts). | proposed |
 | VER-208 | See [VER-208 verification](#ver-208--temporal-axes-across-reverts). | partial |
+| VER-209 | See [VER-209 verification](#ver-209--commit-metadata-belongs-to-its-own-revision). | partial |
 | VER-301 | See [VER-301 verification and gaps](#ver-301--versioning-strategy-equivalence) above. | partial |
 | VER-302 | See [VER-302 verification](#ver-302--restore-window-is-not-retention) above. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |

@@ -64,9 +64,18 @@ info:
     Over REST, `jn:import`, `xn:import`, `jn:load`, `xn:load`,
     `jn:replace-resource-from` and `xn:replace-resource-from` accept inline
     content only. Loads accept document strings or sequences of strings with
-    their existing arguments. Server file paths, URLs and XML DTDs are refused
+    their existing arguments. Server file paths and URLs are refused
     with 400 (invalid query content); missing mutation permission returns 403.
     These content restrictions also apply when authentication is disabled.
+
+    An XML document may carry a document type definition, in a query and in a
+    request body. Its internal subset is applied: declared entities, attribute
+    defaults and attribute types. Nothing the document names is
+    ever opened. An external subset (unless the document says
+    `standalone="yes"` or the request sets `ignoreExternalDefinitions`), a
+    reference to an external entity and whatever else is
+    not supported or exceeds the bounds of expansion is refused with 400, and the
+    message names it (JAPI-320).
 
     Local development only: starting the server with `auth.mode=none` (or
     `SIRIX_AUTH_MODE=none`) disables authentication entirely — every request
@@ -164,6 +173,7 @@ paths:
         - $ref: '#/components/parameters/plan'
         - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
+        - $ref: '#/components/parameters/prettyPrintXml'
       responses:
         '200':
           description: |
@@ -237,6 +247,7 @@ paths:
       operationId: executeQuery
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/prettyPrintXml'
       requestBody:
         required: true
         content:
@@ -575,6 +586,8 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
       requestBody:
         required: true
         content:
@@ -705,10 +718,11 @@ paths:
         `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
-        `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
-        (XML supports `maxLevel`, `nodeId` and `withMetaData` and is always
-        pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
-        node-key attributes).
+        `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
+        (XML supports `maxLevel`, `nodeId`, `withMetaData` and `prettyPrint`
+        and is written in the RESTful `rest:item` wrapping with `rest:id`
+        node-key attributes; without `prettyPrint` the document in it holds
+        exactly the stored content).
         With `diffAgainst` and full `withMetaData`, returns the aggregated tree
         of two JSON revisions, including deleted ghosts, endpoint change counts,
         collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
@@ -853,6 +867,9 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
+        - $ref: '#/components/parameters/prettyPrintXml'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
         - name: maxNodes
@@ -961,6 +978,8 @@ paths:
         * `application/xml` — **XML update** (requires `modify`): like JSON,
           plus `replace`; when `insert` is omitted the target node is
           **replaced** by the body.
+          An update that would give the document a second root element is
+          refused with 400 and commits nothing.
         * any other `Content-Type` — **resource-scoped query** (requires
           `view` only): the body is parsed as the same JSON object
           `POST /` accepts (`{"query": …}`), evaluated with the resource as
@@ -1006,6 +1025,9 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
+        - $ref: '#/components/parameters/prettyPrintXml'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -1522,7 +1544,13 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'JSON only: write each member and element on its own line, indented by two spaces per nesting level (any value, including empty, enables it). A record page (`nextTopLevelNodes`) is not indented.'
+      description: 'Indent the output (any value, including empty, enables it). In JSON each member and element is on its own line, indented by two spaces per nesting level; a record page (`nextTopLevelNodes`) is not indented. In XML nothing is added inside an element that has text among its children.'
+      schema: { type: string }
+      allowEmptyValue: true
+    prettyPrintXml:
+      name: prettyPrint
+      in: query
+      description: 'Indent an XML answer (any value, including empty, enables it): a query result, or the echo of a creation or an update. Without it the answer holds the content exactly as it is stored. Nothing is added inside an element that has text among its children. A JSON query result and a JSON echo are the same with and without it.'
       schema: { type: string }
       allowEmptyValue: true
     startResultSeqIndex:
@@ -1614,6 +1642,32 @@ components:
       description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features).
       schema: { type: boolean, default: false }
 
+    dropWhitespaceOnlyText:
+      name: dropWhitespaceOnlyText
+      in: query
+      description: |
+        XML only: whether texts of white space only, such as indentation, are
+        left out of the document. Every other text keeps all of its
+        characters, and an element with `xml:space="preserve"` keeps its white
+        space. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: false
+
+    ignoreExternalDefinitions:
+      name: ignoreExternalDefinitions
+      in: query
+      description: |
+        XML only: whether a document that names definitions outside itself, such
+        as an XHTML, DocBook or XMark file, is loaded without them. Nothing
+        outside the document is read, its internal subset still counts, and a
+        reference to an entity it does not declare is a 400 with the name of the
+        entity (JAPI-320). Without the parameter such a document is refused with
+        400. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: false
+
   responses:
     BadRequest:
       description: |
@@ -1699,10 +1753,10 @@ components:
     ServerError:
       description: |
         Unexpected server-side failure (details are logged, not returned). A
-        request body that is not well-formed is answered with this too, except
-        by `/token`, `/logout`, revert and, for a JSON body, `PUT` of a
-        resource and `POST /{database}/{resource}` with a `nodeId`, which
-        answer 400.
+        JSON request body that is not well-formed is answered with this too,
+        except by `/token`, `/logout`, revert, `PUT` of a resource and
+        `POST /{database}/{resource}` with a `nodeId`, which answer 400. An XML
+        document that is refused is answered with 400 and the reason.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

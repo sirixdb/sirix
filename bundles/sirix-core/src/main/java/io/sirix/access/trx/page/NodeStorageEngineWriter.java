@@ -149,7 +149,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
@@ -4683,8 +4682,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         uberPage.addFeatures(StoreFeatures.CONDITIONAL_WRITE_METADATA_FEATURES);
       }
 
-      setUserIfPresent();
-      setCommitMessageAndTimestampIfRequired(commitMessage, commitTimestamp);
+      assignCommitMetadata(commitMessage, commitTimestamp);
 
       // PIPELINING: Serialize pages WHILE previous fsync may still be running.
       // This overlaps CPU work (serialization) with IO work (fsync).
@@ -4921,12 +4919,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
-  private void setCommitMessageAndTimestampIfRequired(@Nullable String commitMessage,
-      @Nullable Instant commitTimestamp) {
-    if (commitMessage != null) {
+  /**
+   * VER-209: describes this commit in its revision root. The root starts as a copy of an older one,
+   * so the author and the message are assigned even when they are absent; what is not assigned here
+   * is a statement about the older revision. An imported commit has adopted both (FMT-703).
+   */
+  private void assignCommitMetadata(final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
+    if (!credentialsAdopted) {
+      newRevisionRootPage.setUser(storageEngineReader.resourceSession.getUser().orElse(null));
       newRevisionRootPage.setCommitMessage(commitMessage);
     }
-
     newRevisionRootPage.assignCommitTimestampMicros(commitTimestamp);
     storageEngineReader.resourceSession.prepareRevisionIndexForCommit(newRevisionRootPage.getRevision());
     final PageReference rootReference = storageEngineReader.getUberPage().getRevisionRootReference();
@@ -5566,14 +5568,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     newRevisionRootPage.setUser(author);
     newRevisionRootPage.setCommitMessage(message);
     credentialsAdopted = true;
-  }
-
-  private void setUserIfPresent() {
-    if (credentialsAdopted) {
-      return;
-    }
-    final Optional<User> optionalUser = storageEngineReader.resourceSession.getUser();
-    optionalUser.ifPresent(newRevisionRootPage::setUser);
   }
 
   @Override

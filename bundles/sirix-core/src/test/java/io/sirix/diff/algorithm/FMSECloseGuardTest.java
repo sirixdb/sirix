@@ -5,7 +5,6 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -39,7 +38,7 @@ public final class FMSECloseGuardTest {
   @Test
   public void testCloseWithoutDiffDoesNotThrow() {
     // Pre-fix: NPE from wtx.commit() on the never-assigned write transaction.
-    try (final FMSE fmse = FMSE.createInstance(new DefaultNodeComparisonFactory())) {
+    try (final FMSE fmse = FMSE.createInstance()) {
       assertEquals("Fast Matching / Edit Script", fmse.getName());
     }
   }
@@ -80,12 +79,12 @@ public final class FMSECloseGuardTest {
 
         try (final XmlNodeTrx wtx = oldSession.beginNodeTrx();
             final XmlNodeReadOnlyTrx rtx = newSession.beginNodeReadOnlyTrx();
-            final FMSE fmse = FMSE.createInstance(new DefaultNodeComparisonFactory())) {
+            final FMSE fmse = FMSE.createInstance()) {
           fmse.diff(wtx, rtx);
         }
 
-        assertEquals("a successful diff() followed by close() must commit a new revision",
-            revisionsBeforeDiff + 1, oldSession.getMostRecentRevisionNumber());
+        assertEquals("a successful diff() followed by close() must commit a new revision", revisionsBeforeDiff + 1,
+            oldSession.getMostRecentRevisionNumber());
       }
     }
   }

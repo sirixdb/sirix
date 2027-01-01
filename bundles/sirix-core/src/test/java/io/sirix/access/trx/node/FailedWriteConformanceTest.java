@@ -217,7 +217,7 @@ final class FailedWriteConformanceTest {
                      storage -> Stream.of(FaultedShape.values())
                                       .filter(shape -> storage != StorageType.IN_MEMORY || writesFilesInMemory(shape))
                                       .map(shape -> DynamicTest.dynamicTest(storage + " " + shape,
-                                          () -> sweep(shape, storage, Program.COMMITS, null))));
+                                          () -> sweepCommits(shape, storage))));
   }
 
   /**
@@ -361,6 +361,15 @@ final class FailedWriteConformanceTest {
     return storage != StorageType.MEMORY_MAPPED || !OS.isWindows();
   }
 
+  private void sweepCommits(final FaultedShape shape, final StorageType storage) throws IOException {
+    final Reference reference = reference(shape, storage, Program.COMMITS, new FaultyFileSystem(), null);
+    if (shape == FaultedShape.JSON_DERIVED) {
+      assertTrue(reference.trace().stream().anyMatch(line -> line.endsWith("WRITE 1.xml")),
+          "the first commit of the derived resource must be among the writes that fail");
+    }
+    sweep(shape, storage, Program.COMMITS, null, reference);
+  }
+
   private void sweep(final FaultedShape shape, final StorageType storage, final Program program,
       final @Nullable Path template) throws IOException {
     sweep(shape, storage, program, template, reference(shape, storage, program, new FaultyFileSystem(), null));
@@ -402,26 +411,10 @@ final class FailedWriteConformanceTest {
         shape.createDatabase(database);
       } else {
         shape.create(database, storage);
-        completeDerived(shape, database);
       }
       STORES.put(name, store);
     }
     return store;
-  }
-
-  /**
-   * Lets the maintenance finish the derived resource of a new store. Otherwise its worker starts on
-   * revision 1 in each open of a copy, and a case has a commit more or less, as the worker or the
-   * pause comes first.
-   */
-  private static void completeDerived(final FaultedShape shape, final Path database) {
-    if (shape != FaultedShape.JSON_DERIVED) {
-      return;
-    }
-    try (final Database<? extends ResourceSession<?, ?>> db = shape.open(database);
-        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
-      requireNonNull(shape.pausedDerived(session)).drain();
-    }
   }
 
   private Path copyOf(final Path template) throws IOException {

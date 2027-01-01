@@ -91,10 +91,13 @@ fun setupTestDbXmlFromString(sirixQueryTestFileXml: String, testData: String) {
 }
 
 
+/** The file is indented; the expected results of the tests are those of its elements and texts alone. */
 fun setupTestDbXmlFromFile(sirixQueryTestFileXml: String) {
     setupTestDbXml(
         sirixQueryTestFileXml,
-        XmlShredder.createFileReader(FileInputStream(CliCommandTestConstants.TEST_XML_DATA_PATH))
+        XmlShredder.dropWhitespaceOnlyText(
+            XmlShredder.createFileReader(FileInputStream(CliCommandTestConstants.TEST_XML_DATA_PATH))
+        )
     )
 }
 

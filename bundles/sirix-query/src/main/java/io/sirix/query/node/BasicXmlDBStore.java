@@ -446,7 +446,8 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
       try (final XmlResourceSession resourceSession = database.beginResourceSession(resName);
           final XmlNodeTrx wtx = settings.beginImportTrx(resourceSession)) {
-        parser.parse(new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
+        new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()).build(
+            XmlDocumentParser.of(parser, options.loadOptions()));
         wtx.commit(commitMessage, commitTimestamp);
       }
       return created.keep(collection);
@@ -491,14 +492,14 @@ public final class BasicXmlDBStore implements XmlDBStore {
           final ExecutorService importPool = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors())) {
         NodeSubtreeParser parser;
         while ((parser = parsers.next()) != null) {
-          final NodeSubtreeParser nextParser = parser;
+          final NodeSubtreeParser nextParser = XmlDocumentParser.of(parser, options.loadOptions());
           final String resourceName = "resource" + i++;
           created.createResource(settings.create(resourceName, null));
           imports.add(importPool.submit(() -> {
             try (final XmlResourceSession resourceSession = database.beginResourceSession(resourceName);
                 final XmlNodeTrx wtx = settings.beginImportTrx(resourceSession)) {
-              nextParser.parse(
-                  new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
+              new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()).build(
+                  nextParser);
               wtx.commit();
             }
             return null;

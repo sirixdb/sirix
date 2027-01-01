@@ -4,6 +4,7 @@ import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.xml.XmlNodeTrx
+import io.sirix.service.xml.shredder.XmlLoadOptions
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.FileInputStream
 import java.nio.file.Paths
@@ -13,7 +14,8 @@ class XmlCreate(
     options: io.sirix.cli.CliOptions,
     private val dataOptions: DataCommandOptions?,
     descendantCounts: Boolean = true,
-    hashType: HashType? = null
+    hashType: HashType? = null,
+    private val xmlOptions: XmlLoadOptions = XmlLoadOptions.DEFAULT
 ) : AbstractCreate(options, dataOptions, descendantCounts, hashType) {
 
     override fun createDatabase(): Boolean {
@@ -44,9 +46,9 @@ class XmlCreate(
 
     private fun eventStream(): XMLEventReader {
         if (dataOptions!!.data.isNotEmpty()) {
-            return XmlShredder.createStringReader(dataOptions.data)
+            return XmlShredder.createStringReader(dataOptions.data, xmlOptions)
         } else if (dataOptions.datafile.isNotEmpty()) {
-            return XmlShredder.createFileReader(FileInputStream(dataOptions.datafile))
+            return XmlShredder.createFileReader(FileInputStream(dataOptions.datafile), xmlOptions)
         }
         throw IllegalStateException("At least data or datafile has to be set!")
     }

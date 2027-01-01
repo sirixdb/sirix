@@ -429,6 +429,11 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
     filter {
         // Paired HOT puts must not count one-off top-tier compile-request allocations.
         includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
+        // The three kinds of load are compared to the byte.
+        includeTestsMatching 'io.sirix.budget.XmlLoadAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.XmlReaderAllocationBudgetTest'
+        // Its two documents are compared in bytes: escape analysis must not differ between them.
+        includeTestsMatching 'io.sirix.budget.XmlRootElementGuardBudgetTest'
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.HeldRecordPagesAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.NameReleaseAllocationBudgetTest'
@@ -443,6 +448,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.access.trx.page.BoundedParallelPassAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.BoundedParallelSortAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.OwnHashAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.ImportAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.TextEncodingAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.RuntimeRequirementsAllocationBudgetTest'
         includeTestsMatching 'io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest'
@@ -867,6 +873,9 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/budget/CommitsInProgressAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/XmlLoadAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/XmlReaderAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/XmlRootElementGuardBudgetTest*.class'
     exclude 'io/sirix/budget/HOTBoundSeekAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
@@ -874,6 +883,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/access/trx/page/BoundedParallelPassAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/BoundedParallelSortAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/OwnHashAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/ImportAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/TextEncodingAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/RuntimeRequirementsAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/node/xml/XmlHashFoldAllocationBudgetTest*.class'

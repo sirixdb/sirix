@@ -40,6 +40,7 @@ import io.sirix.query.json.JsonItemPaths;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.query.node.XmlDBStore;
+import io.sirix.query.node.XmlNodeFactory;
 import io.sirix.utils.CommitTimestamps;
 import it.unimi.dsi.fastutil.ints.IntArraySet;
 import org.jspecify.annotations.Nullable;
@@ -93,6 +94,9 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   /**
    * The query context delegate.
    */
+  /** It has no state. */
+  private static final XmlNodeFactory NODE_FACTORY = new XmlNodeFactory();
+
   private final QueryContext queryContextDelegate;
 
   /**
@@ -683,7 +687,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
 
   @Override
   public NodeFactory<?> getNodeFactory() {
-    return queryContextDelegate.getNodeFactory();
+    return NODE_FACTORY;
   }
 
   @Override

@@ -51,6 +51,11 @@ required for 1.0**; module visibility is not the compatibility classification.
 - `io.sirix.access.ResourceConfiguration#startCacheIdentity()`
 - `io.sirix.query.SirixQueryContext#jsonItemPaths()`
 - `io.sirix.query.StructuredDBItem#getTrxUnpositioned()`
+- `io.sirix.query.node.XmlStoreOptions#loadOptions()`
+- `io.sirix.query.node.XmlStoreOptions#ofImport(Object, String)`
+- `io.sirix.query.node.XmlStoreOptions#ofLoad(Object, String)`
+- `io.sirix.query.node.XmlStoreOptions#ofLoad(XmlLoadOptions)`
+- `io.sirix.query.node.XmlStoreOptions#ofReplacement(Object, String)`
 
 ## Explicit type inventory (JAPI-101, JAPI-109)
 
@@ -2823,6 +2828,7 @@ import org.jspecify.annotations.Nullable;
 import io.brackit.query.jdm.json.Object;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import java.time.Instant;
 import org.jspecify.annotations.Nullable;
 [stable] public final class XmlStoreOptions
@@ -2830,9 +2836,14 @@ import org.jspecify.annotations.Nullable;
 [stable] public @Nullable Instant commitTimestamp();
 [stable] public @Nullable Boolean descendantCounts();
 [stable] public @Nullable HashType hashType();
+[undecided] public XmlLoadOptions loadOptions();
 [stable] public static XmlStoreOptions none();
 [stable] public static XmlStoreOptions of(Object, String);
 [stable] public static XmlStoreOptions ofCommit(@Nullable String, @Nullable Instant);
+[undecided] public static XmlStoreOptions ofImport(Object, String);
+[undecided] public static XmlStoreOptions ofLoad(Object, String);
+[undecided] public static XmlStoreOptions ofLoad(XmlLoadOptions);
+[undecided] public static XmlStoreOptions ofReplacement(Object, String);
 [stable] public @Nullable ValidTimeConfig validTimeConfig();
 ```
 
@@ -3089,6 +3100,7 @@ import java.util.List;
 | `io.sirix.node.json.ObjectNamedObjectNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedObjectNode)` |
 | `io.sirix.node.json.ObjectNamedStringNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedStringNode)` |
 | `io.sirix.query.json.JsonItemPaths` | none | undecided | `io.sirix.query.SirixQueryContext#jsonItemPaths()` |
+| `io.sirix.service.xml.shredder.XmlLoadOptions` | none | undecided | `io.sirix.query.node.XmlStoreOptions#loadOptions()`, `io.sirix.query.node.XmlStoreOptions#ofLoad(XmlLoadOptions)` |
 
 ### Library types
 
@@ -3212,6 +3224,7 @@ Import package: holds a listed type.
 - `io.sirix.access.trx.node.AbstractNodeTrxImpl`
 - `io.sirix.access.trx.node.AbstractNodeTrxImpl.PrePublicationCommitFailure`
 - `io.sirix.access.trx.node.AbstractResourceSession`
+- `io.sirix.access.trx.node.CommittedWriter`
 - `io.sirix.access.trx.node.DescendantCountDiagnostics`
 - `io.sirix.access.trx.node.DescendantCountMaintenance`
 - `io.sirix.access.trx.node.DescendantCountMaintenance.Listener`
@@ -3326,8 +3339,6 @@ Import package: CreateVersionedXmlResourceAndQuery in sirix-examples.
 
 Import package: CreateVersionedXmlResourceAndQuery in sirix-examples.
 
-- `io.sirix.axis.visitor.DeleteFMSEVisitor`
-- `io.sirix.axis.visitor.DeleteJsonFMSEVisitor`
 - `io.sirix.axis.visitor.ModificationVisitor`
 - `io.sirix.axis.visitor.VisitorDescendantAxis`
 - `io.sirix.axis.visitor.VisitorDescendantAxis.Builder`
@@ -3347,6 +3358,7 @@ Import package: holds a listed type.
 
 Import package: holds a listed type.
 
+- `io.sirix.exception.SecondRootElementException`
 - `io.sirix.exception.SirixCorruptionException`
 - `io.sirix.exception.SirixDatabaseLockException`
 - `io.sirix.exception.SirixLeafRetiredException`
@@ -3555,6 +3567,8 @@ Import package: holds a listed type.
 - `io.sirix.query.node.SubtreeProcessor`
 - `io.sirix.query.node.ThreadSafeXmlReadOnlyTrx`
 - `io.sirix.query.node.XmlDBCollectionImpl`
+- `io.sirix.query.node.XmlDocumentParser`
+- `io.sirix.query.node.XmlNodeFactory`
 
 ### Package io.sirix.service
 
@@ -3632,9 +3646,12 @@ Import package: ResourceTransactionUsage in sirix-examples.
 - `io.sirix.service.xml.shredder.Import`
 - `io.sirix.service.xml.shredder.QueueEventReader`
 - `io.sirix.service.xml.shredder.Shredder`
+- `io.sirix.service.xml.shredder.WhitespaceOnlyTextFilter`
 - `io.sirix.service.xml.shredder.WikipediaImport`
 - `io.sirix.service.xml.shredder.WikipediaImport.DateBy`
 - `io.sirix.service.xml.shredder.XMLUpdateShredder`
+- `io.sirix.service.xml.shredder.XmlDocumentReaders`
+- `io.sirix.service.xml.shredder.XmlLoadOptions`
 - `io.sirix.service.xml.shredder.XmlShredder`
 - `io.sirix.service.xml.shredder.XmlShredder.Builder`
 
