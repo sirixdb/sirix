@@ -1,0 +1,590 @@
+/*
+ * Copyright (c) 2027, SirixDB. All rights reserved.
+ */
+package io.sirix.query.losssearch;
+
+import io.brackit.query.Query;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.Path;
+import io.brackit.query.util.path.PathParser;
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.JsonIndexController;
+import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
+import io.sirix.access.trx.node.json.objectvalue.NullValue;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.index.IndexType;
+import io.sirix.index.aggregate.DerivedIndexTestSupport;
+import io.sirix.index.aggregate.TemporalAggregateDeclarations;
+import io.sirix.io.StorageType;
+import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
+import io.sirix.query.compiler.translator.TemporalAggregateRoute;
+import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.ValidTimeIndexes;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.VersioningType;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
+
+/**
+ * Random histories of records with fields that are missing, of the wrong type or out of range. Each
+ * history is written twice, into a resource with a projection, a valid-time index and temporal
+ * aggregates, and into one without any index. Every query has to give the same answer on both.
+ *
+ * <p>
+ * Arguments: a directory, the first seed, the number of seeds. {@code -Dloss.odd=percent} sets how many
+ * values are not plain ones.
+ */
+public final class AggregateSearch {
+
+  private static final List<String> FIELDS = List.of("zone", "tier", "price", "units", "from", "to");
+  private static final String DATABASE = "aggregates";
+  private static final long DAY = 86_400_000L;
+  private static final long START = Instant.parse("2024-01-01T00:00:00Z").toEpochMilli();
+  private static final int TRACED = Integer.getInteger("loss.trace", -1);
+
+  private final Random random;
+  private final java.nio.file.Path directory;
+  private final VersioningType versioning;
+  private final int window;
+  private final StorageType storage;
+  private final int odd;
+  private final boolean lag;
+  private final List<Long> committed = new ArrayList<>();
+  private final List<Long> records = new ArrayList<>();
+  private final JsonResourceSession[] sessions = new JsonResourceSession[2];
+  private final JsonNodeTrx[] writers = new JsonNodeTrx[2];
+  private final List<String> steps = new ArrayList<>();
+  private Database<JsonResourceSession> database;
+  private int projections;
+  private int compared;
+  private int refused;
+
+  private AggregateSearch(final java.nio.file.Path directory, final long seed) {
+    this.random = new Random(seed * 1_000_003L + 11);
+    this.directory = directory;
+    versioning = VersioningType.values()[random.nextInt(VersioningType.values().length)];
+    window = new int[] {1, 2, 3, 8, 32}[random.nextInt(5)];
+    storage = random.nextInt(3) == 0
+        ? StorageType.MEMORY_MAPPED
+        : StorageType.FILE_CHANNEL;
+    odd = Integer.getInteger("loss.odd", new int[] {0, 0, 3, 20}[random.nextInt(4)]);
+    lag = random.nextBoolean();
+  }
+
+  public static void main(final String[] args) throws IOException {
+    final long first = Long.parseLong(args[1]);
+    boolean failed = false;
+    for (long seed = first; seed < first + Long.parseLong(args[2]); seed++) {
+      final java.nio.file.Path directory = java.nio.file.Path.of(args[0]).resolve("a" + seed);
+      delete(directory);
+      Files.createDirectories(directory);
+      final AggregateSearch search = new AggregateSearch(directory, seed);
+      final String plan = "seed " + seed + ' ' + search.versioning + '/' + search.window + ' ' + search.storage
+          + " odd " + search.odd + " lag " + search.lag;
+      final long served = TemporalAggregateRoute.servedCount();
+      try {
+        search.run();
+        System.out.println("OK aggregates histories=1 commits=" + search.committed.size() + " queries="
+            + search.compared + " refused=" + search.refused + " served=" + (TemporalAggregateRoute.servedCount() - served) + " | " + plan);
+      } catch (final Throwable e) {
+        failed = true;
+        System.out.println("FAILED aggregates | " + plan);
+        e.printStackTrace(System.out);
+        System.out.println("steps: " + String.join("; ", search.steps));
+        search.abandon();
+      }
+      Databases.clearGlobalCaches();
+      delete(directory);
+    }
+    System.exit(failed
+        ? 1
+        : 0);
+  }
+
+  private static void delete(final java.nio.file.Path directory) throws IOException {
+    if (Files.exists(directory)) {
+      try (Stream<java.nio.file.Path> paths = Files.walk(directory)) {
+        for (final java.nio.file.Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+          Files.deleteIfExists(path);
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------- writing
+
+  private void run() throws IOException {
+    Databases.createJsonDatabase(new DatabaseConfiguration(directory.resolve(DATABASE)));
+    try (Database<JsonResourceSession> fresh = Databases.openJsonDatabase(directory.resolve(DATABASE))) {
+      for (final String name : List.of("with", "without")) {
+        fresh.createResource(ResourceConfiguration.newBuilder(name)
+                                                  .validTimePaths("from", "to")
+                                                  .storageType(storage)
+                                                  .customCommitTimestamps(true)
+                                                  .buildPathSummary(true)
+                                                  .versioningApproach(versioning)
+                                                  .maxNumberOfRevisionsToRestore(window)
+                                                  .storeDiffs(false)
+                                                  .build());
+      }
+    }
+    open();
+    final StringBuilder first = new StringBuilder("[");
+    final int size = random.nextInt(3) == 0
+        ? 0
+        : random.nextInt(random.nextBoolean()
+            ? 12
+            : 400);
+    for (int i = 0; i < size; i++) {
+      first.append(i == 0
+          ? ""
+          : ",").append(record());
+    }
+    final String text = first.append(']').toString();
+    both((writer, _) -> writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), JsonNodeTrx.Commit.NO));
+    collect();
+    commit("load " + size);
+    declare();
+    final int rounds = 10 + random.nextInt(60);
+    for (int round = 0; round < rounds; round++) {
+      step();
+      if (random.nextInt(25) == 0) {
+        close();
+        compare(6);
+        open();
+      }
+    }
+    commit("last");
+    close();
+    compare(60);
+  }
+
+  private void open() {
+    Databases.clearGlobalCaches();
+    database = Databases.openJsonDatabase(directory.resolve(DATABASE));
+    sessions[0] = database.beginResourceSession("with");
+    sessions[1] = database.beginResourceSession("without");
+    for (int i = 0; i < 2; i++) {
+      writers[i] = sessions[i].beginNodeTrx();
+    }
+  }
+
+  private void close() {
+    if (!lag) {
+      DerivedIndexTestSupport.await(sessions[0]);
+    }
+    for (int i = 0; i < 2; i++) {
+      writers[i].rollback();
+      writers[i].close();
+      sessions[i].close();
+    }
+    database.close();
+    database = null;
+    collectLater = true;
+  }
+
+  private boolean collectLater;
+
+  private void abandon() {
+    try {
+      if (database != null) {
+        for (int i = 0; i < 2; i++) {
+          writers[i].rollback();
+          writers[i].close();
+          sessions[i].close();
+        }
+        database.close();
+      }
+    } catch (final RuntimeException e) {
+      System.out.println("while closing: " + e);
+    }
+  }
+
+  private void both(final BiConsumer<JsonNodeTrx, JsonResourceSession> change) {
+    for (int i = 0; i < 2; i++) {
+      change.accept(writers[i], sessions[i]);
+    }
+  }
+
+  /** The keys of the records, read from the resource without indexes. */
+  private void collect() {
+    records.clear();
+    final JsonNodeTrx writer = writers[1];
+    writer.moveTo(1);
+    if (writer.moveToFirstChild()) {
+      do {
+        records.add(writer.getNodeKey());
+      } while (writer.moveToRightSibling());
+    }
+    collectLater = false;
+  }
+
+  private void commit(final String what) {
+    final long time = (committed.isEmpty()
+        ? START
+        : committed.getLast()) + 1_000 + random.nextInt(1_000_000);
+    steps.add(what + " -> " + (committed.size() + 1));
+    both((writer, _) -> writer.commit("m", Instant.ofEpochMilli(time)));
+    committed.add(time);
+    if (!lag) {
+      DerivedIndexTestSupport.await(sessions[0]);
+    }
+  }
+
+  private void declare() {
+    final JsonNodeTrx writer = writers[0];
+    final JsonIndexController controller = sessions[0].getWtxIndexController(writer.getRevisionNumber());
+    if (controller.getIndexes().getNrOfIndexDefsWithType(IndexType.VALIDTIME) == 0) {
+      ValidTimeIndexes.createValidTimeIndexesIfConfigured(sessions[0], writer, DATABASE);
+    }
+    final List<String> fields = new ArrayList<>(FIELDS);
+    if (random.nextInt(3) == 0) {
+      fields.add("other");
+    }
+    final List<Path<QNm>> paths = fields.stream().map(field -> path("/[]/" + field)).toList();
+    final List<Type> types = fields.stream()
+                                   .map(field -> List.of("tier", "price", "units").contains(field)
+                                       ? Type.LON
+                                       : Type.STR)
+                                   .toList();
+    controller.createIndexes(
+        Set.of(IndexDefs.createProjectionIdxDef(path("/[]"), paths, types, projections++, IndexDef.DbType.JSON)),
+        writer);
+    commit("projection " + fields.size());
+    final JsonIndexController next = sessions[0].getWtxIndexController(writer.getRevisionNumber());
+    final List<String> all =
+        List.of("count(*)", "sum(units)", "sum(price)", "sum(price*units)", "min(price)", "max(price)", "min(units)");
+    TemporalAggregateDeclarations.declare(next, writer, "/[]", random.nextBoolean()
+        ? List.of("zone")
+        : List.of("zone", "tier"), all);
+    if (random.nextBoolean()) {
+      TemporalAggregateDeclarations.declare(next, writer, "/[]", List.of("tier"), all);
+    }
+    if (random.nextBoolean()) {
+      commit("aggregates");
+    }
+  }
+
+  private void drop() {
+    final JsonNodeTrx writer = writers[0];
+    final JsonIndexController controller = sessions[0].getWtxIndexController(writer.getRevisionNumber());
+    final List<IndexDef> projection = controller.getIndexes()
+                                                .getIndexDefs()
+                                                .stream()
+                                                .filter(definition -> definition.getType() == IndexType.PROJECTION)
+                                                .toList();
+    if (projection.isEmpty()) {
+      return;
+    }
+    controller.dropIndexes(Set.copyOf(projection), writer);
+    commit("drop");
+  }
+
+  private void step() {
+    if (collectLater) {
+      collect();
+    }
+    final int kind = random.nextInt(40);
+    if (kind == 0) {
+      commit("empty or pending");
+    } else if (kind == 1) {
+      edits(1 + random.nextInt(20));
+      steps.add("rollback");
+      both((writer, _) -> writer.rollback());
+      collect();
+    } else if (kind == 2) {
+      final int target = 1 + random.nextInt(committed.size());
+      steps.add("revert to " + target);
+      both((writer, _) -> writer.rollback());
+      both((writer, _) -> writer.revertTo(target));
+      collect();
+      edits(random.nextInt(4));
+      commit("reverted to " + target);
+    } else if (kind == 3 && committed.size() > 6) {
+      final int target = committed.size() - 1 - random.nextInt(3);
+      steps.add("truncate to " + target);
+      both((writer, _) -> writer.rollback());
+      if (!lag) {
+        DerivedIndexTestSupport.await(sessions[0]);
+      }
+      both((writer, _) -> writer.truncateTo(target));
+      committed.subList(target, committed.size()).clear();
+      close();
+      open();
+    } else if (kind == 4) {
+      drop();
+      edits(random.nextInt(10));
+      commit("without indexes");
+      declare();
+    } else if (kind == 5) {
+      edits(300);
+      commit("many");
+    } else {
+      edits(1 + random.nextInt(kind < 20
+          ? 2
+          : 12));
+      commit("edits");
+    }
+  }
+
+  private void edits(final int count) {
+    for (int i = 0; i < count; i++) {
+      edit();
+    }
+  }
+
+  private void edit() {
+    final int kind = random.nextInt(10);
+    if (records.isEmpty() || kind == 0) {
+      final String text = record();
+      final int place = random.nextInt(3);
+      final long beside = records.isEmpty()
+          ? -1
+          : records.get(random.nextInt(records.size()));
+      both((writer, _) -> {
+        if (place == 0 && beside >= 0) {
+          writer.moveTo(beside);
+          writer.insertSubtreeAsRightSibling(JsonShredder.createStringReader(text), JsonNodeTrx.Commit.NO);
+        } else if (place == 1) {
+          writer.moveTo(1);
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), JsonNodeTrx.Commit.NO);
+        } else {
+          writer.moveTo(1);
+          writer.insertSubtreeAsLastChild(JsonShredder.createStringReader(text), JsonNodeTrx.Commit.NO);
+        }
+      });
+      records.add(writers[1].getNodeKey());
+      if (writers[0].getNodeKey() != writers[1].getNodeKey()) {
+        throw new IllegalStateException("the two writers are at different nodes");
+      }
+      return;
+    }
+    final int which = random.nextInt(records.size());
+    final long record = records.get(which);
+    if (kind == 1) {
+      both((writer, _) -> {
+        writer.moveTo(record);
+        writer.remove();
+      });
+      records.remove(which);
+      return;
+    }
+    final String field = FIELDS.get(random.nextInt(FIELDS.size()));
+    final Object value = value(field);
+    final boolean replace = random.nextInt(3) == 0;
+    final String renamed = random.nextInt(12) == 0
+        ? FIELDS.get(random.nextInt(FIELDS.size()))
+        : null;
+    both((writer, _) -> {
+      final boolean there = find(writer, record, field);
+      if (there && renamed != null) {
+        if (!find(writer, record, renamed)) {
+          find(writer, record, field);
+          writer.setObjectKeyName(renamed);
+        }
+        return;
+      }
+      if (there && !replace && value instanceof Number number && writer.isNumberValue()) {
+        writer.setNumberValue(number);
+      } else if (there && !replace && value instanceof String string && writer.isStringValue()) {
+        writer.setStringValue(string);
+      } else {
+        if (there) {
+          writer.remove();
+        }
+        if (value != MISSING) {
+          writer.moveTo(record);
+          writer.insertObjectRecordAsLastChild(field, wrapped(value));
+        }
+      }
+    });
+  }
+
+  private static ObjectRecordValue<?> wrapped(final Object value) {
+    return switch (value) {
+      case Number number -> new NumberValue(number);
+      case String string -> new StringValue(string);
+      case Boolean bool -> new BooleanValue(bool);
+      default -> new NullValue();
+    };
+  }
+
+  private static boolean find(final JsonNodeTrx writer, final long record, final String field) {
+    writer.moveTo(record);
+    if (!writer.moveToFirstChild()) {
+      return false;
+    }
+    do {
+      if (field.equals(writer.getName().getLocalName())) {
+        return true;
+      }
+    } while (writer.moveToRightSibling());
+    return false;
+  }
+
+  // -------------------------------------------------------------------------------------- values
+
+  private static final Object MISSING = new Object();
+  private static final Object NULL = new Object();
+
+  private Object value(final String field) {
+    final boolean strange = random.nextInt(100) < odd;
+    return switch (field) {
+      case "zone" -> strange
+          ? pick(NULL, 7, true, "", "n\u00f6rdlich \uD83C\uDF0D", "z".repeat(300), MISSING, "1", 1.5)
+          : pick("north", "south", "east", "west", MISSING);
+      case "tier" -> strange
+          ? pick(NULL, "2", 2.5, false, Long.MAX_VALUE, Long.MIN_VALUE, MISSING, 2.0)
+          : pick(1, 2, 3, MISSING);
+      case "price", "units" -> strange
+          ? pick(NULL, "12", 1.5, true, Long.MAX_VALUE, Long.MIN_VALUE, 1L << 62, new BigInteger("99999999999999999999"),
+              MISSING, 3.0, 1e300)
+          : random.nextInt(12) == 0
+              ? MISSING
+              : (Object) (random.nextInt(200) - 50);
+      default -> strange
+          ? pick(NULL, "", "never", 20240101, MISSING, "2024-02-01", "2024-02-01T00:00:00.123456Z",
+              "0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z", "2024-02-01T00:00:00+05:00", true)
+          : Instant.ofEpochMilli(START + DAY * random.nextInt(60) + (random.nextInt(4) == 0
+              ? random.nextInt(86_400_000)
+              : 0) + (field.equals("to")
+                  ? 20 * DAY
+                  : 0))
+                   .toString();
+    };
+  }
+
+  private Object pick(final Object... values) {
+    return values[random.nextInt(values.length)];
+  }
+
+  private String record() {
+    final StringBuilder text = new StringBuilder("{");
+    final List<String> order = new ArrayList<>(FIELDS);
+    if (random.nextInt(6) == 0) {
+      order.add("other");
+    }
+    for (final String field : order) {
+      final Object value = field.equals("other")
+          ? "o" + random.nextInt(5)
+          : value(field);
+      if (value == MISSING) {
+        continue;
+      }
+      text.append(text.length() == 1
+          ? "\""
+          : ",\"").append(field).append("\":").append(value == NULL
+              ? "null"
+              : value instanceof String
+                  ? '"' + value.toString() + '"'
+                  : value.toString());
+    }
+    return text.append('}').toString();
+  }
+
+  private static Path<QNm> path(final String text) {
+    return Path.parse(text, PathParser.Type.JSON);
+  }
+
+  // ------------------------------------------------------------------------------------- reading
+
+  private void compare(final int queries) throws IOException {
+    Databases.clearGlobalCaches();
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(storage).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      for (int i = 0; i < queries; i++) {
+        final int revision = 1 + random.nextInt(committed.size());
+        final String group = random.nextInt(3) == 0
+            ? "tier"
+            : "zone";
+        final String point = Instant.ofEpochMilli(START + DAY * random.nextInt(90) + (random.nextInt(3) == 0
+            ? random.nextInt(86_400_000)
+            : 0)).toString();
+        final String source = random.nextInt(4) == 0
+            ? "jn:doc('" + DATABASE + "','RESOURCE'," + revision + ")[]"
+            : "jn:open-bitemporal('" + DATABASE + "','RESOURCE',xs:dateTime('"
+                + Instant.ofEpochMilli(committed.get(revision - 1) + 1) + "'),xs:dateTime('" + point + "'))";
+        final List<String> lanes = new ArrayList<>(List.of("\"n\":count($r)"));
+        final List<String> lets = new ArrayList<>();
+        for (final String lane : List.of("sum(U)", "sum(P)", "sum(A)", "min(P)", "max(P)", "min(U)", "count(P)")) {
+          if (random.nextInt(3) == 0) {
+            final String call = lane.replace("U", "$u").replace("P", "$p").replace("A", "$a");
+            lets.add(call);
+            lanes.add("\"" + lane.toLowerCase().replaceAll("[()]", "") + "\":$v" + lets.size());
+          }
+        }
+        final StringBuilder query = new StringBuilder("for $r in ").append(source)
+                                                                   .append(" let $g := $r.")
+                                                                   .append(group)
+                                                                   .append(
+                                                                       ", $p := $r.price, $u := $r.units")
+                                                                   .append(lets.contains("sum($a)")
+                                                                       ? ", $a := $r.price * $r.units"
+                                                                       : "")
+                                                                   .append(" group by $g ");
+        for (int lane = 0; lane < lets.size(); lane++) {
+          query.append("let $v").append(lane + 1).append(" := ").append(lets.get(lane)).append(' ');
+        }
+        query.append("order by $g return {\"g\":$g,").append(String.join(",", lanes)).append('}');
+        final String text = query.toString();
+        final String right = answer(chain, context, text.replace("RESOURCE", "without"));
+        final String given = answer(chain, context, text.replace("RESOURCE", "with"));
+        compared++;
+        if (right.startsWith("error ")) {
+          // An error need not be raised where its expression is not needed, so there is nothing to compare.
+          refused++;
+          continue;
+        }
+        if (compared == TRACED) {
+          System.out.println(text + "\n  " + right + "\n  " + given);
+        }
+        if (!right.equals(given)) {
+          throw new IllegalStateException("query " + compared + " of revision " + revision + "\n  " + text
+              + "\n  without: " + right + "\n  with:    " + given);
+        }
+      }
+    }
+  }
+
+  private static String answer(final SirixCompileChain chain, final SirixQueryContext context, final String query)
+      throws IOException {
+    try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(); PrintStream out = new PrintStream(bytes)) {
+      new Query(chain, query).serialize(context, out);
+      out.flush();
+      return bytes.toString(StandardCharsets.UTF_8);
+    } catch (final RuntimeException e) {
+      Throwable cause = e;
+      while (cause.getCause() != null) {
+        cause = cause.getCause();
+      }
+      return "error " + cause.getClass().getSimpleName() + Arrays.stream(new Object[] {
+          cause.getMessage()}).map(String::valueOf).map(text -> ' ' + text).findFirst().orElse("");
+    }
+  }
+}

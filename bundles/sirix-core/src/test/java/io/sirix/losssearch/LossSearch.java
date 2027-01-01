@@ -35,7 +35,8 @@ import java.util.stream.Stream;
  * The search for lost or wrong data. {@code write <dir> <seed>...} lives through the histories of the
  * seeds, {@code live <dir> <seed>} lives one life of a writer that may be killed and that goes on where
  * the one before was interrupted, {@code settle <dir> <seed>} checks what is left of it, {@code power
- * <dir> <seed>} checks what power losses leave, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
+ * <dir> <seed>} checks what power losses leave, {@code flip
+ * <dir> <seed>} turns single bits of a finished store, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
  * does both in one, {@code shrink <dir> <seed>} looks for the steps a failure needs. See
  * {@code LOSS-SEARCH.md}.
  */
@@ -68,6 +69,12 @@ public final class LossSearch {
           counts = live(plan, store);
         } else if (args[0].equals("power")) {
           counts = power(plan, directory, store);
+        } else if (args[0].equals("flip")) {
+          delete(store);
+          counts = run(plan, store, KEEP, false) + ' ' + verify(plan, store) + ' '
+              + new BitFlips(store.resolve("db")).run(Integer.getInteger("loss.flips", 40), random(plan, -7),
+                  () -> verify(plan, store));
+          delete(store);
         } else if (args[0].equals("settle")) {
           final StringBuilder found = new StringBuilder();
           settle(plan, store, found);
