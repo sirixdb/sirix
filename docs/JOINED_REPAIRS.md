@@ -264,22 +264,20 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 ## Tests
 
-After each merge the tests of both sides, the allocation and work budgets and the models of the part ran. After the last merge with code, `b3bbee1cb`:
+After each merge the tests of both sides, the allocation and work budgets and the models of the part ran. At the end:
 
-| What | Tests | Failed | Skipped |
-|---|---:|---:|---:|
-| All suites but those below | 41,267 | 2 | 309 |
-| REST server without Keycloak | 1,757 | 0 | 2 |
-| REST server against Keycloak, on `d3023ea1a` | 1,922 | 0 | 2 |
-| Crash suites with `sirix.crash.run=true`, on `d3023ea1a` | 100 | 0 | 2 |
+| What | On | Tests | Failed | Skipped |
+|---|---|---:|---:|---:|
+| All suites but those below | `5960eb5bc` | 41,275 | 1 | 309 |
+| REST server without Keycloak | `5960eb5bc` | 1,757 | 0 | 2 |
+| REST server against Keycloak | `d3023ea1a` | 1,922 | 0 | 2 |
+| Crash suites with `sirix.crash.run=true` | `d3023ea1a` | 100 | 0 | 2 |
 
-The two failures:
+`5960eb5bc` is the last commit with code. Between the two are the size of a reader (`cc0543ea8`), the search for the node of a scan, and tests.
 
-- `RevertRevisionsTest#aWalkFollowsTheRevertsCommittedWhileItRuns`: the answer was right. The test let the history grow with the second question for the newest revision, and a walk asks once more now. It
-  grows when the walk opens its first revision since `5fb4721ae`.
-- `CommittedManifestTest#frozenReleasesAreKept`: the shards ran outside Gradle, which sets a property it needs. `:sirix-api-manifest:test` passes.
-
-Behind it came tests, the size of a reader (`cc0543ea8`) and the search for the node of a scan (`5960eb5bc`). The whole suites run once more on them.
+The failure is `CommittedManifestTest#frozenReleasesAreKept`: the shards ran outside Gradle, which sets a property it needs. `:sirix-api-manifest:test` passes. A run before, on `b3bbee1cb`, had a
+second one, `RevertRevisionsTest#aWalkFollowsTheRevertsCommittedWhileItRuns`. The answer was right; the test let the history grow with the second question for the newest revision, and a walk asks once
+more now. It grows when the walk opens its first revision since `5fb4721ae`.
 
 The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native image and `durabilityTest`.
 
@@ -356,3 +354,6 @@ renames, copied histories, imports and the value page.
   `JsonDBCollectionAutomaticNamesTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function. The mutation lane stops when its order of classes meets it.
 - **The result of a descendant step (`=>>`) can be read once.** An embedded caller that reads it a second time finds it empty, and `Query.evaluate` has read it once already. Printed
   answers and bound variables are right. The base does the same.
+- **Two branches went on behind the heads that are joined here**: `claude/sirixdb-rest-rollback-zl4b3p` behind `7597f4e7a3` (a store or load that fails leaves nothing behind; the writers of several resources
+  are taken in one order), and `claude/sirixdb-1-0-faults-ssyveq` behind `5d9ef52337`, where a flag in the record of a path class changes stored bytes. Its requirement has the number FMT-504, as
+  the one of the [XML branch](#two-changes-of-stored-bytes) has.
