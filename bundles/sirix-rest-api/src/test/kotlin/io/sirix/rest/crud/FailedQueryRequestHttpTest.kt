@@ -1,0 +1,341 @@
+package io.sirix.rest.crud
+
+import io.brackit.query.QueryContext
+import io.brackit.query.atomic.Int32
+import io.brackit.query.atomic.QNm
+import io.brackit.query.function.AbstractFunction
+import io.brackit.query.jdm.Sequence
+import io.brackit.query.jdm.Signature
+import io.brackit.query.jdm.type.SequenceType
+import io.brackit.query.module.Functions
+import io.brackit.query.module.Namespaces
+import io.brackit.query.module.StaticContext
+import io.sirix.access.Databases
+import io.sirix.access.trx.node.json.JsonIndexController
+import io.sirix.access.trx.node.xml.XmlIndexController
+import io.sirix.index.IndexType
+import io.sirix.io.fault.ForceFaults
+import io.sirix.rest.OfflineIdentityProvider
+import io.sirix.spec.Verifies
+import io.vertx.core.buffer.Buffer
+import io.vertx.core.http.HttpMethod
+import io.vertx.core.json.JsonObject
+import io.vertx.ext.web.client.HttpResponse
+import io.vertx.ext.web.client.WebClient
+import io.vertx.kotlin.coroutines.coAwait
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.Executable
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.Isolated
+import java.net.InetAddress
+import java.net.Socket
+import java.net.URLEncoder
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+
+/**
+ * REST-227 over live requests: a query request that ends with an error saves nothing it has not
+ * committed itself, whoever opened the writer and wherever the request fails.
+ *
+ * The oracle is what a later reader of the files sees of every resource: its revisions, its content and
+ * its index definitions.
+ */
+@Tag("offline")
+@Isolated
+@Verifies("REST-227")
+class FailedQueryRequestHttpTest {
+
+    @TempDir
+    lateinit var directory: Path
+
+    private val storage: Path get() = directory.resolve("sirix-data")
+
+    /** What a resource holds: the number of its revisions, its content, the definitions of its indexes. */
+    private data class Saved(val revisions: Int, val content: String, val indexes: List<String>)
+
+    private inner class Server(val client: WebClient, val port: Int, val identity: OfflineIdentityProvider) {
+        val administrator = identity.accessToken(OfflineIdentityProvider.ALL_ROLES)
+
+        suspend fun send(method: HttpMethod, uri: String, body: String = "", type: String? = null, accept: String? = null,
+                         token: String = administrator, match: String? = null): HttpResponse<Buffer> {
+            val request = client.request(method, port, "127.0.0.1", uri).putHeader("Authorization", "Bearer $token")
+            if (type != null) request.putHeader("Content-Type", type)
+            if (accept != null) request.putHeader("Accept", accept)
+            if (match != null) request.putHeader("If-Match", match)
+            return if (body.isEmpty()) request.send().coAwait() else request.sendBuffer(Buffer.buffer(body)).coAwait()
+        }
+
+        suspend fun query(query: String, route: Route = Route.POST_ALL, roles: String? = null, match: String? = null): HttpResponse<Buffer> {
+            val token = if (roles == null) administrator else identity.accessToken(roles)
+            return if (route.method == HttpMethod.GET) {
+                send(route.method, "${route.uri}?query=${URLEncoder.encode(query, Charsets.UTF_8)}", accept = route.accept, token = token, match = match)
+            } else {
+                send(route.method, route.uri, JsonObject().put("query", query).encode(), accept = route.accept, token = token, match = match)
+            }
+        }
+
+        /** The resources every case starts from, each with one revision. */
+        suspend fun restore() {
+            Files.createDirectories(storage)
+            assertEquals(204, send(HttpMethod.DELETE, "/").statusCode())
+            for (database in listOf("j", "k")) put("/$database/r", "application/json", """[{"a":1,"g":"x"},{"a":2,"g":"y"}]""")
+            put("/strict/r?requirePreconditions=true", "application/json", "[1]")
+            for (database in listOf("x", "y")) put("/$database/r", "application/xml", "<a><b>1</b><c>2</c></a>")
+        }
+
+        suspend fun put(uri: String, type: String, document: String) {
+            val answer = send(HttpMethod.PUT, uri, document, type)
+            assertTrue(answer.statusCode() in 200..201, "$uri: ${answer.bodyAsString()}")
+        }
+
+        suspend fun saved(): Map<String, Saved> = (JSON + XML).associateWith { database ->
+            val xml = database in XML
+            val history = send(HttpMethod.GET, "/$database/r/history").bodyAsJsonObject()!!.getJsonArray("history")
+            val type = if (xml) "application/xml" else "application/json"
+            val content = send(HttpMethod.GET, "/$database/r", accept = type).bodyAsString()!!
+            Saved(history.size(), content, indexes(database, xml))
+        }
+
+        /** Refused or failed as [status], with nothing saved and every resource free for the next writer. */
+        suspend fun savesNothing(status: Int, query: String, route: Route = Route.POST_ALL, roles: String? = null, match: String? = null): Executable {
+            val before = saved()
+            val answer = query(query, route, roles, match)
+            val after = saved()
+            val followUp = query("insert json 7 into jn:doc('j','r')").statusCode()
+            restore()
+            val case = "$route ${roles ?: ""} $query: ${answer.bodyAsString()}"
+            return Executable { assertEquals(Triple(status, before, 200), Triple(answer.statusCode(), after, followUp), case) }
+        }
+    }
+
+    private enum class Route(val method: HttpMethod, val uri: String, val accept: String?) {
+        POST_ALL(HttpMethod.POST, "/", null),
+        POST_ALL_XML(HttpMethod.POST, "/", "application/xml"),
+        POST_JSON_RESOURCE(HttpMethod.POST, "/j/r", null),
+        POST_XML_RESOURCE(HttpMethod.POST, "/x/r", "application/xml"),
+        GET_ALL(HttpMethod.GET, "/", null),
+        GET_ALL_XML(HttpMethod.GET, "/", "application/xml"),
+        GET_JSON_RESOURCE(HttpMethod.GET, "/j/r", null),
+        GET_XML_RESOURCE(HttpMethod.GET, "/x/r", "application/xml")
+    }
+
+    private fun indexes(database: String, xml: Boolean): List<String> = storage.resolve(database).let { path ->
+        if (xml) {
+            Databases.openXmlDatabase(path).use { opened ->
+                opened.beginResourceSession("r").use { session ->
+                    session.getRtxIndexController<XmlIndexController>(session.mostRecentRevisionNumber).indexes.indexDefs.map { it.toString() }.sorted()
+                }
+            }
+        } else {
+            Databases.openJsonDatabase(path).use { opened ->
+                opened.beginResourceSession("r").use { session ->
+                    session.getRtxIndexController<JsonIndexController>(session.mostRecentRevisionNumber).indexes.indexDefs.map { it.toString() }.sorted()
+                }
+            }
+        }
+    }
+
+    private fun live(block: suspend Server.() -> Unit): Unit = runBlocking {
+        Functions.predefine(Pause)
+        OfflineIdentityProvider.running { identity ->
+            OfflineRestServer.withHttp(directory, identity.configuration()) { client, port ->
+                Server(client, port, identity).apply { restore() }.block()
+            }
+        }
+    }
+
+    @Test
+    fun aWriterThatAFunctionLeftOpenSavesNothingOnAnyRoute() = live {
+        assertAll(Route.entries.map { route -> savesNothing(400, opened(NAME_INDEX, CHANGE_J, OUT_OF_RANGE_K), route) })
+    }
+
+    @Test
+    fun whicheverFunctionLeftTheWriterOpen() = live {
+        assertAll(OPENERS.map { opener -> savesNothing(400, opened(opener, CHANGE_J, OUT_OF_RANGE_K)) })
+    }
+
+    /** Every way the later step can fail or be refused; the same request without it is saved. */
+    @Test
+    fun howeverTheRequestFails() = live {
+        val failures = listOf(
+            savesNothing(400, opened(NAME_INDEX, CHANGE_J, "insert json 9 into jn:doc('j','r') at position 99")),
+            savesNothing(400, opened(NAME_INDEX, CHANGE_J, OUT_OF_RANGE_K)),
+            savesNothing(400, opened(NAME_INDEX, CHANGE_J, *CONFLICT_Y)),
+            savesNothing(400, opened(NAME_INDEX, CHANGE_J, CHANGE_K, *CONFLICT_Y)),
+            savesNothing(403, opened(NAME_INDEX, CHANGE_J, CHANGE_K), roles = "view,j-modify"),
+            savesNothing(428, opened(NAME_INDEX, CHANGE_J, "insert json 9 into jn:doc('strict','r')"))
+        )
+        val token = send(HttpMethod.GET, "/j/r").getHeader("ETag")
+        assertAll(failures + savesNothing(409, opened(NAME_INDEX, CHANGE_J, CHANGE_K), Route.POST_JSON_RESOURCE, match = token))
+    }
+
+    /** The evaluated change is pending until the whole request succeeds, and applied like any other. */
+    @Test
+    fun aChangeOfAnEvaluatedQuery() = live {
+        fun evaluated(text: String) = "bit:eval(\"${text.replace("\"", "\"\"")}\")"
+        assertAll(
+            savesNothing(400, "let \$i := $NAME_INDEX let \$e := ${evaluated("($CHANGE_J, $OUT_OF_RANGE_K)")} return 1"),
+            savesNothing(400, "let \$i := ${evaluated(NAME_INDEX)} return ($CHANGE_J, $OUT_OF_RANGE_K)"),
+            savesNothing(400, "let \$i := $NAME_INDEX let \$e := ${evaluated(CHANGE_J)} return 1 idiv 0")
+        )
+    }
+
+    /** XML writers were discarded before REST-227 too: this is the same rule, not a second repair. */
+    @Test
+    fun aWriterOfAnXmlResource() = live {
+        val conflict = CONFLICT_Y.joinToString()
+        assertAll(
+            listOf(Route.POST_ALL, Route.POST_ALL_XML, Route.POST_XML_RESOURCE, Route.GET_XML_RESOURCE).map { route ->
+                savesNothing(400, "let \$i := $XML_NAME_INDEX return ($CHANGE_X, $conflict)", route)
+            } + savesNothing(400, "let \$i := $XML_NAME_INDEX return ($CHANGE_X, $CHANGE_J, $OUT_OF_RANGE_K)")
+                + savesNothing(400, "let \$i := $XML_NAME_INDEX let \$j := $NAME_INDEX return ($CHANGE_X, $CHANGE_J, $OUT_OF_RANGE_K)")
+        )
+    }
+
+    @Test
+    fun anExpiredWaitForAnotherWriter() = live {
+        val before = saved()
+        val answer = Databases.openJsonDatabase(storage.resolve("k")).use { database ->
+            database.beginResourceSession("r").use { session ->
+                session.beginNodeTrx().use { query(opened(NAME_INDEX, CHANGE_J, CHANGE_K)) }
+            }
+        }
+        assertEquals(500, answer.statusCode(), answer.bodyAsString())
+        assertEquals(before, saved())
+    }
+
+    /**
+     * The first resource's commit fails at a durability barrier. The request is over then: the changes of
+     * the second resource are not committed when the stores close.
+     */
+    @Test
+    fun aFailedCommitDoesNotCommitTheOtherResources() {
+        ForceFaults.install(directory.toRealPath()).use { faults ->
+            live {
+                faults.arm(1, ForceFaults.Loss.LOST)
+                val before = saved().getValue("k")
+                val answer = query("($CHANGE_J, $CHANGE_K)")
+                assertTrue(faults.fired())
+                faults.arm(0, ForceFaults.Loss.KEPT)
+                assertEquals(500, answer.statusCode(), answer.bodyAsString())
+                val failure = answer.bodyAsJsonObject()!!
+                assertEquals("unknown", failure.getString("commitOutcome"), failure.encode())
+                assertEquals("j", failure.getString("database"))
+                assertEquals(before, saved().getValue("k"))
+                assertEquals(200, query(CHANGE_K).statusCode())
+            }
+        }
+    }
+
+    /** The evaluation goes on without its client and decides alone: failed, nothing is saved; succeeded, everything is. */
+    @Test
+    fun aClientThatGoesAway() = live {
+        for ((steps, saved) in listOf(listOf(CHANGE_J, OUT_OF_RANGE_K) to false, listOf(CHANGE_J) to true)) {
+            val before = saved().getValue("j")
+            val body = JsonObject().put("query", "let \$i := $NAME_INDEX let \$t := fqr:pause() return (${steps.joinToString()})").encode()
+            Socket(InetAddress.getLoopbackAddress(), port).use { socket ->
+                socket.getOutputStream().write(
+                    ("POST / HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $administrator\r\n" +
+                        "Content-Length: ${body.length}\r\n\r\n$body").toByteArray()
+                )
+                assertTrue(Pause.reached.tryAcquire(20, TimeUnit.SECONDS), "the query never reached its pause")
+            }
+            Pause.proceed.release()
+            // Admitted only once the abandoned request has given up its writer on the resource.
+            assertEquals(200, query("insert json 7 into jn:doc('j','r')").statusCode())
+            val after = saved().getValue("j")
+            Pause.reached.drainPermits()
+            Pause.proceed.drainPermits()
+            val content = if (saved) before.content.replaceFirst("\"a\":1", "\"a\":9") else before.content
+            assertEquals(content.removeSuffix("]") + ",7]", after.content)
+            if (!saved) assertEquals(Saved(before.revisions + 1, after.content, before.indexes), after)
+            restore()
+        }
+    }
+
+    /** What a function committed by itself stays; what the request has not committed does not. */
+    @Test
+    fun whatAFunctionCommittedStays() = live {
+        val before = saved()
+        val query = "let \$i := $NAME_INDEX let \$c := sdb:commit(jn:doc('j','r')) let \$k := ${NAME_INDEX.replace("'j'", "'k'")} " +
+            "return ($CHANGE_J, $CHANGE_K, $OUT_OF_RANGE_K)"
+        assertEquals(400, query(query).statusCode())
+        val after = saved()
+        assertEquals(before - "j", after - "j")
+        val committed = after.getValue("j")
+        assertEquals(2 to before.getValue("j").content, committed.revisions to committed.content)
+        assertEquals(1, committed.indexes.count { IndexType.NAME.name in it }, committed.indexes.toString())
+    }
+
+    /** The control: without the failing step, what the same requests change is saved. */
+    @Test
+    fun aRequestThatSucceedsIsSaved() = live {
+        for (route in Route.entries) for (opener in OPENERS) {
+            val before = saved()
+            val answer = query(opened(opener, CHANGE_J, CHANGE_K, CHANGE_X), route)
+            assertEquals(200, answer.statusCode(), "$route $opener: ${answer.bodyAsString()}")
+            val after = saved()
+            for (database in listOf("j", "k")) {
+                assertEquals(before.getValue(database).content.replaceFirst("\"a\":1", "\"a\":9"), after.getValue(database).content, "$route $opener")
+            }
+            assertTrue("<n" in after.getValue("x").content, after.getValue("x").content)
+            assertEquals(2, after.getValue("k").revisions)
+            assertEquals(2, after.getValue("x").revisions)
+            assertTrue(after.getValue("j").indexes.size > before.getValue("j").indexes.size, "$route $opener")
+            restore()
+        }
+    }
+
+    /** Lets the test act while a request is being evaluated. */
+    private object Pause : AbstractFunction(QNm(NAMESPACE, "fqr", "pause"), Signature(SequenceType.ITEM_SEQUENCE), true) {
+        val reached = Semaphore(0)
+        val proceed = Semaphore(0)
+
+        private fun readResolve(): Any = Pause
+
+        override fun execute(context: StaticContext?, query: QueryContext?, arguments: Array<Sequence?>): Sequence {
+            reached.release()
+            // The serialization evaluates the query again: later calls pass.
+            check(proceed.tryAcquire(20, TimeUnit.SECONDS)) { "the test never released the query" }
+            proceed.release()
+            return Int32(1)
+        }
+    }
+
+    private companion object {
+        const val NAMESPACE = "https://sirix.io/test/failed-query-request"
+        val JSON = listOf("j", "k", "strict")
+        val XML = listOf("x", "y")
+
+        const val NAME_INDEX = "jn:create-name-index(jn:doc('j','r'), 'a')"
+        const val XML_NAME_INDEX = "xn:create-name-index(xn:doc('x','r'), xs:QName('b'))"
+        val OPENERS = listOf(
+            NAME_INDEX,
+            "jn:create-cas-index(jn:doc('j','r'), 'xs:integer', '/[]/a')",
+            "jn:create-path-index(jn:doc('j','r'), '/[]/a')",
+            "jn:create-projection-index(jn:doc('j','r'), '/[]', '/[]/a')"
+        )
+        const val CHANGE_J = "replace json value of jn:doc('j','r')[0].a with 9"
+        const val CHANGE_K = "replace json value of jn:doc('k','r')[0].a with 9"
+        const val CHANGE_X = "insert node <n/> into xn:doc('x','r')/a"
+
+        /** Updates are applied by kind, deletions after the changes: this one fails once the others are made. */
+        const val OUT_OF_RANGE_K = "delete json jn:doc('k','r')[99]"
+
+        /** Applied after the JSON changes of the same query, where the second name is refused. */
+        val CONFLICT_Y = arrayOf("rename node xn:doc('y','r')/a as 'b'", "rename node xn:doc('y','r')/a as 'd'")
+
+        fun opened(opener: String, vararg steps: String) = "let \$i := $opener return (${steps.joinToString()})"
+
+        init {
+            Namespaces.predefine("fqr", NAMESPACE)
+        }
+    }
+}
