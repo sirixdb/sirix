@@ -25,6 +25,7 @@ import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBNode;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * QRY-811: an update never drops a revision it has not seen. {@code t:after($item)} lets another
  * caller commit to the item's resource after the query has read the item.
  */
+@Verifies("QRY-811")
 final class StaleUpdateTest {
 
   private static final String JSON = "{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3]}";

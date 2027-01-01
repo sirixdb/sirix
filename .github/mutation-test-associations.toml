@@ -1453,3 +1453,37 @@ tests = ["io.sirix.query.function.ServerFileAccessTest"]
 [[association]]
 class = "io.sirix.query.WriterRelease"
 tests = ["io.sirix.query.StoreWriterRollbackTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
+
+# QRY-811: the classes that decide which revision a change starts from, tested through the queries that reach them.
+[[association]]
+class = "io.sirix.query.WriterAdmission"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.RevisionOrigin"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.EvaluationRecord"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.ResourceId"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.NestedQueryContext"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.RevisionConflictException"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.translator.ScanReadExpr"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+# QRY-813: the class is tested through the queries it wraps.
+[[association]]
+class = "io.sirix.query.compiler.EvaluatedOnceModule"
+tests = ["io.sirix.query.UpdatingQueryEvaluationTest"]
