@@ -355,5 +355,5 @@ renames, copied histories, imports and the value page.
 - **The result of a descendant step (`=>>`) can be read once.** An embedded caller that reads it a second time finds it empty, and `Query.evaluate` has read it once already. Printed
   answers and bound variables are right. The base does the same.
 - **Two branches went on behind the heads that are joined here**: `claude/sirixdb-rest-rollback-zl4b3p` behind `7597f4e7a3` (a store or load that fails leaves nothing behind; the writers of several resources
-  are taken in one order), and `claude/sirixdb-1-0-faults-ssyveq` behind `5d9ef52337`, where a flag in the record of a path class changes stored bytes. Its requirement has the number FMT-504, as
+  are taken in one order), and `claude/sirixdb-1-0-faults-ssyveq` behind `5d9ef52337`, where a flag in the record of a path class changes stored bytes. Its requirement has the number 504 of the format chapter, as
   the one of the [XML branch](#two-changes-of-stored-bytes) has.
