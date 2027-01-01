@@ -241,7 +241,7 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     final StringBuilder text = new StringBuilder();
     write(node, text);
     final int how = how(random, parent, at);
-    trace("import " + (text.length() < 3_000
+    trace("import " + (text.length() < Integer.getInteger("loss.long", 3_000)
         ? text
         : Model.brief(text)) + " at " + at + " of " + parent.key + " as " + how);
     final var reader = XmlShredder.createStringReader(text.toString());

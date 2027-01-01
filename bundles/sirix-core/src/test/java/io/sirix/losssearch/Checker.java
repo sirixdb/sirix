@@ -656,14 +656,14 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       }
       final String path = above + '\u0001' + step;
       found.put(key, path);
-      if (references.put(path, summary.getReferences()) != null) {
+      if (references.put(path, (long) summary.getReferences()) != null) {
         throw new Wrong(where + ": two path nodes for " + path);
       }
       final PathClass expected = classes.get(path);
       if (expected == null) {
         throw new Wrong(where + ": path " + path + " is not in the document, references " + summary.getReferences());
       }
-      same(expected.references, summary.getReferences(), where + ": references of path " + path);
+      same(expected.references, (long) summary.getReferences(), where + ": references of path " + path);
       same((int) path.chars().filter(c -> c == '\u0001').count(), summary.getLevel(), where + ": level of " + path);
       if (settings.storeChildCount()) {
         same((long) expected.children.size(), summary.getChildCount(), where + ": children of path " + path);
@@ -884,9 +884,11 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       return number.doubleValue();
     }
     final BigDecimal exact = new BigDecimal(number.toString());
-    return exact.stripTrailingZeros().scale() <= 0
-        ? exact.stripTrailingZeros()
-        : null;
+    if (exact.stripTrailingZeros().scale() > 0) {
+      return null;
+    }
+    // The index keeps every integer beyond 64 bits at the end of the range, on purpose.
+    return exact.max(BigDecimal.valueOf(Long.MIN_VALUE)).min(BigDecimal.valueOf(Long.MAX_VALUE)).stripTrailingZeros();
   }
 
   /** What a cast of the query language makes of a text, or null when it refuses. */
@@ -901,6 +903,34 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     } catch (final QueryException | NumberFormatException e) {
       return null;
     }
+  }
+
+  /** A key holds the beginning of a long text, so long texts that begin alike may share an entry. */
+  private static String shortened(final String value) {
+    return value.length() > 200
+        ? value.substring(0, 200) + '\u0003'
+        : value;
+  }
+
+  private static List<Set<Long>> joined(final Map<String, Set<Long>> expected, final List<Set<Long>> found) {
+    final Map<Long, String> byKey = new HashMap<>();
+    expected.forEach((entry, keys) -> {
+      if (entry.endsWith("\u0003")) {
+        keys.forEach(key -> byKey.put(key, entry));
+      }
+    });
+    final Map<String, Set<Long>> longOnes = new HashMap<>();
+    final List<Set<Long>> sets = new ArrayList<>();
+    for (final Set<Long> set : found) {
+      final String entry = byKey.get(set.iterator().next());
+      if (entry == null) {
+        sets.add(set);
+      } else {
+        longOnes.computeIfAbsent(entry, _ -> new TreeSet<>()).addAll(set);
+      }
+    }
+    sets.addAll(longOnes.values());
+    return sets;
   }
 
   private PCRCollector collector(final R trx) {
@@ -921,14 +951,14 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
         final String path = paths.get(rec.key());
         entry(expected, index, path, value instanceof BigDecimal || value instanceof Double
             ? String.valueOf(((Number) value).doubleValue() + "|" + value)
-            : value.toString(), rec.key());
+            : shortened(value.toString()), rec.key());
         if (index.paths().isEmpty() || index.paths().contains(readable(path))) {
           keys.put(rec.key(), value);
         }
       }
     }
     final List<Set<Long>> full = sets(controller.openCASIndex(reader, definition, (CASFilter) null));
-    sameSets(expected.values(), full, what);
+    sameSets(expected.values(), joined(expected, full), what);
     if (keys.isEmpty() || index.paths().size() != 1) {
       return;
     }
@@ -948,9 +978,6 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     for (int i = 0; i < 3; i++) {
       final Comparable low = all.get(random.nextInt(all.size()));
       final Comparable high = all.get(random.nextInt(all.size()));
-      if (low.toString().length() > 300 || high.toString().length() > 300) {
-        continue;
-      }
       final SearchMode mode = SearchMode.values()[random.nextInt(SearchMode.values().length)];
       final Set<Long> point = new TreeSet<>();
       keys.forEach((key, value) -> {

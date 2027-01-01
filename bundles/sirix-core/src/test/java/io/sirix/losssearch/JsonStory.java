@@ -403,7 +403,7 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     final String text = node.name == null
         ? json(node)
         : member(node);
-    trace("import " + (text.length() < 3_000
+    trace("import " + (text.length() < Integer.getInteger("loss.long", 3_000)
         ? text
         : Model.brief(text)) + " at " + at + " of " + parent.key + " as " + how);
     switch (how) {

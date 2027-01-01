@@ -15,6 +15,8 @@ another process compares every revision with the model. Product code is not chan
 | --- | --- | --- | --- |
 | 1 | A commit without a message stores the message of an older commit | yes | no, repaired by `aa29328a93` |
 | 2 | A compressed XML text, comment or processing instruction that is too long for its page cannot be read after the commit | yes | yes |
+| 3 | A transaction that creates a projection index over long strings and then inserts a record cannot commit | yes | yes |
+| 4 | A text that is merged into its left neighbour keeps its entry in the value index | yes | no, repaired by `aa29328a93` |
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -41,3 +43,28 @@ another process compares every revision with the model. Product code is not chan
   (line 314), which decompresses the value. The stored record says "compressed" and holds plain
   bytes. Lines 381 and 426 do the same for processing instructions and comments. The bytes are in the
   store, so a repaired reader could tell the two cases apart by the header of the compressed form.
+
+### 3. A projection index over long strings makes the commit fail
+
+- Lost: everything the transaction wrote. `commit()` throws `IllegalStateException: Cannot replace
+  pending projection side page ... bulk-staged side keys are append-only until foreground
+  publication; abort the transaction instead`. The transaction can only be rolled back.
+- History: `aTransactionThatCreatesAProjectionAndThenInsertsCanCommit`. In one transaction: import an
+  array with one record that has a string of 600 letters, create a projection index on it, insert a
+  second record, commit. With a string of 300 letters the commit succeeds.
+- Cause: building the index stages the side page of the column. The insert makes
+  `ProjectionIndexChangeListener.beforeCommit` write the same row group again, and
+  `index/projection/ProjectionIndexHOTStorage.java:5229` refuses to replace a side page that is staged
+  and not yet published. Nothing is wrong on disk; a commit between the two steps avoids it.
+
+### 4. A merged text keeps its entry in the value index
+
+- Wrong: when a node between two texts is removed, the right text is merged into the left one and its
+  record is removed. A value index (CAS) still holds the value and the key of the removed text, so a
+  full scan returns a node that the document no longer has. The entry stays in all later revisions.
+- History: `aTextMergedAwayLeavesTheValueIndex`. Import `<a>x<b/>y</a>`, create a value index on
+  strings, remove `b`, commit: the index holds keys 2 and 4, the document only 2.
+- Cause: `access/trx/node/xml/XmlNodeTrxImpl.java:2246` removes the record of the right text without
+  telling the indexes. Moving the element instead of removing it is right.
+- main: `aa29328a93` calls `removeValue()` in `mergeAdjacentTexts`. It is one of the commits that the
+  joined format does not hold yet.
