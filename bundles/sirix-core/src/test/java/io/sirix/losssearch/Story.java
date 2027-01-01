@@ -66,6 +66,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
   long commits;
   long edits;
   long readings;
+  long bulks;
 
   /** The model file begins with the revisions a resumed history already has. */
   Story(final Scenario plan, final String resource, final OutputStream file, final Model model) {

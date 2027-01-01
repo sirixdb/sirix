@@ -21,6 +21,7 @@ another process compares every revision with the model. Product code is not chan
 | 6 | An array put among the records of a projection index gets no row | yes | yes |
 | 7 | After a truncation, a pooled reader of a removed revision makes the writer unusable once its number is reached again | yes | yes |
 | 8 | A rename between two names with the same Java hash code changes neither the stored hash nor the diff | yes | yes |
+| 9 | Two writers at the same time store compressed XML texts with the content of the other resource, or cut off; readers get wrong texts | yes | yes |
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -147,6 +148,30 @@ another process compares every revision with the model. Product code is not chan
   at the keys only: `diff/JsonDiff.java:118`, `diff/XmlFullDiff.java:278`, `diff/XmlStructuralDiff.java:113`.
 - To be decided before the format is fixed: to hash the name instead of its key changes stored hashes; to
   keep every entry forever changes FMT-503.
+
+### 9. Compressed XML texts are mixed up when two threads use them at the same time
+
+**Data are lost for good, across resources, and every commit succeeds.**
+
+- Wrong when writing: two threads, each with its own resource and its own transaction, insert 3,000 texts
+  and commit. Both commits return. In each of six runs 3 to 51 of the 6,000 texts are stored with another
+  content: the text of the *other* resource (`one 1827` holds `two 1862 ...`), the beginning of their own
+  only, or bytes that are no compressed text. This was read from the store in a new process, by one
+  thread and with a decoder of its own.
+- Wrong when reading: readers of committed revisions get an empty text, the text of another node, or two
+  texts in one, without an error. A reader beside a writer is enough. This is how it was found
+  (`-Dloss.readers=2`, seed 5100025, every time).
+- A text that is cut off makes each later read of it an endless loop: `while (!mDecompressor.finished())`
+  has no end when the input is used up.
+- When: a resource with `useTextCompression(true)`, and another thread of the same process that reads or
+  writes compressed texts, comments or processing instructions of *any* resource at that moment.
+  Compression is off unless it is asked for; JSON texts are not affected.
+- History: `compressedTextsOfTwoResourcesAreWrittenSideBySide` and `compressedTextsAreReadSideBySide`.
+- Cause: `utils/Compression.java:25` and `:28`. One static `Deflater` and one static `Inflater` serve the
+  whole process without a lock. Calls: `access/trx/node/xml/XmlNodeFactoryImpl.java:218`, 335 and 372,
+  `node/xml/TextNode.java:608`, `CommentNode.java:591`, `PINode.java:944`,
+  `node/delegates/ValueNodeDelegate.java:94` and 118.
+- The page checksums do not help, because the wrong bytes are checksummed as they are.
 
 ## Seen, and not a fault by the specification
 

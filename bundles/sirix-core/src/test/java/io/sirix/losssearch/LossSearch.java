@@ -50,6 +50,9 @@ public final class LossSearch {
 
   /** Runs a command line as the class comment says. */
   public static void main(final String[] args) throws IOException {
+    if (args[0].equals("live") || args[0].equals("power")) {
+      System.setProperty("loss.bulk", "false"); // its commit is not announced in the model file
+    }
     final Path directory = Path.of(args[1]);
     boolean failed = false;
     for (int i = 2; i < args.length; i++) {
@@ -200,17 +203,19 @@ public final class LossSearch {
       long commits = 0;
       long edits = 0;
       long readings = 0;
+      long bulks = 0;
       for (final Story<?, ?> story : stories) {
         story.commit(random(plan, -1));
         commits += story.commits;
         edits += story.edits;
         readings += story.readings;
+        bulks += story.bulks;
       }
       if (readers != null) {
         readings += readers.stop();
       }
       counts = "histories=1 resources=" + stories.size() + " commits=" + commits + " edits=" + edits + " midReads="
-          + readings;
+          + readings + " bulkImports=" + bulks;
       if (plan.storage == StorageType.IN_MEMORY) {
         for (final Story<?, ?> story : stories) {
           counts += ' ' + everything(story.session, story.model, plan.seed);

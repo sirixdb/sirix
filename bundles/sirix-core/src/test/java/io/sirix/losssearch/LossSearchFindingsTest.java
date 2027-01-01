@@ -21,27 +21,36 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
+import io.sirix.index.IndexType;
 import io.sirix.index.cas.CASFilter;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.projection.ProjectionIndexHOTStorage;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
+import io.sirix.node.xml.TextNode;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -222,6 +231,118 @@ final class LossSearchFindingsTest {
         assertTrue(new BasicJsonDiff("database").generateDiff(session, 1, 2).contains("BBBB"), "JAPI-306");
       }
     });
+  }
+
+  @Test
+  @Disabled("LOSS-SEARCH.md finding 9: one Deflater and one Inflater without a lock serve the whole process")
+  @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void compressedTextsOfTwoResourcesAreWrittenSideBySide() {
+    final int texts = 3_000;
+    final File store = new File(path.getParentFile(), "xml");
+    Databases.createXmlDatabase(new DatabaseConfiguration(store.toPath()));
+    try (Database<XmlResourceSession> database = Databases.openXmlDatabase(store.toPath())) {
+      final List<String> names = List.of("one", "two");
+      for (final String name : names) {
+        database.createResource(ResourceConfiguration.newBuilder(name).useTextCompression(true).build());
+      }
+      final List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
+      final List<Thread> writers = names.stream().map(name -> Thread.ofPlatform().daemon().start(() -> {
+        try (XmlResourceSession session = database.beginResourceSession(name); XmlNodeTrx trx = session.beginNodeTrx()) {
+          trx.insertElementAsFirstChild(new QNm("root"));
+          for (int text = 0; text < texts; text++) {
+            trx.moveTo(1);
+            trx.insertElementAsFirstChild(new QNm("item")).insertTextAsFirstChild(text(name, text));
+          }
+          trx.commit();
+        } catch (final Throwable e) {
+          failures.add(e);
+        }
+      })).toList();
+      for (final Thread writer : writers) {
+        join(writer);
+      }
+      assertEquals(List.of(), failures);
+      // No cache, no writer, and another decoder than the one of the store: this is what is stored.
+      Databases.clearGlobalCaches();
+      final List<String> wrong = new ArrayList<>();
+      for (final String name : names) {
+        try (XmlResourceSession session = database.beginResourceSession(name);
+             XmlNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx()) {
+          for (int text = 0; text < texts; text++) {
+            final TextNode node = trx.getStorageEngineReader().getRecord(3 + 2L * text, IndexType.DOCUMENT, -1);
+            final byte[] stored = node.getRawValueWithoutDecompression();
+            if (!text(name, text).equals(node.isCompressed()
+                ? inflated(stored)
+                : new String(stored, StandardCharsets.UTF_8))) {
+              wrong.add(name + ' ' + text);
+            }
+          }
+        }
+      }
+      assertEquals(List.of(), wrong, "texts that are stored with another content");
+    }
+  }
+
+  /** The text, or as much of it as is there. */
+  private static String inflated(final byte[] compressed) {
+    final byte[] text = new byte[1 << 16];
+    try (Inflater inflater = new Inflater()) {
+      inflater.setInput(compressed);
+      return new String(text, 0, inflater.inflate(text), StandardCharsets.UTF_8);
+    } catch (final DataFormatException e) {
+      return e.toString();
+    }
+  }
+
+  @Test
+  @Disabled("LOSS-SEARCH.md finding 9: one Deflater and one Inflater without a lock serve the whole process")
+  @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void compressedTextsAreReadSideBySide() {
+    final int texts = 3_000;
+    final File store = new File(path.getParentFile(), "xml");
+    Databases.createXmlDatabase(new DatabaseConfiguration(store.toPath()));
+    try (Database<XmlResourceSession> database = Databases.openXmlDatabase(store.toPath())) {
+      database.createResource(ResourceConfiguration.newBuilder("one").useTextCompression(true).build());
+      try (XmlResourceSession session = database.beginResourceSession("one")) {
+        try (XmlNodeTrx trx = session.beginNodeTrx()) {
+          trx.insertElementAsFirstChild(new QNm("root"));
+          for (int text = 0; text < texts; text++) {
+            trx.moveTo(1);
+            trx.insertElementAsFirstChild(new QNm("item")).insertTextAsFirstChild(text("one", text));
+          }
+          trx.commit();
+        }
+        final List<Object> faults = Collections.synchronizedList(new ArrayList<>());
+        final List<Thread> readers = IntStream.range(0, 4).mapToObj(_ -> Thread.ofPlatform().daemon().start(() -> {
+          try (XmlNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx()) {
+            for (int reading = 0; reading < 20 * texts && faults.isEmpty(); reading++) {
+              final int text = reading % texts;
+              trx.moveTo(3 + 2L * text);
+              if (!text("one", text).equals(trx.getValue())) {
+                faults.add(text);
+              }
+            }
+          } catch (final RuntimeException e) {
+            faults.add(e);
+          }
+        })).toList();
+        readers.forEach(LossSearchFindingsTest::join);
+        assertEquals(0, faults.size(), "texts read with another content, or not read at all");
+      }
+    }
+  }
+
+  private static String text(final String name, final int number) {
+    return (name + ' ' + number + ' ').repeat(3 + number % 20);
+  }
+
+  private static void join(final Thread thread) {
+    try {
+      thread.join();
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
   }
 
   private static void addMember(final JsonResourceSession session, final String name) {

@@ -5,6 +5,8 @@ package io.sirix.losssearch;
 
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonWriter;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
 import io.sirix.access.trx.node.json.objectvalue.NullValue;
@@ -26,6 +28,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.time.Instant;
@@ -177,6 +180,8 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     }
   }
 
+  private static final boolean BULK = Boolean.parseBoolean(System.getProperty("loss.bulk", "true"));
+
   @Override
   void begin(final Random random) {
     final Node root;
@@ -188,7 +193,31 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     } else {
       root = tree(random, null, 2 + random.nextInt(size()), 0);
     }
+    if ((root.kind == Model.ARRAY || !plan.nodeHistory) && bulk(random)) {
+      // What a store uses to load a document: pages are built by several threads, chunk by chunk.
+      final String text = json(root);
+      final int chunk = 1 + random.nextInt(random.nextBoolean()
+          ? 300
+          : 20_000);
+      final int builders = 1 + random.nextInt(4);
+      trace("bulk import of " + text.length() + " characters in chunks of " + chunk + " by " + builders);
+      ParallelBulkJsonImporter.assemble(w, new StringReader(text), chunk, builders);
+      // Its pages may only be read once they are committed.
+      w.commit("autoCommit");
+      w.awaitPendingAsyncCommit();
+      w.moveToDocumentRoot();
+      w.moveToFirstChild();
+      arrived(root, model.document, 0, true);
+      bulks++;
+      return;
+    }
     importAt(root, model.document, 0);
+  }
+
+  /** The bulk import takes neither hashes nor Dewey ids nor these two kinds of indexes. */
+  private boolean bulk(final Random random) {
+    return BULK && random.nextInt(3) > 0 && plan.hashes == HashType.NONE && !plan.dewey && model.indexes.stream()
+        .noneMatch(index -> index.type().equals("PROJECTION") || index.type().equals("VALIDTIME"));
   }
 
   private int size() {
