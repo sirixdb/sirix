@@ -1017,7 +1017,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.scan.NotEqualNullGateTest", "io.sirix.query.scan.PredicateTreeCountIntegrationTest", "io.sirix.query.ArrayContainsScopeDifferentialTest", "io.sirix.query.budget.RootArrayGateWorkBudgetTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.StringDistinctGroupServingTest", "io.sirix.query.scan.RegionOnlyPredicateCountTest", "io.sirix.query.scan.LiveWriterArrayFieldRegressionTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.scan.NotEqualNullGateTest", "io.sirix.query.scan.PredicateTreeCountIntegrationTest", "io.sirix.query.ArrayContainsScopeDifferentialTest", "io.sirix.query.budget.RootArrayGateWorkBudgetTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.StringDistinctGroupServingTest", "io.sirix.query.scan.RegionOnlyPredicateCountTest", "io.sirix.query.scan.LiveWriterArrayFieldRegressionTest", "io.sirix.query.scan.PathSummaryArrayChildPropertyTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
