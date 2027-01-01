@@ -50,7 +50,15 @@ walk the members in front of it.
 
 One single move to the parent for each result already costs 54 % and breaks the budget of `IndexRouteWorkBudgetTest`. For a
 short time a lookup compared the parents of its results instead, which is right only if the last name is the repeated one.
-That check was 5 % to 7 % of a lookup, and it is gone.
+That check is gone. Instructions of a whole query, `count` of a path with 2,000 results, with the check and without it:
+
+| Path | PATH index | NAME index |
+|---|---:|---:|
+| `D[].a` | 31.82 to 30.47 M (−4.2 %) | 42.08 to 40.81 M (−3.0 %) |
+| `D[].b.a` | 37.94 to 36.46 M (−3.9 %) | 46.96 to 45.53 M (−3.0 %) |
+| `D[].b.c.e.a` | 42.50 to 41.38 M (−2.6 %) | 49.90 to 48.29 M (−3.2 %) |
+| objects, `D[].b.a` | 36.00 to 34.21 M (−5.0 %) | 44.45 to 43.14 M (−2.9 %) |
+| 50 results for each record, `D[].b[].a` | 37.95 to 36.44 M (−4.0 %) | 47.99 to 46.44 M (−3.2 %) |
 
 ## Is the answer already stored?
 
