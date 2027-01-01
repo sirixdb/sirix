@@ -45,6 +45,7 @@ import io.brackit.query.update.op.UpdateOp;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.utils.ToStringHelper;
 import io.sirix.utils.XMLToken;
@@ -142,19 +143,9 @@ public final class SirixReplaceValue extends ConstructedNodeBuilder implements E
       final XmlDBNode node = (XmlDBNode) requireNonNull(executionTarget);
       final XmlNodeReadOnlyTrx reader = node.getTrx();
       final long key = node.getNodeKey();
-      final XmlResourceSession resource = reader.getResourceSession();
-      final XmlNodeTrx writer;
-      final XmlNodeTrx runningWriter = reader instanceof XmlNodeTrx existingWriter
+      final XmlNodeTrx writer = reader instanceof XmlNodeTrx existingWriter
           ? existingWriter
-          : resource.getNodeTrx().orElse(null);
-      if (runningWriter != null) {
-        writer = runningWriter;
-      } else {
-        writer = resource.beginNodeTrx();
-        if (reader.getRevisionNumber() < resource.getMostRecentRevisionNumber()) {
-          writer.revertTo(reader.getRevisionNumber());
-        }
-      }
+          : WriterAdmission.admit(reader.getResourceSession(), reader);
       if (!writer.moveTo(key)) {
         return;
       }

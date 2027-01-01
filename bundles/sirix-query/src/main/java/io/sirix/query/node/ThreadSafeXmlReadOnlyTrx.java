@@ -46,6 +46,16 @@ public final class ThreadSafeXmlReadOnlyTrx implements ForwardingXmlNodeReadOnly
   }
 
   @Override
+  public boolean isRevisionRequested() {
+    return ownerTrx.isRevisionRequested();
+  }
+
+  @Override
+  public void markRevisionRequested() {
+    ownerTrx.markRevisionRequested();
+  }
+
+  @Override
   public int getRevisionNumber() {
     return ownerTrx.getRevisionNumber();
   }

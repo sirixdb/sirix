@@ -1,5 +1,6 @@
 package io.sirix.query.compiler.expression;
 
+import io.sirix.query.RevisionOrigin;
 import io.sirix.utils.ChildCounts;
 
 import io.sirix.query.compiler.optimizer.walker.json.Paths;
@@ -131,13 +132,17 @@ public final class IndexExpr implements Expr {
     final var database = jsonCollection.getDatabase();
 
     final var resourceSession = database.beginResourceSession(resourceName);
-    final int resolvedRevision = resolveRevision((SirixQueryContext) ctx, tuple, resourceSession);
+    final int requestedRevision = requestedRevision((SirixQueryContext) ctx, tuple, resourceSession);
+    final boolean requested = requestedRevision != -1;
+    final int resolvedRevision = requested
+        ? requestedRevision
+        : implicitRevision((SirixQueryContext) ctx, resourceSession);
     if (properties.containsKey("casSourcePath")) {
-      return evaluateCASSource(ctx, tuple, jsonCollection, resourceSession, resolvedRevision);
+      return evaluateCASSource(ctx, tuple, jsonCollection, resourceSession, resolvedRevision, requested);
     }
     final JsonNodeReadOnlyTrx rtx;
     try {
-      rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
+      rtx = RevisionOrigin.of(resourceSession.beginNodeReadOnlyTrx(resolvedRevision), requested);
     } catch (final Exception e) {
       throw e;
     }
@@ -378,11 +383,10 @@ public final class IndexExpr implements Expr {
     return definition.hasCompleteNumericCoverage() && (upper == null || AtomicUtil.isExactIntegerProbe(upper));
   }
 
-  private int resolveRevision(final SirixQueryContext context, final Tuple tuple, final JsonResourceSession session) {
+  /** The revision the query asked for, or {@code -1} if it named none. */
+  private int requestedRevision(final SirixQueryContext context, final Tuple tuple, final JsonResourceSession session) {
     if (revisionOperand == null) {
-      return revision == -1
-          ? implicitRevision(context, session)
-          : revision;
+      return revision;
     }
     final boolean byInstant = Boolean.TRUE.equals(properties.get("revisionByInstant"));
     final Item value = (Item) FunctionConversionSequence.asTypedSequence(byInstant
@@ -392,12 +396,9 @@ public final class IndexExpr implements Expr {
       final Instant instant = DATE_TIME_TO_INSTANT.convert((DateTime) value);
       return context.resolveRevision(session, instant);
     }
-    final int number = value == null
+    return value == null
         ? -1
         : ((IntNumeric) value).intValue();
-    return number == -1
-        ? implicitRevision(context, session)
-        : number;
   }
 
   /** QRY-801: a selection that names no revision reads the store's implicit revision. */
@@ -407,7 +408,8 @@ public final class IndexExpr implements Expr {
 
   @SuppressWarnings("unchecked")
   private @Nullable Sequence evaluateCASSource(final QueryContext context, final Tuple tuple,
-      final JsonDBCollection collection, final JsonResourceSession session, final int revisionNumber) {
+      final JsonDBCollection collection, final JsonResourceSession session, final int revisionNumber,
+      final boolean requested) {
     final Path<QNm> path = (Path<QNm>) requiredProperty("casSourcePath", Path.class);
     final Type type = requiredProperty("casSourceType", Type.class);
     final var controller = session.getRtxIndexController(revisionNumber);
@@ -415,7 +417,7 @@ public final class IndexExpr implements Expr {
     if (definition.isEmpty() || !definition.get().hasNumericValuesOnly()) {
       return requireNonNull(fallback).evaluate(context, tuple);
     }
-    final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revisionNumber);
+    final JsonNodeReadOnlyTrx rtx = RevisionOrigin.of(session.beginNodeReadOnlyTrx(revisionNumber), requested);
     boolean retained = false;
     try {
       final long arrayKey = resolveSourceArray(rtx, collection);

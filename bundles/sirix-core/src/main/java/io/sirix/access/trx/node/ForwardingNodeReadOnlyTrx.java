@@ -27,6 +27,16 @@ public interface ForwardingNodeReadOnlyTrx extends NodeReadOnlyTrx {
   }
 
   @Override
+  default boolean isRevisionRequested() {
+    return delegate().isRevisionRequested();
+  }
+
+  @Override
+  default void markRevisionRequested() {
+    delegate().markRevisionRequested();
+  }
+
+  @Override
   default int getRevisionNumber() {
     return delegate().getRevisionNumber();
   }

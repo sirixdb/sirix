@@ -14,6 +14,7 @@ import io.brackit.query.util.ExprUtil;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.FailedLookupCleanup;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.compiler.optimizer.VectorizedRoutingStage;
 import io.sirix.query.compiler.vectorized.ColumnBatch;
@@ -120,10 +121,12 @@ public final class VectorizedPipelineExpr implements Expr {
 
     final var resourceSession = database.beginResourceSession(resourceName);
     // QRY-801: a source that names no revision reads the store's implicit revision.
-    final int resolvedRevision = revision == null || revision == -1
-        ? jsonItemStore.implicitRevisions().revision(resourceSession)
-        : revision;
-    final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
+    final boolean requested = revision != null && revision != -1;
+    final int resolvedRevision = requested
+        ? revision
+        : jsonItemStore.implicitRevisions().revision(resourceSession);
+    final JsonNodeReadOnlyTrx rtx =
+        RevisionOrigin.of(resourceSession.beginNodeReadOnlyTrx(resolvedRevision), requested);
 
     // QRY-804: the returned items read lazily through the rtx, so an answer hands it out and the
     // session closes it. No answer (no row, or a failure) hands out nothing and closes the rtx here;

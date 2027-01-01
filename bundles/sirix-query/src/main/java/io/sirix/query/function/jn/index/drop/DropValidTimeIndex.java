@@ -16,6 +16,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.compiler.optimizer.PlanCache;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.query.json.JsonDBItem;
@@ -67,12 +68,7 @@ public final class DropValidTimeIndex extends AbstractFunction {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, document);
 
-    final var optionalWriteTrx = resourceSession.getNodeTrx();
-    final JsonNodeTrx wtx = optionalWriteTrx.orElseGet(resourceSession::beginNodeTrx);
-
-    if (rtx.getRevisionNumber() < resourceSession.getMostRecentRevisionNumber()) {
-      wtx.revertTo(rtx.getRevisionNumber());
-    }
+    final JsonNodeTrx wtx = WriterAdmission.admit(resourceSession, rtx);
 
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
     if (controller == null) {

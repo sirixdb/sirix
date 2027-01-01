@@ -25,6 +25,9 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
 
   private final ResourceSession<R, W> resourceSession;
   private final RevisionPrefetcher<R, W> prefetcher;
+
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
   private boolean drained;
 
   public PrefetchedFutureAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
@@ -41,6 +44,7 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
       throw new IllegalArgumentException("maxRevision must be nonnegative");
     }
     this.resourceSession = requireNonNull(resourceSession);
+    walk = new HistoryWalk(rtx, maxRevision);
     final long nodeKey = rtx.getNodeKey();
     final int startRevision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
@@ -68,7 +72,7 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
       return endOfData();
     }
     if (result.nodeFound) {
-      return result.rtx;
+      return walk.reached(result.rtx);
     }
     result.rtx.close();
     prefetcher.close();

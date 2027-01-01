@@ -1,5 +1,6 @@
 package io.sirix.query.node;
 
+import io.sirix.query.WriterAdmission;
 import io.sirix.utils.ToStringHelper;
 import io.sirix.axis.AbstractTemporalAxis;
 import io.sirix.axis.AncestorAxis;
@@ -1504,17 +1505,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   }
 
   private XmlNodeTrx getOrCreateWtx() {
-    final XmlResourceSession resource = rtx.getResourceSession();
-    final XmlNodeTrx wtx;
-    if (resource.hasRunningNodeWriteTrx() && resource.getNodeTrx().isPresent()) {
-      wtx = resource.getNodeTrx().get();
-    } else {
-      wtx = resource.beginNodeTrx();
-
-      if (rtx.getRevisionNumber() < resource.getMostRecentRevisionNumber())
-        wtx.revertTo(rtx.getRevisionNumber());
-    }
-    return wtx;
+    return WriterAdmission.admit(rtx.getResourceSession(), rtx);
   }
 
   @Override

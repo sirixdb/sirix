@@ -22,6 +22,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.ValidTimeIndexes;
@@ -98,12 +99,7 @@ public final class CreateValidTimeIndex extends AbstractFunction {
       return alreadyExisting.materialize();
     }
 
-    final var optionalWriteTrx = resourceSession.getNodeTrx();
-    final JsonNodeTrx wtx = optionalWriteTrx.orElseGet(resourceSession::beginNodeTrx);
-
-    if (rtx.getRevisionNumber() < resourceSession.getMostRecentRevisionNumber()) {
-      wtx.revertTo(rtx.getRevisionNumber());
-    }
+    final JsonNodeTrx wtx = WriterAdmission.admit(resourceSession, rtx);
 
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
     if (controller == null) {

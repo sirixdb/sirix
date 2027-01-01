@@ -51,6 +51,7 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
   /** Published together with the cleared owner by the volatile {@link #ownerDetached} write. */
   private JsonResourceSession detachedResourceSession;
   private int detachedRevision;
+  private boolean detachedRevisionRequested;
   private int detachedId;
   private volatile boolean ownerDetached;
   private volatile boolean closed;
@@ -124,6 +125,28 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
     }
     awaitDetachPublication();
     return detachedResourceSession;
+  }
+
+  @Override
+  public boolean isRevisionRequested() {
+    if (!ownerDetached) {
+      final JsonNodeReadOnlyTrx owner = ownerTrx;
+      if (owner != null) {
+        return owner.isRevisionRequested();
+      }
+      awaitDetachPublication();
+    }
+    return detachedRevisionRequested;
+  }
+
+  /** A cursor shared with other items is never marked: call this before {@link #detachOwner()}. */
+  @Override
+  public void markRevisionRequested() {
+    final JsonNodeReadOnlyTrx owner = ownerTrx;
+    if (owner == null) {
+      throw new IllegalStateException("The cursor of this proxy is shared already");
+    }
+    owner.markRevisionRequested();
   }
 
   @Override
@@ -267,6 +290,7 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
   private void captureDetachedMetadata(final JsonNodeReadOnlyTrx owner) {
     detachedResourceSession = owner.getResourceSession();
     detachedRevision = owner.getRevisionNumber();
+    detachedRevisionRequested = owner.isRevisionRequested();
     detachedId = owner.getId();
   }
 

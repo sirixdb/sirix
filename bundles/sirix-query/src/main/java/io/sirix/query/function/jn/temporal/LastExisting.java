@@ -68,18 +68,18 @@ public final class LastExisting extends AbstractFunction {
         // Has been inserted, but never been removed, thus open most recent revision.
         return TemporalNavigation.itemIn(item, exists(resourceSession, revision, item.getNodeKey())
             ? mostRecent
-            : revision - 1);
+            : revision - 1, mostRecent);
       }
-      final JsonItem changed = TemporalNavigation.itemIn(item, revision);
+      final JsonItem changed = TemporalNavigation.itemIn(item, revision, mostRecent);
       return changed == null
-          ? TemporalNavigation.itemIn(item, revision - 1)
+          ? TemporalNavigation.itemIn(item, revision - 1, mostRecent)
           : changed;
     }
 
     // Revision 1 is the first revision a resource can hold a record in; revision 0 is the empty
     // bootstrap revision, which the guard above already answers for.
     for (int revisionNumber = mostRecent; revisionNumber >= 1; revisionNumber--) {
-      final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber);
+      final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber, mostRecent);
       if (found != null) {
         return found;
       }

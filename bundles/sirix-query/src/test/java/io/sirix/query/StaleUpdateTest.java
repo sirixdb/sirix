@@ -185,6 +185,11 @@ final class StaleUpdateTest {
       "jn:create-temporal-aggregate-index($d,'/[]','n','sum(n)')"})
   void anIndexIsNotCreatedOnAStaleRevision(final String change) {
     createRows();
+    if (change.contains("create-valid-time")) {
+      // The resource got one when it was created.
+      run("let $d := jn:doc('p','rows') let $v := jn:drop-valid-time-index($d) return sdb:commit($d)");
+      reopenStores();
+    }
     if (change.contains("aggregate")) {
       run("let $d := jn:doc('p','rows') let $v := jn:create-valid-time-index($d) "
           + "let $p := jn:create-projection-index($d,'/[]',('/[]/n','/[]/valid_from','/[]/valid_to'),"
@@ -279,14 +284,25 @@ final class StaleUpdateTest {
       "jn:last(jn:doc('j','r',1))",
       "jn:next(jn:doc('j','r',1))",
       "jn:all-times(jn:doc('j','r'))",
-      "jn:future(jn:doc('j','r',1))",
-      "sdb:item-history(jn:doc('j','r'))"})
+      "jn:future(jn:doc('j','r',1))"})
   void theNewestRevisionOfAHistoryWalkIsNotANamedOne(final String walk) {
     foreignJson();
     final QueryException failure = assertThrows(QueryException.class,
         () -> run("for $v in " + walk + " where sdb:revision($v) eq 2 return insert json {'new':1} into t:after($v)"));
     assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
     assertEquals(3, newest("jn:doc('j','r')"));
+  }
+
+  @Test
+  void theHistoryOfAnItemNamesEveryRevisionButTheNewest() {
+    run("replace json value of jn:doc('j','r').o.a with 5");
+    final String change = "for $v in sdb:item-history(jn:doc('j','r',1).o.a) where sdb:revision($v) eq %d "
+        + "return replace json value of t:after($v) with 6";
+    final QueryException failure = assertThrows(QueryException.class, () -> run(change.formatted(2)));
+    assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
+    assertEquals("{\"o\":{\"a\":5,\"b\":2},\"arr\":[1,2,3],\"foreign\":7}", serialized("jn:doc('j','r')"));
+    run(change.formatted(1));
+    assertEquals("{\"o\":{\"a\":6,\"b\":2},\"arr\":[1,2,3]}", serialized("jn:doc('j','r')"));
   }
 
   @Test

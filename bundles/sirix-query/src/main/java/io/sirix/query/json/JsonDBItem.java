@@ -5,6 +5,7 @@ import io.brackit.query.jdm.json.UpdatableJsonItem;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.WriterAdmission;
 
 public interface JsonDBItem extends UpdatableJsonItem {
   JsonResourceSession getResourceSession();
@@ -26,20 +27,11 @@ public interface JsonDBItem extends UpdatableJsonItem {
    */
   default JsonNodeTrx getOrCreateWriteTrx() {
     final JsonResourceSession resourceSession = getResourceSession();
-    final JsonNodeTrx wtx = resourceSession.getNodeTrx().orElseGet(resourceSession::beginNodeTrx);
+    final JsonNodeTrx wtx = WriterAdmission.admit(resourceSession, getTrx());
 
     final var store = getCollection().getJsonDBStore();
     if (store != null) {
       store.registerWriteSession(resourceSession);
-    }
-
-    // If the read transaction is from an older revision than the write transaction,
-    // revert the write transaction to match the source revision.
-    // This enables editing historical versions and creating new branches.
-    final int sourceRevision = getTrx().getRevisionNumber();
-    final int mostRecentRevision = resourceSession.getMostRecentRevisionNumber();
-    if (sourceRevision < mostRecentRevision) {
-      wtx.revertTo(sourceRevision);
     }
 
     return wtx;

@@ -53,6 +53,16 @@ public abstract class AbstractForwardingPathSummaryReader extends ForwardingObje
   }
 
   @Override
+  public boolean isRevisionRequested() {
+    return delegate().isRevisionRequested();
+  }
+
+  @Override
+  public void markRevisionRequested() {
+    delegate().markRevisionRequested();
+  }
+
+  @Override
   public long getMaxNodeKey() {
     return delegate().getMaxNodeKey();
   }

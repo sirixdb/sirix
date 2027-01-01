@@ -34,6 +34,9 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
 
   private final ResourceSession<R, W> resourceSession;
   private final RevisionPrefetcher<R, W> prefetcher;
+
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
   private boolean hasMoved;
   private boolean drained;
 
@@ -46,6 +49,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       throw new IllegalArgumentException("maxRevision must be nonnegative");
     }
     this.resourceSession = requireNonNull(resourceSession);
+    walk = new HistoryWalk(rtx, maxRevision);
     final long nodeKey = rtx.getNodeKey();
     final int[] cursor = new int[] {1};
     this.prefetcher = new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
@@ -69,7 +73,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       }
       if (result.nodeFound) {
         hasMoved = true;
-        return result.rtx;
+        return walk.reached(result.rtx);
       }
       result.rtx.close();
       if (hasMoved) {

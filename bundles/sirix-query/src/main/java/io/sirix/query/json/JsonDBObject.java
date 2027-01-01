@@ -1,5 +1,6 @@
 package io.sirix.query.json;
 
+import io.sirix.query.WriterAdmission;
 import io.sirix.utils.ChildCounts;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
@@ -400,20 +401,11 @@ public final class JsonDBObject extends AbstractItem
 
   private JsonNodeTrx getReadWriteTrx() {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
-    final var trx = resourceSession.getNodeTrx().orElseGet(resourceSession::beginNodeTrx);
+    final var trx = WriterAdmission.admit(resourceSession, rtx);
 
     final var store = collection.getJsonDBStore();
     if (store != null) {
       store.registerWriteSession(resourceSession);
-    }
-
-    // If the read transaction is from an older revision than the write transaction,
-    // revert the write transaction to match the source revision.
-    // This enables editing historical versions and creating new branches.
-    final int sourceRevision = rtx.getRevisionNumber();
-    final int mostRecentRevision = resourceSession.getMostRecentRevisionNumber();
-    if (sourceRevision < mostRecentRevision) {
-      trx.revertTo(sourceRevision);
     }
 
     trx.moveTo(nodeKey);

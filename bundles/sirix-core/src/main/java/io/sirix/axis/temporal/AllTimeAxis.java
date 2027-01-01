@@ -26,6 +26,9 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
   /** Sirix {@link ResourceSession}. */
   private final ResourceSession<R, W> resourceSession;
 
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
+
   /** Node key to lookup and retrieve. */
   private final long nodeKey;
 
@@ -49,6 +52,7 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
     this.resourceSession = requireNonNull(resourceSession);
     nodeKey = rtx.getNodeKey();
     maxRevision = resourceSession.getMostRecentRevisionNumber();
+    walk = new HistoryWalk(rtx, maxRevision);
     // Fast path: when storeNodeHistory is on, the RECORD_TO_REVISIONS index tells us
     // the first revision in which this node existed. Skipping the prefix below it
     // avoids opening one NodeReadOnlyTrx (UberPage navigation, RevisionRootPage load,
@@ -62,7 +66,7 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
   @Override
   protected R computeNext() {
     while (revision <= maxRevision) {
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
+      final R rtx = walk.reached(resourceSession.beginNodeReadOnlyTrx(revision));
       revision++;
       if (movedToOrClosed(rtx, nodeKey)) {
         hasMoved = true;

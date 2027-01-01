@@ -24,6 +24,9 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor,
 
   private final ResourceSession<R, W> resourceSession;
   private final RevisionPrefetcher<R, W> prefetcher;
+
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
   private boolean drained;
 
   public PrefetchedPastAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
@@ -33,6 +36,7 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor,
   public PrefetchedPastAxis(final ResourceSession<R, W> resourceSession, final R rtx,
       final IncludeSelf includeSelf) {
     this.resourceSession = requireNonNull(resourceSession);
+    walk = new HistoryWalk(rtx, resourceSession.getMostRecentRevisionNumber());
     final long nodeKey = rtx.getNodeKey();
     final int startRevision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
@@ -60,7 +64,7 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor,
       return endOfData();
     }
     if (result.nodeFound) {
-      return result.rtx;
+      return walk.reached(result.rtx);
     }
     result.rtx.close();
     // First failure terminates a temporal-direction axis — release the rest.

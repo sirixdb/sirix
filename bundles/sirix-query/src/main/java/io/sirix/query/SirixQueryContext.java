@@ -53,6 +53,7 @@ import java.util.Collections;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -272,6 +273,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
         break;
       }
     }
+    WriterAdmission.checkHeldWriters(pending.list());
     // A failed apply must not leave behind a JSON writer it opened: a later query would reuse that
     // writer and commit this query's partial changes. Writers held before the apply stay open.
     final Set<JsonResourceSession> jsonSessionsWithoutWriter = jsonSessionsWithoutWriter(pending.list());
@@ -343,7 +345,8 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     final List<XmlNodeTrx> createdWriters = new ArrayList<>(1);
     Throwable failed = null;
     final Map<XmlResourceId, XmlNodeTrx> suppliedWriters = HashMap.newHashMap(1);
-    final Map<XmlResourceId, XmlNodeTrx> writersByResource = HashMap.newHashMap(1);
+    // In the order of the updates, which is the order of the commits.
+    final Map<XmlResourceId, XmlNodeTrx> writersByResource = LinkedHashMap.newLinkedHashMap(1);
     final List<UpdateOp> originals = new ArrayList<>(operations);
     try {
       collectSuppliedXmlWriters(originals, suppliedWriters);
@@ -378,28 +381,29 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   private static void beginXmlWriters(final List<UpdateOp> originals,
       final Map<XmlResourceId, XmlNodeTrx> suppliedWriters, final Map<XmlResourceId, XmlNodeTrx> writersByResource,
       final List<XmlNodeTrx> writers, final List<XmlNodeTrx> createdWriters) {
+    // Every update is admitted before the first one is applied, and before a writer is marked (QRY-811).
     for (final UpdateOp operation : originals) {
       if (operation.getTarget() instanceof XmlDBNode source) {
         final XmlNodeReadOnlyTrx reader = source.getTrx();
-        final XmlResourceSession session = reader.getResourceSession();
         final XmlResourceId resource = XmlResourceId.of(reader);
-        if (!writersByResource.containsKey(resource)) {
-          final XmlNodeTrx supplied = suppliedWriters.get(resource);
-          final boolean created = supplied == null;
-          final XmlNodeTrx writer = supplied == null
-              ? session.beginNodeTrx()
-              : supplied;
-          if (created) {
+        XmlNodeTrx writer = writersByResource.get(resource);
+        if (writer == null) {
+          writer = suppliedWriters.get(resource);
+          if (writer == null) {
+            writer = reader.getResourceSession().beginNodeTrx();
             createdWriters.add(writer);
           }
-          writer.beginAtomicOperation();
-          writers.add(writer);
           writersByResource.put(resource, writer);
-          if (created && reader.getRevisionNumber() < session.getMostRecentRevisionNumber()) {
-            writer.revertTo(reader.getRevisionNumber());
-          }
+          WriterAdmission.align(writer, reader);
+        } else {
+          // Nothing is applied yet, so the writer does not know that it is bound to a revision.
+          WriterAdmission.requireSameStart(writer, reader);
         }
       }
+    }
+    for (final XmlNodeTrx writer : writersByResource.values()) {
+      writer.beginAtomicOperation();
+      writers.add(writer);
     }
   }
 

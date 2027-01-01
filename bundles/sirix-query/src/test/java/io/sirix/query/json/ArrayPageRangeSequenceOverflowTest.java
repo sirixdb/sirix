@@ -67,7 +67,7 @@ final class ArrayPageRangeSequenceOverflowTest {
           "the logical record count must exceed the physical inline bitmap count");
     }
 
-    final var range = new ArrayPageRangeSequence(array.getResourceSession(), revision, array.getNodeKey(), collection,
+    final var range = new ArrayPageRangeSequence(array.getResourceSession(), revision, false, array.getNodeKey(), collection,
         JsonItemFactory.INSTANCE, 0, 1);
     final Iter iterator = range.iterate();
     int count = 0;

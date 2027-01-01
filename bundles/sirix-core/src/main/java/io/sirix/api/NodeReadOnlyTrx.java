@@ -31,6 +31,23 @@ public interface NodeReadOnlyTrx extends AutoCloseable {
   int getRevisionNumber();
 
   /**
+   * Whether the revision this transaction reads was asked for, as opposed to being the newest one when
+   * the transaction was opened ({@code spec: QRY-811}). An updating query starts from a revision that
+   * was asked for; otherwise it is refused once that revision is no longer the newest.
+   *
+   * @return {@code true} after {@link #markRevisionRequested()}
+   */
+  boolean isRevisionRequested();
+
+  /**
+   * Notes that the revision this transaction reads was asked for: by its number, by a point in time or
+   * by a walk through the history. Call it after opening the transaction and before handing it on. A
+   * caller that binds an item of an older revision to an updating query does so to change that
+   * revision instead of the newest one.
+   */
+  void markRevisionRequested();
+
+  /**
    * Effective commit timestamp of the revision.
    *
    * @return the stored instant at microsecond precision (VER-201)

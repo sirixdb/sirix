@@ -28,6 +28,7 @@ import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionTemporalCodec;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.json.JsonDBItem;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -286,12 +287,9 @@ public final class CreateProjectionIndex extends AbstractFunction {
     // blocks or fails every later write for the session's life. One the session already held stays
     // open: it is the caller's, and its uncommitted work is not ours to discard.
     final boolean wtxIsOurs = existingWtx.isEmpty();
-    final JsonNodeTrx wtx = existingWtx.orElseGet(session::beginNodeTrx);
+    final JsonNodeTrx wtx = WriterAdmission.admit(session, document.getTrx());
     boolean handedToCaller = false;
     try {
-      if (document.getTrx().getRevisionNumber() < session.getMostRecentRevisionNumber()) {
-        wtx.revertTo(document.getTrx().getRevisionNumber());
-      }
       final JsonIndexController wtxController = session.getWtxIndexController(wtx.getRevisionNumber());
       final var storageEngineWriter = wtx.getStorageEngineWriter();
       final int indexNumber =

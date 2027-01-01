@@ -20,6 +20,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixException;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.jspecify.annotations.Nullable;
 
@@ -173,7 +174,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     int opened = 0;
     try {
       for (int revision = first; revision <= last; revision++) {
-        final JsonDBItem document = openDocument(session, revision);
+        final JsonDBItem document = openDocument(session, revision, true);
         if (document != null) {
           documents[opened++] = document;
         }
@@ -194,14 +195,14 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     // Borrowed-session ownership is defined by Database.beginResourceSession: close only our trx.
     final JsonResourceSession resource = database.beginResourceSession(resName);
     // The engine selects the floor revision; getItem owns the reader, including empty revision 0.
-    return getItem(resource.beginNodeReadOnlyTrx(pointInTime));
+    return getItem(RevisionOrigin.of(resource.beginNodeReadOnlyTrx(pointInTime), true));
   }
 
   private JsonDBItem getDocumentInternal(final String resName, final int revision) {
     final JsonResourceSession resource = database.beginResourceSession(resName);
     return openDocument(resource, revision == -1
         ? implicitRevision(resource)
-        : revision);
+        : revision, revision != -1);
   }
 
   @Override
@@ -231,7 +232,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
         ? implicitRevision(resourceSession)
         : revision;
     try {
-      return openDocument(resourceSession, version);
+      return openDocument(resourceSession, version, revision != -1);
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);
     }
@@ -260,12 +261,15 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
    * opened for it. A reader that cannot be opened leaves nothing behind (TXN-205), and the borrowed
    * session stays open for everybody else who uses it.
    * </p>
+   *
+   * @param requested whether the query asked for that revision (QRY-811)
    */
-  private @Nullable JsonDBItem openDocument(final JsonResourceSession session, final int revision) {
+  private @Nullable JsonDBItem openDocument(final JsonResourceSession session, final int revision,
+      final boolean requested) {
     if (revision == 0) {
       return null;
     }
-    return getItem(session.beginNodeReadOnlyTrx(revision));
+    return getItem(RevisionOrigin.of(session.beginNodeReadOnlyTrx(revision), requested));
   }
 
   private JsonDBItem getItem(final JsonNodeReadOnlyTrx rtx) {
@@ -471,7 +475,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
         final int version = implicitRevision(resource);
         final JsonDBItem item;
         try {
-          item = openDocument(resource, version);
+          item = openDocument(resource, version, false);
         } catch (final SirixException e) {
           throw DocumentFailures.of(e);
         }
