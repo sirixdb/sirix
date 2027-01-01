@@ -44,13 +44,9 @@ public final class SirixStringSerializer extends StringSerializer {
       }
       return;
     }
-    if (sequence == null) {
-      super.serialize(null);
-      return;
-    }
-    if (sequence instanceof final Item item
-        && (!(item instanceof ColumnarRecordSequence.RowRecord record) || !record.isBatchWritable())) {
-      super.serialize(documents.of(item));
+    if (sequence == null || (sequence instanceof Item
+        && (!(sequence instanceof ColumnarRecordSequence.RowRecord record) || !record.isBatchWritable()))) {
+      super.serialize(documents.of((Item) sequence));
       return;
     }
     if (isFormat()) {
@@ -166,9 +162,7 @@ public final class SirixStringSerializer extends StringSerializer {
             node = item;
             return null;
           }
-          return item == null
-              ? null
-              : documents.of(item);
+          return documents.of(item);
         }
 
         @Override
