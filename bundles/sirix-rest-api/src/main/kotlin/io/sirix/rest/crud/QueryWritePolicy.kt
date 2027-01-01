@@ -54,7 +54,7 @@ internal class QueryWritePolicy(
     /** Whether the request is served as a window of its result, or reads under a snapshot. */
     private val resultWindow: Boolean,
     /** The open session of the resource the request path names; `null` on the database-wide route. */
-    addressed: ResourceSession<*, *>?
+    private val addressed: ResourceSession<*, *>?
 ) : ResourceAccessScope.Policy {
 
     // Read once, while the session is open: a replacement or a removal the query attempts releases
@@ -78,16 +78,30 @@ internal class QueryWritePolicy(
     private var ownResources: MutableSet<Long>? = null
     private var ownDatabases: MutableSet<Long>? = null
 
+    /** What the query asked to write to, for the attempt that takes the writers first (REST-228). */
+    private var written: MutableList<WrittenResource>? = null
+
+    /**
+     * Whether the query has committed, or created, replaced or removed a resource or a database, or has
+     * begun to. Such a request is not evaluated again: it would repeat that (REST-228).
+     */
+    var hasChangedSomething = false
+        private set
+
+    fun written(): List<WrittenResource> = written ?: emptyList()
+
     override fun checkDatabase(database: Path, write: Boolean) {
         if (write) {
             requireRight(database, AuthRole.CREATE)
             requireDatabaseMayChange(database)
+            hasChangedSomething = true
         }
     }
 
     override fun checkDatabaseRemoval(database: Path) {
         requireRight(database, if (isOwnDatabase(database)) AuthRole.CREATE else AuthRole.DELETE)
         requireDatabaseMayChange(database)
+        hasChangedSomething = true
     }
 
     override fun databaseCreated(database: DatabaseConfiguration) {
@@ -106,6 +120,7 @@ internal class QueryWritePolicy(
         if (write && !DerivedIndexMaintainer.isDerivedResourceName(resource)) {
             requireRight(database, AuthRole.CREATE)
             requireResourceMayChange(database, resource)
+            hasChangedSomething = true
         }
     }
 
@@ -113,12 +128,14 @@ internal class QueryWritePolicy(
         if (!DerivedIndexMaintainer.isDerivedResourceName(resource)) {
             requireRight(database, if (isOwnResource(database, resource)) AuthRole.CREATE else AuthRole.DELETE)
             requireResourceMayChange(database, resource)
+            hasChangedSomething = true
         }
     }
 
     override fun checkResourceReplacement(database: Path, resource: String) {
         requireRight(database, AuthRole.CREATE, AuthRole.MODIFY, AuthRole.DELETE)
         requireResourceMayChange(database, resource)
+        hasChangedSomething = true
     }
 
     override fun resourceCreated(resource: ResourceConfiguration) {
@@ -146,6 +163,8 @@ internal class QueryWritePolicy(
             requireRight(databaseOf(config), if (own) AuthRole.CREATE else AuthRole.MODIFY)
             (writable ?: Collections.newSetFromMap(IdentityHashMap<ResourceConfiguration, Boolean>(2)).also { writable = it })
                 .add(config)
+            (written ?: ArrayList<WrittenResource>(1).also { written = it })
+                .add(WrittenResource.of(session, session === addressed))
         }
         if (conditional) {
             if (!isAddressed(config)) {
@@ -154,6 +173,10 @@ internal class QueryWritePolicy(
         } else if (config.requiresPreconditions()) {
             throw required(config)
         }
+    }
+
+    override fun commitBegins() {
+        hasChangedSomething = true
     }
 
     override fun writerAdmitted(writer: NodeTrx) {

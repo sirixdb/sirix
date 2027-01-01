@@ -5,6 +5,7 @@ import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.exception.CommitOutcomeUnknownException
 import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.crud.PreconditionFailureException
+import io.sirix.rest.crud.revisionConflictIn
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerResponse
@@ -112,6 +113,23 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
                 .put("resource", unknownOutcome.resourceName)
                 .put("revision", unknownOutcome.revision)
                 .put("commitTimestamp", unknownOutcome.commitTimestamp.toString())
+        )
+        return@Handler
+    }
+    // REST-228: another request committed to what this one wanted to change, and the query could not be
+    // evaluated again.
+    val conflict = revisionConflictIn(failure)
+    if (conflict != null) {
+        endWithErrorResponse(
+            failureRoutingContext.response(),
+            HttpResponseStatus.CONFLICT.code(),
+            conflict.message,
+            JsonObject()
+                .put("code", "${conflict.code.prefix}:${conflict.code.localName}")
+                .put("database", conflict.databaseName())
+                .put("resource", conflict.resourceName())
+                .put("revision", conflict.revision())
+                .put("newestRevision", conflict.newestRevision())
         )
         return@Handler
     }

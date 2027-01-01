@@ -2,6 +2,7 @@ package io.sirix.query;
 
 import io.brackit.query.QueryException;
 import io.brackit.query.update.op.UpdateOp;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.ChangeBasis;
 import io.sirix.api.NodeCursor;
@@ -99,9 +100,9 @@ public final class WriterAdmission {
   }
 
   /**
-   * Refuses pending updates before the first one is applied, as far as the writers the sessions hold
-   * already decide it: such a writer keeps what was applied to it, because it is not released on a
-   * failure. Takes no writer and changes none.
+   * Refuses pending updates before the first one is applied, if a session holds a writer: it stays
+   * open on a failure and would keep what was applied to it. Without such a writer nothing is checked,
+   * because a failure releases every writer the updates open. Takes no writer and changes none.
    *
    * @param operations the pending updates
    * @throws QueryException as {@link #admit} does
@@ -110,15 +111,10 @@ public final class WriterAdmission {
     Map<NodeTrx, Integer> starts = null;
     for (final UpdateOp operation : operations) {
       final NodeReadOnlyTrx source = readerOf(operation);
-      if (source == null) {
-        continue;
-      }
-      final ResourceSession<?, ?> session = source.getResourceSession();
-      final NodeTrx writer = session.getNodeTrx().orElse(null);
+      final NodeTrx writer = source == null
+          ? null
+          : source.getResourceSession().getNodeTrx().orElse(null);
       if (writer == null) {
-        if (!source.isRevisionRequested() && source.getRevisionNumber() < session.getMostRecentRevisionNumber()) {
-          throw conflict(source);
-        }
         continue;
       }
       final ChangeBasis basis = basis(writer, source);
@@ -132,6 +128,24 @@ public final class WriterAdmission {
       final Integer earlier = starts.putIfAbsent(writer, start);
       if (earlier != null && earlier != start) {
         throw mixed(source);
+      }
+    }
+    if (starts != null) {
+      checkSourcesWithoutWriter(operations);
+    }
+  }
+
+  private static void checkSourcesWithoutWriter(final List<UpdateOp> operations) {
+    for (final UpdateOp operation : operations) {
+      final NodeReadOnlyTrx source = readerOf(operation);
+      if (source == null || source.isRevisionRequested()) {
+        continue;
+      }
+      final ResourceSession<?, ?> session = source.getResourceSession();
+      if (session.getNodeTrx().isEmpty() && source.getRevisionNumber() < session.getMostRecentRevisionNumber()) {
+        // The right to write comes first, as it does when the writer is taken.
+        ResourceAccessScope.checkWrite(session);
+        throw conflict(source);
       }
     }
   }

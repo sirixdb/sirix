@@ -94,7 +94,8 @@ info:
     existence preconditions map to 412; a missing precondition on a resource
     that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
-    databases/resources/nodes to 404 (500 on the history route and for the flat diff); stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+    databases/resources/nodes to 404 (500 on the history route and for the flat diff); stale revert heads and queries
+    that another request overtook (`code` `sdb:SIRIXDBF0008`) to 409 and pruned revert targets to 410; everything unexpected to 500.
 
     A write whose commit has an unknown outcome (the force of the commit failed)
     is answered 500 with five more members: `commitOutcome` (`"unknown"`),
@@ -204,6 +205,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/RevisionConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -235,6 +237,15 @@ paths:
         itself (REST-227): everything else is rolled back before the answer. An
         index created by a query that changes nothing else is saved only when
         the query commits it with `sdb:commit`.
+
+        A change belongs to the newest revision (REST-228). When another
+        request commits to the resource while the query is evaluated, the
+        server evaluates the query again, so both changes are saved. It answers
+        409 instead when the query has already committed something itself. An
+        update that names an older revision starts from that revision. A query
+        that changes several resources commits them one after the other: there
+        is no transaction over two resources, so a failure between two of these
+        commits leaves the earlier ones saved.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
@@ -313,6 +324,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/RevisionConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -1657,6 +1669,21 @@ components:
         content of the resource its path names: another resource, or the
         creation, replacement or removal of a resource or a database. The
         message names the target. The change was refused before it started.
+
+        Or another request committed to a resource after the query had read
+        what it wanted to change, and the query could not be evaluated again
+        (`code` is `sdb:SIRIXDBF0008`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RevisionConflict:
+      description: |
+        Another request committed to a resource after the query had read what it
+        wanted to change, and the query could not be evaluated again: it had
+        committed, created, replaced or removed something itself, or it changed
+        another resource in every attempt. What it had not committed itself is
+        not saved. `code`, `database`, `resource`, `revision` and
+        `newestRevision` say what was overtaken.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1733,6 +1760,15 @@ components:
         message:
           type: string
           examples: ["revision 7 out of range [1, 3]"]
+        code:
+          type: string
+          enum: ['sdb:SIRIXDBF0008']
+          description: >-
+            Present only on the 409 of a query that another request overtook, together with
+            `database`, `resource`, `revision` and `newestRevision`.
+        newestRevision:
+          type: integer
+          description: With `code`, the newest revision of the resource when the change was refused.
         commitOutcome:
           type: string
           enum: [unknown, refused]
@@ -1742,15 +1778,19 @@ components:
             nothing in the resource, because an earlier commit of it has an unknown outcome.
         database:
           type: string
-          description: With `commitOutcome`, the database of the commit with the unknown outcome.
+          description: >-
+            With `commitOutcome`, the database of the commit with the unknown outcome; with
+            `code`, the one of the resource that was overtaken.
         resource:
           type: string
-          description: With `commitOutcome`, the resource of the commit with the unknown outcome.
+          description: >-
+            With `commitOutcome`, the resource of the commit with the unknown outcome; with
+            `code`, the one that was overtaken.
         revision:
           type: integer
           description: >-
             With `commitOutcome`, the revision the commit with the unknown outcome would
-            have created.
+            have created; with `code`, the revision the change was evaluated on.
         commitTimestamp:
           type: string
           format: date-time

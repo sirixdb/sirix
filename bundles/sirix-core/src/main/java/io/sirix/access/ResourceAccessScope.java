@@ -138,6 +138,12 @@ public final class ResourceAccessScope {
     default boolean checksRemoval(final Path database, final String resource) {
       return false;
     }
+
+    /**
+     * A writer begins to commit on the calling thread, whether or not the commit succeeds. Lets a
+     * policy tell a request that has saved nothing yet from one that may have.
+     */
+    default void commitBegins() {}
   }
 
   public static ScopedValue.Carrier where(final Policy policy) {
@@ -217,6 +223,13 @@ public final class ResourceAccessScope {
   public static void writerAdmitted(final NodeTrx writer) {
     if (POLICY.isBound() && !PrivateStagingDatabase.owns(writer)) {
       POLICY.get().writerAdmitted(writer);
+    }
+  }
+
+  /** Tells the bound policy that a writer begins to commit; see {@link Policy#commitBegins}. */
+  public static void commitBegins() {
+    if (POLICY.isBound()) {
+      POLICY.get().commitBegins();
     }
   }
 

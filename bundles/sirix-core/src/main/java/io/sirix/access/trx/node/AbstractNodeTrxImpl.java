@@ -10,6 +10,7 @@ import io.sirix.utils.ToStringHelper;
 import io.sirix.access.DatabaseNotifications.RetirementInProgressException;
 import io.sirix.access.User;
 import io.sirix.access.trx.node.json.InternalJsonNodeReadOnlyTrx;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.api.ChangeBasis;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -920,6 +921,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
       final var preCommitRevision = getRevisionNumber();
 
+      ResourceAccessScope.commitBegins();
       state = State.COMMITTING;
 
       try {
@@ -1149,6 +1151,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       awaitPendingAsyncCommit();
       assertNotTerminal();
 
+      ResourceAccessScope.commitBegins();
       state = State.COMMITTING;
 
       final UberPage uberPage;

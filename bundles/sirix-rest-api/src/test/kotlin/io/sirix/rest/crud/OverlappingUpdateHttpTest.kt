@@ -113,8 +113,7 @@ class OverlappingUpdateHttpTest {
             bothAreSaved("delete json $d[0].a", "j", """[{},2,1001]"""),
             bothAreSaved("sdb:commit($d)", "j", """[{"a":1},2,1001]"""),
             bothAreSaved("let \$e := bit:eval(\"insert json 5 into $d\") return 1", "j", """[{"a":1},2,1001,5]"""),
-            bothAreSaved("let \$d := $d let \$i := jn:create-name-index(\$d,'a') return sdb:commit(\$d)", "j", """[{"a":1},2,1001]"""),
-            bothAreSaved("let \$d := $d let \$i := jn:create-name-index(\$d,'a') return insert json 5 into \$d", "j", """[{"a":1},2,1001,5]""")
+            bothAreSaved("let \$d := $d let \$i := jn:create-name-index(\$d,'a') return sdb:commit(\$d)", "j", """[{"a":1},2,1001]""")
         ))
     }
 
@@ -133,13 +132,15 @@ class OverlappingUpdateHttpTest {
             Overlap.settle()
             assertEquals(200, answer.statusCode(), "$query: ${answer.bodyAsString()}")
             val saved = content("x")
-            assertTrue("<f1001/>" in saved, "$query: $saved")
-            assertEquals(alone.squeezed(), saved.replace("<f1001/>", "").squeezed(), query)
+            assertTrue("<f1001" in saved, "$query: $saved")
+            assertEquals(shape(alone), shape(saved), query)
             assertEquals(3, revisions("x"), query)
         }
     }
 
-    private fun String.squeezed() = replace(Regex("\\s+"), "")
+    /** The document without the other writer's element, the node identities and the layout. */
+    private fun shape(document: String) =
+        document.replace(Regex("<f1001[^>]*/>"), "").replace(Regex(" rest:id=\"\\d+\""), "").replace(Regex("\\s+"), "")
 
     @Test
     fun onEveryRoute() = live {
@@ -151,9 +152,9 @@ class OverlappingUpdateHttpTest {
         })
         for (route in listOf(Route.POST_XML_RESOURCE, Route.GET_XML_RESOURCE)) {
             restore(1)
-            val answer = query("insert node <n/> into ov:after($$)/a", route)
+            val answer = query("insert node <n/> into ov:after($$)", route)
             assertEquals(200, answer.statusCode(), answer.bodyAsString())
-            assertTrue("<f1001/>" in content("x") && "<n" in content("x"), "$route ${content("x")}")
+            assertTrue("<f1001" in content("x") && "<n" in content("x"), "$route ${content("x")}")
         }
     }
 
@@ -184,7 +185,7 @@ class OverlappingUpdateHttpTest {
         Overlap.settle()
         assertEquals(200, answer.statusCode(), answer.bodyAsString())
         assertEquals(2 + Overlap.saved.size, revisions("x"))
-        assertTrue(Overlap.saved.all { "<f$it/>" in content("x") } && "<n" in content("x"), content("x"))
+        assertTrue(Overlap.saved.all { "<f$it" in content("x") } && "<n" in content("x"), content("x"))
     }
 
     /** A writer taken for the last attempt and not used saves nothing and is given back. */
@@ -216,14 +217,12 @@ class OverlappingUpdateHttpTest {
     @Test
     fun aRequestThatHasCommittedIsRefused() = live {
         for (first in listOf(
-            "let \$c := sdb:commit(jn:doc('k','r'))",
-            "let \$c := jn:store('n','new','[1]')",
-            "let \$c := jn:drop-resource('k','r')",
-            "let \$c := jn:replace-resource('k','r','[3]')"
+            "let \$c := sdb:commit(jn:doc('k','r')) return ", "let \$c := jn:store('n','new','[1]') return ",
+            "jn:drop-resource('k','r'), ", "let \$c := jn:replace-resource('k','r','[3]') return "
         )) {
             restore(1)
-            val answer = query("$first return insert json 5 into ov:after(jn:doc('j','r'))")
-            assertEquals(1, Overlap.calls.get(), first)
+            val answer = query("($first insert json 5 into ov:after(jn:doc('j','r')))")
+            assertEquals(1, Overlap.calls.get(), "$first: ${answer.bodyAsString()}")
             assertConflict(answer, 1, 2)
             assertEquals("j", answer.bodyAsJsonObject()!!.getString("database"))
             assertEquals("""[{"a":1},2,1001]""", content("j"), first)

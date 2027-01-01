@@ -4,6 +4,7 @@ import io.sirix.access.Databases
 import io.sirix.access.ResourceAccessScope
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
+import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.ResourceSession
 import io.sirix.query.ImplicitRevisionResolver
 import io.sirix.query.SirixQueryContext
@@ -74,24 +75,26 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         val databasePath = location.resolve(databaseName)
         snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
 
-        val database = openDatabaseOrNotFound(databasePath) { openDatabase(databasePath) }
+        body = evaluateUntilApplied { attempt ->
+            val database = openDatabaseOrNotFound(databasePath) { openDatabase(databasePath) }
 
-        database.use {
-            snapshot?.requireRecordedResourcesExist(database)
-            val manager = database.beginSessionOrNotFound(resource)
+            database.use {
+                snapshot?.requireRecordedResourcesExist(database)
+                val manager = database.beginSessionOrNotFound(resource)
 
-            manager.use {
-                body = if (!query.isNullOrEmpty()) {
-                    // The outer database scope owns this collection's database; xquery closes its stores.
-                    val dbCollection = getDBCollection(databaseName, database)
-                    val revisionNumber = Revisions.ofQueryContext(ctx, manager)
-                    xquery(
-                        manager, dbCollection, nodeId, revisionNumber, query, ctx, vertxContext, user, jsonBody,
-                        snapshot,
-                        contextRevisionImplicit = isContextRevisionImplicit(ctx)
-                    )
-                } else {
-                    serializeResource(manager, Revisions.toSerialize(ctx, manager), nodeId, ctx, vertxContext)
+                manager.use {
+                    if (!query.isNullOrEmpty()) {
+                        // The outer database scope owns this collection's database; xquery closes its stores.
+                        val dbCollection = getDBCollection(databaseName, database)
+                        val revisionNumber = Revisions.ofQueryContext(ctx, manager)
+                        xquery(
+                            manager, dbCollection, nodeId, revisionNumber, query, ctx, vertxContext, user, jsonBody,
+                            snapshot, attempt,
+                            contextRevisionImplicit = isContextRevisionImplicit(ctx)
+                        )
+                    } else {
+                        serializeResource(manager, Revisions.toSerialize(ctx, manager), nodeId, ctx, vertxContext)
+                    }
                 }
             }
         }
@@ -113,86 +116,107 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
      * the window and skipped the REST-219 refusal. The query string wins over the body, as it does
      * for `query` and `commitMessage`.
      */
-    suspend fun xquery(
+    internal suspend fun xquery(
         manager: T?,
         dbCollection: W?,
         nodeId: Long?,
         revisionNumber: IntArray?, query: String, routingContext: RoutingContext, vertxContext: Context,
-        user: User, jsonBody: JsonObject?, snapshot: QuerySnapshot?,
+        user: User, jsonBody: JsonObject?, snapshot: QuerySnapshot?, attempt: QueryAttempt,
         contextRevisionImplicit: Boolean = false
     ): Buffer? {
         val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
         val endResultSeqIndex = resultWindowBound("endResultSeqIndex", routingContext, jsonBody)
-        // REST-403: without revision or revision-timestamp the context item is an implicit
-        // selection and reads the pinned revision. An explicit one is served as without a
-        // snapshot, so it must not resolve - and thereby record - a pin for its resource.
-        val contextRevision = if (snapshot != null && manager != null && revisionNumber != null &&
-            contextRevisionImplicit
-        ) {
-            intArrayOf(snapshot.revisionFor(manager))
-        } else {
-            revisionNumber
-        }
-
         // ordered = false: the default (ordered = true) runs every blocking task of this verticle
         // context strictly serially server-wide, so one slow query stalled ALL concurrent requests.
         // Updating queries (CommitStrategy.AUTO) stay safe — per-resource exclusivity is enforced
         // by sirix's single-writer lock, and HTTP never guaranteed cross-request ordering anyway.
         return vertxContext.executeBlocking(Callable {
-            // REST-219: a window is served by evaluating the query again for every page, so the
-            // request must not mutate. The stores carry the marker, and every mutating function
-            // asks them before it takes effect.
-            // REST-404: a snapshot reads the database as of an earlier instant and is accepted only
-            // with a window, so the same marker refuses a mutating query under one.
-            val mutationRefused = startResultSeqIndex != null
-            // QRY-801 / REST-403: the stores resolve every revision a query does not name, so the
-            // snapshot is their resolver. Without one they keep the most-recent-revision default.
-            val jsonStore = BasicJsonDBStore.newBuilder().location(location).storeDeweyIds(true)
-            val xmlStore = BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true)
-            if (snapshot != null) {
-                val pinnedRevisions = ImplicitRevisionResolver(snapshot::revisionFor)
-                jsonStore.implicitRevisions(pinnedRevisions)
-                xmlStore.implicitRevisions(pinnedRevisions)
-            }
-            // Initialize queryResource context and store.
-            val jsonDBStore = JsonSessionDBStore(
+            // REST-226, REST-212: the engine asks this policy before every write the query performs.
+            val writePolicy = QueryWritePolicy(
+                routingContext.request(), QueryRights(user, location), startResultSeqIndex != null, manager
+            )
+            attempt.policy = writePolicy
+            evaluateOnce(
+                manager, dbCollection, nodeId, revisionNumber, query, routingContext, user, jsonBody, snapshot,
+                contextRevisionImplicit, startResultSeqIndex, endResultSeqIndex, writePolicy, attempt.writersToTake
+            )
+        }, false).coAwait()
+    }
+
+    /**
+     * One evaluation of [query] with stores and a context of its own. Nothing of a failed one stays open
+     * or is saved (REST-227), so it can be repeated. [writersToTake] are taken before anything is read.
+     */
+    private fun evaluateOnce(
+        manager: T?, dbCollection: W?, nodeId: Long?, revisionNumber: IntArray?, query: String,
+        routingContext: RoutingContext, user: User, jsonBody: JsonObject?, snapshot: QuerySnapshot?,
+        contextRevisionImplicit: Boolean, startResultSeqIndex: Long?, endResultSeqIndex: Long?,
+        writePolicy: QueryWritePolicy, writersToTake: List<WrittenResource>
+    ): Buffer? {
+        // REST-219: a window is served by evaluating the query again for every page, so the
+        // request must not mutate. The stores carry the marker, and every mutating function
+        // asks them before it takes effect.
+        // REST-404: a snapshot reads the database as of an earlier instant and is accepted only
+        // with a window, so the same marker refuses a mutating query under one.
+        val mutationRefused = startResultSeqIndex != null
+        // QRY-801 / REST-403: the stores resolve every revision a query does not name, so the
+        // snapshot is their resolver. Without one they keep the most-recent-revision default.
+        val jsonStore = BasicJsonDBStore.newBuilder().location(location).storeDeweyIds(true)
+        val xmlStore = BasicXmlDBStore.newBuilder().location(location).storeDeweyIds(true)
+        if (snapshot != null) {
+            val pinnedRevisions = ImplicitRevisionResolver(snapshot::revisionFor)
+            jsonStore.implicitRevisions(pinnedRevisions)
+            xmlStore.implicitRevisions(pinnedRevisions)
+        }
+        // Initialize queryResource context and store.
+        val jsonDBStore = JsonSessionDBStore(
+            routingContext,
+            jsonStore.build(),
+            user,
+            authz,
+            mutationRefused,
+            snapshot
+        )
+        val xmlDBStore =
+            XmlSessionDBStore(
                 routingContext,
-                jsonStore.build(),
+                xmlStore.build(),
                 user,
                 authz,
                 mutationRefused,
                 snapshot
             )
-            val xmlDBStore =
-                XmlSessionDBStore(
-                    routingContext,
-                    xmlStore.build(),
-                    user,
-                    authz,
-                    mutationRefused,
-                    snapshot
-                )
 
-            val commitMessage = routingContext.queryParam("commitMessage").getOrElse(0) {
-                jsonBody?.getString("commitMessage")
-            }
-            val commitTimestamp = queryCommitTimestamp(routingContext, jsonBody)
-            val queryCtx = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(
-                xmlDBStore,
-                jsonDBStore,
-                SirixQueryContext.CommitStrategy.AUTO,
-                commitMessage,
-                commitTimestamp
-            )
-            if (!mutationRefused) queryCtx.deferEvaluationUpdates()
-            // REST-226, REST-212: the engine asks this policy before every write the query performs.
-            val writePolicy =
-                QueryWritePolicy(routingContext.request(), QueryRights(user, location), mutationRefused, manager)
-            var body: Buffer? = null
+        val commitMessage = routingContext.queryParam("commitMessage").getOrElse(0) {
+            jsonBody?.getString("commitMessage")
+        }
+        val commitTimestamp = queryCommitTimestamp(routingContext, jsonBody)
+        val queryCtx = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(
+            xmlDBStore,
+            jsonDBStore,
+            SirixQueryContext.CommitStrategy.AUTO,
+            commitMessage,
+            commitTimestamp
+        )
+        if (!mutationRefused) queryCtx.deferEvaluationUpdates()
+        var body: Buffer? = null
+        WritersTaken(jsonDBStore, xmlDBStore, manager).use { writers ->
             queryCtx.use {
+                if (writersToTake.isNotEmpty()) writers.take(writePolicy, writersToTake)
+                // REST-403: without revision or revision-timestamp the context item is an implicit
+                // selection and reads the pinned revision, and without a snapshot the newest one, which a
+                // repeated evaluation reads anew. An explicit one is served as without a snapshot, so it
+                // must not resolve - and thereby record - a pin for its resource.
+                val contextRevision = when {
+                    manager == null || revisionNumber == null || !contextRevisionImplicit -> revisionNumber
+                    snapshot != null -> intArrayOf(snapshot.revisionFor(manager))
+                    else -> intArrayOf(manager.mostRecentRevisionNumber)
+                }
                 if (manager != null && dbCollection != null && contextRevision != null) {
                     @Suppress("UNCHECKED_CAST") val rtx =
                         openingPinned(snapshot) { manager.beginNodeReadOnlyTrx(contextRevision[0]) } as R
+                    // QRY-811: an update of the context item starts from a revision the request names.
+                    if (!contextRevisionImplicit) (rtx as NodeReadOnlyTrx).markRevisionRequested()
 
                     rtx.use {
                         bindQueryContext(
@@ -232,12 +256,12 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                     }
                 }
             }
-            if (snapshot != null) {
-                // REST-402: after the whole result is evaluated, so the token holds every pin.
-                routingContext.response().putHeader(QuerySnapshot.SNAPSHOT_HEADER, snapshot.encode())
-            }
-            body
-        }, false).coAwait()
+        }
+        if (snapshot != null) {
+            // REST-402: after the whole result is evaluated, so the token holds every pin.
+            routingContext.response().putHeader(QuerySnapshot.SNAPSHOT_HEADER, snapshot.encode())
+        }
+        return body
     }
 
     /**

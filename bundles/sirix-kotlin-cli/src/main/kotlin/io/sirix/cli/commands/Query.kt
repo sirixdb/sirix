@@ -44,6 +44,8 @@ class Query(options: io.sirix.cli.CliOptions, private val queryOptions: QueryOpt
 
     }
 
+    private fun isRevisionNamed() = queryOptions.revision != null || queryOptions.revisionTimestamp != null
+
     private fun queryXml(): String {
         val database = openXmlDatabase(queryOptions.user)
         database.use {
@@ -60,6 +62,8 @@ class Query(options: io.sirix.cli.CliOptions, private val queryOptions: QueryOpt
                     )
 
                     val trx = manager.beginNodeReadOnlyTrx(revisionNumber[0])
+                    // QRY-811: an update of the context item starts from a revision the command names.
+                    if (isRevisionNamed()) trx.markRevisionRequested()
 
                     trx.use {
                         if (queryOptions.nodeId == null)
@@ -113,6 +117,8 @@ class Query(options: io.sirix.cli.CliOptions, private val queryOptions: QueryOpt
                         manager
                     )
                     val trx = manager.beginNodeReadOnlyTrx(revisionNumber[0])
+                    // QRY-811: an update of the context item starts from a revision the command names.
+                    if (isRevisionNamed()) trx.markRevisionRequested()
 
                     trx.use {
                         if (queryOptions.nodeId == null)
