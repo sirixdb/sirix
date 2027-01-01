@@ -1,10 +1,10 @@
 package io.sirix.index.hot;
 
+import io.sirix.node.LE;
 import io.sirix.node.SegmentAccess;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.nio.ByteOrder;
 import java.util.function.IntConsumer;
 
 /** Byte-width frame of reference for an immutable chunk-local HOT posting. */
@@ -14,8 +14,6 @@ public final class HOTPostingFrame {
   private static final int HEADER_BYTES = 5;
   private static final int MAX_COUNT = 64;
   private static final int MAX_BIT = 0xffff;
-  private static final ValueLayout.OfShort SHORT_BE = ValueLayout.JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
-  private static final ValueLayout.OfLong LONG_BE = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
 
   private HOTPostingFrame() {}
 
@@ -50,7 +48,7 @@ public final class HOTPostingFrame {
 
     destination.set(ValueLayout.JAVA_BYTE, output, TAG);
     destination.set(ValueLayout.JAVA_BYTE, output + 1L, (byte) count);
-    destination.set(SHORT_BE, output + 2L, (short) base);
+    destination.set(LE.SHORT, output + 2L, Short.reverseBytes((short) base));
     destination.set(ValueLayout.JAVA_BYTE, output + 4L, (byte) width);
     long previous = first;
     for (int ordinal = 1; ordinal < count; ordinal++) {
@@ -63,7 +61,7 @@ public final class HOTPostingFrame {
       if (width == 1) {
         destination.set(ValueLayout.JAVA_BYTE, at, (byte) offset);
       } else {
-        destination.set(SHORT_BE, at, (short) offset);
+        destination.set(LE.SHORT, at, Short.reverseBytes((short) offset));
       }
       previous = bit;
     }
@@ -177,7 +175,8 @@ public final class HOTPostingFrame {
     destination.set(ValueLayout.JAVA_BYTE, output, RAW);
     destination.set(ValueLayout.JAVA_BYTE, output + 1L, (byte) count);
     for (int ordinal = 0; ordinal < count; ordinal++) {
-      destination.set(LONG_BE, output + 2L + (long) Long.BYTES * ordinal, ordinalAt(source, start, shape, ordinal));
+      destination.set(LE.LONG, output + 2L + (long) Long.BYTES * ordinal,
+          Long.reverseBytes(ordinalAt(source, start, shape, ordinal)));
     }
     return 2 + Long.BYTES * count;
   }

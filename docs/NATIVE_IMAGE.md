@@ -368,8 +368,9 @@ only when the layout is a constant while the builder parses the method. The JDK'
 the fields of a class that is listed for build-time initialization. A layout that a class derives for
 itself with `withOrder` is not, even when the class report calls the class `SIMULATED`: the results of a
 simulated initializer arrive after parsing. Hot segment accesses therefore name the constants of
-`io.sirix.node.LE` directly. `SegmentLayoutHoldersTest` (`:sirix-core:test`) checks the page checksum for
-it ([the bug it was](postmortems/2027-01-native-checksum-layout-constants.md)).
+`io.sirix.node.LE` directly, and reverse the bytes of a big-endian value. `SegmentLayoutHoldersTest`
+(`:sirix-core:test`) checks every class of the module for it; the
+[write-up](postmortems/2027-01-native-checksum-layout-constants.md) lists what each form costs.
 
 The rule: a segment `VarHandle` lives only in a class that a shared `native-image.properties` lists
 for build-time initialization and that holds only constant access metadata. The configuration and

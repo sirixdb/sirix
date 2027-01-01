@@ -213,12 +213,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     return (char) offset;
   }
 
-  /**
-   * Unaligned short layout for zero-copy deserialization. When slotMemory is a slice, it may not be
-   * 2-byte aligned.
-   */
-  private static final ValueLayout.OfShort JAVA_SHORT_UNALIGNED = LE.SHORT;
-
   private static final boolean READ_WORK_DIAG = Boolean.getBoolean("sirix.hot.mergeDiag");
   private static final LongAdder SUFFIX_PROBE_READS = new LongAdder();
   private static final LongAdder SIDE_REFERENCE_READS = new LongAdder();
@@ -2170,13 +2164,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     int offset = usedSlotMemorySize;
     slotOffsets[pos] = slotStart(offset);
 
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) suffixLen);
+    slotMemory.set(LE.SHORT, offset, (short) suffixLen);
     offset += 2;
     if (suffixLen > 0) {
       MemorySegment.copy(keyBuf, suffixOffset, slotMemory, ValueLayout.JAVA_BYTE, offset, suffixLen);
     }
     offset += suffixLen;
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) valueLen);
+    slotMemory.set(LE.SHORT, offset, (short) valueLen);
     offset += 2;
     if (valueLen > 0) {
       MemorySegment.copy(valueBuf, valueOff, slotMemory, ValueLayout.JAVA_BYTE, offset, valueLen);
@@ -2255,13 +2249,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     int offset = usedSlotMemorySize;
     slotOffsets[pos] = slotStart(offset);
 
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) suffixLen);
+    slotMemory.set(LE.SHORT, offset, (short) suffixLen);
     offset += 2;
     if (suffixLen > 0) {
       MemorySegment.copy(keyBuf, suffixOffset, slotMemory, ValueLayout.JAVA_BYTE, offset, suffixLen);
     }
     offset += suffixLen;
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) valueLen);
+    slotMemory.set(LE.SHORT, offset, (short) valueLen);
     offset += 2;
     if (postingFrame) {
       HOTPostingFrame.copyOrdinary(valueSrc, (int) valueOff, slotMemory, offset);
@@ -2362,13 +2356,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       // Fast non-tail growth: append a fully formed replacement and publish its offset only after
       // both suffix and value copies have completed.
       final int newEntryOffset = usedSlotMemorySize;
-      slotMemory.set(JAVA_SHORT_UNALIGNED, newEntryOffset, (short) suffixLen);
+      slotMemory.set(LE.SHORT, newEntryOffset, (short) suffixLen);
       if (suffixLen > 0) {
         MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, entryOffset + 2, slotMemory, ValueLayout.JAVA_BYTE,
             newEntryOffset + 2, suffixLen);
       }
       final int newValueLenOffset = newEntryOffset + 2 + suffixLen;
-      slotMemory.set(JAVA_SHORT_UNALIGNED, newValueLenOffset, (short) valueLen);
+      slotMemory.set(LE.SHORT, newValueLenOffset, (short) valueLen);
       MemorySegment.copy(valueBuf, valueOff, slotMemory, ValueLayout.JAVA_BYTE, newValueLenOffset + 2, valueLen);
       slotOffsets[index] = slotStart(newEntryOffset);
       usedSlotMemorySize += newEntrySize;
@@ -2469,7 +2463,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private void finishValueRangeUpdate(final int index, final int valueLenOffset, final int oldValueLen,
       final int valueLen) {
     // Copying precedes the length store, so an exception cannot publish a shorter, incomplete value.
-    slotMemory.set(JAVA_SHORT_UNALIGNED, valueLenOffset, (short) valueLen);
+    slotMemory.set(LE.SHORT, valueLenOffset, (short) valueLen);
     final int oldValueEnd = valueLenOffset + 2 + oldValueLen;
     if (oldValueEnd == usedSlotMemorySize) {
       // Adjust a resized tail immediately. A non-tail shrink remains a harmless hole that the
@@ -2746,13 +2740,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     int offset = usedSlotMemorySize;
     slotOffsets[pos] = slotStart(offset);
 
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) suffixLen);
+    slotMemory.set(LE.SHORT, offset, (short) suffixLen);
     offset += 2;
     if (suffixLen > 0) {
       MemorySegment.copy(keyBuf, suffixOffset, slotMemory, ValueLayout.JAVA_BYTE, offset, suffixLen);
     }
     offset += suffixLen;
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) value.length);
+    slotMemory.set(LE.SHORT, offset, (short) value.length);
     offset += 2;
     if (value.length > 0) {
       MemorySegment.copy(value, 0, slotMemory, ValueLayout.JAVA_BYTE, offset, value.length);
@@ -3233,7 +3227,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
     // If new value same size or smaller, update in-place
     if (newValue.length <= oldValueLen) {
-      slotMemory.set(JAVA_SHORT_UNALIGNED, valueOffset, (short) newValue.length);
+      slotMemory.set(LE.SHORT, valueOffset, (short) newValue.length);
       MemorySegment.copy(newValue, 0, slotMemory, ValueLayout.JAVA_BYTE, valueOffset + 2, newValue.length);
       markEntryDirty(index);
       return true;
@@ -3250,12 +3244,12 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     // Copy suffix and new value to end of used space
     final int newOffset = usedSlotMemorySize;
 
-    slotMemory.set(JAVA_SHORT_UNALIGNED, newOffset, (short) suffixLen);
+    slotMemory.set(LE.SHORT, newOffset, (short) suffixLen);
     if (suffixLen > 0) {
       MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, offset + 2, slotMemory, ValueLayout.JAVA_BYTE,
           newOffset + 2, suffixLen);
     }
-    slotMemory.set(JAVA_SHORT_UNALIGNED, newOffset + 2 + suffixLen, (short) newValue.length);
+    slotMemory.set(LE.SHORT, newOffset + 2 + suffixLen, (short) newValue.length);
     MemorySegment.copy(newValue, 0, slotMemory, ValueLayout.JAVA_BYTE, newOffset + 2 + suffixLen + 2, newValue.length);
 
     slotOffsets[index] = slotStart(newOffset);
@@ -3708,7 +3702,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   private int writeOrdinarySlot(final int index, final MemorySegment destination, final int start) {
     final int keyLength = packedBody.keyTailLength(index);
-    destination.set(JAVA_SHORT_UNALIGNED, start, (short) keyLength);
+    destination.set(LE.SHORT, start, (short) keyLength);
     packedBody.copyKeyTail(index, destination, start + Short.BYTES);
     final long value = packedBody.valueRef(index);
     final int to = start + 2 * Short.BYTES + keyLength;
@@ -3720,7 +3714,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       length = refLength(value);
       MemorySegment.copy(slotMemory, from, destination, to, length);
     }
-    destination.set(JAVA_SHORT_UNALIGNED, to - (long) Short.BYTES, (short) length);
+    destination.set(LE.SHORT, to - (long) Short.BYTES, (short) length);
     return to + length - start;
   }
 
@@ -4280,8 +4274,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         // Read value BEFORE changing slotOffsets — copyStoredValue uses slotOffsets[0].
         final byte[] value = copyStoredValue(0);
         slotOffsets[0] = 0;
-        slotMemory.set(JAVA_SHORT_UNALIGNED, 0, (short) 0); // suffixLen = 0
-        slotMemory.set(JAVA_SHORT_UNALIGNED, 2, (short) value.length);
+        slotMemory.set(LE.SHORT, 0, (short) 0); // suffixLen = 0
+        slotMemory.set(LE.SHORT, 2, (short) value.length);
         if (value.length > 0) {
           MemorySegment.copy(value, 0, slotMemory, ValueLayout.JAVA_BYTE, 4, value.length);
         }
