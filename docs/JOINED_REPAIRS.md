@@ -49,8 +49,10 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | `b8d4e11e0`, `8bba77998` | `95731eedd`, `fc9db917c` | Path statistics follow moves and renames (JAPI-321) |
 | `54b83d357`, `145760d8e` | `3ff40f0f0`, `82ec94865` | Tests of replacements, moves and truncations in random histories |
 | `b9cfabfa3` | the test of `6d2b19647` | A path summary of a revision number that was given again; the repair was here already, see below |
+| `d95551b47` | `fc8145ac5` | `following` and `preceding` from an attribute (QRY-810) |
+| `1c4a1f614` | `147a1f050` | A JSON document node is printed as its value (QRY-811) |
 
-With them the branch is in up to its last head `f0d3e3180d`, but for the [two changes of stored bytes](#two-changes-of-stored-bytes), and #1679 is covered.
+With them the branch is in up to `147a1f050`, but for the [two changes of stored bytes](#two-changes-of-stored-bytes), and #1679 is covered.
 
 `main` at `aa29328a93` is merged behind them. It had taken the first part of the XML branch as one squashed commit (#1744), and the rights of a query at the place where the engine writes
 (#1749). The merge was made against the original commits of #1744, whose last tree is that of the squash, so that only what one side changed afterwards met: 13 files instead of 71.
