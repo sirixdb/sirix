@@ -4501,15 +4501,16 @@ part lies in its last chunk, and a reader MUST NOT ask for a chunk behind that o
 always lie in chunk 0: with 16 lanes they take at most 818 bytes.
 
 **Size of a leaf.** If a slot would give its leaf of the aggregate tree an ordinary size (FMT-211) of
-more than 4,128 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. A half
+more than 8,256 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. A half
 that the new slot joins may be larger by that slot. A value that replaces one at least as long splits
 no leaf. Leaf consolidation MUST decline a pair whose merged ordinary size, calculated with the
-common prefix of the combined keys, exceeds 4,128 bytes. A declined pair retains both source leaves.
-The limit is twice a full chunk with 16 bytes for its key and lengths. A commit stores the
+common prefix of the combined keys, exceeds 8,256 bytes. A declined pair retains both source leaves.
+The limit is four full chunks, each with 16 bytes for its key and lengths. A commit stores the
 slots of its leaves again that are about to leave the versioning window, so what the publication of
-one changed record stores grows with the leaf it ends in: 6,117 bytes with this limit and 22,978
-without it in a store of 1,500 rows, where the eight-byte form stored 15,402. A reader reads a leaf
-of any size.
+one changed record stores grows with the leaf it ends in: 6,328 bytes with this limit and 22,978
+without it in a store of 1,500 rows, where the eight-byte form stored 15,402. A query of all groups
+reads each leaf once, so a smaller limit costs page reads. The limit is a rule of the writer alone: a
+reader reads a leaf of any size.
 
 **Overflow of a narrow column.** No value is ever cut, rounded or saturated. A writer computes base and
 width from the values it stores, and takes the width they need: up to 64 bits for a number and up to
@@ -4562,8 +4563,8 @@ coordinate tried. A part of exactly 2,048 bytes and one of 4,088 whose last endp
 8 bytes are read. Two parts whose rows pass the limit of a count between them, and whose sum does not,
 are folded. A value one above the range of a column widens it and reads back. After a
 history whose parts take many times the limit of a leaf, under every versioning strategy, no leaf with
-several slots takes more than 4,128 bytes and the largest takes more than half of that. For
-consolidation under each versioning strategy, a pair at 4,128 bytes merges, pairs above the limit
+several slots takes more than 8,256 bytes and the largest takes more than half of that. For
+consolidation under each versioning strategy, a pair at 8,256 bytes merges, pairs above the limit
 (including those whose prefixes shrink on merging) stay separate, and repeated publications
 preserve that shape and every stored slot.
 

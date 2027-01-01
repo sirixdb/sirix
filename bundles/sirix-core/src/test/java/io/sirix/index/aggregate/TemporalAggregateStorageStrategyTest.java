@@ -46,6 +46,8 @@ final class TemporalAggregateStorageStrategyTest {
   private static final List<Lane> LANES = List.of(new Lane(true, true), new Lane(true, false));
   private static final int HEIGHT = 49;
   private static final byte[][] GROUPS = {{1, 0}, {1, 0x40}, {1, 0x41, 9}};
+  /** FMT-604: the most bytes that the slots of a leaf with several slots take, four full chunks. */
+  private static final int LEAF_LIMIT = 8_256;
 
   @TempDir
   File directory;
@@ -278,8 +280,8 @@ final class TemporalAggregateStorageStrategyTest {
     }
     assertTrue(severalChunks, "The history must contain parts of several chunks");
     // FMT-604, size of a leaf: the parts of this history take many times the limit.
-    assertTrue(largestLeaf <= TemporalAggregateStorage.LEAF_BYTES, largestLeaf + " bytes in one leaf");
-    assertTrue(largestLeaf > TemporalAggregateStorage.LEAF_BYTES / 2, largestLeaf + " bytes in the largest leaf");
+    assertTrue(largestLeaf <= LEAF_LIMIT, largestLeaf + " bytes in one leaf");
+    assertTrue(largestLeaf > LEAF_LIMIT / 2, largestLeaf + " bytes in the largest leaf");
   }
 
   /**

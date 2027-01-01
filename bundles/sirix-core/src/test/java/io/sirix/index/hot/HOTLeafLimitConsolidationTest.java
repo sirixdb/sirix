@@ -83,9 +83,9 @@ final class HOTLeafLimitConsolidationTest {
 
   private static Stream<Arguments> cases() {
     return Arrays.stream(VersioningType.values())
-                 .flatMap(strategy -> Stream.of(Arguments.of(strategy, Layout.AGGREGATE, 2, false),
-                     Arguments.of(strategy, Layout.AGGREGATE, 1, true),
-                     Arguments.of(strategy, Layout.AGGREGATE_LONG_KEYS, 1, false),
+                 .flatMap(strategy -> Stream.of(Arguments.of(strategy, Layout.AGGREGATE, 3, false),
+                     Arguments.of(strategy, Layout.AGGREGATE, 2, true),
+                     Arguments.of(strategy, Layout.AGGREGATE_LONG_KEYS, 2, false),
                      Arguments.of(strategy, Layout.ONE_SLAB, 9, false),
                      Arguments.of(strategy, Layout.ONE_SLAB, 5, true),
                      Arguments.of(strategy, Layout.SEVERAL_SLABS, 5, false),

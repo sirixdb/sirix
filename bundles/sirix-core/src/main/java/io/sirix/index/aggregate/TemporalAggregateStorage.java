@@ -53,11 +53,12 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
   /** A full chunk of a part with its lengths and its key. */
   private static final int CHUNK_SLOT_BYTES = TemporalAggregateParts.CHUNK_BYTES + 16;
   /**
-   * FMT-604: the slots of a leaf take two full chunks at most. A commit stores again the slots of its
+   * FMT-604: the slots of a leaf take four full chunks at most. A commit stores again the slots of its
    * leaves that are about to leave the versioning window, so what the publication of one record
-   * stores grows with the leaf it ends in.
+   * stores grows with the leaf it ends in. A query of all groups reads every leaf, so a smaller limit
+   * costs page reads.
    */
-  static final int LEAF_BYTES = 2 * CHUNK_SLOT_BYTES;
+  private static final int LEAF_BYTES = 4 * CHUNK_SLOT_BYTES;
   private byte[] keyBuffer = new byte[32];
   private final Reader reader;
   private long nodesWritten;
