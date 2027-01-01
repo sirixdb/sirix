@@ -363,6 +363,14 @@ alias and the native PGO image lost 44 % on t1M warm Q4 and 39 % on Q9 while the
 won 8x natively on Q10 in the same image. The allocation showed first: twice main's heap per query
 natively and less than main's on C2.
 
+The same holds for memory layouts, and more strictly. `segment.get(layout, offset)` becomes a plain load
+only when the layout is a constant while the builder parses the method. The JDK's layouts are, and so are
+the fields of a class that is listed for build-time initialization. A layout that a class derives for
+itself with `withOrder` is not, even when the class report calls the class `SIMULATED`: the results of a
+simulated initializer arrive after parsing. Hot segment accesses therefore name the constants of
+`io.sirix.node.LE` directly. `SegmentLayoutHoldersTest` (`:sirix-core:test`) checks the page checksum for
+it ([the bug it was](postmortems/2027-01-native-checksum-layout-constants.md)).
+
 The rule: a segment `VarHandle` lives only in a class that a shared `native-image.properties` lists
 for build-time initialization and that holds only constant access metadata. The configuration and
 `SegmentHandleConstantsTest` own the permitted holders and their allowed fields. Join kernels
