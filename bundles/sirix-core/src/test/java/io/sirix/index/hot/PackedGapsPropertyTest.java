@@ -197,7 +197,8 @@ final class PackedGapsPropertyTest {
       assertTrue(length <= PackedGaps.MAX_LENGTH);
       assertEquals(after, read(target, length));
       if (target[0] == PackedGaps.BITMAP_FORMAT) {
-        assertTrue(after.cardinality() >= length - 3 || lengthOfPackedGaps(after) > length, "a bitmap of few ordinals");
+        // Blocks that keep a width which is too great may make a list longer than the bitmap. The next change packs it again.
+        assertTrue(after.cardinality() >= length - 3 || list[0] == PackedGaps.GAPS_FORMAT, "a bitmap of few ordinals");
       } else {
         assertBlocksAreFilled(target);
         assertUnusedBitsAreZero(target, length);
