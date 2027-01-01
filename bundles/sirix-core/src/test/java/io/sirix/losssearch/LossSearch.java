@@ -294,6 +294,19 @@ public final class LossSearch {
       return;
     }
     final long end = System.nanoTime() + Long.getLong("loss.shrinkSeconds", 150) * 1_000_000_000L;
+    // The shortest beginning that fails, then parts of it.
+    for (int fails = keep.length(), holds = 0; fails - holds > 1 && System.nanoTime() < end;) {
+      final int middle = (fails + holds) / 2;
+      final BitSet trial = (BitSet) keep.clone();
+      trial.clear(middle, trial.length());
+      if (trial.cardinality() > 0 && wanted.equals(failure(plan, store, trial))) {
+        keep = trial;
+        fails = middle;
+      } else {
+        holds = middle;
+      }
+    }
+    System.out.println("beginning: " + keep.cardinality() + " steps");
     for (int part = Math.max(1, keep.cardinality() / 2); part > 0 && System.nanoTime() < end;) {
       boolean less = false;
       for (int from = keep.length(); from > 0 && System.nanoTime() < end;) {

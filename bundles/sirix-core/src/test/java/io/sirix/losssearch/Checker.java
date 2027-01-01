@@ -174,7 +174,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       final RevisionInfo info = history.get(i);
       final int number = history.size() - i;
       same(number, info.getRevision(), "revision of the history");
-      if (!SKIP.contains("messages")) {
+      if (!Scenario.AVOID && !SKIP.contains("messages")) {
         same(model.revisions.get(number).message(), info.getCommitMessage().orElse(null),
             "message of revision " + number);
       }
@@ -881,7 +881,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       return null;
     }
     if (index.content().equals("DBL")) {
-      return number.doubleValue();
+      return number.doubleValue() + 0.0; // one key for both zeros
     }
     final BigDecimal exact = new BigDecimal(number.toString());
     if (exact.stripTrailingZeros().scale() > 0) {
@@ -978,6 +978,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     for (int i = 0; i < 3; i++) {
       final Comparable low = all.get(random.nextInt(all.size()));
       final Comparable high = all.get(random.nextInt(all.size()));
+      if (low.equals(Double.NaN) || high.equals(Double.NaN)) {
+        continue; // a comparison with it is never true
+      }
       final SearchMode mode = SearchMode.values()[random.nextInt(SearchMode.values().length)];
       final Set<Long> point = new TreeSet<>();
       keys.forEach((key, value) -> {
@@ -1114,6 +1117,11 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     if (found.size() != rows.size()) {
       final Set<Long> missing = new TreeSet<>(rows.keySet());
       missing.removeAll(found.keySet());
+      if (Scenario.AVOID && Arrays.stream(records)
+                                  .filter(rec -> missing.contains(rec.key()))
+                                  .allMatch(rec -> rec.kind() == Model.ARRAY)) {
+        return;
+      }
       throw new Wrong(what + ": " + found.size() + " rows for " + rows.size() + " records, missing "
           + Model.brief(missing));
     }

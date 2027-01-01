@@ -17,6 +17,8 @@ another process compares every revision with the model. Product code is not chan
 | 2 | A compressed XML text, comment or processing instruction that is too long for its page cannot be read after the commit | yes | yes |
 | 3 | A transaction that creates a projection index over long strings and then inserts a record cannot commit | yes | yes |
 | 4 | A text that is merged into its left neighbour keeps its entry in the value index | yes | no, repaired by `aa29328a93` |
+| 5 | After a truncation, the path summary of a removed revision answers for the next revision with its number | yes | yes, and names of the document as well |
+| 6 | An array put among the records of a projection index gets no row | yes | yes |
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -68,3 +70,35 @@ another process compares every revision with the model. Product code is not chan
   telling the indexes. Moving the element instead of removing it is right.
 - main: `aa29328a93` calls `removeValue()` in `mergeAdjacentTexts`. It is one of the commits that the
   joined format does not hold yet.
+
+### 5. After a truncation, the path summary of a removed revision answers for a new one
+
+- Wrong: `truncateTo` frees revision numbers and the next commits take them again. Until the process
+  ends, `openPathSummary` of such a revision returns the paths of the removed revision that had the
+  number before. TXN-404 forbids exactly this. The files are right: after a restart, or after the
+  caches are cleared, the same call returns the right paths.
+- History: `aRevisionNumberGivenOutAgainHasItsOwnPathSummary`. Commit an object, commit a member
+  `old`, truncate to revision 1, commit a member `new`: the path summary of revision 2 has `/old`.
+  Only resources with `storeDiffs(true)`, the default, are affected, because the commit reads the path
+  summary to write the change file. Without it a reader that opens the summary before the truncation
+  has the same effect.
+- Cause: `BufferManagerImpl.clearCachesForResource` (`cache/BufferManagerImpl.java:1257`) removes the
+  names of the resource (line 1266) and its pages, and leaves `pathSummaryCache` alone, which is keyed
+  by resource and revision number (`index/path/summary/PathSummaryReader.java:154`).
+- main: the same. There the document is read wrongly as well, `{"":1}` in place of `{"new":1}`, because
+  the names are not removed either.
+
+### 6. An array put among the records of a projection index gets no row
+
+- Wrong: a projection index over `/[]` has a row for every item of the array. An item that is itself
+  an array has one when the index is built, and none when it is inserted after that. The index stays
+  in use and holds fewer rows than there are records.
+- History: `everyItemOfTheRecordArrayHasARow`. Import `[{"id":1},[1]]`, create the index, commit,
+  insert `[2]` at the end, commit: 3 items, 2 rows.
+- Cause: `index/projection/ProjectionIndexChangeListener.java:1255` drops a change whose path class is
+  not a column and not the root. The class of the new item is `/[]/[]`, which is neither, although its
+  parent is the record array.
+- Effect on queries: with 3,000 more records `{"id":...}` in the array,
+  `for $u in jn:doc('db','r')[] let $k := $u.id group by $k return {"k":$k,"n":count($u)}` answers
+  `{"k":null,"n":1}`. Without the index it answers 2, which is right: `[1]` and `[2]` have no `id`.
+  Simple counts and sums over the same records were right.

@@ -7,6 +7,7 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathParser;
+import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.IndexController;
@@ -335,6 +336,9 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
       throw new UncheckedIOException(e);
     }
     w.close();
+    if (Scenario.AVOID) {
+      Databases.clearGlobalCaches();
+    }
     model.truncate(to);
     refresh();
     dirty = false;
@@ -415,6 +419,9 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
                 : Type.DBL, chosen, id, type);
       }
       case PROJECTION -> {
+        if (model.document.children.isEmpty() || model.document.children.getFirst().kind != Model.ARRAY) {
+          return;
+        }
         paths.add("/[]");
         final List<Path<QNm>> fields = new ArrayList<>();
         final List<Type> types = new ArrayList<>();
@@ -451,6 +458,9 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     pending();
     model.indexes.add(new Index(indexType.name(), definition.getID(), content, paths));
     dirty = true;
+    if (Scenario.AVOID && indexType == IndexType.PROJECTION) {
+      commit(random);
+    }
   }
 
   /** No path for all of them, or the path of a node that is there. */

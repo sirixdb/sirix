@@ -96,7 +96,7 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     for (int i = random.nextInt(4); i > 1; i--) {
       final String name = plain(Values.name(random, true));
       if (!holds(node, name)) {
-        final Node attribute = new Node(Model.ATTRIBUTE, name, Values.xmlText(random, false).replaceAll("[\t\n]", "-"));
+        final Node attribute = new Node(Model.ATTRIBUTE, name, shortText(random).replaceAll("[\t\n]", "-"));
         attribute.parent = node;
         node.extras.add(attribute);
       }
@@ -116,7 +116,7 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
   private Node leaf(final Random random, final Node left) {
     final int kind = random.nextInt(12);
     if (kind < 6 && !text(left)) {
-      return new Node(Model.TEXT, null, Values.xmlText(random, big(random)));
+      return new Node(Model.TEXT, null, someText(random));
     }
     if (kind == 6) {
       return new Node(Model.COMMENT, null, "c" + random.nextInt(100));
@@ -312,7 +312,7 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     if (node == null) {
       return;
     }
-    final String more = Values.xmlText(random, false);
+    final String more = shortText(random);
     final boolean right = random.nextBoolean();
     trace("insert text beside text " + node.key + ' ' + Model.brief(more) + (right
         ? " right"
@@ -337,7 +337,7 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     }
     final String value = node.kind == Model.COMMENT || node.kind == Model.PI
         ? "v" + random.nextInt(1_000)
-        : Values.xmlText(random, big(random));
+        : someText(random);
     if (value.equals(node.value)) {
       return;
     }
@@ -398,7 +398,7 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
       if (holds(element, name)) {
         return;
       }
-      fresh = new Node(Model.ATTRIBUTE, name, Values.xmlText(random, false));
+      fresh = new Node(Model.ATTRIBUTE, name, shortText(random));
       w.moveTo(element.key);
       w.insertAttribute(name(name), (String) fresh.value, Movement.NONE);
     }
@@ -410,6 +410,23 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     element.extras.add(at, fresh);
     element.stamp(revision);
     all.add(fresh);
+  }
+
+  private String someText(final Random random) {
+    return readable(Values.xmlText(random, big(random)));
+  }
+
+  private String shortText(final Random random) {
+    return readable(Values.xmlText(random, false));
+  }
+
+  private String readable(final String text) {
+    if (!Scenario.AVOID || !plan.textCompression || text.length() <= 400) {
+      return text;
+    }
+    return text.substring(0, Character.isHighSurrogate(text.charAt(399))
+        ? 399
+        : 400).strip() + '.';
   }
 
   /** Takes a node out; two texts that meet become one. */
@@ -431,6 +448,10 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     final Node node = pick(random, at -> at.kind < Model.ATTRIBUTE && (at.parent != model.document || random.nextInt(50)
         == 0) && (at.children.size() < 40 || random.nextInt(8) == 0));
     if (node == null) {
+      return;
+    }
+    if (Scenario.AVOID && text(node.left()) && text(node.right())
+        && model.indexes.stream().anyMatch(index -> index.type().equals("CAS"))) {
       return;
     }
     trace("remove " + node.key + " kind " + node.kind + " with " + node.children.size() + " children");
