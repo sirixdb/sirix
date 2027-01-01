@@ -195,6 +195,11 @@ final class StraddleCanonicityProbe {
           discBitMatches++;
         }
         closeLeaves(ref.rootPage());
+        for (final PageReference half : List.of(leafSplit.left(), leafSplit.right())) {
+          if (half.getPage() != leaf) {
+            closeLeaves(half.getPage());
+          }
+        }
 
         if (!straddleFree) {
           straddlingCasesChecked++;
@@ -268,6 +273,7 @@ final class StraddleCanonicityProbe {
         continue;
       }
       HOTIndirectPage node = target;
+      final List<Page> splitLeaves = new ArrayList<>();
       for (int slot = 0; slot < node.getNumChildren()
           && node.getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES; slot++) {
         if (!(node.getChildReference(slot).getPage() instanceof HOTLeafPage leaf) || leaf.getEntryCount() < 2) {
@@ -283,6 +289,7 @@ final class StraddleCanonicityProbe {
         final HOTIndirectPage folded =
             HOTIncrementalInsert.addEntry(node, leafSplit, slot, 1, IndexType.CAS, allocator::getAndIncrement);
         node = folded;
+        splitLeaves.add(leaf);
         assertTrue(node.getHeight() == heightBefore,
             "seed=" + seed + " slot=" + slot + ": addEntry fold inflated height " + heightBefore + " -> "
                 + node.getHeight() + " — minimum-height VIOLATED");
@@ -300,6 +307,7 @@ final class StraddleCanonicityProbe {
         assertTrue(routesCorrectly(node, k),
             "seed=" + seed + ": folded node misrouted " + java.util.HexFormat.of().formatHex(k));
       }
+      splitLeaves.forEach(StraddleCanonicityProbe::closeLeaves);
       closeLeaves(node);
       closeLeaves(built.rootPage());
     }

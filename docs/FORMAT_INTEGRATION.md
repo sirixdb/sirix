@@ -628,9 +628,6 @@ revision. The histories draw no half surrogate pairs, because the store refuses 
   instead of once), `NodeHistoryReadWorkBudgetTest` (opened the revisions 1 to 9 instead of 8 and 9),
   `NodeHistoryAcrossRevertsConformanceTest` (0 bytes bound instead of 20) and `NamesReissuedRevisionTest` (expected
   `second`, was empty). Parts that go to main one by one can prove their entries with the script.
-* Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
-  `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
-  which then finds nothing to measure. Both pass with 2 GB.
 * An error of main, found by the write stage, which another branch repairs: **a commit fails when batches of records are
   inserted again and again at the front of an array with a projection**, with `projection structural-order spread
   exceeded 8 descents`. Each batch is spread evenly over the gap before the first label and leaves the next one only
