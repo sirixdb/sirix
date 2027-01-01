@@ -39,6 +39,8 @@ public final class BitFlips {
     private int reported;
     private int unspecific;
     private int right;
+    /** Of the right ones: the same place destroyed as a whole changes nothing either, so no read needs it. */
+    private int unread;
     private int wrong;
   }
 
@@ -88,7 +90,13 @@ public final class BitFlips {
           end--;
         }
         add("revisions superblock", file, 0, 64);
-        add("revision records", file, Math.min(4096, end - 1), end);
+        final int records = (end - 4096 + 31) / 32;
+        for (int i = 0; i < records; i++) {
+          // The beacons hold a copy of the last 16, from which the store repairs the file.
+          add(i < records - 16
+              ? "revision record"
+              : "revision record with a copy", file, 4096 + 32L * i, Math.min(bytes.length, 4096 + 32L * (i + 1)));
+        }
       } else if (!name.equals(".lock")) {
         add("file " + name.replaceAll("[0-9]+", "N"), file, 0, Files.size(file));
       }
@@ -110,7 +118,9 @@ public final class BitFlips {
           ? pages.get(random.nextInt(pages.size()))
           : kinds.get(random.nextInt(kinds.size()));
       final List<Range> ranges = places.get(kind);
-      final Range range = ranges.get(random.nextInt(ranges.size()));
+      // The youngest pages of a kind are the ones that most reads need.
+      final int youngest = Math.min(ranges.size(), Integer.getInteger("loss.flipYoungest", ranges.size()));
+      final Range range = ranges.get(ranges.size() - 1 - random.nextInt(youngest));
       final long at = range.from + random.nextLong(range.to - range.from);
       final int bit = random.nextInt(8);
       final Count count = counts.computeIfAbsent(kind, _ -> new Count());
@@ -122,6 +132,11 @@ public final class BitFlips {
         Databases.clearGlobalCaches();
         reading.read();
         count.right++;
+        if (unread(range, reading)) {
+          count.unread++;
+        } else {
+          System.out.println("UNNOTICED " + where);
+        }
       } catch (final Throwable e) {
         note(where, e, count);
       } finally {
@@ -132,9 +147,36 @@ public final class BitFlips {
     final StringBuilder text = new StringBuilder("flips=").append(flips);
     places.forEach((kind, ranges) -> text.append(' ').append(kind.replace(' ', '-')).append('=').append(ranges.size()));
     counts.forEach((kind, count) -> text.append(" [").append(kind).append(" reported=").append(count.reported)
-        .append(" unspecific=").append(count.unspecific).append(" right=").append(count.right).append(" wrong=")
-        .append(count.wrong).append(']'));
+        .append(" unspecific=").append(count.unspecific).append(" right=").append(count.right).append(" unread=")
+        .append(count.unread).append(" wrong=").append(count.wrong).append(']'));
     return text.toString();
+  }
+
+  /** Whether the reading gives the same when all bytes of a place are others. */
+  private static boolean unread(final Range range, final Reading reading) {
+    final byte[] bytes = new byte[Math.toIntExact(range.to - range.from)];
+    try (RandomAccessFile file = new RandomAccessFile(range.file.toFile(), "rw")) {
+      file.seek(range.from);
+      file.readFully(bytes);
+      final byte[] others = new byte[bytes.length];
+      for (int i = 0; i < bytes.length; i++) {
+        others[i] = (byte) ~bytes[i];
+      }
+      file.seek(range.from);
+      file.write(others);
+      try {
+        Databases.clearGlobalCaches();
+        reading.read();
+        return true;
+      } catch (final Throwable _) {
+        return false;
+      } finally {
+        file.seek(range.from);
+        file.write(bytes);
+      }
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   private static void note(final String where, final Throwable thrown, final Count count) {
