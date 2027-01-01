@@ -75,6 +75,25 @@ TXN-404 names.
 
 Names and projections were already cleared on this branch.
 
+## What it costs
+
+Instructions of one operation while the process knows the resource, counted with Valgrind, code of the first
+compiler. Before is `1a6c4f747`. An operation runs over the three revisions of a store with 3,000 records.
+
+| Operation | Before | After |
+|---|---:|---:|
+| Open and close a reader of a revision | 51,461 | 43,124 |
+| The same, and a hit in the page cache for 8 record pages | 104,911 | 104,832 |
+| The same, and a hit in the names cache | 60,113 | 59,431 |
+| Open a path summary that is cached | 54,437 | 24,217 |
+| The reader that a session keeps for a thread | 2,816 | 2,254 |
+| The newest revision at a point in time | 1,809 | 1,564 |
+| A compiled query with `where` over 3,000 records | 34,484,835 | 34,410,515 |
+
+No operation allocates more, but for the path summary: 3,202 bytes instead of 3,121, for the reader of its own that
+the pool lent before. `SharedTrxKey` writes out its `hashCode` and `equals`, because the generated ones of a record with
+a third component cost 656 instructions more at each hit.
+
 ## Choices
 
 - **Readers that are open.** A reader of a revision that stays goes on with right answers while another

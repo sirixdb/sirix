@@ -41,10 +41,15 @@ public final class StorageEpochTestSupport {
 
   /** Flush, and write every changed index leaf out as a flush does that finds too many (TXN-710). */
   public static void parkIndexLeaves(final NodeTrx trx) {
+    flush(trx);
+    ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().parkHOTLeaves();
+  }
+
+  /** Write out the changed pages of the document as a flush does that leaves the index leaves in memory. */
+  public static void flush(final NodeTrx trx) {
     final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) trx.getStorageEngineWriter();
     writer.asyncFlushStorageEpoch();
     writer.awaitPendingAsyncFlush();
-    writer.getLog().parkHOTLeaves();
   }
 
   /** Storage epochs the transaction has rotated so far (its intent-log generation). */

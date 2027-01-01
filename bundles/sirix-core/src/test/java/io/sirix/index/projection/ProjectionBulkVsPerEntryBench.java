@@ -59,8 +59,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * release. A shape is therefore attempted only when the arena is provably large enough to hold its
  * whole live set (see {@link #arenaFits}); a shape that does not fit is reported as skipped rather
  * than exhausting the arena. The 10 M scales need several GiB and run only on a development-sized
- * arena; the 1 M scales fit the constrained arena a container or CI runner clamps to. At least one
- * shape must execute, otherwise the gate would pass vacuously and the test fails instead.
+ * arena; the 1 M scales fit the constrained arena a container or CI runner clamps to. Where not even
+ * they fit, both shapes run with {@link #SMALL_ENTRIES}: enough for the witnesses, too few to compare
+ * times. At least one shape must execute, otherwise the gate would pass vacuously and the test fails
+ * instead.
  */
 final class ProjectionBulkVsPerEntryBench {
 
@@ -72,6 +74,8 @@ final class ProjectionBulkVsPerEntryBench {
   private static final int PAYLOAD_BYTES = 30;
   private static final int WARMUP_ENTRIES = 100_000;
   private static final int READBACK_SAMPLES = 1_000;
+  /** Fits an arena of 512 MiB, which the heap of the build leaves on a machine with 16 GB. */
+  private static final int SMALL_ENTRIES = 300_000;
 
   /**
    * Arena bytes one live entry costs, keys and trie overhead included. Calibrated against a run that
@@ -118,6 +122,10 @@ final class ProjectionBulkVsPerEntryBench {
     executed += runShape("label", LABEL_KEYS, 10_000_000, 1);
     executed += runShape("segslot", SEGSLOT_KEYS, 1_000_000, 2);
     executed += runShape("segslot", SEGSLOT_KEYS, 10_000_000, 1);
+    if (executed == 0) {
+      executed += runShape("label", LABEL_KEYS, SMALL_ENTRIES, 2);
+      executed += runShape("segslot", SEGSLOT_KEYS, SMALL_ENTRIES, 2);
+    }
     assertTrue(executed > 0,
         "every shape was skipped for arena size — the gate asserted nothing; arena budget is " + budget + " bytes");
   }
