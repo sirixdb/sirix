@@ -75,9 +75,9 @@ final class CASLegacySignedZeroTest {
       }
       final String equality = source + "[?$$.id eq 0].value";
       assertTrue(QueryPlan.explain(equality, store, context.getNodeStore()).usesIndex());
-      assertEquals(List.of(20d), values(new Query(generic, equality).execute(context)));
-      assertEquals(List.of(20d), values(new Query(chain, equality).execute(context)));
-      assertEquals(List.of(10d), values(new Query(chain, source + "[?$$.id lt 0].value").execute(context)));
+      assertEquals(List.of(10d, 20d), values(new Query(generic, equality).execute(context)));
+      assertEquals(List.of(10d, 20d), values(new Query(chain, equality).execute(context)));
+      assertEquals(List.of(), values(new Query(chain, source + "[?$$.id lt 0].value").execute(context)));
     }
   }
 

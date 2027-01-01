@@ -39,11 +39,12 @@ final class IndexUpdatesTest {
   @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
       rename json D[1].x as 'y'             | [{"x":1},{"y":2,"o":{"x":{"q":7}},"t":[1,[2,3]]},{"a":[1,2]}]
       rename json D[1].o.x as 'y'           | [{"x":1},{"x":2,"o":{"y":{"q":7}},"t":[1,[2,3]]},{"a":[1,2]}]
-      rename json D[1].nowhere as 'y'       | [{"x":1},{"x":2,"o":{"x":{"q":7}},"t":[1,[2,3]]},{"a":[1,2]}]
+      rename json D[1].nowhere as 'y'       | error
       insert json {"z":1} into D[2].a       | [{"x":1},{"x":2,"o":{"x":{"q":7}},"t":[1,[2,3]]},{"a":[1,2,{"z":1}]}]
       insert json {"z":1} into D[1].o.x     | [{"x":1},{"x":2,"o":{"x":{"q":7,"z":1}},"t":[1,[2,3]]},{"a":[1,2]}]
       append json 9 into D[1].t[1]          | [{"x":1},{"x":2,"o":{"x":{"q":7}},"t":[1,[2,3,9]]},{"a":[1,2]}]
-      delete json D[].x                     | [{},{"o":{"x":{"q":7}},"t":[1,[2,3]]},{"a":[1,2]}]
+      delete json D[].x                     | error
+      for $r in D[][?$$.x] return delete json $r.x | [{},{"o":{"x":{"q":7}},"t":[1,[2,3]]},{"a":[1,2]}]
       delete json D[1].t[1][0]              | [{"x":1},{"x":2,"o":{"x":{"q":7}},"t":[1,[3]]},{"a":[1,2]}]
       delete json D[1].t[-1]                | error
       replace json value of D[1].x with 5   | [{"x":1},{"x":5,"o":{"x":{"q":7}},"t":[1,[2,3]]},{"a":[1,2]}]

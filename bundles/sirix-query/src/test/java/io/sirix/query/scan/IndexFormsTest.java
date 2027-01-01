@@ -78,8 +78,8 @@ final class IndexFormsTest {
       CAS  | A[].k[?$$.v gt 0 and $$.w eq A[].k[?$$.v eq 2].w].v  | 2
       CAS  | O.k[?$$.v eq 1].w                                    | "a"
       CAS  | O.k[?$$.v eq 2].w                                    | ``
-      none | A[].k[?$$.u lt true()].v                             | ``
-      none | A[].k[?$$.u ge false() and $$.u lt true()].v         | ``
+      none | A[].k[?$$.u lt true()].v                             | 2
+      none | A[].k[?$$.u ge false() and $$.u lt true()].v         | 2
       none | A[].k[?$$.w gt 'a' and $$.v lt 5].v                  | 3 2
       none | A[].k[?$$.w gt 0 and $$.w lt 'b'].v                  | error err:XPTY0004
       none | A[].k[?$$.w gt 'a' and $$.w lt 5].v                  | error err:XPTY0004
