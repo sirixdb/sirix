@@ -9747,10 +9747,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /** The projection of a committed revision, whose columns may hold nothing where a record has an array. */
   private ProjectionIndexRegistry.@Nullable Handle committedProjection(final String[] sourcePath,
       final String[] requiredFields, final boolean maskedRows) {
-    return maskedRows
-        ? ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields,
-            true)
-        : ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields);
+    return ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields,
+        maskedRows);
   }
 
   /**
@@ -9759,10 +9757,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private ProjectionIndexRegistry.@Nullable Handle projectionOfSelection(final String[] sourcePath,
       final String[] fields, final boolean maskedRows) {
-    if (wtx != null) {
-      return lookupProjectionResolved(sourcePath, fields, maskedRows);
-    }
-    final ProjectionIndexRegistry.Handle handle = committedProjection(sourcePath, fields, maskedRows);
+    final ProjectionIndexRegistry.Handle handle = wtx == null
+        ? committedProjection(sourcePath, fields, maskedRows)
+        : lookupProjectionResolved(sourcePath, fields, maskedRows);
     return maskedRows
         ? handle
         : withWarmup(handle);
@@ -9782,9 +9779,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     if (hidden) {
       selection.close();
-      return maskedColumnsDecline("a record without a value may hold an array");
     }
-    return selection;
+    return hidden
+        ? maskedColumnsDecline("a record without a value may hold an array")
+        : selection;
   }
 
   /**
@@ -9794,13 +9792,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private boolean selectionMissesArrays(final MaskedColumns selection, final String[] sourcePath,
       final String[] fields) {
     try (ArrayPaths arrays = new ArrayPaths()) {
-      for (int i = 0; i < fields.length; i++) {
-        if (!selection.allSelectedPresent(i) && arrays.isUnder(sourcePath, fields[i])) {
-          return true;
-        }
+      boolean hidden = false;
+      for (int i = 0; !hidden && i < fields.length; i++) {
+        hidden = !selection.allSelectedPresent(i) && arrays.isUnder(sourcePath, fields[i]);
       }
+      return hidden;
     }
-    return false;
   }
 
   /**
@@ -9812,15 +9809,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private boolean anyColumnMissesArrays(final ProjectionIndexRegistry.Handle handle, final String[] sourcePath,
       final String[] fields) {
     try (ArrayPaths arrays = new ArrayPaths()) {
-      for (final String field : fields) {
-        final int column = handle.columnOf(field);
-        if (column >= 0 && arrays.isUnder(sourcePath, field) && (handle.rowGroupCount() == 0
-            || handle.columnKindOf(column) != ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SET)) {
-          return true;
-        }
+      boolean hidden = false;
+      for (int i = 0; !hidden && i < fields.length; i++) {
+        final int column = handle.columnOf(fields[i]);
+        hidden = column >= 0 && arrays.isUnder(sourcePath, fields[i]) && (handle.rowGroupCount() == 0
+            || handle.columnKindOf(column) != ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SET);
       }
+      return hidden;
     }
-    return false;
   }
 
   /** As {@link ArrayPaths#isUnder}, for a single field. */
@@ -9839,7 +9835,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final String chain = JsonPathText.chain(field);
       final int last = chain.lastIndexOf('/');
       final String[] path;
-      if (last < 0) {
+      if (last == -1) {
         path = sourcePath;
       } else {
         final String[] parents = chain.substring(0, last).split("/");

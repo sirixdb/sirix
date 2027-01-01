@@ -4,6 +4,7 @@
 package io.sirix.io.fault;
 
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.exception.SirixIOException;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.StorageProvider;
@@ -35,6 +36,7 @@ public final class PageReadCounts implements AutoCloseable {
 
   private final Map<String, Integer> pages = new TreeMap<>();
   private final Deque<Consumer<Page[]>> batches = new ArrayDeque<>();
+  private @Nullable String refused;
   private int readers;
   private final StorageProvider provider = new StorageProvider() {
     @Override
@@ -85,6 +87,11 @@ public final class PageReadCounts implements AutoCloseable {
     return batches.poll();
   }
 
+  /** Lets every read that brings a page of this class fail from now on. */
+  public synchronized void refuse(final String simpleName) {
+    refused = simpleName;
+  }
+
   /** How many readers of the storage were opened since the last call. */
   public synchronized int takeReaders() {
     final int opened = readers;
@@ -133,7 +140,11 @@ public final class PageReadCounts implements AutoCloseable {
   }
 
   private synchronized void add(final Page page) {
-    pages.merge(page.getClass().getSimpleName(), 1, Integer::sum);
+    final String name = page.getClass().getSimpleName();
+    if (name.equals(refused)) {
+      throw new SirixIOException("refused: " + name);
+    }
+    pages.merge(name, 1, Integer::sum);
   }
 
   /** What becomes of the result of a call. */

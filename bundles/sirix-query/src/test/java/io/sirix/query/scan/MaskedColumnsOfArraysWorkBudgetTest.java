@@ -5,6 +5,8 @@ package io.sirix.query.scan;
 
 import io.sirix.access.Databases;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.Allocators;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.PageReadCounts;
@@ -15,11 +17,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Files;
 import java.util.Map;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -98,20 +103,102 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
     assertEquals(values.readers() + 1, missing.readers());
   }
 
+  /** All records, which the caller names by giving no keys. */
+  @Test
+  void allRecordsAreAnsweredUnlessOneHoldsAnArray() throws Exception {
+    store("[{\"n\":1,\"v\":5},{\"n\":3,\"v\":9},{\"n\":4,\"v\":2}]");
+    assertEquals(3, askAll().rows());
+
+    update("append json {\"n\":5,\"v\":[6]} into $doc");
+    assertNull(askAll().rows());
+  }
+
+  /** A field may be a chain of names; an array under another member of the same name is not its own. */
+  @Test
+  void aFieldBelowAnotherOneHasItsOwnArrays() throws Exception {
+    store("[{\"m\":{\"v\":5}},{\"m\":{\"w\":1},\"v\":[7]},{\"m\":{\"v\":8}}]", "'/[]/m/v'", "'long'");
+    assertEquals(2, ask(new String[] {"m/v"}, keys(0, 1)).rows());
+
+    update("append json {\"m\":{\"v\":[9]}} into $doc");
+    assertEquals(2, ask(new String[] {"m/v"}, keys(0, 2)).rows());
+    assertNull(ask(new String[] {"m/v"}, keys(0, 1)).rows());
+  }
+
+  /** What was read for the answer goes back to the pool, whether the summary declines or cannot be read. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aSelectionThatIsNotAnsweredHoldsNothing(final boolean unreadable) throws Exception {
+    store("[{\"v\":\"a\"},{\"v\":[\"b\"]},{\"v\":\"c\"},{\"n\":4}]", "'/[]/v'", "'string'");
+    final String[] field = {"v"};
+    final long[] withValues = keys(0, 2);
+    final long[] withoutOne = keys(0, 3);
+    Databases.clearGlobalCaches();
+    ProjectionIndexRegistry.clear();
+    try (PageReadCounts counts = PageReadCounts.install();
+        BasicJsonDBStore store = fixture.newStore();
+        JsonResourceSession session = store.lookup(fixture.db()).getDatabase().beginResourceSession(RES)) {
+      final SirixVectorizedExecutor executor =
+          new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1);
+      try {
+        final FrameSlotAllocator pool = (FrameSlotAllocator) Allocators.getInstance();
+        final long before = pool.getActiveMemoryBytes();
+        final long held;
+        try (MaskedColumns columns = executor.maskedColumns(SOURCE, withValues, field, true)) {
+          assertEquals(2, requireNonNull(columns).rows());
+          held = pool.getActiveMemoryBytes();
+        }
+        final long afterwards = pool.getActiveMemoryBytes();
+        assertTrue(held > afterwards, before + " " + held + " " + afterwards);
+        if (unreadable) {
+          counts.refuse("PathSummaryPage");
+        }
+
+        assertNull(executor.maskedColumns(SOURCE, withoutOne, field, true));
+
+        // The summary is read with the names and with its first page, whose frames the caches keep.
+        Databases.clearGlobalCaches();
+        final long empty = pool.getActiveMemoryBytes();
+        assertNull(executor.maskedColumns(SOURCE, withoutOne, field, true));
+        Databases.clearGlobalCaches();
+        assertEquals(empty, pool.getActiveMemoryBytes());
+      } finally {
+        executor.close();
+      }
+    }
+  }
+
   /** How many rows the index answered, or nothing if it declined, the pages read for it, and the readers opened. */
   private record Answer(@Nullable Long rows, Map<String, Integer> read, int readers) {
   }
 
   private void store(final String json) throws Exception {
+    store(json, "'/[]/n','/[]/v'", "'long','long'");
+  }
+
+  private void store(final String json, final String paths, final String types) throws Exception {
     fixture.store(RES, json);
+    update("let $made := jn:create-projection-index($doc, '/[]', (" + paths + "), (" + types
+        + ")) return sdb:commit($doc)");
+  }
+
+  private void update(final String change) throws Exception {
     final String source = fixture.src(RES);
     final String document = source.substring(0, source.length() - 2);
-    QryRows.update(fixture, "let $doc := " + document + " let $made := jn:create-projection-index($doc, '/[]', "
-        + "('/[]/n','/[]/v'), ('long','long')) return sdb:commit($doc)");
+    QryRows.update(fixture, "let $doc := " + document + (change.startsWith("let ")
+        ? " "
+        : " return ") + change);
   }
 
   /** Ask for both members of the records at the given positions, with nothing in memory. */
   private Answer ask(final int... positions) throws Exception {
+    return ask(FIELDS, keys(positions));
+  }
+
+  private Answer askAll() throws Exception {
+    return ask(FIELDS, (long[]) null);
+  }
+
+  private long[] keys(final int... positions) throws Exception {
     final long[] keys = new long[positions.length];
     try (BasicJsonDBStore store = fixture.newStore();
         JsonResourceSession session = store.lookup(fixture.db()).getDatabase().beginResourceSession(RES);
@@ -126,6 +213,10 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
         keys[i] = reader.getNodeKey();
       }
     }
+    return keys;
+  }
+
+  private Answer ask(final String[] fields, final long @Nullable [] keys) throws Exception {
     Databases.clearGlobalCaches();
     ProjectionIndexRegistry.clear();
     try (PageReadCounts counts = PageReadCounts.install();
@@ -136,14 +227,20 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
       try {
         counts.take();
         counts.takeReaders();
-        try (MaskedColumns columns = executor.maskedColumns(SOURCE, keys, FIELDS)) {
-          return new Answer(columns == null
-              ? null
-              : columns.rows(), counts.take(), counts.takeReaders());
-        }
+        final Long rows = rowsOf(executor, keys, fields);
+        return new Answer(rows, counts.take(), counts.takeReaders());
       } finally {
         executor.close();
       }
+    }
+  }
+
+  private static @Nullable Long rowsOf(final SirixVectorizedExecutor executor, final long @Nullable [] keys,
+      final String[] fields) {
+    try (MaskedColumns columns = executor.maskedColumns(SOURCE, keys, fields)) {
+      return columns == null
+          ? null
+          : columns.rows();
     }
   }
 }
