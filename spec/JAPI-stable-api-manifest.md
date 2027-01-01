@@ -2717,7 +2717,7 @@ import org.jspecify.annotations.Nullable;
 [stable] public void delete();
 [stable] public boolean deleteAttribute(QNm);
 [stable] public Stream<AbstractTemporalNode<XmlDBNode>> getAllTime();
-[stable] public XmlDBNode getAttribute(QNm);
+[stable] public @Nullable XmlDBNode getAttribute(QNm);
 [stable] public Stream<XmlDBNode> getAttributes() throws DocumentException;
 [stable] public Stream<XmlDBNode> getChildren();
 [stable] public XmlDBCollection getCollection();
