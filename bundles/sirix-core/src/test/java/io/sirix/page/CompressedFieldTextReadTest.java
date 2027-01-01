@@ -49,7 +49,8 @@ final class CompressedFieldTextReadTest {
   void pageAndNodeReadTheSameText(final VersioningType versioning) {
     final Path path = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
-    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+    // Only a slotted page has a compressed field of its own. Records as alike as these become rows.
+    try (ForcedForms _ = ForcedForms.slotted(); Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("r")
                                                    .versioningApproach(versioning)
                                                    .stringCompressionType(StringCompressionType.FSST)
