@@ -4172,13 +4172,14 @@ class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
 method = "acquireFlushPermitUntilProgressStalls"
 descriptor = "(Z)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [105]
+indexes = [116]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "653a858b36c66e71875fde3a6f9a7b27251fa7d3"
+checked_at = "ab29bcc3e4130e188cb701ecfd5d997e97bcdba2"
 justification = """The comparison ends the wait for a flush once the time since its last progress has
 reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
-apart, and there by one extra constant-time step: one more poll interval, after which it gives up with the same error.
+apart, and there by one extra constant-time step: one more poll interval, after which it
+writes the flush or gives it up with the same error.
 The stall time is a lower bound of the wait (TXN-504)."""
 
 [[mutant]]
