@@ -1,0 +1,411 @@
+package io.sirix.query;
+
+import io.brackit.query.Query;
+import io.brackit.query.QueryContext;
+import io.brackit.query.QueryException;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.function.AbstractFunction;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jdm.Signature;
+import io.brackit.query.jdm.type.SequenceType;
+import io.brackit.query.module.Functions;
+import io.brackit.query.module.Namespaces;
+import io.brackit.query.module.StaticContext;
+import io.brackit.query.node.parser.DocumentParser;
+import io.sirix.access.Databases;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.query.SirixQueryContext.CommitStrategy;
+import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.node.XmlDBNode;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.file.Path;
+import java.util.function.Consumer;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * QRY-811: an update never drops a revision it has not seen. {@code t:after($item)} lets another
+ * caller commit to the item's resource after the query has read the item.
+ */
+final class StaleUpdateTest {
+
+  private static final String JSON = "{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3]}";
+  private static final String JSON_ROW = "{\"valid_from\":\"2020-01-01T00:00:00Z\",\"valid_to\":\"2021-01-01T00:00:00Z\",\"n\":1}";
+  private static final String XML = "<r><a k=\"v\">text</a><b/></r>";
+
+  private static final String JSON_DOC = "t:after(jn:doc('j','r'))";
+  private static final String XML_DOC = "t:after(xn:doc('x','r'))";
+
+  @TempDir
+  Path directory;
+
+  private BasicJsonDBStore json;
+  private BasicXmlDBStore xml;
+
+  /** Commits through a database handle of its own, as another request or another caller does. */
+  private static final class After extends AbstractFunction {
+    private After() {
+      super(new QNm("urn:stale", "t", "after"), new Signature(SequenceType.ITEM, SequenceType.ITEM), true);
+    }
+
+    @Override
+    public Sequence execute(final StaticContext context, final QueryContext query, final Sequence[] arguments) {
+      if (arguments[0] instanceof JsonDBItem item) {
+        commitJson(item.getTrx().getResourceSession().getResourceConfig().getResource());
+      } else if (arguments[0] instanceof XmlDBNode node) {
+        commitXml(node.getTrx().getResourceSession().getResourceConfig().getResource());
+      }
+      return arguments[0];
+    }
+
+    private static void commitJson(final Path resource) {
+      try (final Database<JsonResourceSession> database =
+          Databases.openJsonDatabase(resource.getParent().getParent());
+          final JsonResourceSession session = database.beginResourceSession(resource.getFileName().toString());
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        if (writer.isObject()) {
+          writer.insertObjectRecordAsLastChild("foreign", new NumberValue(7));
+        } else {
+          writer.insertNumberValueAsLastChild(7);
+        }
+        writer.commit();
+      }
+    }
+
+    private static void commitXml(final Path resource) {
+      try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(resource.getParent().getParent());
+          final XmlResourceSession session = database.beginResourceSession(resource.getFileName().toString());
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        writer.insertElementAsFirstChild(new QNm("foreign"));
+        writer.commit();
+      }
+    }
+  }
+
+  @BeforeAll
+  static void registerOverlap() {
+    Namespaces.predefine("t", "urn:stale");
+    Functions.predefine(new After());
+  }
+
+  @BeforeEach
+  void createResources() {
+    json = BasicJsonDBStore.newBuilder().location(directory).build();
+    xml = BasicXmlDBStore.newBuilder().location(directory).build();
+    json.create("j", "r", JSON);
+    xml.create("x", "r", new DocumentParser(XML)).close();
+    xml.close();
+    xml = BasicXmlDBStore.newBuilder().location(directory).build();
+  }
+
+  @AfterEach
+  void closeStores() {
+    json.close();
+    xml.close();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "insert json {'new':1} into $d",
+      "insert json {'new':1} into $d.o",
+      "insert json 9 into $d.arr",
+      "insert json 9 into $d.arr at position 1",
+      "append json 9 into $d.arr",
+      "replace json value of $d.o with 9",
+      "replace json value of $d.arr[1] with 9",
+      "replace json value of sdb:select-item($d, 4) with 9",
+      "rename json $d.o as 'renamed'",
+      "delete json $d.o",
+      "delete json $d.arr[0]",
+      "jn:create-cas-index($d,'xs:integer','/arr/[]')",
+      "jn:create-name-index($d,'a')",
+      "jn:create-path-index($d,'/arr/[]')",
+      "sdb:commit($d)",
+      "sdb:commit($d.o)"})
+  void aChangeOfTheNewestJsonRevisionIsRefusedOnceAnotherCallerHasCommitted(final String change) {
+    assertConflict("let $d := " + JSON_DOC + " return " + change, "j", "r");
+    assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"foreign\":7}", serialized("jn:doc('j','r')"));
+    assertEquals(2, newest("jn:doc('j','r')"));
+    assertWriterReleased("jn:doc('j','r')");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "insert node <n/> into $d/r",
+      "insert nodes <n/> as first into $d/r",
+      "insert nodes <n/> as last into $d/r",
+      "insert nodes <n/> before $d/r/b",
+      "insert nodes <n/> after $d/r/b",
+      "insert nodes attribute {'m'} {'w'} into $d/r/a",
+      "replace node $d/r/b with <n/>",
+      "replace value of node $d/r/a with 'new'",
+      "replace value of node $d/r/a/@k with 'new'",
+      "replace value of node $d/r/a/text() with 'new'",
+      "rename node $d/r/b as 'n'",
+      "delete node $d/r/a",
+      "xn:create-cas-index($d,'xs:string','/r/a')",
+      "xn:create-name-index($d,())",
+      "xn:create-path-index($d,'/r/a')",
+      "sdb:commit($d)"})
+  void aChangeOfTheNewestXmlRevisionIsRefusedOnceAnotherCallerHasCommitted(final String change) {
+    assertConflict("let $d := " + XML_DOC + " return " + change, "x", "r");
+    assertEquals("<r><foreign/><a k=\"v\">text</a><b/></r>", serialized("xn:doc('x','r')"));
+    assertEquals(2, newest("xn:doc('x','r')"));
+    assertWriterReleased("xn:doc('x','r')");
+  }
+
+  /** The functions whose index needs a period or a projection, on a resource that has them. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "jn:create-valid-time-index($d)",
+      "jn:create-projection-index($d,'/[]',('/[]/n'),('long'))",
+      "jn:create-temporal-aggregate-index($d,'/[]','n','sum(n)')"})
+  void anIndexIsNotCreatedOnAStaleRevision(final String change) {
+    createRows();
+    if (change.contains("aggregate")) {
+      run("let $d := jn:doc('p','rows') let $v := jn:create-valid-time-index($d) "
+          + "let $p := jn:create-projection-index($d,'/[]',('/[]/n','/[]/valid_from','/[]/valid_to'),"
+          + "('long','string','string')) return sdb:commit($d)");
+      reopenStores();
+    }
+    final int before = newest("jn:doc('p','rows')");
+    assertConflict("let $d := t:after(jn:doc('p','rows')) return " + change, "p", "rows");
+    assertEquals(before + 1, newest("jn:doc('p','rows')"));
+    assertEquals("2", serialized("count(jn:doc('p','rows')[])"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"jn:drop-valid-time-index($d)", "jn:drop-projection-index($d)"})
+  void anIndexIsNotDroppedOnAStaleRevision(final String change) {
+    createRows();
+    run("let $d := jn:doc('p','rows') let $v := jn:create-valid-time-index($d) "
+        + "let $p := jn:create-projection-index($d,'/[]',('/[]/n'),('long')) return sdb:commit($d)");
+    reopenStores();
+    final int before = newest("jn:doc('p','rows')");
+    assertConflict("let $d := t:after(jn:doc('p','rows')) return " + change, "p", "rows");
+    assertEquals(before + 1, newest("jn:doc('p','rows')"));
+    assertEquals("2", serialized("count(jn:doc('p','rows')[])"));
+  }
+
+  @ParameterizedTest
+  @EnumSource(CommitStrategy.class)
+  void theCommitStrategyDoesNotMatter(final CommitStrategy strategy) {
+    final QueryException failure = assertThrows(QueryException.class,
+        () -> run(strategy, "insert json {'new':1} into " + JSON_DOC));
+    assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
+    assertEquals(2, newest("jn:doc('j','r')"));
+    assertWriterReleased("jn:doc('j','r')");
+  }
+
+  /** The caller bound the item and did not say that its revision was asked for. */
+  @Test
+  void anItemACallerBoundWithoutNamingItsRevisionIsRefused() {
+    final JsonDBItem item = json.lookup("j").getDocument("r");
+    run("insert json {'foreign':7} into jn:doc('j','r')");
+    final QueryException failure =
+        assertThrows(QueryException.class, () -> runWith(item, "insert json {'new':1} into $$"));
+    assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
+    assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"foreign\":7}", serialized("jn:doc('j','r')"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "jn:doc('j','r',1)",
+      "jn:open('j','r',sdb:timestamp(jn:doc('j','r')))"})
+  void aNamedJsonRevisionIsTheStartOfTheChange(final String named) {
+    run("insert json {'new':1} into t:after(" + named + ")");
+    assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"new\":1}", serialized("jn:doc('j','r')"));
+    assertEquals(3, newest("jn:doc('j','r')"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "xn:doc('x','r',1)",
+      "xn:open('x','r',sdb:timestamp(xn:doc('x','r')))"})
+  void aNamedXmlRevisionIsTheStartOfTheChange(final String named) {
+    run("let $d := t:after(" + named + ") return insert nodes <n/> as last into $d/r");
+    assertEquals("<r><a k=\"v\">text</a><b/><n xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
+    assertEquals(3, newest("xn:doc('x','r')"));
+  }
+
+  /** What is read through an item has the origin of the item, also where a reader of its own is opened. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "let $o := jn:doc('j','r',1).o.a return replace json value of jn:doc('j','r',1).o.a with 9",
+      "let $d := jn:doc('j','r',1) return replace json value of sdb:select-item($d, 4) with 9"})
+  void whatIsReachedFromANamedRevisionStartsFromIt(final String query) {
+    foreignJson();
+    run(query);
+    assertEquals(3, newest("jn:doc('j','r')"));
+    assertTrue(!serialized("jn:doc('j','r')").contains("foreign"));
+  }
+
+  @Test
+  void aRevisionReachedThroughTheHistoryIsTheStartOfTheChange() {
+    foreignJson();
+    run("insert json {'new':1} into jn:previous(jn:doc('j','r'))");
+    assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"new\":1}", serialized("jn:doc('j','r')"));
+    foreignXml();
+    run("insert nodes <n/> as last into xn:doc('x','r')/r/previous::node()");
+    assertEquals("<r><a k=\"v\">text</a><b/><n xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
+  }
+
+  /** The newest revision at the end of a history walk was not named. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "jn:last(jn:doc('j','r',1))",
+      "jn:next(jn:doc('j','r',1))",
+      "jn:all-times(jn:doc('j','r'))",
+      "jn:future(jn:doc('j','r',1))",
+      "sdb:item-history(jn:doc('j','r'))"})
+  void theNewestRevisionOfAHistoryWalkIsNotANamedOne(final String walk) {
+    foreignJson();
+    final QueryException failure = assertThrows(QueryException.class,
+        () -> run("for $v in " + walk + " where sdb:revision($v) eq 2 return insert json {'new':1} into t:after($v)"));
+    assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
+    assertEquals(3, newest("jn:doc('j','r')"));
+  }
+
+  @Test
+  void everyChangeOfANamedRevisionIsApplied() {
+    foreignJson();
+    run("let $d := jn:doc('j','r',1) return (insert json {'new':1} into $d, replace json value of $d.o with 9, "
+        + "insert json 4 into $d.arr, delete json $d.arr[0])");
+    assertEquals("{\"o\":9,\"arr\":[2,3,4],\"new\":1}", serialized("jn:doc('j','r')"));
+    assertEquals(3, newest("jn:doc('j','r')"));
+    foreignXml();
+    run("let $d := xn:doc('x','r',1) return (insert nodes <n/> as last into $d/r, "
+        + "replace value of node $d/r/a with 'new', delete node $d/r/b)");
+    assertEquals("<r><a k=\"v\">new</a><n xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "insert json {'new':1} into jn:doc('j','r'), insert json {'old':1} into jn:doc('j','r',1)",
+      "insert json {'old':1} into jn:doc('j','r',1), insert json {'new':1} into jn:doc('j','r')",
+      "insert nodes <n/> into xn:doc('x','r')/r, insert nodes <o/> into xn:doc('x','r',1)/r",
+      "insert nodes <o/> into xn:doc('x','r',1)/r, insert nodes <n/> into xn:doc('x','r')/r"})
+  void changesThatStartFromTwoRevisionsAreRefusedTogether(final String changes) {
+    foreignJson();
+    foreignXml();
+    final QueryException failure = assertThrows(QueryException.class, () -> run("(" + changes + ")"));
+    assertEquals("SIRIXDBF0009", failure.getCode().getLocalName());
+    assertEquals(2, newest("jn:doc('j','r')"));
+    assertEquals(2, newest("xn:doc('x','r')"));
+    assertWriterReleased("jn:doc('j','r')");
+    assertWriterReleased("xn:doc('x','r')");
+  }
+
+  /** Commits of the writer the change is applied with are not foreign. */
+  @Test
+  void commitsOfTheSameWriterDoNotMakeAnItemStale() {
+    final JsonDBItem item = json.lookup("j").getDocument("r");
+    try (final JsonNodeTrx writer = item.getTrx().getResourceSession().beginNodeTrx()) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertObjectRecordAsLastChild("own", new NumberValue(5));
+      writer.commit();
+      runWith(item, "insert json {'new':1} into $$");
+    }
+    assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"own\":5,\"new\":1}", serialized("jn:doc('j','r')"));
+  }
+
+  @Test
+  void anIndexAndAnUpdateOfOneQueryAreSavedTogether() {
+    run("let $d := jn:doc('j','r') let $i := jn:create-name-index($d,'a') return insert json {'new':1} into $d");
+    assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"new\":1}", serialized("jn:doc('j','r')"));
+    assertEquals(2, newest("jn:doc('j','r')"));
+  }
+
+  private void foreignJson() {
+    run("t:after(jn:doc('j','r'))");
+  }
+
+  private void foreignXml() {
+    run("t:after(xn:doc('x','r'))");
+  }
+
+  private void createRows() {
+    run("jn:store('p','rows','[" + JSON_ROW + "]',{'validFromPath':'valid_from','validToPath':'valid_to'})");
+  }
+
+  private void assertConflict(final String query, final String database, final String resource) {
+    final int evaluated = newest((database.equals("x") ? "xn" : "jn") + ":doc('" + database + "','" + resource + "')");
+    final QueryException failure = assertThrows(QueryException.class, () -> run(query));
+    assertEquals("sdb:SIRIXDBF0008", failure.getCode().getPrefix() + ":" + failure.getCode().getLocalName());
+    for (final String part : new String[] {database, resource, "revision " + evaluated, "revision " + (evaluated + 1)}) {
+      assertTrue(failure.getMessage().contains(part), failure.getMessage());
+    }
+  }
+
+  private void assertWriterReleased(final String document) {
+    // A writer left behind would be committed, or would keep the next one waiting.
+    reopenStores();
+    assertEquals(2, newest(document));
+    run(document.startsWith("jn")
+        ? "insert json {'next':1} into " + document
+        : "insert node <next/> into " + document + "/r");
+    assertEquals(3, newest(document));
+  }
+
+  private void reopenStores() {
+    closeStores();
+    json = BasicJsonDBStore.newBuilder().location(directory).build();
+    xml = BasicXmlDBStore.newBuilder().location(directory).build();
+  }
+
+  private int newest(final String document) {
+    return Integer.parseInt(serialized("sdb:most-recent-revision(" + document + ")"));
+  }
+
+  private void run(final String query) {
+    run(CommitStrategy.AUTO, query);
+  }
+
+  private void run(final CommitStrategy strategy, final String query) {
+    evaluate(strategy, query, context -> {
+    });
+  }
+
+  private void runWith(final JsonDBItem item, final String query) {
+    evaluate(CommitStrategy.AUTO, query, context -> context.setContextItem(item));
+  }
+
+  private void evaluate(final CommitStrategy strategy, final String query, final Consumer<SirixQueryContext> prepare) {
+    final SirixQueryContext context =
+        SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(xml, json, strategy);
+    prepare.accept(context);
+    new Query(SirixCompileChain.createWithNodeAndJsonStore(xml, json), query).evaluate(context);
+  }
+
+  private String serialized(final String query) {
+    final SirixQueryContext context =
+        SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(xml, json, CommitStrategy.AUTO);
+    final StringWriter out = new StringWriter();
+    new Query(SirixCompileChain.createWithNodeAndJsonStore(xml, json), query).serialize(context, new PrintWriter(out));
+    return out.toString();
+  }
+}

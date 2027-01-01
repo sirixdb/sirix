@@ -649,6 +649,40 @@ A successful request MUST save what it saved before this requirement, and MUST N
 no lookup and no allocation is added to it. Embedded callers and the command line are not affected:
 closing a store commits what its queries left open, because there the writer can belong to the caller.
 
+### REST-228 — A successful change is in the newest revision
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [QueryAttempts.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryAttempts.kt); [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt)
+- **Verified by:** [OverlappingUpdateHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/OverlappingUpdateHttpTest.kt); [OverlappingUpdateProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/OverlappingUpdateProperty.kt)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The engine rule is QRY-811. **Choices a maintainer could take differently:** three attempts, and the writers taken before the third. Holding them during the evaluation makes other writers of these resources wait for it, with the same bounded wait as for any other writer.
+
+A change that a request was told is saved MUST be part of the newest revision when no later request
+changed the same content: overlapping requests have the effect of some order in which each one ran
+alone. That holds for the query routes, for creating a resource, for inserting below or beside a node,
+for deleting a node and for a revert. The routes that do not evaluate a query take the writer first and
+read everything they decide on through it.
+
+When a query request fails with `sdb:SIRIXDBF0008` (QRY-811) and has committed nothing itself, the server
+MUST roll back what it holds and evaluate the request again from the start on the newest revision. The
+client is not told. The third attempt is the last. It MUST take the writers of the resources the earlier
+attempts wrote to, in one order for all requests, before it evaluates, so that no other request can
+commit to them in between and the request cannot starve.
+
+A request that has committed something itself, or created, replaced or removed a resource or a database,
+MUST NOT be evaluated again. It, and a request whose last attempt conflicts, is answered 409 with the
+members `code` (`"sdb:SIRIXDBF0008"`), `database`, `resource`, `revision`, the revision the change was
+evaluated on, and `newestRevision`. Nothing that was not committed before is saved (REST-227).
+
+Every attempt evaluates the preconditions of the request anew. A conditional request whose resource has
+changed is therefore answered 412 and not repeated (REST-211, REST-212). An update that names an older
+revision starts from it and never conflicts.
+
+A request that changes several resources commits them one after the other: the engine has no transaction
+over two resources, so a failure between two of these commits leaves the earlier ones saved.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST

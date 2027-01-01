@@ -814,6 +814,48 @@ never committed ends with the process.
 The bound MUST cost nothing on the paths of a query that runs in no scope, and in a scope no page
 read, no reader and no allocation for each task beyond the one object that carries it.
 
+## Requirements — updates and revisions
+
+### QRY-811 — An update never drops a revision it has not seen
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [RevisionConflictException.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionConflictException.java); `isRevisionRequested` of [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java); `continuesFrom` of [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java)
+- **Verified by:** [StaleUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StaleUpdateTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Before this requirement an update whose item came from a revision that was no longer the newest returned the resource to that revision first, so a change committed in between was missing from the newest revision although its writer had been told that it was saved ([write-up](../docs/postmortems/2027-01-lost-update.md)). The fault was in the query engine and reached embedded callers and the command line as well as the server.
+
+An item a query updates, or a document whose indexes or revision it changes, was read from one revision.
+What the query asked for decides what that revision means:
+
+- The query *named* it: a revision number, a point in time, a range of revisions, or a navigation through
+  the history to a revision that was not the newest. A caller that binds an item to a query names its
+  revision by marking the reader (`markRevisionRequested`). The change then starts from that revision,
+  and the commit publishes its content with the change as the newest revision (TXN-403).
+- The query named none. The change then belongs to the newest revision.
+
+The decision MUST follow what was asked for and MUST NOT be derived afterwards from revision numbers. A
+reader whose origin is not known counts as one for which no revision was named. An item reached from
+another item, and a reader opened to compute one, have the origin of the item they started from.
+
+A change for which no revision was named MUST be applied only if the revision it was evaluated on is
+still the newest one when the writer is taken. Commits of that same writer, while it is held, do not
+count as foreign. Otherwise nothing of it is written, a writer opened for it is released, and the engine
+MUST raise `sdb:SIRIXDBF0008` (`RevisionConflictException`) with the database, the resource, the revision
+the change was evaluated on and the newest revision. The engine MUST NOT return the resource to an older
+revision that the query did not name.
+
+All changes one writer carries start from one revision. Several changes of a query that name the same
+revision are all applied to it. A change that would need another starting point than the uncommitted
+changes its writer already holds MUST be refused with `sdb:SIRIXDBF0009`, because either answer would
+drop one of them.
+
+The rule holds for every updating expression on JSON and XML, for the functions that create or drop an
+index, and for `sdb:commit`, which raises the same error instead of publishing an older revision again.
+Operations of the Java API that open a writer and change nodes through it always work on the newest
+revision and are not affected.
+
+A read takes no lock and pays nothing. A change pays for a comparison of revision numbers.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second

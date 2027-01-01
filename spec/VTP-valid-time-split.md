@@ -321,7 +321,7 @@ second split on the same writer before a commit MUST be refused too.
 - **Code:** [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java):`checkPrecondition`; [ConditionalWrite.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/ConditionalWrite.kt):`checkWritePrecondition`; [JsonDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBItem.java)
 - **Verified by:** No existing test mapped. **Planned:** ValidTimeSplitAtomicityTest; ValidTimeSplitFunctionsTest; RestValidTimeSplitTest.
 - **Evidence class:** doc-only (unverified)
-- **Gap/note:** The check exists, and REST calls it for its node updates and deletes. The query functions do not call it yet. Ordinary query updates on an item from an older revision revert the resource to that revision first; the split must not use that path.
+- **Gap/note:** The check exists, and REST calls it for its node updates and deletes. The query functions do not call it yet. An ordinary query update of an item from a revision the query named starts from that revision ([QRY-811](QRY-query-execution.md#qry-811--an-update-never-drops-a-revision-it-has-not-seen)); the split must not use that path.
 
 The split MUST use the conditional check of
 [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions) and
