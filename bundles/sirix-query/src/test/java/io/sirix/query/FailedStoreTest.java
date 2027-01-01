@@ -21,7 +21,10 @@ import io.sirix.api.ResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.io.StorageType;
+import io.sirix.io.fault.ForceFaults;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.node.BasicXmlDBStore;
@@ -51,6 +54,8 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -314,6 +319,31 @@ final class FailedStoreTest {
       if (refused) {
         throw new SecurityException("refused");
       }
+    }
+  }
+
+  /**
+   * The disk fails while the content of a store is made durable. Nothing is stored, whatever reached the
+   * disk, so that is what the caller is told, and not that the outcome of a commit is unknown.
+   */
+  @Test
+  void contentThatCannotBeMadeDurableIsReportedAsNotStored() throws IOException {
+    final Path location = directory.toRealPath();
+    try (ForceFaults faults = ForceFaults.install(location.resolve("db"));
+        BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(location).build()) {
+      final JsonDBCollection collection = store.create("db", "kept", "[7]");
+      // The resource exists by the time its content is read, so the barrier is one of the content.
+      final Reader content = new Interrupted("[" + MANY + "2]", () -> faults.arm(1, ForceFaults.Loss.KEPT));
+      final SirixIOException failure = assertThrows(SirixIOException.class,
+          () -> collection.importResource("new", new JsonReader(content), NO_OPTIONS));
+      assertTrue(faults.fired());
+      assertEquals("Nothing was stored in database 'db': the content could not be made durable.",
+          failure.getMessage());
+      assertNull(CommitOutcomeUnknownException.findIn(failure.getCause()));
+      assertInstanceOf(CommitOutcomeUnknownException.class, failure.getSuppressed()[0]);
+      assertEquals(Map.of("kept", 1), resources(collection.getDatabase()));
+      collection.importResource("new", json("[1]"), NO_OPTIONS);
+      assertEquals(Map.of("kept", 1, "new", 1), resources(collection.getDatabase()));
     }
   }
 
