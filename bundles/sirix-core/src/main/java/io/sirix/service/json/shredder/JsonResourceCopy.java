@@ -36,6 +36,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.node.NodeKind;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.json.replay.JsonIdentityDeltaReader;
@@ -178,7 +179,13 @@ public final class JsonResourceCopy implements Callable<Void> {
     if (copyAllRevisionsUpToMostRecent) {
       copyRevisionHistory();
     } else {
-      insert();
+      final long mutationSequence = wtx.getMutationSequence();
+      try {
+        insert();
+      } catch (final RuntimeException | Error failure) {
+        FailedLoad.forbidCommit(wtx, mutationSequence, failure);
+        throw failure;
+      }
       commit.commit(wtx);
     }
     return null;

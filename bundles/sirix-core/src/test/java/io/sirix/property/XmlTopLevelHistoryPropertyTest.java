@@ -34,31 +34,43 @@ class XmlTopLevelHistoryPropertyTest {
   @Property(tries = 120)
   @Verifies("JAPI-304")
   @Verifies("JAPI-314")
+  @Verifies("TXN-315")
   void aHistoryKeepsOneRootElementAndItsIndexes(@ForAll("histories") final List<Step> steps,
       @ForAll final VersioningType versioning, @ForAll final boolean hashes,
-      @ForAll @IntRange(max = 6) final int autoCommit) {
-    replay(steps, versioning, hashes, autoCommit, false);
+      @ForAll @IntRange(max = 6) final int autoCommit, @ForAll("windows") final int window) {
+    replay(steps, versioning, hashes, autoCommit, window, false);
   }
 
   @Property(tries = 80)
   @Verifies("JAPI-304")
   @Verifies("JAPI-314")
+  @Verifies("TXN-315")
   void aHistoryWithRenamesKeepsOneRootElement(@ForAll("histories") final List<Step> steps,
       @ForAll final VersioningType versioning, @ForAll final boolean hashes,
-      @ForAll @IntRange(max = 6) final int autoCommit) {
-    replay(steps, versioning, hashes, autoCommit, true);
+      @ForAll @IntRange(max = 6) final int autoCommit, @ForAll("windows") final int window) {
+    replay(steps, versioning, hashes, autoCommit, window, true);
   }
 
   private static void replay(final List<Step> steps, final VersioningType versioning, final boolean hashes,
-      final int autoCommit, final boolean renames) {
+      final int autoCommit, final int window, final boolean renames) {
     final Path directory = temporaryDirectory();
+    // These two strategies need a second page to restore from.
+    final int restored =
+        window == 1 && (versioning == VersioningType.INCREMENTAL || versioning == VersioningType.SLIDING_SNAPSHOT)
+            ? 3
+            : window;
     try {
       XmlTopLevelHistory.replay(directory.toString(), new Storage(versioning, hashes
           ? HashType.ROLLING
-          : HashType.NONE, autoCommit), renames, steps);
+          : HashType.NONE, autoCommit, restored), renames, steps);
     } finally {
       discard(directory);
     }
+  }
+
+  @Provide
+  Arbitrary<Integer> windows() {
+    return Arbitraries.of(1, 3, 8);
   }
 
   @Provide

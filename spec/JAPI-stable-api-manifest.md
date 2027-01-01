@@ -3580,6 +3580,7 @@ Import package: holds a listed type.
 Import package: XmlDocumentCreator in sirix-examples.
 
 - `io.sirix.service.AbstractSerializer`
+- `io.sirix.service.FailedLoad`
 - `io.sirix.service.ShredderCommit`
 - `io.sirix.service.ShredderTarget`
 - `io.sirix.service.ShredderTarget.Load`

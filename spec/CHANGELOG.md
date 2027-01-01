@@ -27,6 +27,8 @@
   text that was compressed with FSST no longer keeps a page in the slotted form by itself.
 - Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write): it says that the
   path summary stays consistent also after a transaction has written pages before its commit.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
+  kept in memory under a revision number.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction
   that has truncated refuses every change and every commit, and its timed commit passes.
 - Amend [TXN-506](TXN-transactions-durability.md#txn-506--a-close-waits-for-the-change-in-progress) with clause 7. A close,
@@ -80,6 +82,28 @@
   [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
   answers for any number of groups, by the text of the field, and a membership test in an array selects the same
   records in front of an aggregate, a grouping and a count.
+- **QRY-811** (new): a JSON document node in a query result is written as the value the document holds, by every serializer and also inside constructed values.
+- Add [QRY-810](QRY-query-execution.md#qry-810--following-and-preceding-from-an-attribute): what follows an
+  attribute begins with the content of its element, and what precedes it is what precedes its element.
+- Add [JAPI-321](JAPI-java-api.md#japi-321--the-statistics-of-an-xml-path-are-about-the-values-it-has): the
+  path statistics of an XML resource follow moves and renames and leave comments and processing instructions
+  out.
+- Amend [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a moved
+  text is in the value indexes at its new place only, also when it joins a text there.
+- Add [TXN-315](TXN-transactions-durability.md#txn-315--a-load-that-fails-commits-no-part): a load, a content
+  handler or a subtree copy that fails after it changed the document leaves the transaction rollback-only; one
+  that changed nothing leaves it usable.
+  [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place) now says so
+  with and without a following text, and
+  [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element) that a query applies its
+  inserts before its deletes.
+- Amend [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an XML update without `nodeId` acts on
+  the root element whatever stands before it, and on the first node of a document without one.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
+  kept in memory under a revision number.
+- Amend [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):
+  `xmlns=""` agrees with an element without a prefix and without a namespace, in a rename and at the end of
+  an import.
 - Add [QRY-809](QRY-query-execution.md#qry-809--a-step-that-leads-nowhere-selects-nothing): a step from a
   node that has nothing on the axis selects nothing, from a document node above all. `sdb:select-parent` and
   `sdb:path` of a document node are empty.

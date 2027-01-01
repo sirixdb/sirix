@@ -66,6 +66,7 @@ import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Constants;
@@ -245,6 +246,7 @@ final class XmlNodeTrxImpl extends
           beginCompoundOperation();
           try {
             // Adapt index-structures (before move).
+            transferValueStatistics(movedNodeKey, false);
             adaptSubtreeForMove(toMove, IndexController.ChangeType.DELETE);
 
             // Adapt hashes.
@@ -263,6 +265,7 @@ final class XmlNodeTrxImpl extends
 
             // Adapt index-structures (after move).
             adaptSubtreeForMove(toMove, IndexController.ChangeType.INSERT);
+            transferValueStatistics(movedNodeKey, true);
 
             // Compute and assign new DeweyIDs.
             if (storeDeweyIDs()) {
@@ -495,6 +498,7 @@ final class XmlNodeTrxImpl extends
             // Notify every index under the subtree's OLD ancestry before pointer surgery. Primitive
             // notifications alone are not enough for projection membership: a moved record still
             // exists after the move and must be explicitly attributed to its old record set.
+            transferValueStatistics(movedNodeKey, false);
             adaptSubtreeForMove(toMove, IndexController.ChangeType.DELETE);
 
             // Adapt hashes.
@@ -514,6 +518,7 @@ final class XmlNodeTrxImpl extends
             // Re-attribute the complete subtree under its NEW ancestry after path-summary
             // adaptation, mirroring the first-child and JSON move contracts.
             adaptSubtreeForMove(toMove, IndexController.ChangeType.INSERT);
+            transferValueStatistics(movedNodeKey, true);
 
             // Recompute DeweyIDs if they are used.
             if (storeDeweyIDs()) {
@@ -1083,6 +1088,9 @@ final class XmlNodeTrxImpl extends
   @Override
   public void endContentInsertion(final long previousBoundary, final long mutationSequence, final boolean success) {
     if (previousBoundary == Long.MIN_VALUE) {
+      if (!success) {
+        forbidCommitOfContent(mutationSequence);
+      }
       return;
     }
     try {
@@ -1092,8 +1100,8 @@ final class XmlNodeTrxImpl extends
           joinWithLeftText(separateTextKey);
         }
         moveTo(cursor);
-      } else if (getMutationSequence() != mutationSequence) {
-        markRollbackOnly(new IllegalStateException("XML content insertion failed"));
+      } else {
+        forbidCommitOfContent(mutationSequence);
       }
     } catch (final RuntimeException | Error failure) {
       markRollbackOnly(failure);
@@ -1102,6 +1110,10 @@ final class XmlNodeTrxImpl extends
       separateTextKey = previousBoundary;
       endAtomicOperation();
     }
+  }
+
+  private void forbidCommitOfContent(final long mutationSequence) {
+    FailedLoad.forbidCommit(this, mutationSequence, new IllegalStateException("XML content insertion failed"));
   }
 
   private XmlNodeTrx insertSubtree(final XMLEventReader reader, final InsertPosition insertionPosition,
@@ -1992,11 +2004,11 @@ final class XmlNodeTrxImpl extends
    * {@link #removeName()} before dictionary release.
    */
   private void removeValue() throws SirixIOException {
-    if (!indexController.hasAnyPrimitiveIndex()
-        && (pathSummaryWriter == null || !pathSummaryWriter.isPathStatisticsEnabled())) {
+    final NodeKind kind = getKind();
+    final boolean statistics = hasPathStatistics() && isInPathStatistics(kind);
+    if (!statistics && !indexController.hasAnyPrimitiveIndex()) {
       return;
     }
-    final NodeKind kind = getKind();
     final ValueNode valueNode;
     if (kind == NodeKind.TEXT || kind == NodeKind.COMMENT || kind == NodeKind.PROCESSING_INSTRUCTION) {
       valueNode = (ValueNode) nodeReadOnlyTrx.getStructuralNode();
@@ -2014,7 +2026,61 @@ final class XmlNodeTrxImpl extends
           : null;
       indexController.notifyChange(IndexController.ChangeType.DELETE, nodeKey, kind, pathNodeKey, null, value);
     }
-    removeXmlValueStat(pathNodeKey, valueNode.getRawValue());
+    if (statistics) {
+      removeXmlValueStat(pathNodeKey, valueNode.getRawValue());
+    }
+  }
+
+  private boolean hasPathStatistics() {
+    return pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+  }
+
+  /**
+   * The statistics of a path are about its texts and attributes, and only these are counted
+   * (JAPI-321).
+   */
+  private static boolean isInPathStatistics(final NodeKind kind) {
+    return kind == NodeKind.TEXT || kind == NodeKind.ATTRIBUTE;
+  }
+
+  /**
+   * Takes the values of a node and of everything below it out of the statistics of the path classes
+   * they are in now, or adds them there. A move and a rename do the first before and the second after
+   * the nodes change their path class. The cursor stays where it is.
+   */
+  private void transferValueStatistics(final long rootKey, final boolean add) {
+    if (!hasPathStatistics()) {
+      return;
+    }
+    final long cursorKey = getNodeKey();
+    moveTo(rootKey);
+    if (getKind() == NodeKind.ATTRIBUTE) {
+      transferValueStatistic(add);
+    } else {
+      final Axis nodes = new DescendantAxis(this, IncludeSelf.YES);
+      while (nodes.hasNext()) {
+        final long nodeKey = nodes.nextLong();
+        transferValueStatistic(add);
+        for (int i = 0, attributes = getAttributeCount(); i < attributes; i++) {
+          moveToAttribute(i);
+          transferValueStatistic(add);
+          moveTo(nodeKey);
+        }
+      }
+    }
+    moveTo(cursorKey);
+  }
+
+  private void transferValueStatistic(final boolean add) {
+    if (!isInPathStatistics(getKind())) {
+      return;
+    }
+    final byte[] value = getRawValue();
+    if (add) {
+      recordXmlValueStat(valuePathNodeKey(), value, getNodeKey());
+    } else {
+      removeXmlValueStat(valuePathNodeKey(), value);
+    }
   }
 
   /**
@@ -2194,6 +2260,13 @@ final class XmlNodeTrxImpl extends
             indexController.notifyBeforeStructuralChange(pendingStructuralChange);
           }
 
+          // The values leave the old path class before the record is bound: this walk moves the cursor.
+          final long renamedKey = getNodeKey();
+          if (hasPathStatistics()) {
+            renameStarted = true;
+            transferValueStatistics(renamedKey, false);
+          }
+
           // Get a TIL-owned copy via prepareRecordForModification (proper COW).
           final NameNode node =
               (NameNode) storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
@@ -2285,6 +2358,7 @@ final class XmlNodeTrxImpl extends
           // still addresses the renamed node; node2 may now address its parent.
           notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT, nodeReadOnlyTrx.getCurrentNode(),
               newPathNodeKey);
+          transferValueStatistics(renamedKey, true);
           if (pendingStructuralChange >= 0) {
             indexController.notifyAfterStructuralChange(pendingStructuralChange);
             pendingStructuralChange = -1L;
@@ -2354,19 +2428,14 @@ final class XmlNodeTrxImpl extends
         // the same cached page reference.
         final ValueNode node =
             (ValueNode) storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
-        final boolean statsOn = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+        final boolean statsOn = hasPathStatistics() && isInPathStatistics(currentKind);
         final byte[] oldBytes = statsOn
             ? node.getRawValue().clone()
             : null;
         // Remove old value from indexes before mutating the node.
         notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
-        final long oldHash = node.computeHash(bytes);
         final byte[] byteVal = getBytes(value);
-        node.setRawValue(byteVal);
-
-        nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node);
-        persistUpdatedRecord(node);
-        nodeHashing.adaptHashedWithUpdate(oldHash);
+        storeValue(node, byteVal);
 
         // Index new value.
         notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT, (ImmutableNode) node, pathNodeKey);
@@ -2385,6 +2454,26 @@ final class XmlNodeTrxImpl extends
         lock.unlock();
       }
     }
+  }
+
+  /**
+   * Gives the moved text at the cursor the value it has together with the text it joins at its new
+   * place. A move takes the values of the subtree out of every index before it changes the links and
+   * enters them again when the subtree has its new parent and its new path class. Here the text still
+   * has the former ones, so only the record and its hash change (JAPI-316).
+   */
+  void joinMovedText(final String value) {
+    storeValue((ValueNode) storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1),
+        getBytes(value));
+  }
+
+  /** Changes the value of the record at the cursor and the hashes, and no index. */
+  private void storeValue(final ValueNode node, final byte[] value) {
+    final long oldHash = node.computeHash(bytes);
+    node.setRawValue(value);
+    nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node);
+    persistUpdatedRecord(node);
+    nodeHashing.adaptHashedWithUpdate(oldHash);
   }
 
   @Override
@@ -2634,6 +2723,7 @@ final class XmlNodeTrxImpl extends
 
       validateCopyPosition(rtx.getKind(), insert);
       accountMutation();
+      final long mutationSequence = getMutationSequence();
 
       // One publication scope and one count bracket: the copy inserts its records one at a time, and
       // a count-based auto-commit between two of them would publish half of the copied subtree and
@@ -2650,6 +2740,9 @@ final class XmlNodeTrxImpl extends
         } finally {
           endCountedOperation();
         }
+      } catch (final RuntimeException | Error failure) {
+        FailedLoad.forbidCommit(this, mutationSequence, failure);
+        throw failure;
       } finally {
         endAtomicOperation();
       }
