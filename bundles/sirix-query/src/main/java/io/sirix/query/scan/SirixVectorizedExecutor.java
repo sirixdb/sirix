@@ -10382,6 +10382,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
             if (matches.length == 0)
               continue;
+            // Before the zone map: the list says which pages have the field, not which ones match.
+            if (recordBuf != null)
+              recordBuf.add((int) pk);
             // Zone-map pre-check: if the anchor field's per-page tagMin/tagMax
             // proves no row on this page can satisfy the conjunctive NumCmp
             // constraints, skip the entire page without decoding a single
@@ -10405,8 +10408,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 }
               }
             }
-            if (recordBuf != null)
-              recordBuf.add((int) pk);
             collectColumns(kv, base, matches, cp, anchorPathNodeKey, structuralSourceMatcher, batch, rtx);
             if (batch.size == 0)
               continue;

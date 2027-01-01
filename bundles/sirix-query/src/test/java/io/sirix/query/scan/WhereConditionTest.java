@@ -12,6 +12,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -278,6 +279,28 @@ final class WhereConditionTest {
     assertEquals(before, answers.subList(0, 3), "revision 1");
     assertEquals(List.of(List.of("2"), List.of("900"), List.of("2")), answers.subList(4, 7), "revision 2");
     assertEquals(before, answers.subList(7, 10), "revision 1 again");
+  }
+
+  @ParameterizedTest
+  @EnumSource
+  @Verifies("QRY-209")
+  @DisplayName("a page that no record can match by its numbers still has the field for the next query")
+  void aPageWithoutAMatchIsNotLeftOutLater(final VersioningType versioning) throws Exception {
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < MANY; i++) {
+      json.append(i == 0
+          ? ""
+          : ",").append("{\"n\":").append(i).append(",\"t\":\"x\"}");
+    }
+    store(json.append(']').toString(), versioning, false);
+    final List<String> queries = List.of("count(for $r in SRC where $r.n lt 5 and contains($r.t, 'x') return $r)",
+        "count(for $r in SRC where $r.n ge 5 return $r)", "sum(for $r in SRC where $r.n ge 0 return $r.n)");
+
+    final List<List<String>> answers = QryRows.wiredOnOneStore(fixture,
+        queries.stream().map(query -> query.replace(QryFixture.SRC, fixture.srcAt(RES, 1))).toList());
+
+    assertEquals(List.of(List.of("5"), List.of(String.valueOf(MANY - 5)),
+        List.of(String.valueOf((long) MANY * (MANY - 1) / 2))), answers);
   }
 
   /** The scan of the first query ends at its first page; the second one needs the others too. */
