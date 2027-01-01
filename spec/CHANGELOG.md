@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):
+  `xmlns=""` agrees with an element without a prefix and without a namespace, in a rename and at the end of
+  an import.
 - Add [QRY-809](QRY-query-execution.md#qry-809--a-step-that-leads-nowhere-selects-nothing): a step from a
   node that has nothing on the axis selects nothing, from a document node above all. `sdb:select-parent` and
   `sdb:path` of a document node are empty.

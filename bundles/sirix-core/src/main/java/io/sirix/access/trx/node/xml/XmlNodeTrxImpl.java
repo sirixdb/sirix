@@ -2932,7 +2932,15 @@ final class XmlNodeTrxImpl extends
   }
 
   private boolean conflictsWithCurrentBinding(final QNm name) {
-    return samePrefix(name.getPrefix()) && !name.getNamespaceURI().equals(getNamespaceURI());
+    if (!samePrefix(name.getPrefix())) {
+      return false;
+    }
+    // An element without a namespace has none, an attribute or a declaration the empty one.
+    final String uri = getNamespaceURI();
+    return !name.getNamespaceURI()
+                .equals(uri == null
+                    ? ""
+                    : uri);
   }
 
   /**
