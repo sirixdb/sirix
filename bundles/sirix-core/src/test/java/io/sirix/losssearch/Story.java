@@ -59,6 +59,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
   private int readLimit;
   private boolean dirty;
   private boolean reverted;
+  private boolean resumed;
   private Database<?> database;
   private final Map<IndexType, Integer> given = new EnumMap<>(IndexType.class);
   private final List<R> held = new ArrayList<>();
@@ -84,6 +85,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
 
   /** The index numbers a history that goes on after a crash has given. */
   final void resumed() {
+    resumed = model.head() > 0;
     for (final Revision revision : model.revisions) {
       for (final Index index : revision.indexes()) {
         given.merge(IndexType.valueOf(index.type()), index.id() + 1, Math::max);
@@ -331,7 +333,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
 
   private void truncate(final Random random) {
     pending();
-    if (model.head() < 2 || plan.storage != StorageType.FILE_CHANNEL || Scenario.READERS > 0) {
+    if (model.head() < 2 || plan.storage == StorageType.IN_MEMORY || Scenario.READERS > 0) {
       return;
     }
     final int to = 1 + random.nextInt(model.head() - 1);
@@ -350,7 +352,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     w.close();
     if (Scenario.AVOID) {
       session.close();
-      Databases.clearGlobalCaches();
+      Databases.getGlobalBufferManager().getPathSummaryCache().clear();
       session = session(database);
     }
     model.truncate(to);
@@ -468,7 +470,14 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     trace("create " + indexType + ' ' + definition.getID() + ' ' + content + ' ' + paths);
     given.put(indexType, id + 1);
     w.moveToDocumentRoot();
-    controller.createIndexes(Set.of(definition), w);
+    try {
+      controller.createIndexes(Set.of(definition), w);
+    } catch (final IllegalStateException e) {
+      if (resumed && String.valueOf(e.getMessage()).contains("allocate a fresh id")) {
+        return; // created and dropped within one revision before the crash, which no model file tells
+      }
+      throw e;
+    }
     pending();
     model.indexes.add(new Index(indexType.name(), definition.getID(), content, paths));
     dirty = true;

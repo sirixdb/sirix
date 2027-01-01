@@ -186,6 +186,10 @@ public final class AggregateSearch {
 
   private void open() {
     Databases.clearGlobalCaches();
+    begin();
+  }
+
+  private void begin() {
     database = Databases.openJsonDatabase(directory.resolve(DATABASE));
     sessions[0] = database.beginResourceSession("with");
     sessions[1] = database.beginResourceSession("without");
@@ -335,7 +339,8 @@ public final class AggregateSearch {
       both((writer, _) -> writer.truncateTo(target));
       committed.subList(target, committed.size()).clear();
       close();
-      open();
+      Databases.getGlobalBufferManager().getPathSummaryCache().clear();
+      begin();
     } else if (kind == 4) {
       drop();
       edits(random.nextInt(10));
