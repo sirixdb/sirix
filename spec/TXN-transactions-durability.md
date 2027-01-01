@@ -2258,12 +2258,12 @@ none for the cases of clause 4, each member twice at most for 10,000 inserts one
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonText.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonText.java); [BulkJsonScanner.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonScanner.java); [FusedSliceAndScan.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/FusedSliceAndScan.java); [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [JacksonJsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JacksonJsonShredder.java); [JsonPartitioner.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonPartitioner.java); [JsonBodyParser.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/JsonBodyParser.kt)
-- **Verified by:** [JsonImportRoutesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonImportRoutesPropertyTest.java); [JsonPartitionerTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonPartitionerTest.java); [NdjsonAsArrayInputStreamTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/NdjsonAsArrayInputStreamTest.java); [JsonImportTextsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonImportTextsTest.java); [JsonBodyParserTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/JsonBodyParserTest.kt)
+- **Verified by:** [SingleValueDocumentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/SingleValueDocumentTest.java); [JsonImportRoutesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonImportRoutesPropertyTest.java); [JsonPartitionerTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonPartitionerTest.java); [NdjsonAsArrayInputStreamTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/NdjsonAsArrayInputStreamTest.java); [JsonImportTextsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonImportTextsTest.java); [JsonBodyParserTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/JsonBodyParserTest.kt)
 - **Evidence class:** code+test
 - **Gap/note:** The two limits of clause 2 are those that the parser of the ordinary load always had; they are a choice, not a need of the store.
 
-1. An import of one JSON document MUST accept a text if it is one array or one object under RFC 8259 and keeps the limits
-   of clause 2, and MUST refuse every other text: a value, a separator or any other text behind the document, a missing or
+1. An import of one JSON document MUST accept a text if it is one value under RFC 8259 (an object, an array, or a single string,
+   number, boolean or null) and keeps the limits of clause 2, and MUST refuse every other text: a value, a separator or any other text behind the document, a missing or
    surplus comma or colon, a member without a value, a bracket closed by the other kind, a leading zero, a fraction or an
    exponent without digits, a literal in another spelling, a control character or an unknown escape sequence in a string, a comment.
 2. A text with more than 255 open arrays and objects, with a number of more than 1,023 characters, or with an exponent that no
@@ -2279,6 +2279,8 @@ none for the cases of clause 4, each member twice at most for 10,000 inserts one
    stands between, in front of or behind them, if the array as one document would be refused.
 7. In a text of several documents, such as line-delimited JSON, each document MUST be read by these rules, save that the next one
    may follow it.
+8. Below a node of a stored document an import adds a fragment, which MUST be an array or an object. A single value is a whole
+   document, and is taken below the document root only; inside a document the methods for one value insert it.
 
 ### TXN-923 — Where the members of a fragment without its root stand
 

@@ -43,9 +43,6 @@ public final class Rfc8259 {
         : text);
     try {
       reader.blanks();
-      if (reader.peek() != '[' && reader.peek() != '{') {
-        return null;
-      }
       reader.value();
       reader.blanks();
       return reader.at == reader.text.length()

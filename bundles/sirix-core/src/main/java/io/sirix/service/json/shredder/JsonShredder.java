@@ -190,10 +190,22 @@ public final class JsonShredder implements Callable<Long> {
           case END_OBJECT -> endReached = processEndObject();
           case BEGIN_ARRAY -> insertedRootNodeKey = processBeginArray(insertedRootNodeKey);
           case END_ARRAY -> endReached = processEndArray();
-          case STRING -> insertedRootNodeKey = processString(insertedRootNodeKey);
-          case BOOLEAN -> insertedRootNodeKey = processBoolean(insertedRootNodeKey);
-          case NULL -> insertedRootNodeKey = processNull(insertedRootNodeKey);
-          case NUMBER -> insertedRootNodeKey = processNumber(insertedRootNodeKey);
+          case STRING -> {
+            insertedRootNodeKey = processString(insertedRootNodeKey);
+            endReached = level == 0;
+          }
+          case BOOLEAN -> {
+            insertedRootNodeKey = processBoolean(insertedRootNodeKey);
+            endReached = level == 0;
+          }
+          case NULL -> {
+            insertedRootNodeKey = processNull(insertedRootNodeKey);
+            endReached = level == 0;
+          }
+          case NUMBER -> {
+            insertedRootNodeKey = processNumber(insertedRootNodeKey);
+            endReached = level == 0;
+          }
           default -> {
           }
           // Node kind not known.
