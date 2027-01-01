@@ -7,3 +7,17 @@
 - Why tests missed it: the property test left nodes beside the root element out, with a reference to #1652, and the example of a comment behind the root used a resource without hashes.
 - Regression test: `XmlTopLevelNodeDiffTest` (`:sirix-core:test`); `XmlDiffScriptPropertyTest`, `XmlDiffScriptTest` (`:sirix-query:test`).
 - Lesson: an input that a property test leaves out because of a known fault hides every other fault of that input too. Remove the exception in the change that repairs the fault, and look at what else appears. See [LESSONS](../LESSONS.md).
+
+## Review follow-up: repeated top-level searches
+
+Root replacement also searched the ordered old child list once per new child, and searched both
+child lists once per diff tuple. Retaining 10,000 comments beside a replaced root therefore required
+about 50 million position comparisons. The lookup work must grow linearly with the top-level nodes
+and diff tuples while preserving the QRY-901 script, including the absent-node position of -1.
+
+The ordered lists served both iteration and lookup; a primitive old-key position map and new-key
+membership set now serve lookup while the lists retain the original iteration order. Existing
+`XmlDiffScriptTest.theNodesThatStayBesideAReplacedRootElementAreNotWritten` cases check operations
+and replay beside comments and processing instructions on both sides, including inserted nodes.
+Those behavior tests could not expose quadratic work: their small inputs and output assertions
+cover correctness rather than scaling. No failing-before performance measurement is claimed.
