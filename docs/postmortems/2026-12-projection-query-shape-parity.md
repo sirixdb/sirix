@@ -43,5 +43,6 @@ Mutation testing and broad regression remain CI responsibilities; no local PIT j
 
 The repair aligns with the vision's exact-answer and revision-specific derived-state rules:
 unsupported scalar atomization reaches document execution, and the root-kind cache is scoped
-to one immutable revision. Live writers bypass that cache and retain their cursor position.
+to one immutable revision. Live writers follow the
+[state-scoped root-check contract in TXN-914](../../spec/TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
 There is no new configuration default or persisted format. Admission adds no per-row allocation.

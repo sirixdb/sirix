@@ -1508,7 +1508,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Decline an ORDERING comparison over a column that holds JSON {@code null}.
+   * Admit predicates under TXN-914 in {@code spec/TXN-transactions-durability.md}. Live writers
+   * decline predicates before consulting committed field shapes; committed readers check array
+   * representability and ordering comparisons over JSON {@code null}.
    *
    * <p>
    * JSONiq gives null a total comparison order: it is equal only to itself, and for
