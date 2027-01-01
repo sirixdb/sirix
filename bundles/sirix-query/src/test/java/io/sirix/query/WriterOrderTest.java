@@ -119,9 +119,11 @@ final class WriterOrderTest {
    * that first one can take them, and never waits for somebody who waits for them.
    */
   @ParameterizedTest
-  @CsvSource({"2, false", "2, true", "5, false", "5, true"})
-  void whoWaitsHoldsNothingThatComesLater(final int resources, final boolean reversed) throws InterruptedException {
-    final List<Target> ordered = inOrder().subList(0, resources);
+  @CsvSource({"ar as, false", "ar as, true", "xr yr, false", "xr yr, true", "ar as br xr yr, false",
+      "ar as br xr yr, true"})
+  void whoWaitsHoldsNothingThatComesLater(final String resources, final boolean reversed) throws InterruptedException {
+    final List<Target> ordered =
+        inOrder().stream().filter(target -> resources.contains(target.database() + target.resource())).toList();
     final List<Target> updates = new ArrayList<>(ordered);
     if (reversed) {
       Collections.reverse(updates);
