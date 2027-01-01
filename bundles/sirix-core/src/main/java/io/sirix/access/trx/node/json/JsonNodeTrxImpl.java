@@ -1466,6 +1466,7 @@ final class JsonNodeTrxImpl extends
       final A admitted = admission.get();
       try {
         load.run(admitted);
+        recordLoadedDocument();
       } catch (final IOException | RuntimeException | Error failure) {
         markRollbackOnly(failure);
         throw failure;
@@ -1473,6 +1474,21 @@ final class JsonNodeTrxImpl extends
     } finally {
       endAtomicOperation();
     }
+  }
+
+  /**
+   * The loader writes its records without the operations of this class, so the document it has built
+   * enters the log of the commit here, as the one insertion it is (FMT-218).
+   */
+  private void recordLoadedDocument() {
+    if (!resourceSession.getResourceConfig().storeDiffs()) {
+      return;
+    }
+    final long cursor = getNodeKey();
+    if (moveToDocumentRoot() && moveToFirstChild()) {
+      adaptUpdateOperationsForInsert(getDeweyID(), getNodeKey());
+    }
+    moveTo(cursor);
   }
 
   void bulkAccountRecord(final int mutations) {

@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity). A change file holds every change of its
+  commit, also what a bulk import has built, or the commit writes none.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
   kept in memory under a revision number.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction
