@@ -215,6 +215,43 @@ final class FailedLoadTest {
     return new AbstractShredder(writer, InsertPosition.AS_FIRST_CHILD) {};
   }
 
+  /** Clause 1 for a copy whose source cannot be read to its end. */
+  @ParameterizedTest
+  @EnumSource(value = InsertPosition.class, names = {"AS_FIRST_CHILD", "AS_LEFT_SIBLING", "AS_RIGHT_SIBLING"})
+  void anXmlCopyThatBreaksOffCommitsNothing(final InsertPosition position) {
+    try (final XmlResourceSession sources = xmlResource("source", "<s k=\"v\"><t/></s>");
+        final XmlNodeReadOnlyTrx source = sources.beginNodeReadOnlyTrx()) {
+      assertTrue(source.moveToFirstChild());
+      nothingIsLeft(writer -> {
+        moveToRootElement(writer);
+        assertTrue(writer.moveToFirstChild());
+      }, SirixIOException.class, writer -> {
+        final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class, delegatesTo(sources.beginNodeReadOnlyTrx()));
+        doThrow(new SirixIOException("the source cannot be read")).when(reader).moveToFirstChild();
+        copy(writer, failing(source, sources, reader), position);
+      });
+    }
+  }
+
+  /** Clause 2 for a copy: the first node of the source cannot be read. */
+  @Test
+  void anXmlCopyThatCannotStartCostsNothing() {
+    try (final XmlResourceSession sources = xmlResource("source", "<s/>");
+        final XmlNodeReadOnlyTrx source = sources.beginNodeReadOnlyTrx();
+        final XmlResourceSession session = xmlResource("target", DOCUMENT);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      assertTrue(source.moveToFirstChild());
+      moveToRootElement(writer);
+      writer.insertCommentAsFirstChild("mine");
+      final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class, delegatesTo(sources.beginNodeReadOnlyTrx()));
+      doThrow(new SirixIOException("the source cannot be read")).when(reader).getName();
+      assertThrows(SirixIOException.class,
+          () -> copy(writer, failing(source, sources, reader), InsertPosition.AS_RIGHT_SIBLING));
+      writer.commit();
+      assertEquals(describe(xmlResource("expected", "<!--c--><r><!--mine--><a/></r>")), describe(session));
+    }
+  }
+
   /** Clause 1 for an update that compares the document with a file and breaks off. */
   @Test
   void anXmlUpdateThatBreaksOffCommitsNothing() {
@@ -363,7 +400,7 @@ final class FailedLoadTest {
 
   /** Clause 1 for the copy of a resource, a subtree copy at each position and a difference import. */
   @ParameterizedTest
-  @ValueSource(strings = {"RESOURCE", "DIFFERENCE"})
+  @ValueSource(strings = {"RESOURCE", "AS_FIRST_CHILD", "AS_LEFT_SIBLING", "AS_RIGHT_SIBLING", "DIFFERENCE"})
   void aJsonSourceThatCannotBeReadCommitsNothing(final String copy) {
     try (final JsonResourceSession sources = jsonResource("source", "[7,8,[\"s\"]]");
         final JsonNodeReadOnlyTrx source = sources.beginNodeReadOnlyTrx()) {
@@ -410,6 +447,22 @@ final class FailedLoadTest {
       return "s";
     }).when(reader).getValue();
     JsonFMSE.createInstance().diff(writer, reader);
+  }
+
+  /** Clause 2 for a JSON copy: the first node of the source cannot be read. */
+  @Test
+  void aJsonCopyThatCannotStartCostsNothing() {
+    try (final JsonResourceSession sources = jsonResource("source", "[\"s\"]");
+        final JsonNodeReadOnlyTrx source = sources.beginNodeReadOnlyTrx()) {
+      source.moveToFirstChild();
+      source.moveToFirstChild();
+      nothingIsLost(writer -> {
+        final JsonNodeReadOnlyTrx reader = mock(JsonNodeReadOnlyTrx.class, delegatesTo(sources.beginNodeReadOnlyTrx()));
+        doThrow(new SirixIOException("the source cannot be read")).when(reader).getValue();
+        writer.moveToFirstChild();
+        writer.copySubtreeAsRightSibling(failing(source, sources, reader));
+      });
+    }
   }
 
   private <T extends RuntimeException> T nothingIsLeftOfJson(final Class<T> expected,
