@@ -335,6 +335,10 @@ public final class EngineWorkCounters {
   public static final WorkCounter REPEATED_NAME_MEMBER_READS = WorkCounter.alwaysOn("json.repeatedNameMemberReads",
       "one member of an object read to look for a repeated name", RepeatedNames::membersRead);
 
+  /** Those of them that were not read with four unchecked reads. */
+  public static final WorkCounter REPEATED_NAME_CHECKED_READS = WorkCounter.alwaysOn("json.repeatedNameCheckedReads",
+      "one of these members read by the methods of its page or as an object", RepeatedNames::checkedReads);
+
   public static final List<WorkCounter> HOT_POSTINGS = List.of(POSTING_DELTA_WRITES, POSTING_DELTA_FOLDS);
 
   // ===== Batched page reads (FILE_CHANNEL) ==================================

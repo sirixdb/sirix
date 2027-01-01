@@ -12,6 +12,7 @@ import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NodeFieldLayout;
+import io.sirix.page.PageLayout;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -43,6 +44,16 @@ import static java.util.Objects.requireNonNull;
 public final class RepeatedNames {
 
   private static final AtomicLong MEMBERS_READ = new AtomicLong();
+  private static final AtomicLong CHECKED_READS = new AtomicLong();
+
+  /**
+   * All memory. A record is checked against the end of its page once, not with each of its four
+   * reads.
+   */
+  private static final MemorySegment MEMORY = MemorySegment.NULL.reinterpret(Long.MAX_VALUE);
+
+  /** More bytes than lie between the start of a record and the end of the last field that is read. */
+  private static final int RECORD_REACH = 320;
 
   private static final int ARRAY_MEMBER = NodeKind.OBJECT_NAMED_ARRAY.getId();
 
@@ -86,6 +97,14 @@ public final class RepeatedNames {
   /** Members read to find a repeated name, by all transactions. One update for each walk. */
   public static long membersRead() {
     return MEMBERS_READ.get();
+  }
+
+  /**
+   * Those of {@link #membersRead} that were no record in the middle of its page, which costs several
+   * times as much.
+   */
+  public static long checkedReads() {
+    return CHECKED_READS.get();
   }
 
   /**
@@ -203,7 +222,7 @@ public final class RepeatedNames {
       LongOpenHashSet classes = readClasses[i];
       if (classes == null) {
         classes = new LongOpenHashSet();
-        if (readMembers(memberKey, NULL_KEY, classes) == OUT_OF_REACH) {
+        if (readMembers(memberKey, classes) == OUT_OF_REACH) {
           readInVain[i] = true;
           return OUT_OF_REACH;
         }
@@ -222,33 +241,45 @@ public final class RepeatedNames {
     }
     readObjects[slot] = objectKey;
     readClasses[slot] = null;
-    final int found = readMembers(memberKey, pathKey, null);
+    final int found = readMembers(memberKey, null);
     readInVain[slot] = found == OUT_OF_REACH;
     return found;
   }
 
   /**
-   * Read the path classes of the members on both sides of a new one straight from the pages of the
-   * transaction's log. The new member is on such a page, and so is each neighbour that it was linked
-   * to.
+   * Read the members on both sides of a new one straight from the pages of the transaction's log. The
+   * new member is on such a page, and so is each neighbour that it was linked to.
    *
    * @param newKey the member that just came
-   * @param wantedPath the class to look for, or {@code NULL_KEY}
-   * @param all takes the class of each member, or {@code null}
+   * @param all takes the path class of each other member; {@code null} to look for the name of the
+   *        new one only
    */
-  private int readMembers(final long newKey, final long wantedPath, final @Nullable LongOpenHashSet all) {
+  private int readMembers(final long newKey, final @Nullable LongOpenHashSet all) {
     final long before = membersRead;
     if (!takePage(newKey >> Constants.NDP_NODE_COUNT_EXPONENT)) {
       return OUT_OF_REACH;
     }
+    final int slot = StorageEngineReader.recordPageOffset(newKey);
+    final KeyValueLeafPage page = requireNonNull(changed);
+    final DataRecord record = page.getRecord(slot);
+    final int name;
+    final long left;
+    final long right;
+    if (record == null) {
+      name = page.getSlotNameKey(slot);
+      left = page.getSlotSiblingKey(slot, false);
+      right = page.getSlotSiblingKey(slot, true);
+    } else {
+      name = ((NameNode) record).getLocalNameKey();
+      left = ((StructNode) record).getLeftSiblingKey();
+      right = ((StructNode) record).getRightSiblingKey();
+    }
     int result = ABSENT;
-    final long left = siblingOf(newKey, false);
-    final long right = siblingOf(newKey, true);
     if (left != NULL_KEY) {
-      result = follow(left, false, wantedPath, all);
+      result = follow(left, false, name, all);
     }
     if (result == ABSENT && right != NULL_KEY) {
-      result = follow(right, true, wantedPath, all);
+      result = follow(right, true, name, all);
     }
     pageOfLog = NULL_KEY;
     changed = null;
@@ -257,37 +288,32 @@ public final class RepeatedNames {
     return result;
   }
 
-  /** A sibling of the new member, whose record is in the changed half of the page taken last. */
-  private long siblingOf(final long key, final boolean right) {
-    final int slot = StorageEngineReader.recordPageOffset(key);
-    final KeyValueLeafPage page = requireNonNull(changed);
-    DataRecord record = page.getRecord(slot);
-    if (record == null) {
-      if (page.getSlotNodeKindId(slot) != 0) {
-        return page.getSlotSiblingKey(slot, right);
-      }
-      record = storage.getRecord(key, IndexType.DOCUMENT, -1);
-    }
-    final StructNode member = (StructNode) record;
-    return right
-        ? member.getRightSiblingKey()
-        : member.getLeftSiblingKey();
-  }
-
-  private int follow(final long start, final boolean right, final long wantedPath,
-      final @Nullable LongOpenHashSet all) {
+  /**
+   * Read one member after the other. Two members of an object have one path class if they have one
+   * name, and comparing the stored bytes of the name needs no decoding.
+   */
+  private int follow(final long start, final boolean right, final int wantedName, final @Nullable LongOpenHashSet all) {
+    final long encodedName = DeltaVarIntCodec.encodedSigned(wantedName);
+    final int behindName = Long.numberOfLeadingZeros(encodedName | 1L) & -Byte.SIZE;
+    final long wantedBytes = encodedName << behindName;
     long key = start;
     long read = 0;
     // What stays the same for many members is kept beside the loop: each of them costs four reads.
+    // Nothing writes to the pages meanwhile, and the log keeps them in memory until the commit.
     KeyValueLeafPage changedPage = null;
     KeyValueLeafPage completePage = null;
     long wordOfSlots = -1L;
     long inChanged = 0L;
     long inComplete = 0L;
+    long changedAt = 0L;
+    long completeAt = 0L;
+    long changedLast = Long.MIN_VALUE;
+    long completeLast = Long.MIN_VALUE;
     int kindOfFields = -1;
-    int pathField = -1;
-    int nextField = -1;
-    int fieldCount = 0;
+    int fieldsAt = 0;
+    int nameShift = 0;
+    int pathShift = 0;
+    int nextShift = 0;
     int result = ABSENT;
     do {
       if (key >> 6 != wordOfSlots) {
@@ -302,47 +328,68 @@ public final class RepeatedNames {
         final int word = StorageEngineReader.recordPageOffset(key) >>> 6;
         inChanged = changedPage.getInlineRecords(word);
         inComplete = completePage.getInlineRecords(word);
+        if (inChanged != 0) {
+          changedAt = changedPage.getSlottedPage().address();
+          changedLast = lastStart(changedPage.getSlottedPage());
+        }
+        if (inComplete != 0) {
+          completeAt = completePage.getSlottedPage().address();
+          completeLast = lastStart(completePage.getSlottedPage());
+        }
       }
       final int slot = StorageEngineReader.recordPageOffset(key);
       // The changed half of a page need not hold the records that did not change.
       KeyValueLeafPage page = requireNonNull(changedPage);
       boolean inline = (inChanged >>> key & 1L) != 0;
+      long pageAt = changedAt;
+      long last = changedLast;
       DataRecord record = page.getRecord(slot);
       if (record == null && !inline) {
         page = requireNonNull(completePage);
         inline = (inComplete >>> key & 1L) != 0;
+        pageAt = completeAt;
+        last = completeLast;
         record = page.getRecord(slot);
       }
+      read++;
       final int kindId;
+      final boolean isWanted;
       final long pathKey;
       final long next;
-      if (record == null && inline) {
+      final long at;
+      if (record == null && inline && (at = pageAt + PageLayout.getRecordOffset(MEMORY, pageAt, slot)) <= last) {
         // The kind and the places of the first seven fields, which all named records have: one read.
-        final MemorySegment bytes = page.getSlottedPage();
-        final int base = page.getInlineRecordStart(slot);
-        final long head = bytes.get(LE.LONG, base);
+        final long head = MEMORY.get(LE.LONG, at);
         kindId = (int) head & 0xFF;
         if (kindId != kindOfFields) {
+          final int name = NodeFieldLayout.nameKeyFieldIndexForKind(kindId);
+          if (name < 0) {
+            result = OUT_OF_REACH;
+            break;
+          }
           kindOfFields = kindId;
-          pathField = NodeFieldLayout.pathNodeKeyFieldIndexForKind(kindId);
-          nextField = right
+          fieldsAt = 1 + NodeFieldLayout.fieldCountForKind(kindId);
+          nameShift = shiftOf(name);
+          pathShift = shiftOf(NodeFieldLayout.pathNodeKeyFieldIndexForKind(kindId));
+          nextShift = shiftOf(right
               ? NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId)
-              : NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId);
-          fieldCount = NodeFieldLayout.fieldCountForKind(kindId);
+              : NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId));
         }
-        if (pathField < 0 || nextField < 0) {
-          result = OUT_OF_REACH;
-          break;
-        }
-        final int fields = base + 1 + fieldCount;
-        pathKey = DeltaVarIntCodec.decodeNearKeyFromSegment(bytes, fields + placeOf(head, pathField), key);
-        next = DeltaVarIntCodec.decodeNearKeyFromSegment(bytes, fields + placeOf(head, nextField), key);
+        final long fields = at + fieldsAt;
+        isWanted = MEMORY.get(LE.LONG, fields + (head >>> nameShift & 0xFF)) << behindName == wantedBytes;
+        pathKey = all == null
+            ? NULL_KEY
+            : DeltaVarIntCodec.decodeNearKeyFromSegment(MEMORY, fields + (head >>> pathShift & 0xFF), key);
+        next = DeltaVarIntCodec.decodeNearKeyFromSegment(MEMORY, fields + (head >>> nextShift & 0xFF), key);
       } else if (record == null && page.getSlotNodeKindId(slot) != 0) {
         // A long value has its record next to the page, which is in memory as well.
+        CHECKED_READS.incrementAndGet();
         kindId = page.getSlotNodeKindId(slot);
+        isWanted = page.getSlotNameKey(slot) == wantedName;
         pathKey = page.getObjectKeyPathNodeKeyFromSlot(slot, key);
         next = page.getSlotSiblingKey(slot, right);
       } else {
+        CHECKED_READS.incrementAndGet();
         if (record == null) {
           record = storage.getRecord(key, IndexType.DOCUMENT, -1);
         }
@@ -351,22 +398,22 @@ public final class RepeatedNames {
           break;
         }
         kindId = member.getKind().getId();
+        isWanted = name.getLocalNameKey() == wantedName;
         pathKey = name.getPathNodeKey();
         next = right
             ? member.getRightSiblingKey()
             : member.getLeftSiblingKey();
       }
-      read++;
-      final long namePath = kindId == ARRAY_MEMBER
-          ? classOfArray(pathKey)
-          : pathKey;
-      if (namePath == NULL_KEY) {
-        result = OUT_OF_REACH;
-        break;
-      }
       if (all != null) {
+        final long namePath = kindId == ARRAY_MEMBER
+            ? classOfArray(pathKey)
+            : pathKey;
+        if (namePath == NULL_KEY) {
+          result = OUT_OF_REACH;
+          break;
+        }
         all.add(namePath);
-      } else if (namePath == wantedPath) {
+      } else if (isWanted) {
         result = PRESENT;
         break;
       }
@@ -374,6 +421,23 @@ public final class RepeatedNames {
     } while (key != NULL_KEY);
     membersRead += read;
     return result;
+  }
+
+  /**
+   * Where the last record may start of which every field that is read lies in the page. One behind it
+   * is read by the methods of the page, which check each access.
+   */
+  private static long lastStart(final MemorySegment page) {
+    return page.isNative()
+        ? page.address() + page.byteSize() - RECORD_REACH
+        : Long.MIN_VALUE;
+  }
+
+  /**
+   * Which bits of the first eight bytes of a record say where a field starts behind the field table.
+   */
+  private static int shiftOf(final int field) {
+    return (field + 1) << 3;
   }
 
   /** Take both halves of a page of the document, if this transaction has changed it. */
@@ -386,11 +450,6 @@ public final class RepeatedNames {
     changed = (KeyValueLeafPage) pages.getModified();
     complete = (KeyValueLeafPage) pages.getComplete();
     return true;
-  }
-
-  /** Where a field starts behind the field table, out of the first eight bytes of its record. */
-  private static int placeOf(final long head, final int field) {
-    return (int) (head >>> ((field + 1) << 3)) & 0xFF;
   }
 
   /**

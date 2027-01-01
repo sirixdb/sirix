@@ -54,6 +54,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class RepeatedNameFlagPropertyTest {
 
+  /** The last two have the same hash, and the class of the empty one keeps no key of its name. */
+  private static final List<String> NAMES = List.of("a", "", "Aa", "BB");
+
   private static final String RESOURCE = "resource";
 
   /**
@@ -423,7 +426,7 @@ class RepeatedNameFlagPropertyTest {
   // ------------------------------------------------------------------ generators
 
   private static String name(final int value) {
-    return String.valueOf((char) ('a' + value % 4));
+    return NAMES.get(value % 4);
   }
 
   private static ObjectRecordValue<?> value(final int value) {
@@ -463,8 +466,8 @@ class RepeatedNameFlagPropertyTest {
         : Arbitraries.oneOf(leaf, Arbitraries.lazy(() -> object(depth - 1, distinct)),
             Arbitraries.lazy(() -> object(depth - 1, distinct)).map(element -> "[" + element + "]"));
     final Arbitrary<List<String>> names = distinct
-        ? Arbitraries.of("a", "b", "c", "d").list().uniqueElements().ofMaxSize(4)
-        : Arbitraries.of("a", "b", "c", "d", "\\u0061").list().ofMaxSize(4);
+        ? Arbitraries.of(NAMES).list().uniqueElements().ofMaxSize(4)
+        : Arbitraries.of("a", "", "Aa", "BB", "\\u0061").list().ofMaxSize(4);
     return Combinators.combine(names, value.list().ofSize(4)).as((keys, values) -> {
       final List<String> members = new ArrayList<>();
       for (int i = 0; i < keys.size(); i++) {

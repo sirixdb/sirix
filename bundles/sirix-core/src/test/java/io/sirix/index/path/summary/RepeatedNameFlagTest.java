@@ -23,6 +23,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.StringReader;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -148,6 +150,80 @@ final class RepeatedNameFlagTest {
       moveToElement(wtx, 2);
       wtx.insertObjectRecordAsLastChild("s", new NumberValue(3));
       assertEquals(Set.of("/[]/s"), flags(wtx));
+    }
+  }
+
+  /**
+   * The names have keys of one to five stored bytes, two of them the same hash and one no character.
+   * Each one comes into an object that has all the others, and into one that has it as well.
+   */
+  @Test
+  void eachNameIsToldFromTheOthers() {
+    final List<String> names = List.of("", "0", "1", "a", "Aa", "BB", "abc", "abd", "abcd", "abce", "abcdef", "abcdeg",
+        "polygenelubricants", "value");
+    final StringBuilder json = new StringBuilder("[{\"first\":1");
+    for (final String name : names) {
+      json.append(",\"").append(name).append("\":1");
+    }
+    json.append('}');
+    for (final String missing : names) {
+      json.append(",{\"first\":1");
+      for (final String name : names) {
+        if (!name.equals(missing)) {
+          json.append(",\"").append(name).append("\":1");
+        }
+      }
+      json.append('}');
+    }
+    try (final JsonNodeTrx wtx = stored(json.append(']').toString())) {
+      for (int i = 0; i < names.size(); i++) {
+        moveToElement(wtx, i + 1);
+        wtx.insertObjectRecordAsLastChild(names.get(i), new NumberValue(1));
+      }
+      assertEquals(Set.of(), flags(wtx), "each object lacked the name");
+      final Set<String> expected = new HashSet<>();
+      for (int i = 0; i < names.size(); i++) {
+        moveToMember(wtx, 0, i / 2);
+        wtx.insertObjectRecordAsRightSibling(names.get(i), new NumberValue(1));
+        expected.add("/[]/" + names.get(i));
+        assertEquals(expected, flags(wtx), names.get(i));
+      }
+    }
+  }
+
+  /** The objects have different sizes, so some have a member in the last bytes of a page. */
+  @Test
+  void aMemberAtTheEndOfAPageIsSeen() {
+    final int objects = 400;
+    final StringBuilder json = new StringBuilder("[{\"absent\":1");
+    for (int i = 0; i < objects; i++) {
+      json.append(",\"p").append(i).append("\":1");
+    }
+    json.append('}');
+    for (int i = 0; i < objects; i++) {
+      json.append(",{\"x\":1,\"p")
+          .append(i)
+          .append("\":\"")
+          .append("text ".repeat(10 + i % 13))
+          .append("\",\"y\":\"")
+          .append("more ".repeat(10 + i % 7))
+          .append("\"}");
+    }
+    try (final JsonNodeTrx wtx = stored(json.append(']').toString())) {
+      final long before = RepeatedNames.checkedReads();
+      for (int i = 0; i < objects; i++) {
+        moveToElement(wtx, i + 1);
+        wtx.insertObjectRecordAsLastChild("absent", new NumberValue(1));
+      }
+      assertEquals(Set.of(), flags(wtx));
+      final Set<String> expected = new HashSet<>();
+      for (int i = 0; i < objects; i++) {
+        moveToElement(wtx, i + 1);
+        wtx.insertObjectRecordAsFirstChild("p" + i, new NumberValue(1));
+        expected.add("/[]/p" + i);
+      }
+      assertEquals(expected, flags(wtx));
+      assertTrue(RepeatedNames.checkedReads() > before, "fixture: a member at the end of a page");
     }
   }
 

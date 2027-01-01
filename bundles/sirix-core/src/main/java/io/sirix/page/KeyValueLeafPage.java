@@ -3545,26 +3545,48 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /**
    * Which of 64 neighbouring slots have their record in {@link #getSlottedPage()}. A reader of many
-   * records takes this once for all of them.
+   * records takes this once for all of them, and can then read them there.
    *
    * @param word the slots from {@code 64 * word} on, 0-15
    * @return a bit for each slot, the lowest one for the first slot
    */
   public long getInlineRecords(final int word) {
     final MemorySegment page = slottedPage;
-    return page == null
-        ? 0L
-        : PageLayout.getBitmapWord(page, word);
+    if (page == null) {
+      return 0L;
+    }
+    final long records = PageLayout.getBitmapWord(page, word);
+    final LazyChunkedBody lazy = lazyChunkedBody;
+    if (lazy != null) {
+      for (long left = records; left != 0; left &= left - 1) {
+        lazy.ensureChunkFor(this, (word << 6) + Long.numberOfTrailingZeros(left));
+      }
+    }
+    return records;
   }
 
   /**
-   * Where the record of a slot starts in {@link #getSlottedPage()}. A reader of several fields of a
-   * record takes this once instead of one lookup for each field.
+   * Read the name key of a slot straight from the slot bytes, without binding a flyweight or moving a
+   * transaction cursor.
    *
-   * @param slotNumber a slot that {@link #getInlineRecords} has a bit for
+   * @param slotNumber the slot index (0-1023)
+   * @return the key of the name in the dictionary of its kind
+   * @throws IllegalStateException if the slot holds no record of a kind with a name
    */
-  public int getInlineRecordStart(final int slotNumber) {
-    return PageLayout.HEAP_START + heapOffsetOf(slottedPage, slotNumber);
+  public int getSlotNameKey(final int slotNumber) {
+    final MemorySegment sp = scanRecordSegment(slotNumber);
+    if (sp == null) {
+      throw new IllegalStateException("No record in slot " + slotNumber);
+    }
+    final long recordBase = scanRecordBase(sp, slotNumber);
+    final int kindId = sp.get(ValueLayout.JAVA_BYTE, recordBase) & 0xFF;
+    final int fieldIndex = NodeFieldLayout.nameKeyFieldIndexForKind(kindId);
+    if (fieldIndex < 0) {
+      throw new IllegalStateException("A record of kind " + kindId + " has no name");
+    }
+    final int fieldOffset = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fieldIndex) & 0xFF;
+    return DeltaVarIntCodec.decodeSignedFromSegment(sp,
+        recordBase + 1 + NodeFieldLayout.fieldCountForKind(kindId) + fieldOffset);
   }
 
   /**

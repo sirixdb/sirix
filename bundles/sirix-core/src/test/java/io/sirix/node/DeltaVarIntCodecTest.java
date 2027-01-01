@@ -104,6 +104,21 @@ class DeltaVarIntCodecTest {
     }
   }
 
+  @Test
+  void theBytesOfASignedValueAreThoseThatAreWritten() {
+    final int[] values = {0, 1, -1, 63, -64, 64, -65, 8_191, -8_192, 8_192, 1_048_575, 1_048_576, -1_048_577,
+        134_217_727, 134_217_728, Integer.MAX_VALUE, Integer.MIN_VALUE};
+    try (Arena arena = Arena.ofConfined()) {
+      for (final int value : values) {
+        final MemorySegment written = arena.allocate(Long.BYTES);
+        final int width = DeltaVarIntCodec.writeSignedToSegment(written, 0, value);
+        final long bytes = DeltaVarIntCodec.encodedSigned(value);
+        assertEquals(written.get(LE.LONG, 0), bytes, () -> "value " + value);
+        assertEquals(width, Math.max(1, (71 - Long.numberOfLeadingZeros(bytes)) / 8), () -> "value " + value);
+      }
+    }
+  }
+
   /**
    * A near key is read as written: any distance, whatever follows it, up to the end of the memory.
    */
