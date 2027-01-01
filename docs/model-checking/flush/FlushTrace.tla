@@ -23,6 +23,7 @@ Observed ==
   \/ E("JoinFails", Is("Join", Join /\ failed'))
   \/ E("SerializerDies", Is("SerializerDies", SerializerDies))
   \/ E("OtherStarts", Is("OtherStarts", OtherStarts))
+  \/ E("CoordinatorDies", CoordinatorDies /\ act' = "CoordinatorDies")
   \/ E("Reported", (Is("TimeOut", TimeOut) \/ Is("Cancel", Cancel) \/ Is("GivePermitBack", GivePermitBack)
                     \/ (f = "end" /\ UNCHANGED vars /\ act' = "-")))
   \/ E("Stands", Stand /\ act' = "Stand")
@@ -34,6 +35,7 @@ Silent ==
   /\ \/ Is("Submit", Submit /\ f' = "insert") \/ Is("Finish", Finish) \/ Is("SubmitWindow", SubmitWindow)
      \/ Is("TakeWindow", TakeWindow) \/ Is("DoWindow", DoWindow) \/ Is("FinishTask", FinishTask)
      \/ Is("TimeOut", TimeOut) \/ Is("GiveUp", GiveUp)
+     \/ (CoordinatorReplaced /\ act' = "CoordinatorReplaced")
      \/ (failed /\ Is("AcquireStart", AcquireStart))
 TSpec == Init /\ l = 1 /\ act = "-" /\ TLCSet(1, 1) /\ [][Observed \/ Silent]_tvars
 

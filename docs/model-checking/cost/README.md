@@ -150,6 +150,31 @@ the frames.
 - Wherever both sides complete, their data files have the same size.
 - Each row is one run.
 
+## A writer that finds a place for its flush
+
+Before is the merge of `aa29328a9` (`4a43868d`), after is the repair of TXN-708 for a writer without a place. Each number is the smallest of the runs after a warm-up.
+
+| operation | bytecodes | volatile accesses | atomic calls | allocations | channel forces | channel writes | channel reads | bytes written | bytes allocated by the thread |
+|---|---|---|---|---|---|---|---|---|---|
+| FILE_CHANNEL commit of 1 records | 6,544,002 → 6,543,827 | 20,869 | 4,032 → 4,024 | 1,007 | 4 | 12 | 38 | 21,968 | 386,872 → 387,144 |
+| FILE_CHANNEL commit of 200 records | 12,479,086 → 12,478,930 | 37,722 → 37,720 | 42,340 → 42,328 | 12,177 | 4 | 12 | 38 | 22,128 | 1,290,256 → 1,290,416 |
+| FILE_CHANNEL commit of 20000 records | 796,064,430 → 796,064,691 | 2,487,076 | 4,187,865 → 4,187,871 | 1,216,674 | 4 | 12 | 63 | 40,528 | 97,116,192 → 96,637,968 |
+| FILE_CHANNEL commit of 1000 records with background flushes, times 1 | 45,191,941 → 45,191,943 | 137,745 | 207,000 → 207,004 | 60,023 | 4 | 12 | 45 | 30,528 | 5,014,752 → 4,990,880 |
+| FILE_CHANNEL commit of 1000 records with background flushes, times 5 | 203,603,782 → 203,475,526 | 628,369 | 1,042,696 → 1,042,708 | 302,160 | 4 | 20 | 49 | 36,576 | 24,621,872 → 24,501,936 |
+| MEMORY_MAPPED commit of 1 records | 6,522,867 → 6,522,796 | 20,805 | 3,557 → 3,555 | 990 | 4 | 8 | 18 | 18,896 | 382,648 → 382,768 |
+| MEMORY_MAPPED commit of 200 records | 12,246,812 → 12,246,831 | 37,656 → 37,658 | 41,982 → 41,989 | 12,160 | 4 | 8 | 18 | 19,056 | 1,279,712 → 1,274,760 |
+| MEMORY_MAPPED commit of 20000 records | 796,769,482 → 796,769,220 | 2,486,901 | 4,187,083 → 4,187,072 | 1,216,638 | 4 | 8 | 22 | 37,456 | 97,747,576 → 97,267,792 |
+| MEMORY_MAPPED commit of 1000 records with background flushes, times 1 | 45,169,811 → 45,169,768 | 137,679 | 206,621 → 206,620 | 60,005 | 4 | 8 | 22 | 27,456 | 5,042,760 → 5,018,824 |
+| MEMORY_MAPPED commit of 1000 records with background flushes, times 5 | 203,187,703 → 203,187,737 | 628,275 → 628,274 | 1,042,298 → 1,042,310 | 302,138 | 4 | 16 | 22 | 33,504 | 24,782,904 → 24,662,568 |
+| 1000 times take a free place in the queue of the flushes | 43,000 → 32,000 | 0 | 2,000 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- Taking a free place reads the clock once instead of twice and executes 32 bytecodes instead of 43, with the same two atomic calls and no
+  allocation. With `SCOPE=product` the calls inside the semaphore of the JDK are not counted; it is asked once, as before.
+- Allocations, forces, channel calls and written bytes are equal. Bytecodes, atomic calls and the bytes of the calling thread differ by what two
+  runs of one code differ by, because threads of the pools take part.
+- Only a writer that finds no place within 50 milliseconds pays: while lost flushes of idle writers hold them all, about 100 milliseconds for each
+  flush, which it then writes on its own thread.
+
 A truncation and a recovery do cost more: a truncation sets a marker and, if the two beacons differ, writes and forces one of
 them; a recovery with an unsettled frontier writes at most 16 records and forces them once.
 

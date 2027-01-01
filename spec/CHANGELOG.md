@@ -9,7 +9,8 @@
   ends the background part of a pipelined commit, a call that waits for it returns in bounded time with a known
   outcome, the writer refuses further writes, and its close works.
 - Add [TXN-708](TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread). A
-  background flush ends with every page written whatever becomes of the threads that encode pages for it.
+  background flush ends with every page written whatever becomes of the threads that encode pages for it. A
+  writer that finds no place for its flush, because lost flushes of idle writers hold them or the pool stands still, writes it itself.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
   overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
   number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.

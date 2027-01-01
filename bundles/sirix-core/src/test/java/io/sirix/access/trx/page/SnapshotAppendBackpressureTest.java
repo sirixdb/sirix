@@ -1,5 +1,6 @@
 package io.sirix.access.trx.page;
 
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CountDownLatch;
@@ -7,11 +8,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -139,6 +142,97 @@ final class SnapshotAppendBackpressureTest {
               + " ms deadline");
     } finally {
       release.countDown();
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  /** Places that were taken and never handed to the pool stand for those of lost flushes. */
+  @Test
+  @Verifies("TXN-708")
+  void placesThatNoThreadGivesBackAreNotWaitedFor() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      final long start = System.nanoTime();
+      assertFalse(executor.acquireAdmissionUntilProgressStalls(TimeUnit.MINUTES.toNanos(2)));
+      final long elapsed = System.nanoTime() - start;
+      assertTrue(elapsed >= TimeUnit.MILLISECONDS.toNanos(95), "one look does not tell a lost thread from a slow one");
+      assertTrue(elapsed < TimeUnit.SECONDS.toNanos(30), "waited " + TimeUnit.NANOSECONDS.toMillis(elapsed) + " ms");
+      assertEquals(0, executor.availableAdmissions(), "the places belong to the others still");
+    } finally {
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  /**
+   * A pool that finishes short tasks is at work, though a look finds none running. The machine may
+   * stop the thread that submits them for longer than two looks, so one of ten rounds has to succeed.
+   */
+  @Test
+  @Verifies("TXN-708")
+  void aPoolThatFinishesTasksBetweenTheLooksIsWaitedFor() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      boolean acquired = false;
+      for (int round = 0; round < 10 && !acquired; round++) {
+        final Thread others = new Thread(() -> {
+          for (int i = 0; i < 30; i++) {
+            final TestTask task = task(() -> {
+            });
+            // The place of this task is one of the two; it is given back below.
+            task.armAdmission();
+            task.keepsAdmission = true;
+            executor.execute(task);
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+          }
+          executor.releaseUnassignedAdmission();
+        }, "snapshot-append-others");
+        others.start();
+        acquired = executor.acquireAdmissionUntilProgressStalls(TimeUnit.MINUTES.toNanos(2));
+        others.join(10_000L);
+        if (!acquired) {
+          assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+        }
+      }
+      assertTrue(acquired, "given up while the pool finished one task after the other");
+    } finally {
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  @Verifies("TXN-708")
+  void aTaskWithoutAPlaceRunsOnItsCaller() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      final AtomicReference<Thread> executionThread = new AtomicReference<>();
+      executor.execute(task(() -> executionThread.set(Thread.currentThread())));
+      assertSame(Thread.currentThread(), executionThread.get());
+      assertEquals(2, executor.availableAdmissions());
+      assertEquals(0, executor.getTaskCount(), "the pool never saw it");
+    } finally {
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  void aStallTimeIsPositive() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      assertThrows(IllegalArgumentException.class, () -> executor.acquireAdmissionUntilProgressStalls(0L));
+      assertEquals(2, executor.availableAdmissions());
+    } finally {
       executor.shutdownNow();
       assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
     }
@@ -323,8 +417,15 @@ final class SnapshotAppendBackpressureTest {
   private static class TestTask extends NodeStorageEngineWriter.AdmittedSnapshotAppendTask {
     private final Runnable action;
 
+    private boolean keepsAdmission;
+
     private TestTask(final Runnable action) {
       this.action = action;
+    }
+
+    @Override
+    boolean executorReleasesAdmission() {
+      return !keepsAdmission;
     }
 
     @Override
