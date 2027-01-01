@@ -31,7 +31,7 @@ Two of the branches went on after their merge. These heads are in:
 | `ad8a9d050` | `claude/sirixdb-writer-faults-xetkco`, `d5add40da` | No file: that branch took over the rule of this one for a waiting flush (TXN-708) |
 | `6b0995c1e` | `claude/sirixdb-1-0-faults-ssyveq`, `6e4e0d771c` | Metadata of a store that another process truncated, members repeated in one object, and a comparison of warm caches with a fresh process ([what a process remembers](TRUNCATION_CACHES.md)) |
 | `8bb81037a` | `claude/sirixdb-writer-flush-threads-lu6qud`, `e3c9e5e27c`; it contains the writer branch | A writer that finds no place for its flush writes it itself (TXN-708, clause 4) |
-| `da8ebbc89` | `claude/sirixdb-1-0-faults-ssyveq`, `fc570cad77` | A truncation forgets the revision list of its own resource only; a lookup sorts parents only if they do not ascend |
+| `da8ebbc89` | `claude/sirixdb-1-0-faults-ssyveq`, `fc570cad79` | A truncation forgets the revision list of its own resource only; a lookup sorts parents only if they do not ascend |
 
 The sixth branch is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
@@ -294,6 +294,8 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | The key of a page list is the incarnation of the resource, not the commit time (QRY-209) | The time saves a field in the executor and gives a wrong answer where a caller chooses the times |
 | A load that fails makes the whole transaction rollback-only (TXN-315), so the caller loses its earlier changes in it, too | The load takes back its own part: a second way to undo beside the rollback |
 | A REST query may not parse a document with a document type declaration, as on `main` | `PUT` and `POST` accept its internal subset, and the reader opens no file, so a query could be allowed the same: one rule of REST-226 less, but a right is loosened |
+| A writer that gets no place in the queue of flushes writes its flush itself, beside `sirix.asyncFlush.appendParallelism` (TXN-708 clause 4) | It waits until a place is free: places that idle writers keep for lost flushes stop it for ever, or it fails after the stall time |
+| An update over REST at a place that cannot take the body is answered 400 with the reason (REST-229) | 500, as before: the client cannot tell its own fault from one of the server |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
 ## Two changes of stored bytes
