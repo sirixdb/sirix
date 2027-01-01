@@ -435,6 +435,10 @@ thrown. A property of the largest path number fails as well, because it needs a 
 survived, because the lane did not know the tests of the length check; they are associated now. The rest were missing tests and two small
 gaps of the check itself: a DeweyID length above 0 in a record without bytes, and a path of level 0, were accepted.
 
+**Suite of the core.** The first run ended after 1,242 classes with 13,411 tests, 185 skipped and none failed: `GroupTableSpillPassPlanTest`
+stopped the worker with an `OutOfMemoryError`, which [the integration document](FORMAT_INTEGRATION.md) describes for main as well. It
+passes alone, with and without the change.
+
 **Cost.** Two stores of 4,000 records each (32,001 nodes in JSON, 28,001 in XML), each store written before the change and read
 by both versions. A point read moves to a random node and reads its value; a scan does the same in the order of the
 keys; a cold pass clears every cache of the process and reads all nodes.
