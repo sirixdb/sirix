@@ -544,8 +544,8 @@ public final class IndexExpr implements Expr {
   }
 
   /**
-   * The elements that may satisfy the condition of a loop, which stays in the query. So an element that
-   * is found by a later member of a repeated name is dropped there (QRY-940).
+   * The elements that may satisfy the condition of a loop, which stays in the query. So an element
+   * that is found by a later member of a repeated name is dropped there (QRY-940).
    */
   @SuppressWarnings("unchecked")
   private @Nullable Sequence evaluateCASSource(final QueryContext context, final Tuple tuple,

@@ -103,7 +103,7 @@ class JsonBodyParserTest {
     @ParameterizedTest
     @ValueSource(strings = ["[1", "{\"a\"", "[1}", "\"a", "tru", "[1.]", "[NaN]", "[\u0001]", "{a:1}", "12.50", "\"é\"", "null",
         " ", "1 2", "[1][2]", "{}1", "[1]]",
-        "[{\"a\":}]", "{\"a\":1,}", "[1e99999999999]"])
+        "[{\"a\":}]", "{\"a\":1,}", "[1, ]", "{\"a\": }", "{\"a\":1,\n}", "[1e99999999999]"])
     @Verifies("TXN-921")
     fun aDamagedBodyFailsOnceAndDoesNotEnd(text: String) {
         val bytes = text.toByteArray()

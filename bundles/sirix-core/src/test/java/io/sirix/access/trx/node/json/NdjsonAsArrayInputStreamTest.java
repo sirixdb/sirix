@@ -4,6 +4,7 @@
 package io.sirix.access.trx.node.json;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.sirix.spec.Verifies;
@@ -48,6 +49,33 @@ final class NdjsonAsArrayInputStreamTest {
     }
   }
 
+  /** A zero is no blank and no end: the reader of JSON has to see it, to refuse it. */
+  @Test
+  void aZeroByteIsGivenOn() throws IOException {
+    final byte[] bytes = "1\n\0\n2".getBytes(StandardCharsets.UTF_8);
+    for (int source = 1; source <= bytes.length; source++) {
+      assertEquals("[1,\0,2]", read(new NdjsonAsArrayInputStream(new Blocks(bytes, source)), 8), source + " bytes");
+    }
+  }
+
+  @Test
+  @DisplayName("a source that gives nothing for once is not at its end")
+  void aSourceMayPause() throws IOException {
+    final byte[] bytes = "1\n2\n".getBytes(StandardCharsets.UTF_8);
+    final InputStream pausing = new Blocks(bytes, 1) {
+      private boolean isPause;
+
+      @Override
+      public synchronized int read(final byte[] target, final int offset, final int length) {
+        isPause = !isPause;
+        return isPause
+            ? 0
+            : super.read(target, offset, length);
+      }
+    };
+    assertEquals("[1,2]", read(new NdjsonAsArrayInputStream(pausing), 8));
+  }
+
   @Test
   void anEmptyInputIsAnEmptyArray() throws IOException {
     try (var in = new NdjsonAsArrayInputStream(new ByteArrayInputStream(new byte[0]))) {
@@ -58,25 +86,46 @@ final class NdjsonAsArrayInputStreamTest {
   }
 
   @Test
+  @DisplayName("a read gives at least one byte if its source does")
+  void aReadGivesSomething() throws IOException {
+    final byte[] bytes = "1\n\n2\n".getBytes(StandardCharsets.UTF_8);
+    for (int source = 1; source <= bytes.length; source++) {
+      try (var in = new NdjsonAsArrayInputStream(new Blocks(bytes, source))) {
+        final byte[] block = new byte[8];
+        int n;
+        do {
+          n = in.read(block, 0, block.length);
+          assertNotEquals(0, n, source + " bytes");
+        } while (n > 0);
+      }
+    }
+  }
+
+  @Test
   void aLimitWithoutARecordIsRefused() {
     final InputStream nothing = InputStream.nullInputStream();
     assertThrows(IllegalArgumentException.class, () -> new NdjsonAsArrayInputStream(nothing, 0));
   }
 
-  /** The bytes without blanks, which a reader of JSON does not see. */
+  /**
+   * The bytes without blanks, which a reader of JSON does not see. They are taken in the middle of
+   * the block, where its first and its last byte have to stay as they are.
+   */
   private static String read(final InputStream in, final int blockSize) throws IOException {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    final byte[] block = new byte[blockSize];
+    final byte[] block = new byte[blockSize + 2];
     try (in) {
-      for (int n = in.read(block); n >= 0; n = in.read(block)) {
-        out.write(block, 0, n);
+      for (int n = in.read(block, 1, blockSize); n >= 0; n = in.read(block, 1, blockSize)) {
+        out.write(block, 1, n);
+        assertEquals(0, block[0]);
+        assertEquals(0, block[blockSize + 1]);
       }
     }
     return out.toString(StandardCharsets.UTF_8).replaceAll("[ \\n]", "");
   }
 
   /** At most so many bytes for one read. */
-  private static final class Blocks extends ByteArrayInputStream {
+  private static class Blocks extends ByteArrayInputStream {
     private final int size;
 
     Blocks(final byte[] bytes, final int size) {

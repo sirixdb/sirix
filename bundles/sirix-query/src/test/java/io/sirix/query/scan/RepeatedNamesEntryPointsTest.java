@@ -60,6 +60,7 @@ final class RepeatedNamesEntryPointsTest {
   private static final String NO_SUMMARY = "no path summary";
 
   private static final PredicateNode B_ABOVE_5 = new PredicateNode.NumCmp("b", "gt", 5L);
+  private static final String COMPUTED = SirixVectorizedExecutor.COMPUTED_LANE_PREFIX + "0";
   private static final int[] SUM_OF_TWO = {0, 1, ProjectionIndexByteScan.COMPUTED_OP_ADD};
 
   @FunctionalInterface
@@ -68,118 +69,86 @@ final class RepeatedNamesEntryPointsTest {
     Object on(SirixVectorizedExecutor executor) throws Exception;
   }
 
-  /** An entry point with the names it uses. */
+  /**
+   * An entry point with the names it uses. Those with a chain use {@code o/p} where another one uses
+   * a member of the record: a projection refuses a cell with two values, but not one below a later
+   * member.
+   */
   enum EntryPoint {
-    GROUP_BY_COUNT("sg", e -> e.executeGroupByCount(null, SOURCE, "g")), PREDICATE_COUNT("sb",
-        e -> e.executePredicateCount(null, SOURCE, B_ABOVE_5)), PREDICATE_GROUP_BY_COUNT("sbg",
-            e -> e.executePredicateGroupByCount(null, SOURCE, B_ABOVE_5, "g")), GROUP_BY_COUNT_MULTI("sbgc",
-                e -> e.executeGroupByCountMulti(null, SOURCE, new String[] {"g", "c"}, new String[] {"k", "l"}, "n",
-                    B_ABOVE_5)), PREDICATE_AGGREGATE("sab",
-                        e -> e.executePredicateAggregate(null, SOURCE, B_ABOVE_5, "sum", "a")), COUNT_DISTINCT("sg",
-                            e -> e.executeCountDistinct(null, SOURCE, "g")), AGGREGATE("sa",
-                                e -> e.executeAggregate(null, SOURCE, "sum", "a")), AGGREGATE_OF_A_CHAIN("sop",
-                                    e -> e.executeAggregate(null, SOURCE, "sum", "o/p")), BINARY_AGGREGATE("sac",
-                                        e -> e.executeBinaryAggregate(null, SOURCE, "sum", "a", "*",
-                                            "c")), MASKED_COLUMNS(
-                                                "sac",
-                                                e -> e.maskedColumns(SOURCE, null, new String[] {"a",
-                                                    "c"})), GROUP_BY_AGGREGATE("sabg", e -> group(e, B_ABOVE_5, "a",
-                                                        null, null)), GROUP_BY_CONDITIONAL_KEY(
-                                                            "sabct",
-                                                            e -> group(e, null, "a", new String[] {"b", "c"},
-                                                                null)), GROUP_WITH_MEMBERSHIP(
-                                                                    "sabg",
-                                                                    e -> group(e, null, "a", null, new GroupRouting(
-                                                                        LongStream.range(0, 4_000).toArray(), null,
-                                                                        new GroupMembership("b",
-                                                                            new LongOpenHashSet(new long[] {1, 2, 3}),
-                                                                            false)))), GROUP_WITH_A_COMPUTED_LANE(
-                                                                                "sgac",
-                                                                                e -> group(e, null,
-                                                                                    SirixVectorizedExecutor.COMPUTED_LANE_PREFIX
-                                                                                        + "0",
-                                                                                    null,
-                                                                                    new GroupRouting(null,
-                                                                                        new ComputedLane[] {
-                                                                                            new ComputedLane(
-                                                                                                new String[] {"a", "c"},
-                                                                                                SUM_OF_TWO,
-                                                                                                new long[0])}))), CONST_GROUP_AGGREGATE(
-                                                                                                    "sab",
-                                                                                                    e -> e.executeConstGroupAggregate(
-                                                                                                        null, SOURCE,
-                                                                                                        B_ABOVE_5,
-                                                                                                        new String[] {
-                                                                                                            "sum"},
-                                                                                                        new String[] {
-                                                                                                            "a"},
-                                                                                                        new long[] {1},
-                                                                                                        new String[] {
-                                                                                                            "n"})), PREDICATE_SCAN(
-                                                                                                                "sb",
-                                                                                                                e -> e.predicateScanRecordKeys(
-                                                                                                                    SOURCE,
-                                                                                                                    B_ABOVE_5,
-                                                                                                                    -1)), PREDICATE_SCAN_OF_A_FIELD(
-                                                                                                                        "sab",
-                                                                                                                        e -> e.predicateScanFieldValues(
-                                                                                                                            SOURCE,
-                                                                                                                            B_ABOVE_5,
-                                                                                                                            "a",
-                                                                                                                            -1)), SORTED_SCAN(
-                                                                                                                                "sab",
-                                                                                                                                e -> e.sortedScanRecordKeys(
-                                                                                                                                    SOURCE,
-                                                                                                                                    B_ABOVE_5,
-                                                                                                                                    new String[] {
-                                                                                                                                        "a"},
-                                                                                                                                    new boolean[] {
-                                                                                                                                        false},
-                                                                                                                                    -1)), ROWS(
-                                                                                                                                        "sab",
-                                                                                                                                        e -> e.executeRowMaterialize(
-                                                                                                                                            SOURCE,
-                                                                                                                                            B_ABOVE_5,
-                                                                                                                                            new String[] {
-                                                                                                                                                "a"},
-                                                                                                                                            new String[] {
-                                                                                                                                                "x"},
-                                                                                                                                            new int[] {
-                                                                                                                                                0},
-                                                                                                                                            new int[][] {
-                                                                                                                                                null},
-                                                                                                                                            new long[][] {
-                                                                                                                                                null})), COMPUTED_AGGREGATE(
-                                                                                                                                                    "sabc",
-                                                                                                                                                    e -> e.executeComputedAggregate(
-                                                                                                                                                        SOURCE,
-                                                                                                                                                        B_ABOVE_5,
-                                                                                                                                                        "sum",
-                                                                                                                                                        new String[] {
-                                                                                                                                                            "a",
-                                                                                                                                                            "c"},
-                                                                                                                                                        SUM_OF_TWO,
-                                                                                                                                                        new long[0]));
+    GROUP_BY_COUNT("sg"), PREDICATE_COUNT("sb"), PREDICATE_GROUP_BY_COUNT("sbg"), GROUP_BY_COUNT_MULTI(
+        "sbgc"), PREDICATE_AGGREGATE("sab"), COUNT_DISTINCT("sg"), AGGREGATE("sa"), AGGREGATE_OF_A_CHAIN(
+            "sop"), BINARY_AGGREGATE("sac"), MASKED_COLUMNS(
+                "sac"), GROUP_BY_AGGREGATE("sabg"), GROUP_BY_AGGREGATE_OF_A_CHAIN("sgop"), GROUP_BY_CONDITIONAL_KEY(
+                    "sabct"), GROUP_BY_CONDITIONAL_KEY_OF_A_CHAIN("sabtop"), GROUP_WITH_MEMBERSHIP(
+                        "sabg"), GROUP_WITH_MEMBERSHIP_OF_A_CHAIN(
+                            "sagop"), GROUP_WITH_A_COMPUTED_LANE("sgac"), GROUP_WITH_A_COMPUTED_LANE_OF_A_CHAIN(
+                                "sgaop"), CONST_GROUP_AGGREGATE("sab"), PREDICATE_SCAN("sb"), PREDICATE_SCAN_OF_A_FIELD(
+                                    "sab"), SORTED_SCAN("sab"), ROWS("sab"), COMPUTED_AGGREGATE("sabc");
 
     private final Set<String> names;
-    private final Call call;
 
-    EntryPoint(final String names, final Call call) {
+    EntryPoint(final String names) {
       this.names = new TreeSet<>(List.of(names.split("")));
-      this.call = call;
+    }
+
+    private @Nullable Object on(final SirixVectorizedExecutor executor) throws Exception {
+      return switch (this) {
+        case GROUP_BY_COUNT -> executor.executeGroupByCount(null, SOURCE, "g");
+        case PREDICATE_COUNT -> executor.executePredicateCount(null, SOURCE, B_ABOVE_5);
+        case PREDICATE_GROUP_BY_COUNT -> executor.executePredicateGroupByCount(null, SOURCE, B_ABOVE_5, "g");
+        case GROUP_BY_COUNT_MULTI ->
+          executor.executeGroupByCountMulti(null, SOURCE, names("g", "c"), names("k", "l"), "n", B_ABOVE_5);
+        case PREDICATE_AGGREGATE -> executor.executePredicateAggregate(null, SOURCE, B_ABOVE_5, "sum", "a");
+        case COUNT_DISTINCT -> executor.executeCountDistinct(null, SOURCE, "g");
+        case AGGREGATE -> executor.executeAggregate(null, SOURCE, "sum", "a");
+        case AGGREGATE_OF_A_CHAIN -> executor.executeAggregate(null, SOURCE, "sum", "o/p");
+        case BINARY_AGGREGATE -> executor.executeBinaryAggregate(null, SOURCE, "sum", "a", "*", "c");
+        case MASKED_COLUMNS -> executor.maskedColumns(SOURCE, null, names("a", "c"));
+        case GROUP_BY_AGGREGATE -> group(executor, B_ABOVE_5, "a", null, null);
+        case GROUP_BY_AGGREGATE_OF_A_CHAIN -> group(executor, null, "o/p", null, null);
+        case GROUP_BY_CONDITIONAL_KEY -> group(executor, null, "a", names("b", "c"), null);
+        case GROUP_BY_CONDITIONAL_KEY_OF_A_CHAIN -> group(executor, null, "a", names("b", "o/p"), null);
+        case GROUP_WITH_MEMBERSHIP -> group(executor, null, "a", null, membership("b"));
+        case GROUP_WITH_MEMBERSHIP_OF_A_CHAIN -> group(executor, null, "a", null, membership("o/p"));
+        case GROUP_WITH_A_COMPUTED_LANE -> group(executor, null, COMPUTED, null, sumOf("a", "c"));
+        case GROUP_WITH_A_COMPUTED_LANE_OF_A_CHAIN -> group(executor, null, COMPUTED, null, sumOf("a", "o/p"));
+        case CONST_GROUP_AGGREGATE -> executor.executeConstGroupAggregate(null, SOURCE, B_ABOVE_5, names("sum"),
+            names("a"), new long[] {1}, names("n"));
+        case PREDICATE_SCAN -> executor.predicateScanRecordKeys(SOURCE, B_ABOVE_5, -1);
+        case PREDICATE_SCAN_OF_A_FIELD -> executor.predicateScanFieldValues(SOURCE, B_ABOVE_5, "a", -1);
+        case SORTED_SCAN -> executor.sortedScanRecordKeys(SOURCE, B_ABOVE_5, names("a"), new boolean[] {false}, -1);
+        case ROWS -> executor.executeRowMaterialize(SOURCE, B_ABOVE_5, names("a"), names("x"), new int[] {0},
+            new int[][] {null}, new long[][] {null});
+        case COMPUTED_AGGREGATE ->
+          executor.executeComputedAggregate(SOURCE, B_ABOVE_5, "sum", names("a", "c"), SUM_OF_TWO, new long[0]);
+      };
+    }
+
+    private static String[] names(final String... names) {
+      return names;
+    }
+
+    private static GroupRouting membership(final String field) {
+      return new GroupRouting(LongStream.range(0, 4_000).toArray(), null,
+          new GroupMembership(field, new LongOpenHashSet(new long[] {1, 2, 3}), false));
+    }
+
+    private static GroupRouting sumOf(final String... fields) {
+      return new GroupRouting(null, new ComputedLane[] {new ComputedLane(fields, SUM_OF_TWO, new long[0])});
     }
 
     private static @Nullable Object group(final SirixVectorizedExecutor executor, final @Nullable PredicateNode where,
         final String summed, final String @Nullable [] condition, final @Nullable GroupRouting routing) {
-      return executor.executeGroupByAggregate(null, SOURCE, where, new String[] {condition == null
-          ? "g"
-          : "t"}, new String[] {"k"}, new String[] {"sum"}, new String[] {summed}, new String[] {"n"}, null, null, null,
-          -1, null, null, condition, condition == null
-              ? null
-              : new long[] {1, 1},
-          condition == null
-              ? null
-              : new String[] {""},
+      final boolean isConditional = condition != null;
+      return executor.executeGroupByAggregate(null, SOURCE, where, names(isConditional
+          ? "t"
+          : "g"), names("k"), names("sum"), names(summed), names("n"), null, null, null, -1, null, null, condition,
+          isConditional
+              ? new long[] {1, 1}
+              : null,
+          isConditional
+              ? names("")
+              : null,
           null, null, null, null, null, routing);
     }
   }
@@ -211,6 +180,9 @@ final class RepeatedNamesEntryPointsTest {
     for (final String member : List.copyOf(members)) {
       if (member.startsWith("\"" + repeated + "\"")) {
         members.add(member);
+        if (repeated.equals("o")) {
+          members.set(members.indexOf(member), "\"o\":{\"q\":1}");
+        }
       }
     }
     return json.append(String.join(",", members)).append('}').toString();
@@ -230,7 +202,7 @@ final class RepeatedNamesEntryPointsTest {
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json), JsonNodeTrx.Commit.NO);
       if (isSummarised) {
         writer.commit();
-        project(session, writer, "/s/[]", List.of("a", "b", "c", "g", "z", "t"));
+        project(session, writer, "/s/[]", List.of("a", "b", "c", "g", "z", "t", "o/p"));
       }
       writer.commit();
     }
@@ -263,7 +235,7 @@ final class RepeatedNamesEntryPointsTest {
     final List<String> served = new ArrayList<>();
     for (final String resource : resources) {
       try (var session = database.beginResourceSession(resource)) {
-        if (isServed(entryPoint.call, new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1))) {
+        if (isServed(entryPoint::on, new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1))) {
           served.add(resource);
         }
       }
@@ -283,16 +255,19 @@ final class RepeatedNamesEntryPointsTest {
   @DisplayName("the executor of a write transaction knows the repetitions that are not committed")
   void aWriteTransactionKnowsItsRepetitions() throws Exception {
     database.createResource(ResourceConfiguration.newBuilder("array").build());
-    final Call sum = executor -> executor.executeAggregate(null, new String[] {"[]"}, "sum", "a");
+    final Call sum = executor -> executor.executeAggregate(null, new String[] {"[]"}, "sum", "o/p");
     try (var session = database.beginResourceSession("array"); var writer = session.beginNodeTrx()) {
-      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"a\":1},{\"a\":2}]"), JsonNodeTrx.Commit.NO);
+      writer.insertSubtreeAsFirstChild(
+          JsonShredder.createStringReader("[{\"a\":1,\"o\":{\"p\":1}},{\"a\":2,\"o\":{\"p\":2}}]"),
+          JsonNodeTrx.Commit.NO);
       writer.commit();
-      project(session, writer, "/[]", List.of("a"));
+      project(session, writer, "/[]", List.of("a", "o/p"));
       writer.commit();
       assertTrue(isServed(sum, new SirixVectorizedExecutor(writer, 1)), "nothing is repeated yet");
       writer.moveToDocumentRoot();
       writer.moveToFirstChild();
-      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":1,\"a\":2}"), JsonNodeTrx.Commit.NO);
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"o\":{\"q\":1},\"o\":{\"p\":2}}"),
+          JsonNodeTrx.Commit.NO);
       assertFalse(isServed(sum, new SirixVectorizedExecutor(writer, 1)));
       writer.rollback();
     }

@@ -141,6 +141,23 @@ final class RepeatedNamesTest {
     check(null, query, expected);
   }
 
+  /**
+   * The executor joins the names of a chain with a slash, which a name and an empty name may look
+   * like.
+   */
+  @ParameterizedTest(name = "{0}: {1}")
+  @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+      [{"v/w":1,"v/w":100},{"v/w":2}]                 | sum(for $r in D[] return $r."v/w")   | 3
+      [{"":{"w":1,"w":100}},{"":{"w":2}}]             | sum(for $r in D[] return $r."".w)    | 3
+      [{"":{"x":1},"":{"w":100}},{"":{"w":2}}]        | sum(for $r in D[] return $r."".w)    | 2
+      [{"v":{"":1,"":100}},{"v":{"":2}}]              | sum(for $r in D[] return $r.v."")    | 3
+      """)
+  @DisplayName("a repeated name is seen with a slash in it and in a chain with an empty name")
+  void aNameWithASlashAndAnEmptyName(final String document, final String query, final String expected) {
+    create(document, "none");
+    check(null, query, expected);
+  }
+
   @Test
   @DisplayName("the elements of one array are no members, though they have one parent")
   void elementsAreNoMembers() {

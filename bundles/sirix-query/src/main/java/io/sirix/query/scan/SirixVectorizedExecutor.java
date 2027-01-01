@@ -6479,9 +6479,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   private static boolean hasRepeatedStep(final String field, final Set<String> repeated) {
-    if (field.indexOf('/') < 0) {
-      return repeated.contains(field);
-    }
     for (final String step : field.split("/", -1)) {
       if (repeated.contains(step)) {
         return true;

@@ -440,10 +440,10 @@ final class FusedSliceAndScan implements AutoCloseable {
   private String[] nameStringById = new String[64];
   /**
    * Names are told apart by their bytes, so a name that the text writes with an escape sequence here
-   * and without one there has two ids. It is one name and one step, that of its first id. Made with
-   * the first name that has an escape sequence.
+   * and without one there has two ids. It is one name and one step, that of its first id.
    */
-  private @Nullable Object2IntOpenHashMap<String> firstIdOfName;
+  private int[] firstIdById = new int[64];
+  private final Object2IntOpenHashMap<String> firstIdOfName = new Object2IntOpenHashMap<>();
   private int[] nameChunkOccurrencesById = new int[64];
   private int nameCount;
   private int nameMask = NAME_TABLE_CAPACITY - 1;
@@ -877,9 +877,7 @@ final class FusedSliceAndScan implements AutoCloseable {
   /** Get-or-create the named child step; occurrences tally per step for reference deltas. */
   private PathStep fieldStepUnder(final PathStep parent, final int nameId) {
     final Int2ObjectOpenHashMap<PathStep> children = parent.childrenByNameSlot();
-    final int stepId = firstIdOfName == null
-        ? nameId
-        : firstIdOfName.getInt(nameStringById[nameId]);
+    final int stepId = firstIdById[nameId];
     PathStep step = children.get(stepId);
     if (step == null) {
       step = new PathStep(parent, stepId, nameStringById[nameId]);
@@ -964,31 +962,16 @@ final class FusedSliceAndScan implements AutoCloseable {
     nameIdBySlot[slot] = nameId;
     if (nameId == nameStringById.length) {
       nameStringById = Arrays.copyOf(nameStringById, nameStringById.length << 1);
+      firstIdById = Arrays.copyOf(firstIdById, firstIdById.length << 1);
       nameChunkOccurrencesById = Arrays.copyOf(nameChunkOccurrencesById, nameChunkOccurrencesById.length << 1);
     }
     nameStringById[nameId] = decoded;
-    if (firstIdOfName != null) {
-      firstIdOfName.putIfAbsent(decoded, nameId);
-    } else if (hasEscape(copy)) {
-      final var firstIds = new Object2IntOpenHashMap<String>(nameCount);
-      for (int id = 0; id < nameCount; id++) {
-        firstIds.putIfAbsent(nameStringById[id], id);
-      }
-      firstIdOfName = firstIds;
-    }
+    firstIdOfName.putIfAbsent(decoded, nameId);
+    firstIdById[nameId] = firstIdOfName.getInt(decoded);
     newNames.add(decoded);
     if (nameCount * 2 > nameMask) {
       growNameTable();
     }
-  }
-
-  private static boolean hasEscape(final byte[] name) {
-    for (final byte b : name) {
-      if (b == '\\') {
-        return true;
-      }
-    }
-    return false;
   }
 
   private void rememberTouched(final int slot) {

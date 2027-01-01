@@ -4375,3 +4375,15 @@ justification = """The line returns what the slow way gives for a slot that hold
 only its answer is replaced. It reads the same slot of the same revision: a descriptor with its companion gives
 true, and one without it is refused with an exception (KeyValueLeafPage.isFusedOverflowDescriptor). It never
 gives false there."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.json.BulkJsonScanner"
+method = "readUnicodeEscape"
+descriptor = "()C"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [49]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c4faf47711642d05b9631f84c2324df1c1009dbc"
+justification = """The boundary decides only for U+0080, a control character. Character.digit gives -1 for it, and so does
+the other branch: the escape is refused with the same message."""
