@@ -55,6 +55,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
@@ -1487,22 +1488,17 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * Publish the stores whose publication was recorded and interrupted (TXN-406). The resource with the
    * record is renamed last, so while something is left to do it has its internal name: no other resource
    * has to be looked at. A record that stayed in a published resource decides nothing any more.
-   *
-   * @return whether resources got their names
    */
-  private boolean completeRecordedCreations(final List<Path> resources) {
-    boolean completed = false;
+  private void completeRecordedCreations(final List<Path> resources) {
     for (final Path resource : resources) {
       if (ReplacementNames.isCreationName(resource.getFileName().toString())) {
         final List<Creation> creations = ReplacementNames.readCreationRecord(resource);
         if (!creations.isEmpty()) {
           completeCreation(creations);
           ReplacementNames.removeCreationRecord(resourceDirectory(creations.getFirst().target()));
-          completed = true;
         }
       }
     }
-    return completed;
   }
 
   /**
@@ -1513,15 +1509,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * (TXN-406).
    */
   synchronized void recoverInterruptedReplacements() {
-    final List<Path> found = resourceDirectoryEntries();
-    final List<Path> entries = completeRecordedCreations(found)
-        ? resourceDirectoryEntries()
-        : found;
+    final List<Path> entries = resourceDirectoryEntries();
+    completeRecordedCreations(entries);
     for (final Path resource : entries) {
       final String name = resource.getFileName().toString();
       if (ReplacementNames.isCreationName(name)) {
-        // The names that were recorded are given by now.
-        removeResourceDirectory(resource);
+        // What was recorded has its own name by now.
+        if (Files.exists(resource, LinkOption.NOFOLLOW_LINKS)) {
+          removeResourceDirectory(resource);
+        }
         continue;
       }
       if (!ReplacementNames.isStagedName(name) || DerivedIndexMaintainer.isDerivedResourceName(name)) {

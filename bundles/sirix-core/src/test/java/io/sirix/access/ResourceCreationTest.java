@@ -39,9 +39,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -267,7 +269,7 @@ final class ResourceCreationTest {
 
   /** Who can use another name passes over one that is held; who cannot waits for it. */
   @Test
-  void aHeldNameIsPassedOverOrWaitedFor() throws InterruptedException {
+  void aHeldNameIsPassedOverOrWaitedFor() throws Exception {
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       final Thread waiting;
       final List<String> given = new ArrayList<>();
@@ -278,6 +280,7 @@ final class ResourceCreationTest {
             assertNull(other.stageIfFree("a", ResourceCreationTest::persistent));
             assertNotNull(other.stageIfFree("b", ResourceCreationTest::persistent));
           }
+          assertNull(MutationGate.tryAcquireResource(databasePath, "a"));
         }).join();
         waiting = new Thread(() -> {
           try (ResourceCreation other = database.beginResourceCreation()) {
@@ -295,6 +298,19 @@ final class ResourceCreationTest {
       assertEquals(1, given.size());
       assertNull(given.getFirst());
       assertEquals(Set.of(KEPT, "a"), completeResources(database));
+      // Who has passed over a name holds nothing any more: the whole database can be taken.
+      CompletableFuture.runAsync(() -> {
+        try (MutationGate.Handle whole = MutationGate.acquireDatabase(databasePath)) {
+          assertNotNull(whole);
+        }
+      }).orTimeout(60, TimeUnit.SECONDS).join();
+      for (final String registry : List.of("DATABASES", "RESOURCES")) {
+        final Field field = MutationGate.class.getDeclaredField(registry);
+        field.setAccessible(true);
+        final Path real = databasePath.toRealPath();
+        assertTrue(((Map<?, ?>) field.get(null)).keySet().stream().noneMatch(path -> ((Path) path).startsWith(real)),
+            registry);
+      }
     }
   }
 
@@ -340,7 +356,12 @@ final class ResourceCreationTest {
     boolean published = false;
     for (int i = 0; i < crashes.size(); i++) {
       final Path crashed = crashes.get(i);
+      final boolean interrupted = directories(crashed).stream()
+          .anyMatch(name -> ReplacementNames.isCreationName(name) && Files.exists(
+              resourceDirectory(crashed).resolve(name).resolve(ReplacementNames.CREATION_RECORD_FILE)));
       final Set<String> found = reopened(crashed);
+      assertFalse(interrupted && Files.exists(
+          resourceDirectory(crashed).resolve("r0").resolve(ReplacementNames.CREATION_RECORD_FILE)), "barrier " + i);
       published |= found.equals(all);
       assertEquals(published
           ? all
