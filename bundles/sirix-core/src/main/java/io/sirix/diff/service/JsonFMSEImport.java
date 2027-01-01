@@ -6,6 +6,8 @@ import com.google.gson.stream.JsonToken;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
+import io.sirix.access.PrivateStagingDatabase;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.CommittedWriter;
 import io.sirix.api.json.JsonNodeTrx;
@@ -14,11 +16,9 @@ import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonShredder;
-import io.sirix.utils.SirixFiles;
 
 import java.io.IOException;
 import java.io.StringReader;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.Consumer;
 
@@ -89,20 +89,22 @@ public final class JsonFMSEImport {
     });
   }
 
-  private static int importNewVersion(final JsonResourceSession target, final Consumer<Path> staging)
+  private static int importNewVersion(final JsonResourceSession target, final Consumer<Path> shredding)
       throws IOException {
     final ResourceConfiguration resource = target.getResourceConfig();
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
     try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
-      // Keep the private parent intact while the shredder replaces its database directory.
-      final Path temporary = Files.createTempDirectory(databasePath, ".sirix-json-import-");
+      ResourceAccessScope.checkWrite(target);
+      final var staging = new PrivateStagingDatabase(databasePath);
       try {
-        final Path staged = temporary.resolve("database");
-        staging.accept(staged);
-        return importStaged(target, staged);
+        return staging.scope().call(() -> {
+          shredding.accept(staging.database());
+          return importStaged(target, staging.database());
+        });
       } finally {
-        StagedDatabase.release(() -> SirixFiles.recursiveRemove(temporary));
+        // Not in the header above: a revision that is stored must not be hidden by a failed removal.
+        StagedDatabase.release(staging::close);
       }
     }
   }

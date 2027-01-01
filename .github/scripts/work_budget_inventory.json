@@ -111,5 +111,8 @@
     "io.sirix.mcp.BoundedQueryResultWorkBudgetTest",
     "io.sirix.mcp.BoundedSerializationAllocationBudgetTest"
   ],
-  "sirix-rest-api": []
+  "sirix-rest-api": [
+    "io.sirix.budget.QueryRightsAllocationBudgetTest",
+    "io.sirix.budget.QueryRightsZeroAllocationBudgetTest"
+  ]
 }

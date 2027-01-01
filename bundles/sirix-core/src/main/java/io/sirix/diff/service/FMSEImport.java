@@ -25,7 +25,6 @@ import javax.xml.stream.XMLStreamException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.function.Consumer;
@@ -33,6 +32,8 @@ import java.util.function.Consumer;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
+import io.sirix.access.PrivateStagingDatabase;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.CommittedWriter;
 import io.sirix.access.trx.node.InternalNodeTrx;
@@ -42,7 +43,6 @@ import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
-import io.sirix.utils.SirixFiles;
 import io.brackit.query.atomic.QNm;
 import org.jspecify.annotations.Nullable;
 
@@ -184,20 +184,22 @@ public final class FMSEImport {
     return importNewVersion(target, staged -> shredder(document, staged, dropWhitespaceOnlyText), idName);
   }
 
-  private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> staging,
+  private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> shredding,
       final @Nullable QNm idName) throws IOException {
     final ResourceConfiguration resource = requireNonNull(target, "target").getResourceConfig();
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
     try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
-      // Keep the private parent intact while the shredder replaces its database directory.
-      final Path temporary = Files.createTempDirectory(databasePath, ".sirix-xml-import-");
+      ResourceAccessScope.checkWrite(target);
+      final var staging = new PrivateStagingDatabase(databasePath);
       try {
-        final Path staged = temporary.resolve("database");
-        staging.accept(staged);
-        return importStaged(target, staged, idName);
+        return staging.scope().call(() -> {
+          shredding.accept(staging.database());
+          return importStaged(target, staging.database(), idName);
+        });
       } finally {
-        StagedDatabase.release(() -> SirixFiles.recursiveRemove(temporary));
+        // Not in the header above: a revision that is stored must not be hidden by a failed removal.
+        StagedDatabase.release(staging::close);
       }
     }
   }
