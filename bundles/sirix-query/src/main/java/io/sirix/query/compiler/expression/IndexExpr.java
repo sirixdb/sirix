@@ -76,7 +76,7 @@ public final class IndexExpr implements Expr {
   private static final SequenceType INTEGER_REVISION_TYPE = new SequenceType(AtomicType.INT, Cardinality.ZeroOrOne);
 
   /** In place of a position: the node itself is the item. */
-  private static final int THE_NODE = Integer.MAX_VALUE;
+  static final int THE_NODE = Integer.MAX_VALUE;
 
   private final String databaseName;
 
@@ -441,20 +441,25 @@ public final class IndexExpr implements Expr {
    * <p>
    * If the nodes are members, all of their name and path are among them, so an object that has the
    * name twice is the parent of two. It costs no memory to see this: once a node is read, its parent
-   * takes its place in {@code keys}.
+   * takes its place in {@code keys}. Parents that ascend are not sorted: no two of them are equal.
    *
    * @param areMembers whether the nodes are members whose names may be repeated
    * @return the items, or null if two of the members have one parent
    */
-  private static Item @Nullable [] itemsOf(final LongArrayList keys, final boolean areMembers, final int position,
+  static Item @Nullable [] itemsOf(final LongArrayList keys, final boolean areMembers, final int position,
       final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection,
       final @Nullable Long2IntOpenHashMap arrayLengths) {
     final int size = keys.size();
     final ItemList items = new ItemList(rtx, collection, size);
+    long previousParent = Fixed.NULL_NODE_KEY.getStandardProperty();
+    boolean isAscending = true;
     for (int i = 0; i < size; i++) {
       rtx.moveTo(keys.getLong(i));
       if (areMembers) {
-        keys.set(i, rtx.getParentKey());
+        final long parent = rtx.getParentKey();
+        isAscending &= parent > previousParent;
+        previousParent = parent;
+        keys.set(i, parent);
       }
       if (position == THE_NODE) {
         items.add();
@@ -478,16 +483,16 @@ public final class IndexExpr implements Expr {
         }
       }
     }
-    return areMembers && hasEqualKeys(keys)
-        ? null
-        : items.inOrder();
+    return isAscending || !hasEqualKeys(keys)
+        ? items.inOrder()
+        : null;
   }
 
   /** Whether a key is there twice. Sorts the keys. */
   private static boolean hasEqualKeys(final LongArrayList keys) {
     final long[] sorted = keys.elements();
     final int size = keys.size();
-    // This sort takes one pass over keys that ascend, and little more after some late inserts.
+    // This sort is fast where the keys ascend for the most part, as they do after some late inserts.
     Arrays.sort(sorted, 0, size);
     for (int i = 1; i < size; i++) {
       if (sorted[i - 1] == sorted[i]) {
