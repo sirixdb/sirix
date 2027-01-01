@@ -1,5 +1,7 @@
 package io.sirix.index.hot;
 
+import io.sirix.index.IndexType;
+import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -109,12 +111,55 @@ final class PackedGapsConformanceTest {
   }
 
   @ParameterizedTest(name = "FMT-269: {1} ordinals with a gap of {0}")
-  @CsvSource({"1, 65", "1, 1000", "1, 65536", "2, 32768", "15, 4369", "65535, 2", "1009, 65"})
+  @CsvSource({"1, 1", "1, 65", "1, 1000", "1, 65536", "2, 32768", "15, 4369", "65535, 2", "1009, 65", "127, 300", "128, 300",
+      "16383, 4", "16384, 4"})
   void limitsAreStoredAndRead(final int gap, final int count) {
     final char[] keys = every(gap, count);
     final byte[] list = stored(keys);
     assertTrue(list.length <= PackedGaps.MAX_LENGTH);
     assertArrayEquals(keys, read(list));
+    assertArrayEquals(keys, readInParts(list));
+    assertEquals(count, PackedGaps.size(list, list.length));
+    PackedGaps.requireWhole(list, 0, list.length, new char[PackedGaps.MAX_BLOCK]);
+  }
+
+  @ParameterizedTest(name = "FMT-269: the buffer for {0} ordinals has room for the widest gaps, and no more than that")
+  @ValueSource(ints = {1, 65, 127, 128, 129, 1_000, 65_536})
+  void theBufferHasTheSizeOfTheWidestGaps(final int count) {
+    final int blocks = (count + 127) / 128;
+    final int buffer = PackedGaps.bufferLength(count);
+    assertTrue(buffer <= 5 + blocks * (4 + 2 + 3) + 2 * count + 8, "no more than 16 bits for each gap");
+    assertTrue(buffer <= 8_195 + 4 + 2 + 3 + 256 + 8, "no more than a bitmap and one block");
+    final char[] keys = every(1, count);
+    if (count < 65_536) {
+      keys[count - 1] = 65_535;
+    }
+    final byte[] list = new byte[buffer];
+    final int length = PackedGaps.write(keys, 0, count, list, 0);
+    assertArrayEquals(keys, read(Arrays.copyOf(list, length)));
+  }
+
+  @Test
+  @DisplayName("FMT-269: a long list counts two bytes for each ordinal and 59 more, but not more than 8,195")
+  void countsTwoBytesForEachOrdinal() {
+    for (final int count : new int[] {65, 99, 128, 255, 256, 257, 400, 1_000, 4_067, 4_068, 4_069, 65_536}) {
+      final byte[] list = stored(every(1, count));
+      assertWeight(Math.min(59 + 2 * count, 8_195), list);
+    }
+    assertWeight(59 + 32, HEX.parseHex("020f00ffff"));
+    assertWeight(10, HEX.parseHex("00010000000000000001"));
+    assertWeight(1, HEX.parseHex("fe"));
+  }
+
+  private static void assertWeight(final int expected, final byte[] value) {
+    assertEquals(expected, PackedGaps.weight(value, value.length));
+    final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+    try {
+      assertTrue(leaf.put(new byte[] {1}, value));
+      assertEquals(expected, PackedGaps.weight(leaf, leaf.valueRef(0)));
+    } finally {
+      leaf.close();
+    }
   }
 
   /** Where a part of {@link #PINNED} is damaged, and the byte that is put there. */
@@ -133,6 +178,47 @@ final class PackedGapsConformanceTest {
     final byte[] list = HEX.parseHex(PINNED);
     list[at] = (byte) value;
     assertRefused(list, what);
+  }
+
+  @ParameterizedTest(name = "FMT-269: a count refuses byte {0} = {1}")
+  @CsvSource({"0, 3", "7, 0", "7, 13", "7, 16", "7, 32", "15, 8", "15, 24", "15, 25", "1, 7"})
+  void aCountRefusesADamagedHead(final int at, final int value) {
+    final byte[] list = HEX.parseHex(PINNED);
+    list[at] = (byte) value;
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.size(list, list.length));
+  }
+
+  @ParameterizedTest(name = "FMT-269: a least gap of {0} bytes with a zero behind them is refused")
+  @CsvSource({"1, 01030005010000080000010c000100af00010005", "2, 01020000400000080000400c000100aff0000000"})
+  void aLeastGapHasItsShortestForm(final int bytes, final String list) {
+    // All other fields agree with the gap that the bytes without the zero would say.
+    assertRefused(HEX.parseHex(list), "a gap of " + bytes + " bytes");
+  }
+
+  /** What a message has to name. The bytes are those of {@link #PINNED}. */
+  @ParameterizedTest(name = "FMT-269: the refusal of byte {0} = {1} says: {2}")
+  @CsvSource({"11, 17, 'the directory contradicts block 1'", "15, 24, 'the directory contradicts block 2'",
+      "18, 17, 'a block of 3 gaps with width 17'", "4, 1, 'its blocks hold 7 keys up to 65535 in 29 bytes'",
+      "0, 9, 'a head of 29 bytes'", "7, 13, 'a directory of 13 bytes in 29'"})
+  void aRefusalNamesThePart(final int at, final int value, final String message) {
+    final byte[] list = HEX.parseHex(PINNED);
+    assertEquals(29, list.length);
+    list[at] = (byte) value;
+    final var refused = assertThrows(IllegalArgumentException.class,
+        () -> PackedGaps.read(list, 0, list.length, new char[1 << 16], 0));
+    assertEquals("Malformed list of packed gaps: " + message, refused.getMessage());
+  }
+
+  @Test
+  @DisplayName("FMT-269: a bitmap with more ordinals than it says is refused before they leave their place")
+  void aBitmapWithMoreOrdinalsThanItSays() {
+    final byte[] list = new byte[3 + 200];
+    list[0] = PackedGaps.BITMAP_FORMAT;
+    Arrays.fill(list, 100, 116, (byte) 0xFF);
+    list[202] = 1;
+    list[1] = 99;
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.read(list, 0, list.length, new char[100], 0));
+    assertRefused(list, "129 ordinals");
   }
 
   @Test
@@ -175,6 +261,26 @@ final class PackedGapsConformanceTest {
     assertTrue(read.getMessage().startsWith("Malformed list of packed gaps: "), read::getMessage);
     assertThrows(IllegalArgumentException.class,
         () -> PackedGaps.requireWhole(list, 0, list.length, new char[PackedGaps.MAX_BLOCK]), what);
+    assertThrows(IllegalArgumentException.class, () -> readInParts(list), what);
+  }
+
+  /** What a reader does that takes one part after the other. */
+  private static char[] readInParts(final byte[] list) {
+    final int parts = PackedGaps.parts(list, list.length);
+    final char[] keys = new char[PackedGaps.count(list, 0) + PackedGaps.MAX_BLOCK * (parts + 1)];
+    int read = 0;
+    int before = -1;
+    for (int part = 0; part <= parts; part++) {
+      PackedGaps.requireNext(list, list.length, part, read, before);
+      if (part < parts) {
+        final int more = PackedGaps.readPart(list, list.length, part, keys, read);
+        read += more;
+        before = more > 0
+            ? keys[read - 1]
+            : before;
+      }
+    }
+    return Arrays.copyOf(keys, read);
   }
 
   @Test
@@ -184,6 +290,12 @@ final class PackedGapsConformanceTest {
     for (int length = 0; length < list.length; length++) {
       final int cut = length;
       assertThrows(IllegalArgumentException.class, () -> PackedGaps.read(list, 0, cut, new char[256], 0),
+          "length " + length);
+      assertRefused(Arrays.copyOf(list, cut), "length " + length);
+    }
+    // The last block alone, cut inside its least gap of three bytes.
+    for (int length = 9; length < 14; length++) {
+      assertRefused(Arrays.copyOf(HEX.parseHex("01" + "0100" + "aff0" + "00000400" + "0100aff003"), length),
           "length " + length);
     }
     assertRefused(Arrays.copyOf(list, list.length + 1), "a byte behind the last block");
@@ -202,7 +314,7 @@ final class PackedGapsConformanceTest {
     assertRefused(list, "a bitmap of another length");
     assertThrows(IllegalArgumentException.class, () -> PackedGaps.size(list, list.length));
     assertThrows(IllegalArgumentException.class, () -> PackedGaps.change(list, 0, list.length, new char[] {1},
-        new boolean[] {false}, 1, new byte[PackedGaps.BUFFER_LENGTH], new char[PackedGaps.scratchLength(1)], 64));
+        new boolean[] {false}, 1, new byte[PackedGaps.BUFFER_LENGTH], new char[PackedGaps.SCRATCH_LENGTH], 64));
     if (last == 0) {
       assertThrows(IllegalArgumentException.class, () -> PackedGaps.last(list, 0, list.length));
     } else {
@@ -285,7 +397,7 @@ final class PackedGapsConformanceTest {
     final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
     Arrays.fill(target, (byte) 0xA5);
     return Arrays.copyOf(target, PackedGaps.change(list, 0, list.length, keys, removals, keys.length, target,
-        new char[PackedGaps.scratchLength(keys.length)], 64));
+        new char[PackedGaps.SCRATCH_LENGTH], 64));
   }
 
   @ParameterizedTest(name = "FMT-269: a bitmap of 65 bits that says {0}")
@@ -333,6 +445,14 @@ final class PackedGapsConformanceTest {
     final byte[] behind = HEX.parseHex(PINNED);
     behind[15] = (byte) (behind.length - 5);
     assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(behind, 0, behind.length));
+    final byte[] same = HEX.parseHex(PINNED);
+    same[13] = same[9];
+    same[14] = same[10];
+    assertEquals("Malformed list of packed gaps: directory entry 2 is not behind the one before",
+        assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(same, 0, same.length)).getMessage());
+    final byte[] sameDistance = HEX.parseHex(PINNED);
+    sameDistance[15] = sameDistance[11];
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(sameDistance, 0, sameDistance.length));
     final byte[] last = HEX.parseHex(PINNED);
     last[4] = 1;
     assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(last, 0, last.length));
@@ -349,7 +469,7 @@ final class PackedGapsConformanceTest {
     final byte[] before = stored(keys);
     final byte[] after = new byte[PackedGaps.BUFFER_LENGTH];
     final int length = PackedGaps.change(before, 0, before.length, new char[] {3_000}, new boolean[] {false}, 1, after,
-        new char[PackedGaps.scratchLength(1)], 64);
+        new char[PackedGaps.SCRATCH_LENGTH], 64);
     final char[] expected = Arrays.copyOf(keys, 1_001);
     expected[1_000] = 3_000;
     Arrays.sort(expected);
@@ -379,7 +499,7 @@ final class PackedGapsConformanceTest {
   @DisplayName("FMT-269: a change whose rest is short enough for a plain posting writes nothing")
   void aShortRestIsLeftToTheCaller() {
     final byte[] list = stored(every(3, 66));
-    final char[] scratch = new char[PackedGaps.scratchLength(2)];
+    final char[] scratch = new char[PackedGaps.SCRATCH_LENGTH];
     final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
     final boolean[] removals = {true, true};
     assertTrue(PackedGaps.change(list, 0, list.length, new char[] {0, 3}, removals, 1, target, scratch, 64) > 0);

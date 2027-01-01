@@ -135,7 +135,7 @@ public final class PackedGaps {
   private static int bits(final byte[] list, final int start, final int length) {
     requireLastKey(list, start + length);
     int keys = 0;
-    for (int word = 0; word < words(length); word++) {
+    for (int word = words(length) - 1; word >= 0; word--) {
       keys += Long.bitCount(bitmapWord(list, start, length, word));
     }
     return keys;
@@ -448,7 +448,7 @@ public final class PackedGaps {
       target[position++] = (byte) (rest | 0x80);
     }
     target[position++] = (byte) rest;
-    if (width > 0) {
+    if (width != 0) {
       long bits = 0;
       int filled = 0;
       int at = position;
@@ -544,7 +544,8 @@ public final class PackedGaps {
       final char[] target, final int from) {
     requireLastKey(list, start + length);
     int next = from;
-    for (int word = 0; word < words(length); word++) {
+    final int words = words(length);
+    for (int word = 0; word != words; word++) {
       long bits = bitmapWord(list, start, length, word);
       if (Long.bitCount(bits) > from + count - next) {
         next = -1;
@@ -714,10 +715,10 @@ public final class PackedGaps {
    * @param changes the changed keys, strictly ascending
    * @param removals for each of them whether it is removed; removing an absent key and adding a present
    *        one changes nothing
-   * @param changed the number of changes
+   * @param changed the number of changes, at most {@link #MAX_CHANGES}
    * @param target receives the new list at its start; {@link #BUFFER_LENGTH} bytes, not the array of the
    *        list
-   * @param scratch for keys, {@link #scratchLength} of the changes
+   * @param scratch for keys, {@link #SCRATCH_LENGTH} of them
    * @return the length of the new list, or -1 if it has no more than {@code shortest} keys and was not
    *         written
    * @throws IllegalArgumentException if what was read contradicts itself
@@ -730,10 +731,14 @@ public final class PackedGaps {
         : changeGaps(list, start, length, changes, removals, changed, target, scratch, shortest);
   }
 
-  /** The keys that {@link #change} holds at a time. */
-  public static int scratchLength(final int changed) {
-    return Math.max(KEYS / Byte.SIZE, 2 * MAX_BLOCK + changed);
-  }
+  /**
+   * The most changes that {@link #change} takes. With so few a list grows by less than 4,000 bytes, and
+   * {@link #BUFFER_LENGTH} bytes have room for it and for the bitmap that it may become.
+   */
+  public static final int MAX_CHANGES = 64;
+
+  /** The keys that {@link #change} holds at a time: those of a bitmap that becomes packed gaps again. */
+  public static final int SCRATCH_LENGTH = KEYS / Byte.SIZE;
 
   private static int changeGaps(final byte[] list, final int start, final int length, final char[] changes,
       final boolean[] removals, final int changed, final byte[] target, final char[] scratch, final int shortest) {
@@ -749,68 +754,73 @@ public final class PackedGaps {
     int last = u16(list, start + 3);
     int held = 0;
     int change = 0;
+    // Each block begins where the one before ends, so that no more is written than the list has.
+    int block = directory + directoryBytes;
     for (int entry = directory; entry <= lastEntry;) {
+      if (directory + u16(list, entry + 2) != block) {
+        throw malformed("the directory contradicts block " + (entry - directory) / ENTRY);
+      }
       final int nextFirst = entry == lastEntry
           ? KEYS
           : u16(list, entry + ENTRY);
       if (held == 0 && (change == changed || changes[change] >= nextFirst)) {
         // Blocks without a change, up to the next one with a change.
-        int until = entry + ENTRY;
         final int key = change == changed
             ? KEYS
             : changes[change];
-        while (until <= lastEntry && (until == lastEntry
-            ? KEYS
-            : u16(list, until + ENTRY)) <= key) {
+        int until = entry;
+        do {
           until += ENTRY;
+        } while (until <= lastEntry && (until == lastEntry
+            ? KEYS
+            : u16(list, until + ENTRY)) <= key);
+        final int next = until > lastEntry
+            ? end
+            : directory + u16(list, until + 2);
+        if (next <= block || next > end) {
+          throw malformed("blocks from " + (block - directory) + " to " + (next - directory));
         }
-        final int from = u16(list, entry + 2);
-        final int to = until > lastEntry
-            ? end - directory
-            : u16(list, until + 2);
-        if (from >= to || directory + to > end || position + to - from > target.length) {
-          throw malformed("blocks from " + from + " to " + to);
-        }
-        System.arraycopy(list, directory + from, target, position, to - from);
+        System.arraycopy(list, block, target, position, next - block);
         for (; entry < until; entry += ENTRY, newEntry += ENTRY) {
-          entry(target, newEntry, u16(list, entry), position - newBlocks + u16(list, entry + 2) - from);
+          entry(target, newEntry, u16(list, entry), position - newBlocks + directory + u16(list, entry + 2) - block);
         }
-        position += to - from;
+        position += next - block;
+        block = next;
         continue;
       }
-      final int block = blockOf(list, directory, entry);
       requireBlock(list, block, end);
       final int keys = (list[block] & 0xFF) + 1;
       int toChange = change;
       while (toChange < changed && changes[toChange] < nextFirst) {
         toChange++;
       }
-      final int blockLength = blockEnd(list, block) - block;
-      if (held == 0
-          && position + blockLength + (toChange - change) * Short.BYTES + 2 * Long.BYTES <= target.length) {
-        System.arraycopy(list, block, target, position, blockLength);
-        final int left = keys + splice(target, position, u16(list, entry), changes, removals, change, toChange);
-        if (left >= BLOCK / 2 || left > 0 && entry == lastEntry) {
+      final int next = blockEnd(list, block);
+      if (held == 0) {
+        System.arraycopy(list, block, target, position, next - block);
+        final int more = splice(target, position, u16(list, entry), changes, removals, change, toChange);
+        if (more != REPACK && (keys + more >= BLOCK / 2 || entry == lastEntry)) {
           entry(target, newEntry, u16(list, entry), position - newBlocks);
           newEntry += ENTRY;
           if (entry == lastEntry && changes[toChange - 1] >= last) {
             last = lastOf(target, position, u16(list, entry));
           }
           position = blockEnd(target, position);
-          count += left - keys;
+          count += more;
           change = toChange;
           entry += ENTRY;
+          block = next;
           continue;
         }
       }
       // Behind the place where the merged keys go, so that merging from the front never meets them.
-      final int unchanged = held + toChange - change;
+      final int unchanged = held + MAX_CHANGES;
       readBlock(list, block, end, u16(list, entry), scratch, unchanged);
       final int merged = merge(scratch, held, unchanged, keys, changes, removals, change, toChange);
       count += merged - held - keys;
       change = toChange;
       held = merged;
       entry += ENTRY;
+      block = next;
       if (held < BLOCK / 2 && entry <= lastEntry) {
         continue;
       }
@@ -831,15 +841,18 @@ public final class PackedGaps {
       }
       held = 0;
     }
+    if (block != end) {
+      throw malformed((end - block) + " bytes behind its last block");
+    }
     if (count <= shortest) {
       return -1;
     }
-    if (last < 0) {
+    if (last == -1) {
       // Nothing is left of the last block.
-      last = readBlock(target, newBlocks + u16(target, newEntry - ENTRY + 2), position, u16(target, newEntry - ENTRY),
-          scratch, 0);
+      final int lastBlock = newEntry - ENTRY;
+      last = readBlock(target, newBlocks + u16(target, lastBlock + 2), position, u16(target, lastBlock), scratch, 0);
     }
-    return finish(target, newEntry, newBlocks, position, count, last, scratch);
+    return finish(target, newEntry, newBlocks, position - newBlocks, count, last, scratch);
   }
 
   /** What {@link #splice} returns where a block has to be packed again. */
@@ -856,23 +869,23 @@ public final class PackedGaps {
       final boolean[] removals, final int from, final int to) {
     final int width = target[block + 1];
     final int least = gap(target, block + 2);
-    if (width == 0 || (target[block] & 0xFF) + to - from >= MAX_BLOCK) {
+    if (width == 0) {
       return REPACK;
     }
     final int bits = block + 2 + gapBytes(least);
     final int before = target[block] & 0xFF;
+    int gaps = before;
     for (int change = from; change < to; change++) {
-      final int gaps = spliceOne(target, bits, target[block] & 0xFF, width, least, first, changes[change],
-          removals[change]);
-      if (gaps < 0) {
+      gaps = spliceOne(target, bits, gaps, width, least, first, changes[change], removals[change]);
+      if (gaps == -1) {
         return REPACK;
       }
-      target[block] = (byte) gaps;
     }
-    final int gaps = target[block] & 0xFF;
-    return gaps == 0
-        ? REPACK
-        : gaps - before;
+    if (gaps == 0 || gaps >= MAX_BLOCK) {
+      return REPACK;
+    }
+    target[block] = (byte) gaps;
+    return gaps - before;
   }
 
   /** Adds or removes one key and returns the number of gaps then, or -1 if the block has to be packed again. */
@@ -993,16 +1006,16 @@ public final class PackedGaps {
   }
 
   /** Closes the gap between the directory and the blocks, or turns a list that is too long into a bitmap. */
-  private static int finish(final byte[] target, final int directoryEnd, final int blocks, final int end,
+  private static int finish(final byte[] target, final int directoryEnd, final int blocks, final int blockBytes,
       final int count, final int last, final char[] scratch) {
     final int directoryBytes = directoryEnd - HEAD;
-    for (int entry = HEAD; entry < directoryEnd; entry += ENTRY) {
+    for (int entry = HEAD; entry != directoryEnd; entry += ENTRY) {
       SHORT.set(target, entry + 2, (short) (u16(target, entry + 2) + directoryBytes));
     }
-    System.arraycopy(target, blocks, target, directoryEnd, end - blocks);
+    System.arraycopy(target, blocks, target, directoryEnd, blockBytes);
     head(target, 0, GAPS_FORMAT, count);
     SHORT.set(target, 3, (short) last);
-    final int length = directoryEnd + end - blocks;
+    final int length = directoryEnd + blockBytes;
     return length <= bitmapLength(last)
         ? length
         : toBitmap(target, length, last, scratch);
@@ -1143,7 +1156,7 @@ public final class PackedGaps {
       throw malformed("a head of " + length + " bytes");
     }
     final int blocks = u16(list, start + HEAD + 2);
-    if (blocks == 0 || blocks % ENTRY != 0 || HEAD + blocks >= length) {
+    if (blocks == 0 || blocks % ENTRY != 0 || HEAD + blocks + 3 > length) {
       throw malformed("a directory of " + blocks + " bytes in " + length);
     }
   }
@@ -1164,16 +1177,17 @@ public final class PackedGaps {
     }
   }
 
-  /** Whether the least gap of a block is whole, in its shortest form and below 65,536. */
+  /** Whether the least gap of a block is whole and in its shortest form. One above 65,535 leads behind the last key. */
   private static boolean hasGap(final byte[] list, final int position, final int end) {
     if (list[position] >= 0) {
       return true;
     }
-    if (position + 1 >= end || list[position + 1] == 0) {
+    if (position + 1 >= end) {
       return false;
     }
-    return list[position + 1] > 0
-        || position + 2 < end && list[position + 2] > 0 && list[position + 2] < 1 << (Short.SIZE - 14);
+    return list[position + 1] >= 0
+        ? list[position + 1] != 0
+        : position + 2 < end && list[position + 2] > 0;
   }
 
   private static int blockEnd(final byte[] list, final int block) {

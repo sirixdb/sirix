@@ -13,9 +13,14 @@ import net.jqwik.api.constraints.IntRange;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collection;
+import java.util.List;
 import java.util.Random;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -145,7 +150,7 @@ final class PackedGapsPropertyTest {
   @Property(tries = 250)
   @Label("FMT-269: every state of a history of changes, with returns to earlier states")
   void histories(@ForAll("shapes") final Shape shape, @ForAll final long seed,
-      @ForAll @IntRange(min = 1, max = 400) final int mostChanges) {
+      @ForAll @IntRange(min = 1, max = PackedGaps.MAX_CHANGES) final int mostChanges) {
     final Random random = new Random(seed);
     BitSet keys = shape.keys();
     if (keys.cardinality() <= SHORTEST) {
@@ -182,7 +187,7 @@ final class PackedGapsPropertyTest {
       }
       final byte[] unchanged = list.clone();
       final int length = PackedGaps.change(list, 0, list.length, changed, removals, next, target,
-          new char[PackedGaps.scratchLength(next)], SHORTEST);
+          new char[PackedGaps.SCRATCH_LENGTH], SHORTEST);
       assertTrue(Arrays.equals(unchanged, list), "the old list stays as it is");
       if (after.cardinality() <= SHORTEST) {
         assertEquals(-1, length);
@@ -192,7 +197,7 @@ final class PackedGapsPropertyTest {
       assertTrue(length <= PackedGaps.MAX_LENGTH);
       assertEquals(after, read(target, length));
       if (target[0] == PackedGaps.BITMAP_FORMAT) {
-        assertTrue(after.cardinality() >= length - 3, "a bitmap of few ordinals");
+        assertTrue(after.cardinality() >= length - 3 || lengthOfPackedGaps(after) > length, "a bitmap of few ordinals");
       } else {
         assertBlocksAreFilled(target);
         assertUnusedBitsAreZero(target, length);
@@ -258,8 +263,9 @@ final class PackedGapsPropertyTest {
       return;
     }
     final int[] old = Arrays.copyOf(keys, size);
-    final int storedLeast = gaps(old).min().getAsInt();
-    final int storedWidth = widthFor(old, storedLeast);
+    // A reader takes a block whose least gap is lower and whose width is greater than they have to be.
+    final int storedLeast = Math.max(1, gaps(old).min().getAsInt() - Math.max(0, random.nextInt(6) - 3));
+    final int storedWidth = Math.min(16, widthFor(old, storedLeast) + Math.max(0, random.nextInt(5) - 3));
     final byte[] stored = block(old, storedLeast, storedWidth);
     final byte[] list = list(old, stored);
 
@@ -277,7 +283,7 @@ final class PackedGapsPropertyTest {
     final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
     Arrays.fill(target, (byte) 0xA5);
     final int length = PackedGaps.change(list, 0, list.length, new char[] {(char) key}, new boolean[] {remove}, 1, target,
-        new char[PackedGaps.scratchLength(1)], SHORTEST);
+        new char[PackedGaps.SCRATCH_LENGTH], SHORTEST);
 
     final boolean fits = storedWidth > 0 && changed[0] == old[0] && gaps(changed).allMatch(
         gap -> gap >= storedLeast && gap - storedLeast < 1 << storedWidth);
@@ -297,6 +303,181 @@ final class PackedGapsPropertyTest {
                     .put(bits)
                     .array();
     assertArrayEquals(expected, Arrays.copyOf(target, length));
+  }
+
+  /** A block of the model: its ordinals, and the least gap and the width that it is stored with. */
+  private record Block(TreeSet<Integer> keys, int least, int width) {
+    static Block packed(final Collection<Integer> keys) {
+      final int[] all = array(keys);
+      if (all.length == 1) {
+        return new Block(new TreeSet<>(keys), 0, 0);
+      }
+      final int least = gaps(all).min().getAsInt();
+      return new Block(new TreeSet<>(keys), least, widthFor(all, least));
+    }
+
+    /** As another writer may store it. */
+    Block looser(final Random random) {
+      if (keys.size() == 1) {
+        return this;
+      }
+      final int lower = Math.max(1, least - Math.max(0, random.nextInt(6) - 3));
+      return new Block(keys, lower, Math.min(16, widthFor(array(keys), lower) + random.nextInt(3)));
+    }
+
+    boolean fits(final TreeSet<Integer> others) {
+      return keys.size() > 1 && !others.isEmpty() && others.first().equals(keys.first()) && gaps(array(others)).allMatch(
+          gap -> gap >= least && gap - least < 1 << width);
+    }
+
+    byte[] bytes() {
+      return block(array(keys), least, width);
+    }
+  }
+
+  private static int[] array(final Collection<Integer> keys) {
+    return keys.stream().mapToInt(Integer::intValue).toArray();
+  }
+
+  /** The bytes of a list of blocks, or of the bitmap where that is shorter. */
+  private static byte[] list(final List<Block> blocks) {
+    final BitSet all = new BitSet(ORDINALS);
+    int length = 5;
+    for (final Block block : blocks) {
+      block.keys().forEach(all::set);
+      length += 4 + block.bytes().length;
+    }
+    final byte[] bits = all.toByteArray();
+    final boolean bitmap = length > 3 + bits.length;
+    final ByteBuffer list = ByteBuffer.allocate(bitmap
+        ? 3 + bits.length
+        : length).order(ByteOrder.LITTLE_ENDIAN);
+    list.put((byte) (bitmap
+        ? 2
+        : 1)).putShort((short) (all.cardinality() - 1));
+    if (bitmap) {
+      return list.put(bits).array();
+    }
+    list.putShort((short) (all.length() - 1));
+    int distance = 4 * blocks.size();
+    for (final Block block : blocks) {
+      list.putShort(block.keys().first().shortValue()).putShort((short) distance);
+      distance += block.bytes().length;
+    }
+    blocks.forEach(block -> list.put(block.bytes()));
+    return list.array();
+  }
+
+  /** What FMT-269 says of the writer of 1.0. */
+  private static List<Block> changed(final List<Block> blocks, final TreeMap<Integer, Boolean> changes) {
+    final List<Block> after = new ArrayList<>();
+    final TreeSet<Integer> held = new TreeSet<>();
+    for (int i = 0; i < blocks.size(); i++) {
+      final Block block = blocks.get(i);
+      final boolean last = i + 1 == blocks.size();
+      final var here = changes.subMap(i == 0
+          ? 0
+          : block.keys().first(), last
+              ? ORDINALS
+              : blocks.get(i + 1).keys().first());
+      if (here.isEmpty() && held.isEmpty()) {
+        after.add(block);
+        continue;
+      }
+      final TreeSet<Integer> keys = new TreeSet<>(block.keys());
+      boolean kept = held.isEmpty() && block.width() > 0;
+      for (final var change : here.entrySet()) {
+        if (change.getValue()) {
+          keys.remove(change.getKey());
+        } else {
+          keys.add(change.getKey());
+        }
+        kept &= block.fits(keys);
+      }
+      if (kept && keys.size() > 1 && keys.size() <= 256 && (keys.size() >= 64 || last)) {
+        after.add(new Block(keys, block.least(), block.width()));
+        continue;
+      }
+      held.addAll(keys);
+      if (held.size() < 64 && !last) {
+        continue;
+      }
+      while (!held.isEmpty()) {
+        final List<Integer> next = held.stream().limit(held.size() > 256
+            ? 128
+            : 256).toList();
+        after.add(Block.packed(next));
+        held.removeAll(next);
+      }
+    }
+    return after;
+  }
+
+  @Property(tries = 3_000)
+  @Label("FMT-269: changes of blocks of any size keep, pack, join and cut them as the text says, byte for byte")
+  void changesOfBlocksOfAnySize(@ForAll @IntRange(min = 1, max = 6) final int count,
+      @ForAll @IntRange(min = 1, max = 300) final int greatestGap,
+      @ForAll @IntRange(min = 1, max = PackedGaps.MAX_CHANGES) final int mostChanges, @ForAll final long seed) {
+    final Random random = new Random(seed);
+    final List<Block> blocks = new ArrayList<>();
+    int key = random.nextInt(3) * random.nextInt(50);
+    for (int i = 0; i < count; i++) {
+      final int size = new int[] {1, 2, 63, 64, 65, 66, 127, 128, 129, 254, 255, 256}[random.nextInt(12)];
+      final int gap = 1 + random.nextInt(greatestGap);
+      final TreeSet<Integer> keys = new TreeSet<>();
+      for (int j = 0; j < size && key < ORDINALS; j++, key += 1 + random.nextInt(gap)) {
+        keys.add(key);
+      }
+      if (!keys.isEmpty()) {
+        final Block block = Block.packed(keys);
+        blocks.add(random.nextBoolean()
+            ? block
+            : block.looser(random));
+      }
+    }
+    final TreeMap<Integer, Boolean> changes = new TreeMap<>();
+    final int greatest = blocks.getLast().keys().last();
+    final Block near = blocks.get(random.nextInt(blocks.size()));
+    final boolean inOne = random.nextBoolean();
+    final int percentRemoved = random.nextInt(5) * 25;
+    for (int i = 1 + random.nextInt(mostChanges); i > 0; i--) {
+      final int any = inOne
+          ? near.keys().first() + random.nextInt(near.keys().last() - near.keys().first() + 2)
+          : random.nextInt(greatest + 20);
+      final boolean remove = random.nextInt(100) < percentRemoved;
+      final Block of = inOne
+          ? near
+          : blocks.get(random.nextInt(blocks.size()));
+      final Integer present = of.keys().ceiling(any);
+      changes.put(Math.min(ORDINALS - 1, remove && present != null && random.nextInt(10) > 0
+          ? present
+          : any), remove);
+    }
+    final byte[] list = list(blocks);
+    if (list[0] != PackedGaps.GAPS_FORMAT) {
+      return;
+    }
+    final char[] changedKeys = new char[changes.size()];
+    final boolean[] removals = new boolean[changes.size()];
+    int next = 0;
+    for (final var change : changes.entrySet()) {
+      changedKeys[next] = (char) (int) change.getKey();
+      removals[next++] = change.getValue();
+    }
+    final List<Block> expected = changed(blocks, changes);
+    final int keys = expected.stream().mapToInt(block -> block.keys().size()).sum();
+    final int shortest = random.nextInt(4) == 0
+        ? Math.max(0, keys - random.nextInt(2))
+        : 0;
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    Arrays.fill(target, (byte) 0xA5);
+    final int length =
+        PackedGaps.change(list, 0, list.length, changedKeys, removals, next, target, new char[PackedGaps.SCRATCH_LENGTH], shortest);
+    if (keys <= shortest) {
+      assertEquals(-1, length);
+    } else {
+      assertArrayEquals(list(expected), Arrays.copyOf(target, length));
+    }
   }
 
   private static IntStream gaps(final int[] keys) {

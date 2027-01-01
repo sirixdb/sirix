@@ -143,12 +143,13 @@ No index reads that way today, and none does with the candidate.
 | count of 65 | 3,896 → 2,518 | 1,320 → 248 | 26.7 → 9.7 |
 | count of 1,000 | 4,551 → 2,670 | 5,056 → 248 | 85 → 9.8 |
 | count of 100,000 | 85,506 → 45,958 | 213,184 → 248 | 5,331 → 1,111 |
-| a common key of two lists of 65 | 9,474 → 8,130 | 2,872 → 456 | 50.9 → 13.5 |
-| of two of 1,000 | 10,793 → 10,701 | 10,344 → 456 | 169 → 13.9 |
-| **of two of 1,000, gaps to 1,000** | **10,840 → 12,419** | 3,392 → 456 | 59.6 → 14.2 |
-| of two of 100,000 | 71,098 → 43,467 | 35,736 → 568 | 3,788 → 1,996 |
+| a common key of two lists of 65 | 9,336 → 7,211 | 2,872 → 456 | 45.4 → 7.6 |
+| of two of 1,000 | 11,057 → 8,861 | 10,344 → 456 | 168 → 7.5 |
+| of two of 1,000, gaps to 1,000 | 10,603 → 10,090 | 3,392 → 456 | 53.6 → 7.6 |
+| of two of 100,000 | 21,400 → 14,303 | 35,304 → 520 | 1,068 → 315 |
 
-The row in bold is the one read that takes more instructions than today. It misses the cache a quarter as often and allocates a seventh. Its time is given under [Time](#time).
+None of these reads takes more instructions than today. For a common key one of the lists is compared as its keys come out of the packed bits; when both
+were written out first, two lists of 1,000 with gaps to 1,000 took 12,177.
 
 **Keys of the live names** (reading the list of one dictionary when it is opened): 20 names 2,724 → 1,407 instructions, 200 names 12,854 → 7,767, 2,000 names 112,456 → 71,344;
 allocated 816 → 144, 1,176 → 144, 4,776 → 144.

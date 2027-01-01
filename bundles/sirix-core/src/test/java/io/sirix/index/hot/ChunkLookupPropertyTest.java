@@ -14,6 +14,7 @@ import net.jqwik.api.Label;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Random;
 
@@ -182,6 +183,28 @@ final class ChunkLookupPropertyTest {
     }
     assertFalse(first.intersects(second));
     assertFalse(second.intersects(first));
+  }
+
+  @Property(tries = 500)
+  @Label("FMT-269: the union of two chunks of any length has the keys of both, or is none if nothing is new")
+  void unitesAsTheModelsDo(@ForAll("chunks") final Chunk one, @ForAll("chunks") final Chunk other) {
+    final BitSet existing = one.stored();
+    final BitSet incoming = other.stored();
+    final BitSet both = (BitSet) existing.clone();
+    both.or(incoming);
+    final byte[] added = bytes(incoming);
+    final byte[] union = NodeReferencesSerializer.union(bytes(existing), Arrays.copyOf(added, added.length + 5),
+        added.length);
+    if (both.equals(existing)) {
+      assertNull(union);
+      return;
+    }
+    assertNotNull(union);
+    final BitSet read = new BitSet(ORDINALS);
+    for (final long key : NodeReferencesSerializer.deserialize(union).toSortedArray()) {
+      read.set((int) key);
+    }
+    assertEquals(both, read);
   }
 
   @Example

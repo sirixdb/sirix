@@ -420,7 +420,7 @@ public final class NodeReferencesSerializer {
   static final class ChunkScratch extends ChunkChanges {
     private static final ThreadLocal<ChunkScratch> OF_THREAD = ThreadLocal.withInitial(ChunkScratch::new);
 
-    private char[] keys = new char[PackedGaps.scratchLength(PACKED_THRESHOLD)];
+    private char[] keys = new char[PackedGaps.SCRATCH_LENGTH];
     private final byte[] result = new byte[PackedGaps.BUFFER_LENGTH];
 
     static ChunkScratch ofThread() {
@@ -440,7 +440,7 @@ public final class NodeReferencesSerializer {
 
     private char[] keys(final int count) {
       if (keys.length < count) {
-        keys = new char[Math.min(CHUNK_KEYS, Math.max(count, keys.length * 2))];
+        keys = new char[count];
       }
       return keys;
     }
@@ -451,9 +451,9 @@ public final class NodeReferencesSerializer {
      * @return the length of the new payload in {@link #result}; a tombstone if no key is left
      */
     int apply(final byte[] bytes, final int offset, final int length) {
-      if (length > 0 && PackedGaps.isLong(bytes[offset])) {
-        final int changedLength = PackedGaps.change(bytes, offset, length, changes, removals, changed, result,
-            keys(PackedGaps.scratchLength(changed)), PACKED_THRESHOLD);
+      if (length > 0 && changed <= PackedGaps.MAX_CHANGES && PackedGaps.isLong(bytes[offset])) {
+        final int changedLength =
+            PackedGaps.change(bytes, offset, length, changes, removals, changed, result, keys, PACKED_THRESHOLD);
         if (changedLength > 0) {
           return changedLength;
         }
