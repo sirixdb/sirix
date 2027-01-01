@@ -18,7 +18,6 @@ import io.sirix.query.XmlDBSerializer
 import io.sirix.rest.crud.AbstractGetHandler
 import io.sirix.rest.crud.OutputWrapper
 import io.sirix.rest.crud.requireLongParam
-import io.sirix.rest.crud.savingNothingOnFailure
 import io.sirix.query.node.XmlDBCollection
 import io.sirix.query.node.XmlDBCollectionImpl
 import io.sirix.query.node.XmlDBNode
@@ -138,7 +137,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         // with the PLATFORM charset.
         PrintStream(byteArrayOutputStream, false, StandardCharsets.UTF_8).use { printStream ->
             SirixCompileChain.createWithNodeAndJsonStore(xmlDBStore, jsonDBStore).use { sirixCompileChain ->
-                savingNothingOnFailure(jsonDBStore) {
+                try {
                     if (startResultSeqIndex == null) {
                         PermissionCheckingQuery(
                             sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
@@ -157,6 +156,10 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                         ) { serializer, startItem -> serializer.serialize(startItem) }
                         routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
                     }
+                } catch (failure: Throwable) {
+                    // REST-227: the chain closes the stores next, and the JSON store commits what it finds open.
+                    jsonDBStore.rollbackWriters(failure)
+                    throw failure
                 }
             }
         }

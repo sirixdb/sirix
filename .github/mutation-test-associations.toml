@@ -1453,8 +1453,3 @@ tests = ["io.sirix.query.function.ServerFileAccessTest"]
 [[association]]
 class = "io.sirix.query.WriterRelease"
 tests = ["io.sirix.query.StoreWriterRollbackTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
-
-# REST-227: the function is inlined into its callers and tested through the requests that reach it.
-[[association]]
-class = "io.sirix.rest.crud.QueryFailureKt"
-tests = ["io.sirix.rest.crud.FailedQueryRequestHttpTest"]

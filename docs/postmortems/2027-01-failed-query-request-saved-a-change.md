@@ -14,9 +14,9 @@
   update has used, because an embedded caller who works through the store expects that. Each rule is right
   where the writer can belong to a caller. On the server it cannot: the stores are created for one
   request. Nobody told the store that the request had failed, and its close is called in both cases.
-- Fix: the server tells it. The evaluation and serialization of a request run inside
-  `savingNothingOnFailure`, which calls `JsonDBStore.rollbackWriters` when they end with any error, before
-  the compile chain closes the stores. The store forgets its sessions first and rolls back then, so a
+- Fix: the server tells it. When the evaluation or serialization of a request ends with any error, the
+  handler (`JsonGet`, `XmlGet`) calls `JsonDBStore.rollbackWriters` before the compile chain closes the
+  stores. The store forgets its sessions first and rolls back then, so a
   failure to roll back cannot lead to a commit either. The close itself is unchanged.
 - XML: `BasicXmlDBStore.close` closes its databases, and that discards open writers. The same requests over
   XML resources saved nothing before the fix; the tests now hold that.

@@ -10,7 +10,6 @@ import io.sirix.api.json.JsonResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
 import io.sirix.rest.crud.QuerySnapshot
-import io.sirix.rest.crud.savingNothingOnFailure
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.sirix.query.SirixCompileChain
 import io.sirix.query.function.sdb.explain.QueryPlanSerializer
@@ -62,7 +61,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
         createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
             .use { sirixCompileChain ->
-            savingNothingOnFailure(jsonDBStore) {
+            try {
                 if (startResultSeqIndex == null) {
                     val serializer = JsonDBSerializer(stringBuilder, false, includeNodeIdentity)
                     val unpagedQuery = PermissionCheckingQuery(
@@ -88,6 +87,10 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     ) { serializer, startItem -> serializer.serialize(startItem) }
                     routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
                 }
+            } catch (failure: Throwable) {
+                // REST-227: the chain closes the stores next, and the JSON store commits what it finds open.
+                jsonDBStore.rollbackWriters(failure)
+                throw failure
             }
         }
 
