@@ -64,7 +64,7 @@ public final class CreateTemporalAggregateIndex extends AbstractFunction {
     if (declared != null) {
       return declared.materialize();
     }
-    final JsonNodeTrx transaction = WriterAdmission.admit(session, document.getTrx());
+    final JsonNodeTrx transaction = WriterAdmission.admit(query, session, document.getTrx());
     boolean succeeded = false;
     try {
       transaction.awaitPendingAsyncCommit();

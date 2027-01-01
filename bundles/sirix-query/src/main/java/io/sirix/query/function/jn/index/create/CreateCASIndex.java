@@ -76,7 +76,7 @@ public final class CreateCASIndex extends AbstractFunction {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, document);
 
-    final JsonNodeTrx wtx = WriterAdmission.admit(resourceSession, rtx);
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
 

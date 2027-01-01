@@ -216,7 +216,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
     // New projection — catalogued, built and persisted through the index
     // controller, like the other index families.
     final IndexDef def =
-        buildViaController(session, document, rootPath, fieldPaths, fieldTypes, fieldNames, sortedSpec);
+        buildViaController(ctx, session, document, rootPath, fieldPaths, fieldTypes, fieldNames, sortedSpec);
     return def.materialize();
   }
 
@@ -268,9 +268,9 @@ public final class CreateProjectionIndex extends AbstractFunction {
    *
    * @return the definition that was built
    */
-  private static IndexDef buildViaController(final JsonResourceSession session, final JsonDBItem document,
-      final Path<QNm> rootPath, final List<Path<QNm>> fieldPaths, final List<Type> fieldTypes,
-      final List<String> fieldNames, final @Nullable ProjectionSortedSpec sortedSpec) {
+  private static IndexDef buildViaController(final QueryContext ctx, final JsonResourceSession session,
+      final JsonDBItem document, final Path<QNm> rootPath, final List<Path<QNm>> fieldPaths,
+      final List<Type> fieldTypes, final List<String> fieldNames, final @Nullable ProjectionSortedSpec sortedSpec) {
     // Validate BEFORE touching any write transaction: a rejected creation
     // must neither leak a freshly-begun wtx (single-writer permit!) nor
     // have already discarded a reused transaction's uncommitted changes via
@@ -287,7 +287,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
     // blocks or fails every later write for the session's life. One the session already held stays
     // open: it is the caller's, and its uncommitted work is not ours to discard.
     final boolean wtxIsOurs = existingWtx.isEmpty();
-    final JsonNodeTrx wtx = WriterAdmission.admit(session, document.getTrx());
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, session, document.getTrx());
     boolean handedToCaller = false;
     try {
       final JsonIndexController wtxController = session.getWtxIndexController(wtx.getRevisionNumber());

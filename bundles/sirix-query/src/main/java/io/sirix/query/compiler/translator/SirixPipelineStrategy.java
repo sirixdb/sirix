@@ -74,7 +74,7 @@ public final class SirixPipelineStrategy extends SequentialPipelineStrategy {
     final Expr routed = compileRoutedPipeExpr(node, compiler);
     if (needsGroupingFallback(node)) {
       // Legacy SPI grouping has no null-refusal fallback. Keep one without changing route priority.
-      return new VectorizedFallbackExpr(routed, super.compileGenericPipeExpr(node, compiler));
+      return new VectorizedFallbackExpr(ScanReadExpr.around(routed, node), super.compileGenericPipeExpr(node, compiler));
     }
     return routed;
   }

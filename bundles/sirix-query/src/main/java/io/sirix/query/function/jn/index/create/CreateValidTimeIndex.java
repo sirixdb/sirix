@@ -99,7 +99,7 @@ public final class CreateValidTimeIndex extends AbstractFunction {
       return alreadyExisting.materialize();
     }
 
-    final JsonNodeTrx wtx = WriterAdmission.admit(resourceSession, rtx);
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
     if (controller == null) {

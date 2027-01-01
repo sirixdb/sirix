@@ -11,6 +11,7 @@ import io.brackit.query.module.StaticContext;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.StructuredDBItem;
 import io.sirix.query.WriterAdmission;
 import io.sirix.query.function.DateTimeToInstant;
@@ -69,6 +70,7 @@ public final class Commit extends AbstractFunction {
       wtx.awaitPendingAsyncCommit();
       final long revision = wtx.getRevisionNumber();
       wtx.commit(commitMessage, commitTimestamp);
+      RevisionOrigin.committed(ctx, wtx.getResourceSession());
       return new Int64(revision);
     } else {
       final ResourceSession<?, ?> resourceSession = document.getTrx().getResourceSession();
@@ -76,10 +78,11 @@ public final class Commit extends AbstractFunction {
       NodeTrx wtx = null;
       try {
         newTrxOpened = resourceSession.getNodeTrx().isEmpty();
-        wtx = WriterAdmission.admit(resourceSession, document.getTrx());
+        wtx = WriterAdmission.admit(ctx, resourceSession, document.getTrx());
         wtx.awaitPendingAsyncCommit();
         final int revisionToCommit = wtx.getRevisionNumber();
         wtx.commit(commitMessage, commitTimestamp);
+        RevisionOrigin.committed(ctx, resourceSession);
         return new Int64(revisionToCommit);
       } finally {
         if (newTrxOpened && wtx != null) {

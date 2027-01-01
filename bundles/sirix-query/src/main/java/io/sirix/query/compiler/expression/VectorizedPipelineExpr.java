@@ -125,6 +125,9 @@ public final class VectorizedPipelineExpr implements Expr {
     final int resolvedRevision = requested
         ? revision
         : jsonItemStore.implicitRevisions().revision(resourceSession);
+    if (!requested) {
+      RevisionOrigin.read(ctx, resourceSession, resolvedRevision);
+    }
     final JsonNodeReadOnlyTrx rtx =
         RevisionOrigin.of(resourceSession.beginNodeReadOnlyTrx(resolvedRevision), requested);
 

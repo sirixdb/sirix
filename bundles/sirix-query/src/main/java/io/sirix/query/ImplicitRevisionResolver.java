@@ -55,19 +55,26 @@ public interface ImplicitRevisionResolver {
       final JsonDBStore store = context instanceof SirixQueryContext sirixContext
           ? sirixContext.getJsonItemStore()
           : null;
-      return store == null
-          ? session.getMostRecentRevisionNumber()
-          : store.implicitRevisions().revision(session);
+      return read(context, session, store == null
+          ? MOST_RECENT
+          : store.implicitRevisions());
     }
     if (item instanceof XmlDBNode xml) {
       final ResourceSession<?, ?> session = xml.getTrx().getResourceSession();
       final XmlDBStore store = context instanceof SirixQueryContext sirixContext
           ? sirixContext.getNodeStore()
           : null;
-      return store == null
-          ? session.getMostRecentRevisionNumber()
-          : store.implicitRevisions().revision(session);
+      return read(context, session, store == null
+          ? MOST_RECENT
+          : store.implicitRevisions());
     }
     throw new IllegalArgumentException("Not a stored item: " + item);
+  }
+
+  private static int read(final QueryContext context, final ResourceSession<?, ?> session,
+      final ImplicitRevisionResolver resolver) {
+    final int revision = resolver.revision(session);
+    RevisionOrigin.read(context, session, revision);
+    return revision;
   }
 }

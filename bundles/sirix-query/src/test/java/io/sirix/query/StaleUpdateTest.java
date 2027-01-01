@@ -3,6 +3,7 @@ package io.sirix.query;
 import io.brackit.query.Query;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.Sequence;
@@ -36,6 +37,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -105,14 +107,37 @@ final class StaleUpdateTest {
     }
   }
 
+  /** {@code t:commit('db/resource')} does the same without reading the resource. */
+  private static final class CommitTo extends AbstractFunction {
+    private static Path stores;
+
+    private CommitTo() {
+      super(new QNm("urn:stale", "t", "commit"), new Signature(SequenceType.ITEM, SequenceType.ITEM), true);
+    }
+
+    @Override
+    public Sequence execute(final StaticContext context, final QueryContext query, final Sequence[] arguments) {
+      final String[] name = arguments[0].toString().split("/");
+      final Path resource = stores.resolve(name[0]).resolve("resources").resolve(name[1]);
+      if (name[0].equals("x")) {
+        After.commitXml(resource);
+      } else {
+        After.commitJson(resource);
+      }
+      return new Int32(1);
+    }
+  }
+
   @BeforeAll
   static void registerOverlap() {
     Namespaces.predefine("t", "urn:stale");
     Functions.predefine(new After());
+    Functions.predefine(new CommitTo());
   }
 
   @BeforeEach
   void createResources() {
+    CommitTo.stores = directory;
     json = BasicJsonDBStore.newBuilder().location(directory).build();
     xml = BasicXmlDBStore.newBuilder().location(directory).build();
     json.create("j", "r", JSON);
@@ -354,6 +379,113 @@ final class StaleUpdateTest {
     run("let $d := jn:doc('j','r') let $i := jn:create-name-index($d,'a') return insert json {'new':1} into $d");
     assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"new\":1}", serialized("jn:doc('j','r')"));
     assertEquals(2, newest("jn:doc('j','r')"));
+  }
+
+  /** The value a change writes is as old as the revision it was read from. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "let $v := t:after(jn:doc('j','r')).o.a return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $n := count(t:after(jn:doc('j','r')).arr[]) return insert json $n into jn:doc('j','r').arr",
+      "let $v := t:after(jn:last(jn:doc('j','r',1))).o.a return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $v := jn:doc('j','r').o.a, $f := t:commit('j/r') return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $v := sdb:most-recent-revision(jn:doc('j','r',1)), $f := t:commit('j/r') "
+          + "return insert json {'of':$v} into jn:doc('j','r')",
+      "let $v := jn:doc('j','r').o.a, $f := t:commit('j/r') let $d := jn:doc('j','r') "
+          + "let $i := jn:create-name-index($d,'a') return replace json value of $d.o.a with $v + 1"})
+  void aJsonChangeComputedFromAnOverwrittenRevisionIsRefused(final String query) {
+    assertConflict(query, "j", "r");
+    assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"foreign\":7}", serialized("jn:doc('j','r')"));
+    assertEquals(2, newest("jn:doc('j','r')"));
+    assertWriterReleased("jn:doc('j','r')");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "let $v := string(t:after(xn:doc('x','r'))/r/a) return replace value of node xn:doc('x','r')/r/a with $v",
+      "let $n := count(t:after(xn:doc('x','r'))/r/*) return replace value of node xn:doc('x','r')/r/a with $n",
+      "let $v := xn:open('x','r',()), $f := t:commit('x/r') return delete node xn:doc('x','r')/r/b"})
+  void anXmlChangeComputedFromAnOverwrittenRevisionIsRefused(final String query) {
+    assertConflict(query, "x", "r");
+    assertEquals("<r><foreign/><a k=\"v\">text</a><b/></r>", serialized("xn:doc('x','r')"));
+    assertEquals(2, newest("xn:doc('x','r')"));
+    assertWriterReleased("xn:doc('x','r')");
+  }
+
+  /** The value comes out of an index or a scan that opens the resource itself. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "count(for $i in jn:doc('p','rows')[] where $i.n eq 1 return $i)",
+      "sum(for $i in jn:doc('p','rows')[] return $i.n)",
+      "count(jn:valid-at('p','rows',xs:dateTime('2020-06-01T00:00:00Z')))"})
+  void aValueAnIndexOrAScanAnsweredIsAsOldAsItsRevision(final String value) {
+    createRows();
+    run("let $d := jn:doc('p','rows') let $i := jn:create-cas-index($d,'xs:integer','/[]/n') return sdb:commit($d)");
+    reopenStores();
+    assertConflict("let $v := " + value + ", $f := t:commit('p/rows') return insert json $v into jn:doc('p','rows')",
+        "p", "rows");
+    assertEquals("2", serialized("count(jn:doc('p','rows')[])"));
+  }
+
+  @Test
+  void whatACallerBoundCountsOnceTheQueryReadsIt() {
+    final JsonDBItem item = json.lookup("j").getDocument("r");
+    foreignJson();
+    for (final String read : List.of("$$", "$bound")) {
+      final QueryException failure = assertThrows(QueryException.class,
+          () -> evaluate(CommitStrategy.AUTO, (read.equals("$$")
+              ? ""
+              : "declare variable $bound external; ") + "let $v := " + read
+              + ".o.a return replace json value of jn:doc('j','r').o.a with $v + 1", context -> {
+                context.setContextItem(item);
+                context.bind(new QNm("bound"), item);
+              }));
+      assertEquals("SIRIXDBF0008", failure.getCode().getLocalName(), read);
+    }
+    runWith(item, "replace json value of jn:doc('j','r').o.a with 5");
+    assertEquals("{\"o\":{\"a\":5,\"b\":2},\"arr\":[1,2,3],\"foreign\":7}", serialized("jn:doc('j','r')"));
+  }
+
+  @Test
+  void aNestedEvaluationReadsForTheQueryThatCallsIt() {
+    final String change = "replace json value of jn:doc('j','r').o.a with ";
+    for (final String query : List.of(
+        "bit:eval(\"let $v := t:after(jn:doc('j','r')).o.a return " + change + "$v + 1\")",
+        "let $v := t:after(jn:doc('j','r')).o.a return bit:eval(\"" + change + "9\")",
+        "let $v := bit:eval(\"t:after(jn:doc('j','r')).o.a\") return " + change + "$v + 1")) {
+      final int before = newest("jn:doc('j','r')");
+      assertThrows(QueryException.class, () -> run(query), query);
+      assertEquals(before + 1, newest("jn:doc('j','r')"), query);
+      assertEquals("1", serialized("jn:doc('j','r').o.a"), query);
+    }
+  }
+
+  /** What the query saved itself, what it named and what it read elsewhere does not refuse a change. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "let $v := jn:doc('j','r').o.a let $c := sdb:commit(jn:doc('j','r')) "
+          + "return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $v := jn:doc('j','r').o.a let $e := bit:eval(\"replace json value of jn:doc('j','r').o.a with 1\") "
+          + "return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $v := t:after(jn:doc('j','r',1)).o.a return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $v := t:after(jn:doc('p','rows'))[0].n return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $v := jn:doc('j','r').o.a, $f := t:commit('j/r') return insert json 3 into jn:doc('p','rows')"})
+  void readingAnOlderRevisionRefusesOnlyChangesThatWouldLoseOne(final String query) {
+    createRows();
+    run(query);
+    if (!query.contains("into jn:doc('p'")) {
+      assertEquals("2", serialized("jn:doc('j','r').o.a"));
+    }
+  }
+
+  /** A context that serves one query after the other starts each of them anew. */
+  @Test
+  void theReadsOfAnEarlierQueryDoNotCount() {
+    final SirixQueryContext context =
+        SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(xml, json, CommitStrategy.AUTO);
+    final SirixCompileChain chain = SirixCompileChain.createWithNodeAndJsonStore(xml, json);
+    new Query(chain, "t:after(jn:doc('j','r')).o.a").evaluate(context);
+    new Query(chain, "replace json value of jn:doc('j','r').o.a with 5").evaluate(context);
+    assertEquals("{\"o\":{\"a\":5,\"b\":2},\"arr\":[1,2,3],\"foreign\":7}", serialized("jn:doc('j','r')"));
   }
 
   private void foreignJson() {

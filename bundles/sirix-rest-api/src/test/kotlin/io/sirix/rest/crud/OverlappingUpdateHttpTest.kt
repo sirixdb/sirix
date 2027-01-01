@@ -167,6 +167,19 @@ class OverlappingUpdateHttpTest {
         assertEquals("""{"rest":[3]}""", answer.bodyAsString())
     }
 
+    /** What a change is computed from counts as much as what it is applied to. */
+    @Test
+    fun aValueReadFromAnOlderRevisionIsNotWrittenIntoANewerOne() = live {
+        val sum = "count(\$d[])"
+        assertAll(listOf(
+            bothAreSaved("let \$d := ov:after(jn:doc('j','r')) return insert json $sum into jn:doc('j','r')", "j", """[{"a":1},2,1001,3]"""),
+            bothAreSaved(
+                "let \$d := ov:after($$) return insert json $sum into jn:doc('j','r')", "j", """[{"a":1},2,1001,3]""",
+                Route.POST_JSON_RESOURCE
+            )
+        ))
+    }
+
     /** However often the others commit, the last attempt cannot be overtaken. */
     @Test
     fun aRequestDoesNotStarve() = live {

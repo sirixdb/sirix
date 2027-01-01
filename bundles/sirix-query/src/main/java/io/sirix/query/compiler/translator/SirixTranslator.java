@@ -176,7 +176,7 @@ public class SirixTranslator extends TopDownTranslator {
     } else if (node.getType() == XQ.DerefDescendantExpr) {
       return derefDescendantExpr(node);
     }
-    final Expr translated = super.anyExpr(node);
+    final Expr translated = ScanReadExpr.around(super.anyExpr(node), node);
     return Boolean.TRUE.equals(node.getProperty(LetMaterializationStage.MATERIALIZE))
         ? new MaterializeExpr(translated, (QNm[]) node.getProperty(LetMaterializationStage.GLOBAL_DEFAULTS),
             new ConjunctInputs(new QNm[0], (QNm[]) node.getProperty(LetMaterializationStage.CAPTURED), new QNm[0],
@@ -344,7 +344,7 @@ public class SirixTranslator extends TopDownTranslator {
       final AST genericCall = node.copyTree();
       // Disable only this scalar SPI annotation; nested expressions keep their own routing.
       genericCall.getChild(0).setProperty("VECTORIZED_AGGREGATE", false);
-      return new VectorizedFallbackExpr(routed, super.functionCall(genericCall));
+      return new VectorizedFallbackExpr(ScanReadExpr.around(routed, node), super.functionCall(genericCall));
     }
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm fn && node.getChild(0).getType() == XQ.PipeExpr
         && Boolean.TRUE.equals(node.getChild(0).getProperty(ComputedAggregateDetectionStage.COMPUTED_AGG))

@@ -1,5 +1,6 @@
 package io.sirix.query;
 
+import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.update.op.UpdateOp;
 import io.sirix.access.ResourceAccessScope;
@@ -9,6 +10,7 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.query.function.sdb.SDBFun;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.XmlDBNode;
@@ -18,6 +20,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The one way in which a query takes the writer of a resource ({@code spec: QRY-811}).
@@ -51,14 +54,41 @@ public final class WriterAdmission {
    */
   public static <W extends NodeTrx & NodeCursor> W admit(final ResourceSession<?, W> session,
       final NodeReadOnlyTrx source) {
+    return admit(session, source, true);
+  }
+
+  /**
+   * As {@link #admit(ResourceSession, NodeReadOnlyTrx)}, for a function that changes a resource while the
+   * query is evaluated. If the query names a revision, uncommitted changes that the writer held before
+   * the query are discarded; those the query made itself are not.
+   *
+   * @param context the context of the query
+   * @param session the session of the resource
+   * @param source the reader of the item
+   * @param <W> the type of the writer
+   * @return the writer the session holds, or a new one
+   * @throws QueryException as {@link #admit(ResourceSession, NodeReadOnlyTrx)} does
+   */
+  public static <W extends NodeTrx & NodeCursor> W admit(final QueryContext context,
+      final ResourceSession<?, W> session, final NodeReadOnlyTrx source) {
+    final EvaluationRecord record = RevisionOrigin.recordOf(context);
+    final W writer = admit(session, source, record != null && record.hasChanged(session));
+    if (record != null) {
+      record.changed(session);
+    }
+    return writer;
+  }
+
+  private static <W extends NodeTrx & NodeCursor> W admit(final ResourceSession<?, W> session,
+      final NodeReadOnlyTrx source, final boolean changedByQuery) {
     final Optional<W> held = session.getNodeTrx();
     if (held.isPresent()) {
-      align(held.get(), source);
+      align(held.get(), source, changedByQuery);
       return held.get();
     }
     final W opened = session.beginNodeTrx();
     try {
-      align(opened, source);
+      align(opened, source, true);
     } catch (final RuntimeException | Error failure) {
       WriterRelease.rollbackAndClose(opened, failure);
       throw failure;
@@ -77,13 +107,22 @@ public final class WriterAdmission {
     return writer != null && basis(writer, source) == ChangeBasis.CONTINUES;
   }
 
-  /** Brings a writer to the revision a change starts from, or refuses the change. */
+  /** Whether a writer holds uncommitted changes that start from another revision than a change would. */
+  static boolean holdsOtherChanges(final NodeTrx writer, final NodeReadOnlyTrx source) {
+    return basis(writer, source) == ChangeBasis.MIXED;
+  }
+
+  /** Brings a writer the query has opened to the revision a change starts from, or refuses the change. */
   static void align(final NodeTrx writer, final NodeReadOnlyTrx source) {
+    align(writer, source, true);
+  }
+
+  private static void align(final NodeTrx writer, final NodeReadOnlyTrx source, final boolean changedByQuery) {
     final ChangeBasis basis = basis(writer, source);
     if (basis == ChangeBasis.CONTINUES) {
       return;
     }
-    refuse(basis, source);
+    refuse(basis, source, changedByQuery);
     writer.revertTo(source.getRevisionNumber());
   }
 
@@ -93,59 +132,110 @@ public final class WriterAdmission {
    */
   static void requireSameStart(final NodeTrx writer, final NodeReadOnlyTrx source) {
     final ChangeBasis basis = basis(writer, source);
-    refuse(basis, source);
+    refuse(basis, source, true);
     if (basis != ChangeBasis.CONTINUES) {
       throw mixed(source);
     }
   }
 
   /**
-   * Refuses pending updates before the first one is applied, if a session holds a writer: it stays
-   * open on a failure and would keep what was applied to it. Without such a writer nothing is checked,
-   * because a failure releases every writer the updates open. Takes no writer and changes none.
+   * Refuses pending updates before the first one is applied, and brings the JSON writers the sessions
+   * hold to the revision their updates start from. Takes no writer.
+   *
+   * <p>
+   * An XML writer its caller holds with uncommitted changes of its own keeps them: the updates are
+   * applied to what it holds.
+   * </p>
    *
    * @param operations the pending updates
+   * @param withoutWriter the sessions of their targets that hold no writer
+   * @param record what the evaluation has read and changed
    * @throws QueryException as {@link #admit} does
    */
-  static void checkHeldWriters(final List<UpdateOp> operations) {
-    Map<NodeTrx, Integer> starts = null;
+  static void prepare(final List<UpdateOp> operations, final Set<ResourceSession<?, ?>> withoutWriter,
+      final EvaluationRecord record) {
+    Map<NodeTrx, NodeReadOnlyTrx> starts = null;
     for (final UpdateOp operation : operations) {
       final NodeReadOnlyTrx source = readerOf(operation);
-      final NodeTrx writer = source == null
-          ? null
-          : source.getResourceSession().getNodeTrx().orElse(null);
-      if (writer == null) {
+      if (source == null) {
         continue;
       }
-      final ChangeBasis basis = basis(writer, source);
-      refuse(basis, source);
-      final int start = basis == ChangeBasis.REVERTS
-          ? source.getRevisionNumber()
-          : WRITER_CONTENT;
-      if (starts == null) {
-        starts = new IdentityHashMap<>(2);
-      }
-      final Integer earlier = starts.putIfAbsent(writer, start);
-      if (earlier != null && earlier != start) {
-        throw mixed(source);
+      final ResourceSession<?, ?> session = source.getResourceSession();
+      final NodeTrx writer = withoutWriter.contains(session)
+          ? null
+          : session.getNodeTrx().orElse(null);
+      requireCurrentReads(source, writer, record);
+      if (writer != null) {
+        if (starts == null) {
+          starts = new IdentityHashMap<>(2);
+        }
+        requireOneStart(writer, source, starts, record.hasChanged(session));
       }
     }
     if (starts != null) {
-      checkSourcesWithoutWriter(operations);
+      requireNewest(operations, withoutWriter);
+      for (final Map.Entry<NodeTrx, NodeReadOnlyTrx> start : starts.entrySet()) {
+        if (start.getValue() instanceof JsonNodeReadOnlyTrx source) {
+          align(start.getKey(), source, false);
+        }
+      }
     }
   }
 
-  private static void checkSourcesWithoutWriter(final List<UpdateOp> operations) {
+  /** All updates of one held writer start from the same revision. */
+  private static void requireOneStart(final NodeTrx writer, final NodeReadOnlyTrx source,
+      final Map<NodeTrx, NodeReadOnlyTrx> starts, final boolean changedByQuery) {
+    final ChangeBasis basis = basis(writer, source);
+    refuse(basis, source, changedByQuery);
+    final NodeReadOnlyTrx first = starts.putIfAbsent(writer, source);
+    if (first != null && startOf(basis, source) != startOf(basis(writer, first), first)) {
+      throw mixed(source);
+    }
+  }
+
+  private static int startOf(final ChangeBasis basis, final NodeReadOnlyTrx source) {
+    return basis == ChangeBasis.CONTINUES
+        ? WRITER_CONTENT
+        : source.getRevisionNumber();
+  }
+
+  /**
+   * Refuses a change of a resource the evaluation has read at a revision that another writer has
+   * overtaken: what the change writes can be computed from it. Without a writer this only brings the
+   * updated item and everything read to one revision; whether that still is the newest one is decided
+   * when the writer is taken.
+   */
+  private static void requireCurrentReads(final NodeReadOnlyTrx source, final @Nullable NodeTrx writer,
+      final EvaluationRecord record) {
+    if (source.isRevisionRequested()) {
+      return;
+    }
+    final ResourceSession<?, ?> session = source.getResourceSession();
+    final int oldest = record.oldest(session);
+    if (oldest != Integer.MAX_VALUE && (writer == null
+        ? oldest < source.getRevisionNumber()
+        : writer.basisFor(oldest, false) == ChangeBasis.OVERTAKEN)) {
+      // The right to write comes first, as it does when the writer is taken.
+      ResourceAccessScope.checkWrite(session);
+      throw conflict(source, oldest);
+    }
+  }
+
+  /**
+   * A held writer stays open on a failure and would keep what was applied to it, so a change of another
+   * resource must not be refused after it. Without a held writer a failure releases all that the updates
+   * open, and nothing needs to be known before.
+   */
+  private static void requireNewest(final List<UpdateOp> operations, final Set<ResourceSession<?, ?>> withoutWriter) {
     for (final UpdateOp operation : operations) {
       final NodeReadOnlyTrx source = readerOf(operation);
       if (source == null || source.isRevisionRequested()) {
         continue;
       }
       final ResourceSession<?, ?> session = source.getResourceSession();
-      if (session.getNodeTrx().isEmpty() && source.getRevisionNumber() < session.getMostRecentRevisionNumber()) {
-        // The right to write comes first, as it does when the writer is taken.
+      if (withoutWriter.contains(session) && source.getRevisionNumber() < session.getMostRecentRevisionNumber()) {
         ResourceAccessScope.checkWrite(session);
-        throw conflict(source);
+        throw conflict(source, source.getRevisionNumber());
       }
     }
   }
@@ -165,18 +255,18 @@ public final class WriterAdmission {
         : writer.basisFor(source.getRevisionNumber(), source.isRevisionRequested());
   }
 
-  private static void refuse(final ChangeBasis basis, final NodeReadOnlyTrx source) {
+  private static void refuse(final ChangeBasis basis, final NodeReadOnlyTrx source, final boolean changedByQuery) {
     if (basis == ChangeBasis.OVERTAKEN) {
-      throw conflict(source);
+      throw conflict(source, source.getRevisionNumber());
     }
-    if (basis == ChangeBasis.MIXED) {
+    if (basis == ChangeBasis.MIXED && (changedByQuery || !source.isRevisionRequested())) {
       throw mixed(source);
     }
   }
 
-  private static RevisionConflictException conflict(final NodeReadOnlyTrx source) {
+  private static RevisionConflictException conflict(final NodeReadOnlyTrx source, final int evaluated) {
     final ResourceConfiguration resource = source.getResourceSession().getResourceConfig();
-    return new RevisionConflictException(databaseOf(resource), resource.getName(), source.getRevisionNumber(),
+    return new RevisionConflictException(databaseOf(resource), resource.getName(), evaluated,
         source.getResourceSession().getMostRecentRevisionNumber());
   }
 

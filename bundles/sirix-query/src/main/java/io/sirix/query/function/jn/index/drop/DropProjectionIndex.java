@@ -102,7 +102,7 @@ public final class DropProjectionIndex extends AbstractFunction {
     // wtx would hold the resource's single writer permit for the rest of the session, so the next
     // write of any kind blocks or fails.
     final boolean wtxIsOurs = optionalWriteTrx.isEmpty();
-    final JsonNodeTrx wtx = WriterAdmission.admit(resourceSession, rtx);
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
     boolean succeeded = false;
     try {
       wtx.awaitPendingAsyncCommit();

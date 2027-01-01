@@ -844,17 +844,30 @@ MUST raise `sdb:SIRIXDBF0008` (`RevisionConflictException`) with the database, t
 the change was evaluated on and the newest revision. The engine MUST NOT return the resource to an older
 revision that the query did not name.
 
+What a change is computed from counts like what it is applied to. When an evaluation has read the changed
+resource at an older revision without naming one, by a second selection, through the context item or
+through a bound variable, and another writer has committed in between, a change for which no revision was
+named MUST be refused with the same error, with the older revision as the one it was evaluated on. A
+commit of the query itself does not count as foreign. What the query reads from *other* resources is not
+protected, because the engine has no transaction over two resources.
+
 All changes one writer carries start from one revision. Several changes of a query that name the same
 revision are all applied to it. A change that would need another starting point than the uncommitted
 changes its writer already holds MUST be refused with `sdb:SIRIXDBF0009`, because either answer would
 drop one of them.
+
+Uncommitted changes that a caller's own writer held before the query are treated as the caller's. A
+pending XML update is applied to what such a writer holds. A JSON update, a function that creates or
+drops an index and `sdb:commit` return the writer to a revision the query *names* and discard them, as
+`revertTo` does. They are never discarded for a change that names no revision.
 
 The rule holds for every updating expression on JSON and XML, for the functions that create or drop an
 index, and for `sdb:commit`, which raises the same error instead of publishing an older revision again.
 Operations of the Java API that open a writer and change nodes through it always work on the newest
 revision and are not affected.
 
-A read takes no lock and pays nothing. A change pays for a comparison of revision numbers.
+A query that only reads waits for nobody: it keeps the revision of each resource it opens, in its own
+context. A change pays for a comparison of revision numbers.
 
 ## Requirements — diff functions
 

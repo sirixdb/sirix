@@ -76,7 +76,7 @@ public final class DropTemporalAggregateIndex extends AbstractFunction {
       return document;
     }
     final boolean wtxIsOurs = optionalWriteTrx.isEmpty();
-    final JsonNodeTrx wtx = WriterAdmission.admit(resourceSession, rtx);
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
     boolean succeeded = false;
     try {
       wtx.awaitPendingAsyncCommit();

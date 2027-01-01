@@ -68,7 +68,7 @@ public final class CreateNameIndex extends AbstractFunction {
     final XmlResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, doc);
 
-    final XmlNodeTrx wtx = WriterAdmission.admit(resourceSession, rtx);
+    final XmlNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     final XmlIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
 

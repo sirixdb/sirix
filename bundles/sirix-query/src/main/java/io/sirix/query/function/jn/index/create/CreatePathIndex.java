@@ -72,7 +72,7 @@ public final class CreatePathIndex extends AbstractFunction {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, document);
 
-    final JsonNodeTrx wtx = WriterAdmission.admit(resourceSession, rtx);
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     // Use wtx.getRevisionNumber() to get the same index controller that the node transaction
     // and storage engine use internally. This ensures indexes are correctly shared and serialized.
