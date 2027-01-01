@@ -43,6 +43,14 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | `1c7558763` | `4ac57c7d8` | Creation of an index with one argument (QRY-808) |
 | `07f671be9` | `7cfea91f3` | A step that leads nowhere (QRY-809) |
 | `3b81e1126`, `f8bf1377d` | the same, `7ccf84a1f` | Tests of these |
+| `cf018628b` | `2eb10c450` | An XML update over REST without `nodeId` acts on the root element |
+| `79a2758cf`, `2698d93ce`, `35f4b4bb1`, `2f48ba183` | `4049a1b9e`, `0f54242a0`, `ffa40517d` | A load that fails after it changed the document leaves the writer rollback-only (TXN-315) |
+| `d1a81a413` | `27fad2196` | A moved text is in the indexes at its new place only (JAPI-316) |
+| `b8d4e11e0`, `8bba77998` | `95731eedd`, `fc9db917c` | Path statistics follow moves and renames (JAPI-321) |
+| `54b83d357`, `145760d8e` | `3ff40f0f0`, `82ec94865` | Tests of replacements, moves and truncations in random histories |
+| `b9cfabfa3` | the test of `6d2b19647` | A path summary of a revision number that was given again; the repair was here already, see below |
+
+With them the branch is in up to its last head `f0d3e3180d`, but for the [two changes of stored bytes](#two-changes-of-stored-bytes), and #1679 is covered.
 
 `main` at `aa29328a93` is merged behind them. It had taken the first part of the XML branch as one squashed commit (#1744), and the rights of a query at the place where the engine writes
 (#1749). The merge was made against the original commits of #1744, whose last tree is that of the squash, so that only what one side changed afterwards met: 13 files instead of 71.
@@ -71,6 +79,9 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | Replacement of a resource (TXN-613, REST-226) | The question for the rights of a replacement, of `main`, then the refusal while a backup holds the resource | The question for a plain write in front of the backup |
 | `bit:parse` of a document with a document type declaration in a REST query (REST-226, JAPI-320) | The refusal of `main`. The reader of the XML branch opens nothing that a declaration names, so it is a second guard now | The test that a call without a policy reads the file: JAPI-320 refuses it by name |
 | Counts of descendants after an insertion to the left (TXN-901) | The count of `main`, from the left neighbour or the parent | The walk to the left from the anchor |
+| Flush of a writer that gets no place in the queue (TXN-708 clause 4), repaired on both sides at once | The writer writes its flush itself; both sides had the same rule | Nothing |
+| Path summaries after `truncateTo` (TXN-404) | The mechanism of the query branch: a truncation drops the summaries of the resource, and one that a reader loads late is stored under the ended cache identity. The tests of both sides pass on it | The XML branch emptied the cache only, so a late reader could put an old summary back |
+| A load that fails (TXN-315) inside one change (TXN-506) | The mark is set before the change ends, so no timer commits in between. Over REST the answer is sent after it | The mark behind the change. The loaders of the other branches need none: a bulk load (TXN-309) marks the writer itself, a replay of a history rolls back, and an import of an export is aborted |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
@@ -254,6 +265,7 @@ each.
 |---|---|
 | #1675, backup | `ca2c62c8d`, `8ba381757`, `ba695639c`; it is built on #1677 |
 | #1677, truncation under open readers | `156a073d6`, `4f76db460`, `cd3b0f118`, `d57ecc476`; on the writer branch `b0e5a9e80` |
+| #1679, root element, replacement and difference import of XML | in the merge `188d9f188`: `dc4b13cc5`, `bc157a5f3`, `7e537a5b9`, `2fe532464`, `6c4059835`, `f7dcad282`; then `cf018628b`, `79a2758cf`, `2698d93ce`, `35f4b4bb1`, `d1a81a413`, `b8d4e11e0` |
 | #1687, path summary route | `bd557f580`, `6a87467d4`, `99464ebd8` |
 | #1701, a waiting writer holds up nobody | `78ad41f73` |
 | #1710, API manifest | `c2d8dfae2` |
@@ -275,6 +287,7 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | A second `truncateTo` needs no rollback in between | Refusing it as well is one rule more to explain, and `TransactionImpl` takes back several commits |
 | A close that discards changes does not make the transaction ready again; a move beside it may fail | Every move takes the lock of the transaction: two atomic operations for each step of a scan by a writer |
 | The key of a page list is the incarnation of the resource, not the commit time (QRY-209) | The time saves a field in the executor and gives a wrong answer where a caller chooses the times |
+| A load that fails makes the whole transaction rollback-only (TXN-315), so the caller loses its earlier changes in it, too | The load takes back its own part: a second way to undo beside the rollback |
 | A REST query may not parse a document with a document type declaration, as on `main` | `PUT` and `POST` accept its internal subset, and the reader opens no file, so a query could be allowed the same: one rule of REST-226 less, but a right is loosened |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
