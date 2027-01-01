@@ -19,7 +19,7 @@ internal class DocumentedOperation private constructor(
      * Statuses whose answer the schema describes ahead of the handler: the path summary of REST-501 to
      * REST-503 (REST chapter, "Deferred endpoint conformance work"). The RestPathSummary suites hold them.
      */
-    val aheadOfTheServer: Set<Int> get() = if (id == "getPathSummary") setOf(200, 400, 404) else emptySet()
+    val aheadOfTheServer: Set<Int> get() = if (id == "getPathSummary") setOf(200, 400) else emptySet()
 
     override fun toString(): String = id
 

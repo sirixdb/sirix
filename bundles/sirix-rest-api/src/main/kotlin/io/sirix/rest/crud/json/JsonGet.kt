@@ -13,7 +13,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
-import io.sirix.rest.crud.queryBody
+import io.sirix.rest.crud.requestJsonObject
 import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.sirix.query.SirixCompileChain
@@ -52,7 +52,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
     ): Buffer {
         val stringBuilder = (out as OutputWrapper.StringBuilderWrapper).sb
 
-        val jsonBody = queryBody(routingContext)
+        val jsonBody = requestJsonObject(routingContext)
         val includeNodeIdentity = querySwitch(routingContext, jsonBody, "nodeIdentity")
         val includePlan = querySwitch(routingContext, jsonBody, "plan")
         val planStageStr = routingContext.queryParam("planStage").firstOrNull()

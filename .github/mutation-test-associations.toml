@@ -554,7 +554,7 @@ tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadC
 
 [[association]]
 class = "io.sirix.rest.crud.GetHandler"
-tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.SwitchParameterHttpTest"]
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.SwitchParameterHttpTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadSource"
@@ -562,7 +562,7 @@ tests = ["io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadHi
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonGet"
-tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryNodeIdentityTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.SmallFaultsHttpTest", "io.sirix.rest.crud.SwitchParameterHttpTest"]
+tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryNodeIdentityTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.SmallFaultsHttpTest", "io.sirix.rest.crud.SwitchParameterHttpTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 # REST-219: a result window never mutates, on every query route and format.
 [[association]]
@@ -1480,6 +1480,16 @@ tests = ["io.sirix.query.function.ServerFileAccessTest"]
 [[association]]
 class = "io.sirix.rest.crud.RequestBodyKt"
 tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.crud.SmallFaultsHttpTest", "io.sirix.rest.crud.xml.XmlContentRestTest"]
+
+# REST-231 and REST-503: the path summary refuses absent targets through the shared read boundary.
+[[association]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.RestOpenApiConformance"]
+
+# REST-231: JSON revert bodies obey the same syntax as query bodies.
+[[association]]
+class = "io.sirix.rest.crud.RevertHandler"
+tests = ["io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 # REST-203, REST-223, REST-226 to REST-229, JAPI-320: tested through live requests or direct serializer calls.
 [[association]]

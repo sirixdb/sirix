@@ -157,6 +157,16 @@ internal class RefusalStatusHttpTest {
         refused(400, listOf("[1] [${rest}1]", "1 $rest", "[1,,$rest").map { Case(HttpMethod.PUT, "/j/new", it, JSON) })
     }
 
+    @Test
+    @Verifies("REST-231")
+    fun aCommentInAnOtherwiseValidJsonObjectBodyIsRefused() = refused(400, listOf(
+        Case(HttpMethod.POST, "/", """{/* comment */"query":"1"}""", JSON),
+        Case(HttpMethod.POST, "/j/r", """{"query":"1"} /* comment */"""),
+        Case(HttpMethod.POST, "/j/r/revert", """{/* comment */"targetRevision":1}""", JSON),
+        Case(HttpMethod.POST, "/token", """{"username":"a",/* comment */"password":"b"}""", JSON),
+        Case(HttpMethod.POST, "/logout", """{"access_token":"a"} /* comment */""", JSON)
+    ))
+
     /** A refused import holds neither the resource nor the database: both can be written and removed at once. */
     @Test
     @Verifies("REST-231")
@@ -211,7 +221,8 @@ internal class RefusalStatusHttpTest {
     fun anAbsentDatabaseOrResourceIsNotFound() = refused(404, listOf("none/r", "j/none", "x/none").flatMap { name ->
         listOf(
             "/$name/history", "/$name/history?revisions=1", "/$name/diff?first-revision=1&second-revision=2",
-            "/$name/diff?format=tree&first-revision=1&second-revision=2", "/$name", "/$name?query=1"
+            "/$name/diff?format=tree&first-revision=1&second-revision=2", "/$name", "/$name?query=1",
+            "/$name/pathSummary"
         ).map { Case(HttpMethod.GET, it) } + Case(HttpMethod.HEAD, "/$name")
     } + Case(HttpMethod.GET, "/none"))
 

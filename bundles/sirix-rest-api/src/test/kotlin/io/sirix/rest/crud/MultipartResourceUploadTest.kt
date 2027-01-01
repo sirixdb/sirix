@@ -315,6 +315,21 @@ class MultipartResourceUploadTest {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun anUploadInTheOtherDatabaseFormatIsRefused(xml: Boolean) = runBlocking {
+        val created = post("", part(xml, "doc"))
+        assertEquals(201, created.statusCode(), created.bodyAsString())
+        val before = DescendantCountRestSupport.snapshot(directory, xml, DB, "doc")
+        for (name in listOf("doc", "new")) {
+            val rejected = post("", part(!xml, name))
+            assertEquals(415, rejected.statusCode(), rejected.bodyAsString())
+            assertEquals(415, rejected.bodyAsJsonObject()!!.getInteger("statusCode"))
+            assertEquals(setOf("doc"), resources(xml))
+            assertEquals(before, DescendantCountRestSupport.snapshot(directory, xml, DB, "doc"))
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource("true, false", "false, false", "true, true", "false, true")
     @DisplayName("REST-210: a successful or failed import holds no descriptor of its upload")
     fun anImportHoldsNoDescriptorOfItsUpload(xml: Boolean, malformed: Boolean) = runBlocking {

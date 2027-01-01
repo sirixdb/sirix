@@ -48,6 +48,7 @@ import io.sirix.rest.crud.HistoryHandler
 import io.sirix.rest.crud.PathSummaryHandler
 import io.sirix.rest.crud.HeadHandler
 import io.sirix.rest.crud.requireNoPreconditionHeader
+import io.sirix.rest.crud.requestJsonObject
 import io.sirix.rest.crud.json.JsonCreate
 import org.slf4j.LoggerFactory
 import io.sirix.rest.crud.json.JsonUpdate
@@ -380,10 +381,10 @@ class SirixVerticle : CoroutineVerticle() {
             try {
                 val dataToAuthenticate: JsonObject =
                     when (rc.request().getHeader(HttpHeaders.CONTENT_TYPE)) {
-                        "application/json" -> rc.body().asJsonObject()
+                        "application/json" -> requestJsonObject(rc)
                             ?: throw IllegalArgumentException("A JSON object body is required")
                         "application/x-www-form-urlencoded" -> formToJson(rc)
-                        else -> rc.body().asJsonObject()
+                        else -> requestJsonObject(rc)
                             ?: throw IllegalArgumentException("A JSON object body is required")
                     }
 
@@ -618,7 +619,7 @@ class SirixVerticle : CoroutineVerticle() {
      */
     private fun handleLogout(rc: RoutingContext, keycloak: OAuth2Auth) {
         val tokens = try {
-            issuedTokens(requireNotNull(rc.body().asJsonObject()))
+            issuedTokens(requireNotNull(requestJsonObject(rc)))
         } catch (e: Exception) {
             rc.fail(HttpException(HttpResponseStatus.BAD_REQUEST.code(), "Invalid logout payload."))
             return

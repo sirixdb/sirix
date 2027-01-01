@@ -1,7 +1,7 @@
 # Bug: requests the REST server could not read or serve were answered as something else
 
-- Fix / issue: found while the interface was reviewed for 1.0; REST-203, REST-207, REST-223, REST-231 to
-  REST-230 and JAPI-320.
+- Fix / issue: found while the interface was reviewed for 1.0; REST-203, REST-207, REST-223, REST-228 to
+  REST-231 and JAPI-320.
 - Symptom: a read with two revision selectors, or half of a range, answered 200 with one of the
   revisions. A body that cannot be parsed answered 500. An unsupported `Content-Type` answered 404, and
   an `Accept` for the other format 500. A JSON update stored the text `nope` as a string, and a
@@ -38,3 +38,22 @@
 - Lesson: an input that is not used is refused, and a schema that documents a 500 for a client's fault
   documents a bug. Recorded in [LESSONS.md](../LESSONS.md) through its
   [fragment](../lessons.d/exact-refusals.md).
+
+## Integration review
+
+- Symptom and trigger: a JSON object with a Java comment in a query, revert, token or logout body
+  reached the handler. A JSON upload to an XML database, or an XML upload to a JSON database, answered
+  500 instead of 415. A path-summary request for an absent database or resource answered 500 instead
+  of 404.
+- Root cause: Vert.x enables comments in its default JSON object decoder. Multipart creation opened
+  the target database directly, bypassing the format-refusal helper used for PUT. The path-summary
+  reader similarly bypassed the missing-database and missing-resource helpers used by history.
+- Why tests missed it: the unreadable-body cases used truncated JSON, two values and other syntax
+  errors already refused by Vert.x. Multipart cases covered mixed part types and invalid documents
+  within a database's own format. The path-summary 404 was deferred with the typed-response work.
+- Regression tests: `RefusalStatusHttpTest.aCommentInAnOtherwiseValidJsonObjectBodyIsRefused` and
+  `anAbsentDatabaseOrResourceIsNotFound`, `MultipartResourceUploadTest.anUploadInTheOtherDatabaseFormatIsRefused`,
+  and the path-summary 404 case of `RestOpenApiConformance`.
+- Lesson: every body reader must enforce the same syntax, and equivalent operations must share the
+  database and resource opening rules. Test both outcomes of a format reversal and the existing
+  and absent resource names. Refusal conformance can be activated separately from a deferred response shape.

@@ -423,6 +423,7 @@ internal class RestOpenApiConformance {
                 500 to scenario { damageDatabase(); send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2") },
             ),
             "getPathSummary" to mapOf(
+                404 to scenario { send("GET", "/db/absent/pathSummary") },
                 410 to scenario { pruneFirstRevision(); send("GET", "$RESOURCE/pathSummary?revision=1") },
                 406 to scenario { send("GET", "$RESOURCE/pathSummary", null, JSON, "Accept" to "application/xml") },
                 500 to scenario { damageDatabase(); send("GET", "$RESOURCE/pathSummary") },

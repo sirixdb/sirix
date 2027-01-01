@@ -1,11 +1,13 @@
 package io.sirix.rest.crud
 
 import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.core.json.JsonReadFeature
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.MalformedJsonException
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.json.DecodeException
 import io.vertx.core.json.JsonObject
+import io.vertx.core.json.jackson.JacksonCodec
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 import java.io.EOFException
@@ -46,5 +48,19 @@ internal fun requireDocumentEnd(events: XMLEventReader) {
     }
 }
 
-/** The JSON object in the body of a query request, or null without a body. */
-internal fun queryBody(ctx: RoutingContext): JsonObject? = readingBody { ctx.body().asJsonObject() }
+private const val REQUEST_JSON_OBJECT = "sirix.requestJsonObject"
+
+/** The strict JSON object in a request body, or null without a body. REST-231. */
+internal fun requestJsonObject(ctx: RoutingContext): JsonObject? {
+    val buffer = ctx.body().buffer() ?: return null
+    ctx.get<JsonObject>(REQUEST_JSON_OBJECT)?.let { return it }
+    val body = readingBody {
+        // Vert.x's default JSON codec admits Java comments. Disable them on this parser alone.
+        val parser = JacksonCodec.createParser(buffer).disable(JsonReadFeature.ALLOW_JAVA_COMMENTS.mappedFeature())
+        JacksonCodec.fromParser(parser, Any::class.java) as? JsonObject
+            ?: throw DecodeException("A JSON object body is required")
+    }
+    // The query routing and serialization stages share one decoded body, as with RequestBody.asJsonObject.
+    ctx.put(REQUEST_JSON_OBJECT, body)
+    return body
+}

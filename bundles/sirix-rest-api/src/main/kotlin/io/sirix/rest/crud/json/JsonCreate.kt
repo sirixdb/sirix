@@ -88,9 +88,7 @@ class JsonCreate(
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
-            val database = openDatabaseOrRefuse(dbFile, DatabaseType.JSON, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
-                Databases.openJsonDatabase(dbFile, sirixDBUser)
-            }
+            val database = openDatabase(dbFile, sirixDBUser)
 
             database.use {
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
@@ -170,7 +168,9 @@ class JsonCreate(
         NameIndexes.requireValidFields(ctx.queryParam(NAME_INDEX_PARAMETER), NAME_INDEX_PARAMETER)
 
     override fun openDatabase(dbFile: Path, user: User): Database<JsonResourceSession> =
-        Databases.openJsonDatabase(dbFile, user)
+        openDatabaseOrRefuse(dbFile, DatabaseType.JSON, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
+            Databases.openJsonDatabase(dbFile, user)
+        }
 
     /**
      * Imports one staged upload of `POST /{database}`. The reader streams the file, so an upload is

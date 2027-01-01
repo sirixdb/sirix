@@ -51,9 +51,7 @@ class XmlCreate(
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
-            openDatabaseOrRefuse(dbFile, DatabaseType.XML, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
-                Databases.openXmlDatabase(dbFile, sirixDBUser)
-            }.use { database ->
+            openDatabase(dbFile, sirixDBUser).use { database ->
                 val hashKind = requestedHashKind(ctx)
                 val descendantCounts = requestedDescendantCounts(ctx)
                 val useDeweyIDs = requestedSwitch(ctx, "useDeweyIDs") ?: false
@@ -100,7 +98,9 @@ class XmlCreate(
     }
 
     override fun openDatabase(dbFile: Path, user: User): Database<XmlResourceSession> =
-        Databases.openXmlDatabase(dbFile, user)
+        openDatabaseOrRefuse(dbFile, DatabaseType.XML, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
+            Databases.openXmlDatabase(dbFile, user)
+        }
 
     /**
      * Imports one staged upload of `POST /{database}`. The event reader streams the file, so an
