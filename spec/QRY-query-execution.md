@@ -869,6 +869,20 @@ revision and are not affected.
 A query that only reads waits for nobody: it keeps the revision of each resource it opens, in its own
 context. A change pays for a comparison of revision numbers.
 
+### QRY-812 — The automatic commit saves every resource a query changed
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `commitJsonTrx`, `commitXmlTrx` of [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java)
+- **Verified by:** [AutomaticCommitTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/AutomaticCommitTest.java); over the server by the property of REST-228
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The commit told the writers of two JSON resources apart by a number that is unique within one resource only. When the numbers were equal it left the second writer open: an embedded caller's change was lost when its session was closed, and a store that was closed published it without the message and the timestamp of the query ([write-up](../docs/postmortems/2027-01-lost-update.md)).
+
+When an updating query has ended without an error under the automatic commit strategy, every resource it
+changed MUST have exactly one new revision with its changes, and each of these revisions MUST carry the
+commit message and timestamp of the query context. No writer the updates used stays open.
+
+The resources are committed one after the other. There is no transaction over several resources.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second

@@ -41,7 +41,6 @@ import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.utils.CommitTimestamps;
-import it.unimi.dsi.fastutil.ints.IntArraySet;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,7 +57,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
 
 import static java.util.Objects.requireNonNull;
 
@@ -493,28 +491,19 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     }
   }
 
-  private void commitJsonTrx(List<UpdateOp> updateList) {
-    final Function<Sequence, Optional<JsonNodeTrx>> mapDBNodeToWtx = sequence -> {
-      if (sequence instanceof JsonDBItem jsonItem) {
-        return jsonItem.getTrx().getResourceSession().getNodeTrx();
+  private void commitJsonTrx(final List<UpdateOp> updateList) {
+    for (final UpdateOp operation : updateList) {
+      if (operation.getTarget() instanceof JsonDBItem item) {
+        // The session has none once it is committed, so a further update of the resource finds none.
+        final JsonNodeTrx writer = item.getTrx().getResourceSession().getNodeTrx().orElse(null);
+        if (writer != null) {
+          writer.commit(commitMessage, commitTimestamp);
+          evaluationRecord.committed(writer.getResourceSession());
+          invalidateStatisticsForResource(writer);
+          writer.close();
+        }
       }
-      return Optional.empty();
-    };
-
-    final var trxIDs = new IntArraySet();
-
-    updateList.stream()
-              .map(UpdateOp::getTarget)
-              .map(mapDBNodeToWtx)
-              .flatMap(Optional::stream)
-              .filter(trx -> trxIDs.add(trx.getId()))
-              .toList()
-              .forEach(trx -> {
-                trx.commit(commitMessage, commitTimestamp);
-                evaluationRecord.committed(trx.getResourceSession());
-                invalidateStatisticsForResource(trx);
-                trx.close();
-              });
+    }
   }
 
   /**

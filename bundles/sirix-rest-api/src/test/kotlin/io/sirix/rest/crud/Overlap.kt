@@ -20,13 +20,17 @@ import io.sirix.query.json.JsonDBItem
 import io.sirix.query.node.XmlDBNode
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
  * `ov:after($item)` answers the item after another writer has committed to its resource, as an
  * overlapping request does, as often as [foreign] allows. A writer that has to wait goes on waiting
- * while the query continues. `ov:next()` answers a different database for every evaluation.
+ * while the query continues. `ov:next()` answers a different database for every evaluation, and
+ * `ov:meet($item)` answers the item when as many evaluations as [expect] names have come there.
  */
 internal object Overlap : AbstractFunction(
     QNm("urn:overlap", "ov", "after"), Signature(SequenceType.ITEM, SequenceType.ITEM), true
@@ -115,9 +119,26 @@ internal object Overlap : AbstractFunction(
             Str(listOf("j", "k", "l")[calls.get() % 3])
     }
 
+    private val meeting = AtomicReference(CountDownLatch(0))
+
+    /** The next [requests] evaluations wait for each other, so that they have read before one is saved. */
+    fun expect(requests: Int) = meeting.set(CountDownLatch(requests))
+
+    private object Meet : AbstractFunction(QNm("urn:overlap", "ov", "meet"), Signature(SequenceType.ITEM, SequenceType.ITEM), true) {
+        private fun readResolve(): Any = Meet
+        override fun execute(context: StaticContext?, query: QueryContext?, arguments: Array<Sequence?>): Sequence? {
+            val others = meeting.get()
+            others.countDown()
+            // A request that has to wait for a writer cannot come: the others go on without it.
+            others.await(200, TimeUnit.MILLISECONDS)
+            return arguments[0]
+        }
+    }
+
     fun register() {
         Namespaces.predefine("ov", "urn:overlap")
         Functions.predefine(this)
+        Functions.predefine(Meet)
         Functions.predefine(Next)
     }
 }
