@@ -44,6 +44,8 @@ final class ParallelBulkBoundaryMergeOverflowTest {
   private static final int REVISION = 3;
   private static final int SOURCE_SLOT = 900;
   private static final long NODE_KEY = SOURCE_SLOT;
+  private static final long OVERFLOW_PAGE_KEY = 81_920;
+  private static final long OVERFLOW_PAGE_CHECKSUM = 0xFEDC_BA98L;
   private static final long PARENT_KEY = 701;
   private static final long RIGHT_SIBLING_KEY = 702;
   private static final long LEFT_SIBLING_KEY = 703;
@@ -77,7 +79,13 @@ final class ParallelBulkBoundaryMergeOverflowTest {
       assertCompleteSideCarrier(target);
       assertOverflowValue(config, target);
 
+      // A commit writes the overflow page before the record page that names it: only then has it a place.
+      final PageReference written = target.getPageReference(NODE_KEY);
+      written.setKey(OVERFLOW_PAGE_KEY);
+      written.setOverflowHash(OVERFLOW_PAGE_CHECKSUM);
       roundTripped = deserialize(config, serialize(config, target));
+      assertEquals(OVERFLOW_PAGE_KEY, roundTripped.getPageReference(NODE_KEY).getKey());
+      assertEquals(OVERFLOW_PAGE_CHECKSUM, roundTripped.getPageReference(NODE_KEY).getHashAsLong());
       assertCompleteSideCarrier(roundTripped);
       assertArrayEquals(new int[] {SOURCE_SLOT}, roundTripped.getObjectKeySlotsForNameKey(NAME_KEY));
     } finally {

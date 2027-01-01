@@ -8,7 +8,6 @@ import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -27,7 +26,7 @@ import io.sirix.io.Reader;
 import io.sirix.io.StorageType;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.interfaces.DataRecord;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 
@@ -42,7 +41,6 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -234,12 +232,14 @@ public final class DictionaryFixture {
         final JsonResourceSession session = db.beginResourceSession(RESOURCE);
         final JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
       final StorageEngineReader reader = transaction.getStorageEngineReader();
-      final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-      final long last = namePage.getMaxNodeKey(NamePage.projectionValueDictionaryOffset(DatabaseType.JSON));
+      final ValuePage valuePage = reader.getValuePage(reader.getActualRevisionRootPage());
+      final long last = valuePage == null
+          ? 0L
+          : valuePage.getLargestKey(ValuePage.PROJECTION_VALUES);
       for (long key = 1; key <= last; key++) {
-        final DataRecord record = namePage.getProjectionValueDictionaryRecord(key, DatabaseType.JSON, reader);
-        assertFalse(record == null, "no reserved key is left without a record: " + key);
-        records.merge(record.getClass().getSimpleName(), 1, Integer::sum);
+        final DataRecord value = ValuePage.projectionValue(key, reader);
+        assertNotNull(value, "no reserved key is left without a record: " + key);
+        records.merge(value.getClass().getSimpleName(), 1, Integer::sum);
       }
       assertEquals(0L, last == 0
           ? 0L

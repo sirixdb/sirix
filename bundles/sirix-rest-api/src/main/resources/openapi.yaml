@@ -1756,8 +1756,9 @@ components:
       description: |
         Unexpected server-side failure (details are logged, not returned). A
         JSON request body that is not well-formed is answered with this too,
-        except by `/token`, `/logout` and revert, which answer 400. An XML
-        document that is refused is answered with 400 and the reason.
+        except by `/token`, `/logout`, revert and `PUT` of a JSON resource,
+        which answer 400. An XML document that is refused is answered with 400
+        and the reason.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

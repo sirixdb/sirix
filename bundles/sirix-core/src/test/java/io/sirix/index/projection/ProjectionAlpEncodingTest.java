@@ -16,10 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ALP encoding for double BODY streams (docs/PROJECTION_INDEX_STORAGE_REDESIGN.md §11-6):
- * bit-exact round-trips through the width-65 escape, verbatim exception carriage, strict
- * profitability (never fatter than plain FOR), determinism (the descriptor-hash no-op
- * contract), and loud corrupt-payload rejection.
+ * ALP encoding for double BODY streams (docs/PROJECTION_INDEX_STORAGE_REDESIGN.md §11-6): bit-exact
+ * round-trips through the width-65 escape, verbatim exception carriage, strict profitability (never
+ * fatter than plain FOR), determinism (the descriptor-hash no-op contract), and loud
+ * corrupt-payload rejection.
  */
 final class ProjectionAlpEncodingTest {
 
@@ -60,8 +60,7 @@ final class ProjectionAlpEncodingTest {
     final long[] cells = transformOf(tenths(n));
 
     final byte[] alp = encodedBytes(cells, n);
-    assertEquals(ProjectionAlpEncoding.WIDTH_ESCAPE_ALP, alp[8] & 0xFF,
-        "tenths must take the ALP escape");
+    assertEquals(ProjectionAlpEncoding.WIDTH_ESCAPE_ALP, alp[8] & 0xFF, "tenths must take the ALP escape");
     assertArrayEquals(cells, roundTrip(cells, n), "ALP must round-trip bit-exactly");
 
     final ByteArrayOutputStream plain = new ByteArrayOutputStream();
@@ -92,8 +91,7 @@ final class ProjectionAlpEncodingTest {
     }
     final long[] cells = transformOf(values);
     final byte[] bytes = encodedBytes(cells, n);
-    assertEquals(ProjectionAlpEncoding.WIDTH_ESCAPE_ALP, bytes[8] & 0xFF,
-        "mostly-decimal data must still take ALP");
+    assertEquals(ProjectionAlpEncoding.WIDTH_ESCAPE_ALP, bytes[8] & 0xFF, "mostly-decimal data must still take ALP");
     assertArrayEquals(cells, roundTrip(cells, n), "exceptions must round-trip bit-exactly");
   }
 
@@ -143,21 +141,20 @@ final class ProjectionAlpEncodingTest {
 
     final byte[] badScale = good.clone();
     badScale[9] = 19; // e > 18
-    assertThrows(IllegalStateException.class,
-        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(
-            new ProjectionIndexRowGroupCodec.Cursor(badScale, 0), n));
+    final var cursor = new ProjectionIndexRowGroupCodec.Cursor(badScale, 0);
+    assertThrows(IllegalStateException.class, () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(cursor, n));
 
     final byte[] badCount = good.clone();
     badCount[11] = (byte) 0xFF; // exceptionCount low byte → > rowCount
+    final var cursorValue = new ProjectionIndexRowGroupCodec.Cursor(badCount, 0);
     assertThrows(IllegalStateException.class,
-        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(
-            new ProjectionIndexRowGroupCodec.Cursor(badCount, 0), n));
+        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(cursorValue, n));
 
     final byte[] reserved = good.clone();
-    reserved[8] = 66; // reserved escape past ALP
+    reserved[8] = 68; // unassigned selector
+    final var cursorValue2 = new ProjectionIndexRowGroupCodec.Cursor(reserved, 0);
     assertThrows(IllegalStateException.class,
-        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(
-            new ProjectionIndexRowGroupCodec.Cursor(reserved, 0), n));
+        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(cursorValue2, n));
 
     final byte[] nestedEscape = good.clone();
     nestedEscape[23] = 65; // digits-stream forWidth byte — an escape INSIDE ALP is corruption

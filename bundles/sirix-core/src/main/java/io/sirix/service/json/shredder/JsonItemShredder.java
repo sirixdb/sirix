@@ -163,11 +163,14 @@ public final class JsonItemShredder implements Callable<Long> {
     return revision;
   }
 
+  // Sonar S3776: runs for every item of a load and is kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void json(Sequence parent, Sequence sequence, String objectField, boolean nextTokenIsParent) {
     switch (sequence) {
       case Atomic atomic -> {
-        if (atomic instanceof Numeric) {
-          final var number = JsonNumber.stringToNumber(atomic.toString());
+        if (atomic instanceof Numeric numeric) {
+          final var number = JsonNumber.of(numeric);
 
           if (objectField != null) {
             final var value = new NumberValue(number);

@@ -2,7 +2,7 @@
 
 Historical evidence for the retired kind-local leaf compression experiment. Its codec classes,
 test names and settings below do not describe the current
-[kind-12 format](../../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+[kind-12 format](../../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope).
 
 - Fix / issue: PR #1454, the commit that makes leaf compression opt-in. Found before merge by the
   rehearsal of the native gate; no released version wrote encoded leaves.

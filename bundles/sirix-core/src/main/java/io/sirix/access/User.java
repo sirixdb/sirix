@@ -6,6 +6,7 @@ import static java.util.Objects.requireNonNull;
 import java.util.Objects;
 import java.util.UUID;
 import io.sirix.utils.ToStringHelper;
+import io.sirix.utils.Utf8;
 
 public final class User {
   private final String userName;
@@ -14,6 +15,7 @@ public final class User {
 
   public User(final String userName, final UUID userId) {
     this.userName = requireNonNull(userName);
+    Utf8.check(userName); // Every revision stores its author (TXN-921).
     this.userId = requireNonNull(userId);
   }
 

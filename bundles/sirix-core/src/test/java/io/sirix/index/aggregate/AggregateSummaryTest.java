@@ -32,6 +32,29 @@ final class AggregateSummaryTest {
     assertEquals(11, summary.max(1));
   }
 
+  /**
+   * A lane outside the answer is refused before its place is computed. The place of a lane far
+   * outside wraps around: three times 1,431,655,765 is one below 2^32, the place of the record count,
+   * and twice the smallest integer is 0, the minimum of the first lane.
+   */
+  @Test
+  void aLaneOutsideTheAnswerIsRefusedAlsoWhereItsPlaceWrapsAround() {
+    final AggregateSummary summary = summary(new long[] {5, 3, 40, 0, 2, 60, 0}, new long[] {4, 6}, new long[] {8, 9});
+    assertEquals(3, summary.present(0));
+    assertEquals(2, summary.present(1));
+    assertEquals(6, summary.min(1));
+    assertEquals(9, summary.max(1));
+    for (final int lane : new int[] {-1, 2, 3, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE + 1,
+        1_431_655_765, 1_431_655_766, -1_431_655_765, 715_827_883, -715_827_882}) {
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.present(lane), "present, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.min(lane), "minimum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.max(lane), "maximum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sum(lane), "sum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sumFitsLong(lane), "sum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sumLongExact(lane), "sum, lane " + lane);
+    }
+  }
+
   @Test
   void mergingReusedSummaryDoesNotModifyItsInputs() {
     final long[] sums = {1, 1, 7, 0};
@@ -48,6 +71,48 @@ final class AggregateSummaryTest {
     assertEquals(7, sums[2]);
     assertEquals(7, minimum[0]);
     assertEquals(7, maximum[0]);
+  }
+
+  /**
+   * Each lane is merged by itself, in place and in a table, and its sum is the exact sum of the two.
+   */
+  @Test
+  void mergingAddsEveryLaneExactly() {
+    final BigInteger[] values = {BigInteger.ZERO, BigInteger.ONE, BigInteger.ONE.negate(),
+        BigInteger.valueOf(Long.MAX_VALUE), BigInteger.valueOf(Long.MIN_VALUE), BigInteger.ONE.shiftLeft(64),
+        BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE), BigInteger.valueOf(-3).shiftLeft(70)};
+    for (int lanes = 1; lanes <= 16; lanes++) {
+      for (int shift = 0; shift < values.length; shift++) {
+        final AggregateSummary merged = lanes(lanes, 1, 0, values);
+        final AggregateSummary added = lanes(lanes, 100, shift, values);
+        final AggregateSummary.Table table = new AggregateSummary.Table(lanes, 1);
+        table.append(merged);
+        table.add(0, added);
+        merged.add(added);
+        final AggregateSummary row = new AggregateSummary(lanes);
+        table.read(0, row);
+        assertEquals(101, merged.count());
+        assertEquals(101, row.count());
+        for (int lane = 0; lane < lanes; lane++) {
+          final String context = lanes + " lanes, shift " + shift + ", lane " + lane;
+          assertEquals(101 + 2 * lane, merged.present(lane), context);
+          assertEquals(values[lane % values.length].add(values[(lane + shift) % values.length]), merged.sum(lane),
+              context);
+          assertEquals(1 - lane, merged.min(lane), context);
+          assertEquals(100 + lane, merged.max(lane), context);
+          assertEquals(values[(lane + shift) % values.length], added.sum(lane), context);
+          final BigInteger sum = merged.sum(lane);
+          assertEquals(sum.bitLength() < Long.SIZE, merged.sumFitsLong(lane), context);
+          if (merged.sumFitsLong(lane)) {
+            assertEquals(sum.longValueExact(), merged.sumLongExact(lane), context);
+          }
+          assertEquals(merged.present(lane), row.present(lane), context);
+          assertEquals(sum, row.sum(lane), context);
+          assertEquals(merged.min(lane), row.min(lane), context);
+          assertEquals(merged.max(lane), row.max(lane), context);
+        }
+      }
+    }
   }
 
   @Test
@@ -113,9 +178,26 @@ final class AggregateSummaryTest {
     assertEquals(Long.MIN_VALUE, destination.max(15));
   }
 
+  private static AggregateSummary lanes(final int lanes, final int base, final int shift, final BigInteger[] values) {
+    final long[] sums = new long[1 + 3 * lanes];
+    final long[] minimum = new long[lanes];
+    final long[] maximum = new long[lanes];
+    sums[0] = base;
+    for (int lane = 0; lane < lanes; lane++) {
+      final BigInteger value = values[(lane + shift) % values.length];
+      sums[1 + 3 * lane] = base + lane;
+      sums[2 + 3 * lane] = value.longValue();
+      sums[3 + 3 * lane] = value.shiftRight(64).longValue();
+      minimum[lane] = base - lane;
+      maximum[lane] = base + lane;
+    }
+    return summary(sums, minimum, maximum);
+  }
+
   private static AggregateSummary summary(final long[] sums, final long[] minimum, final long[] maximum) {
     final AggregateSummary result = new AggregateSummary(minimum.length);
-    result.setSums(sums);
+    assertEquals(sums.length, result.totals().length);
+    System.arraycopy(sums, 0, result.totals(), 0, sums.length);
     for (int lane = 0; lane < minimum.length; lane++) {
       result.setExtrema(lane, minimum[lane], maximum[lane]);
     }

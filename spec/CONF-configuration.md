@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110) and the two supported hash kinds (CONF-111). General tuning knobs are outside this persisted-settings freeze slice.
+P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110), the two supported hash kinds (CONF-111) and the names of formats that settings hold (CONF-113), the checksums of the text files of a store (CONF-114), and the names an index catalogue may hold (CONF-115). General tuning knobs are outside this persisted-settings freeze slice.
 
 ## Requirements
 
@@ -21,7 +21,7 @@ P0 database/resource settings, format identity, defaults, validation and accepte
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test inspection only; round-trip conformance must run for release.
 
-Resource creation MUST persist the selected configuration in ressetting.obj, contents and directory entry durable before creation returns (TXN-616). Reopen MUST use those persisted format-affecting choices rather than current process defaults. Rewriting a configuration MUST preserve its known values, resource ID and UUID; copying a database MUST bind I/O to the actual directory opened, not the stored informational file path.
+Resource creation MUST persist the selected configuration in ressetting.obj, contents and directory entry durable before creation returns (TXN-616). Reopen MUST use those persisted format-affecting choices rather than current process defaults. Rewriting a configuration MUST preserve its known values, resource ID and UUID; copying or moving a database MUST bind I/O to the actual directory opened. No settings file holds the place of its own database or resource (CONF-113).
 
 ### CONF-102 — Resource settings schema
 
@@ -41,11 +41,11 @@ The resource-settings writer MUST emit the names, nesting and types in the table
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`deserializeOnce`
-- **Verified by:** [DatabaseConfigurationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/conf/DatabaseConfigurationTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java) **Planned:** DatabaseSettingsConformance: atomic replacement under concurrent readers, moved/copied directory with old source present, cache mutation isolation and invalid JSON.
+- **Verified by:** [DatabaseSettingsFormConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseSettingsFormConformanceTest.java) (each member missing, renamed, moved or of a wrong kind); [DatabaseConfigurationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/conf/DatabaseConfigurationTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java) **Planned:** DatabaseSettingsConformance: atomic replacement under concurrent readers, moved/copied directory with old source present, cache mutation isolation and invalid JSON.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Database parser uses positional/assert checks in some places; resource-settings strict unknown-field guarantees are not claimed for this separate parser.
+- **Gap/note:** Until the format audit (S3) the parser checked the names with `assert` only, so a build without assertions took the next value for a member whatever its name was.
 
-dbsetting.obj MUST carry file (informational path), ID (maximum resource ID), databaseId (database identity when assigned), databaseType and maxSegmentAllocationSize. Serialization MUST write a temporary file, force its contents and atomically replace the settings file, and the replacement MUST be durable when serialization returns (TXN-616); reads MUST NOT be redirected to a stale serialized location after move/restore. Cache reuse MUST NOT share mutable configuration instances among callers.
+dbsetting.obj MUST carry ID (maximum resource ID), databaseId (database identity, -1 when none is assigned), databaseType, maxSegmentAllocationSize and the checksum (CONF-114), in this order and nothing else. A reader MUST refuse a missing, misplaced or unknown member, an unknown databaseType and a value of the wrong kind with a message that names the file and the member. Serialization MUST write a temporary file, force its contents and atomically replace the settings file, and the replacement MUST be durable when serialization returns (TXN-616); it holds no path of the database (CONF-113), so a moved or restored directory is read where it lies. Cache reuse MUST NOT share mutable configuration instances among callers.
 
 ### CONF-104 — Current creation defaults
 
@@ -224,6 +224,126 @@ A resource created before this requirement can hold any two paths. It MUST stay 
 and `xn:open-bitemporal` MUST refuse it with a query error that names the path, and `sdb:valid-from`
 and `sdb:valid-to` MUST answer the empty sequence for it, as they did before.
 
+### CONF-113 — Settings name formats, not code or places
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ByteHandlerKind.java](../bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/ByteHandlerKind.java):`write`, `read`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`serialize`, `deserialize`, `keyResource`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`, `parseConfigFile`
+- **Verified by:** [SettingsFormatNamesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/SettingsFormatNamesConformanceTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** `persistenter` and `byteHandlerClasses` held Java class names that the reader loaded with `Class.forName`, an encrypted resource held the absolute path of its own directory, and dbsetting.obj held that of the database, which nothing read ([audit, M3 and S10](../docs/FORMAT_FREEZE_AUDIT.md#m3-settings-that-name-code-and-places)). Whether an external key directory stays an option is for the maintainer to decide.
+
+A settings file MUST name what is stored by a fixed format name and MUST NOT hold the name of a class.
+The names are part of the format and are matched exactly:
+
+| Member | Name | Meaning |
+|---|---|---|
+| `persistenter` | `default` | the record form of the FMT chapter |
+| `byteHandlers` | `deflate` | zlib stream |
+| `byteHandlers` | `lz4` | LZ4 block |
+| `byteHandlers` | `encryptor` | encrypted stream; the key lies in `encryption/encryptionKey.json` of the resource itself |
+
+A reader MUST refuse any other name, naming the member and the value, and MUST NOT load or construct
+anything because of a name in the file. A resource whose record serializer or byte handler has no name
+in this table MUST be refused before its settings are written; no settings file changes and no
+resource is left behind.
+
+The key resource of an `encryptor` is the resource whose settings are read, and for a derived resource
+(`$derived`) its source resource. So a database that was moved, copied or restored to another directory
+opens with the key that lies in it, and a published or recovered replacement (TXN-405) uses the key in
+its own directory.
+
+A caller MAY give an encryptor the directory of another resource as the place of the key. Only then the
+element is an object with the one member `encryptor`, whose value is that directory as the caller gave
+it. It stays as it is when the database moves, and reading the settings does not need it to exist. An
+encryptor that was given the resource's own directory MUST be written by its name.
+
+dbsetting.obj MUST NOT hold a path. A file with a `file` member is refused.
+
+**Acceptance criteria.** The settings of a resource with every handler, and dbsetting.obj, contain no
+`io.sirix` and no part of the path of the database. An encrypted database is moved to another directory
+while the old one is gone: every revision reads and the next commit succeeds; the same for a restored
+backup and for a derived resource. An external key directory is kept. Unknown names, class names, a
+wrong type and an object with another member are refused, naming what was read. A resource with an
+unnamed handler or serializer is not created.
+
+### CONF-114 — Checksums of settings files and index catalogues
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TextFileChecksum.java](../bundles/sirix-core/src/main/java/io/sirix/io/TextFileChecksum.java); [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`serialize`, `deserialize`, `replaceSettings`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`, `parseConfigFile`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`serializeIndexDefinitions`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`parsedIndexCatalogue`
+- **Verified by:** [TextFileChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/TextFileChecksumConformanceTest.java) (hand-made files, every bit and every shortened length of each file); [ResourceSettingsReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceSettingsReadAllocationBudgetTest.java) (the check costs no second parse)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** These files had no checksum. One flipped bit could change the restore window, a valid-time path, an identity or an index definition without an error, and two such bits gave wrong query answers ([audit, S2](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze)). A consequence for the maintainer to confirm: a settings file that was edited by hand is refused. The update-diff sidecars and the publish record of a replacement are not covered; the first is a cache that can be built again, the second is checked by its content.
+
+The text files `ressetting.obj`, `dbsetting.obj` and `indexes/<revision>.xml` are UTF-8 on every machine
+and MUST end with a checksum of all bytes before it: their XXH3-64 with seed 0, as 16 lowercase
+hexadecimal digits, most significant first. With `C` the content that is protected, the file is
+
+| File | Bytes |
+|---|---|
+| a settings file | `C` `,"checksum":"` digits `"}` where `C` is the object without its closing brace |
+| an index catalogue | `C` `<?checksum ` digits `?>` where `C` is the whole document |
+
+So both stay well-formed JSON and XML. Nothing follows the checksum, and members a later release adds
+stand before it.
+
+A reader MUST check it before it uses anything of the file, whatever `verifyChecksumsOnRead` says, since
+that is a member of the file itself. A file without a checksum in its place, or with another one,
+MUST be refused with the name of the file, and MUST NOT be changed. One thing comes first: a
+resource-settings file whose `binaryEncoding` is not supported is refused for that (FMT-401), because how
+the files of another format end is not known. Every rewrite of one of the files MUST write the
+checksum of the new content.
+
+**Acceptance criteria.** Files made by hand from the table read back, and the writer emits them. For each of
+the three files of a store: every single flipped bit and every shortened length is refused, or, for a
+bit in the version, is refused as another version. A rewritten file (CONF-109, FMT-209) holds a valid
+checksum. A name outside ASCII gives the same bytes under another default charset.
+
+### CONF-115 — The names of an index catalogue
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [IndexCatalogueForm.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexCatalogueForm.java); [Indexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/Indexes.java):`init`, `materialize`
+- **Verified by:** [IndexCatalogueFormConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/IndexCatalogueFormConformanceTest.java) (each attribute and element of a hand-made catalogue renamed, removed, added and repeated)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A reader ignored the names it did not know, so a definition of a later release would have been read as another definition ([audit, S3](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze)). This form has no optional extension: a release that adds a name to a catalogue raises the version, or sets a feature bit (FMT-205), because an engine that does not know a part of a definition cannot maintain the index.
+
+An index catalogue `indexes/<revision>.xml` holds the element `indexes` with `version="1"` and one element
+`index` for each definition, in the order the definitions were created. `index` has `id` and
+`dbType` (`XML` or `JSON`), and by its `type`:
+
+| `type` | Further attributes | Elements |
+|---|---|---|
+| `PATH` | none | `path`, any number |
+| `CAS` | `keyType`; optional `unique`, `numericValuesOnly`, `completeNumericCoverage` | `path`, any number |
+| `NAME` | none | at most one `excluding` and one `including`, each with any number of `name` |
+| `VALIDTIME` | `keyType`; `validTimeFormat` | `path`, any number |
+| `VECTOR` | `dimension`, `distanceType`, `hnswM`, `hnswEfConstruction`, `hnswEfSearch` | `path`, any number |
+| `PROJECTION` | none | at most one each of `path`, `projectionFields`, `projectionSort` |
+| `TEMPORAL_AGGREGATE` | none | at most one `path` and one `temporalAggregate` |
+
+- `path` holds the text of a JSON path, or for XML one `step` with `axis` and optionally `uri`, `prefix` and
+  `local` for each step. `name` has `uri`, `prefix` and `local`.
+- `projectionFields` holds a `projectionField` with `contentType` and the content of a `path` for each column;
+  `projectionSort` holds a `keyColumn` with `column` for each sort key.
+- `temporalAggregate` has `projection` and holds `group` with `left`, and `lane` with `left`, `right` (-1 for
+  none) and `operations`.
+- Numbers are decimal without sign or leading zero, `right` excepted. Truth values are `true` or `false`. An
+  absent truth value means `false`.
+
+A reader MUST refuse a catalogue without the version or with another one, an element, attribute or text
+that is not in the table, an attribute the table requires and that is missing, an element repeated beyond
+the table, and a number or truth value in another form. The refusal MUST name what is wrong. One case stays
+as it is: a `VALIDTIME` index without `validTimeFormat`, or with another value than 6, is not used, and the
+resource can be read but not written.
+
+**Acceptance criteria.** A catalogue made by hand with every type reads back with its definitions and is
+what the writer emits for them. Each change of it that the paragraph above lists is refused.
+
 ### CONF-201 — Dispatcher queue and close defaults
 
 - **Level:** MUST
@@ -244,7 +364,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 |---|---|
 | binaryEncoding | enum name, currently V0 |
 | revisioning | object: revisioningClass (VersioningType name), numbersOfRevisiontoRestore (positive integer) |
-| byteHandlerClasses | ordered array of handler-class keyed objects; ByteHandlerKind codec |
+| byteHandlers | ordered array of format names: deflate, lz4 or encryptor; an encryptor whose key lies in another resource is an object with that directory (CONF-113) |
 | storageKind | StorageType enum name |
 | hashKind | NONE or ROLLING only; every other value is refused without rewriting (CONF-111) |
 | hashFunction | writer emits XX3; reader also accepts legacy case-insensitive strings containing xx3 |
@@ -252,7 +372,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | pathSummary | boolean |
 | resourceID | integer |
 | deweyIDsStored | boolean |
-| persistenter | RecordSerializer implementation class name |
+| persistenter | name of the record form; the only value is default (CONF-113) |
 | storeDiffs | boolean |
 | customCommitTimestamps | boolean |
 | storeNodeHistory | boolean |
@@ -275,13 +395,14 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | descendantCounts | boolean; true whenever `hashKind` is not NONE | required for 1.0, always written; absent, duplicated or non-boolean is refused, with no read default (CONF-110) |
 | requirePreconditions | boolean | false; omitted when false |
 | extensions | object, arbitrary optional nested values | absent; skipped, not retained |
+| checksum | 16 lowercase hexadecimal digits, always the last member (CONF-114) | required |
 
 ## Creation defaults (CONF-104, CONF-106)
 
 | Setting | Current default |
 |---|---|
 | storage / versioning / restore window | FILE_CHANNEL / SLIDING_SNAPSHOT / 3 |
-| binary version / record serializer | V0 / NodeSerializerImpl |
+| binary version / record form | V0 / default |
 | node hashing | sirix.hashType fallback NONE; only NONE and ROLLING are accepted (CONF-111); hash function XX3 |
 | descendant counts | true; must be true when node hashing is not NONE; no process property (CONF-110) |
 | byte pipeline | sirix.compression, fallback none (empty pipeline); lz4 is selectable |
@@ -319,4 +440,7 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-110 | See [CONF-110 verification](#conf-110--descendant-count-setting). | partial |
 | CONF-111 | See [CONF-111 verification](#conf-111--supported-hash-kinds). | [See requirement](#conf-111--supported-hash-kinds) |
 | CONF-112 | See [CONF-112 verification](#conf-112--valid-time-paths-of-an-xml-resource). | partial |
+| CONF-113 | See [CONF-113 verification](#conf-113--settings-name-formats-not-code-or-places). | partial |
+| CONF-114 | See [CONF-114 verification](#conf-114--checksums-of-settings-files-and-index-catalogues). | partial |
+| CONF-115 | See [CONF-115 verification](#conf-115--the-names-of-an-index-catalogue). | partial |
 | CONF-201 | See [requirement mapping](#conf-201--dispatcher-queue-and-close-defaults). | partial |

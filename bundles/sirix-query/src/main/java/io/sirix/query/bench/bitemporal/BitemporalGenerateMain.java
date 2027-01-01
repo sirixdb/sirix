@@ -18,7 +18,6 @@ import java.util.HexFormat;
 public final class BitemporalGenerateMain {
 
   private static final byte PIPE = (byte) '|';
-  private static final Path REQUIRED_ROOT = Path.of("/var/tmp/sirix-bitemporal");
 
   private BitemporalGenerateMain() {
     throw new AssertionError("no instances");
@@ -31,7 +30,7 @@ public final class BitemporalGenerateMain {
       return;
     }
     final Tier tier = Tier.parse(args[0]);
-    final Path output = requireCampaignPath(Path.of(args[1]));
+    final Path output = BitemporalCampaign.requireInside(Path.of(args[1]), "output directory");
     Files.createDirectories(output);
     final Path events = output.resolve("events.jsonl");
     final Path manifestPath = output.resolve("manifest.json");
@@ -43,14 +42,6 @@ public final class BitemporalGenerateMain {
     Files.writeString(manifestPath, manifest.toJson(), StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
     System.out.printf("generated tier=%s events=%d puts=%d deletes=%d sha256=%s path=%s%n", tier.label(),
         manifest.events(), manifest.puts(), manifest.deletes(), manifest.sha256(), events);
-  }
-
-  private static Path requireCampaignPath(final Path path) {
-    final Path normalized = path.toAbsolutePath().normalize();
-    if (!normalized.startsWith(REQUIRED_ROOT)) {
-      throw new IllegalArgumentException("output directory must be under " + REQUIRED_ROOT + ": " + normalized);
-    }
-    return normalized;
   }
 
   record Manifest(Tier tier, long events, long puts, long deletes, String sha256) {

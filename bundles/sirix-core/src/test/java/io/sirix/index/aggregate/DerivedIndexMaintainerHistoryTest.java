@@ -220,12 +220,20 @@ final class DerivedIndexMaintainerHistoryTest {
       final int[] groups = {0};
       storage.groups(1, (key, head) -> {
         groups[0]++;
-        final AggregateSummary result = tail.point(storage.parts(), head.parts(), key,
-            new TemporalAggregateDomain().point(Instant.parse("2024-06-01T00:00:00Z")));
+        final long point = new TemporalAggregateDomain().point(Instant.parse("2024-06-01T00:00:00Z"));
+        final AggregateSummary result = tail.point(storage.parts(), head.parts(), key, point);
         assertEquals(1, result.count());
         assertEquals(BigInteger.valueOf(expected), result.sum(0));
         assertEquals(expected, result.min(0));
         assertEquals(expected, result.max(0));
+        // Asked for one thing only, the answer to that is the same.
+        assertEquals(1, tail.point(storage.parts(), head.parts(), key, point, 0, 0, 0).count());
+        assertEquals(1, tail.point(storage.parts(), head.parts(), key, point, 1, 0, 0).present(0));
+        assertEquals(BigInteger.valueOf(expected),
+            tail.point(storage.parts(), head.parts(), key, point, 0, 1, 0).sum(0));
+        final AggregateSummary extremes = tail.point(storage.parts(), head.parts(), key, point, 0, 0, 1);
+        assertEquals(expected, extremes.min(0));
+        assertEquals(expected, extremes.max(0));
       });
       assertEquals(1, groups[0]);
     }
@@ -380,12 +388,18 @@ final class DerivedIndexMaintainerHistoryTest {
     } else if (!storeState.equals("intact")) {
       final var seedPath = canonicalDirectory.resolve("replacement");
       final var emptyPath = seedPath.resolve("resources").resolve("empty");
+      // Its settings name another key (CONF-113), so the mismatch shows before a page is read.
+      final var keyOwnerPath = seedPath.resolve("resources").resolve("unused");
       final ByteHandlerPipeline replacementPipeline = storeState.equals("unencrypted")
           ? new ByteHandlerPipeline()
-          : new ByteHandlerPipeline(new Encryptor(emptyPath));
+          : new ByteHandlerPipeline(new Encryptor(keyOwnerPath));
       Databases.createJsonDatabase(new DatabaseConfiguration(seedPath));
       try (Database<JsonResourceSession> database = Databases.openJsonDatabase(seedPath)) {
-        database.createResource(ResourceConfiguration.newBuilder("unused").build());
+        database.createResource(
+            ResourceConfiguration.newBuilder("unused")
+                                 .storageType(StorageType.FILE_CHANNEL)
+                                 .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(keyOwnerPath)))
+                                 .build());
         database.createResource(AggregateKernelTestSupport.newBuilder("empty")
                                                           .storageType(StorageType.FILE_CHANNEL)
                                                           .byteHandlerPipeline(replacementPipeline)

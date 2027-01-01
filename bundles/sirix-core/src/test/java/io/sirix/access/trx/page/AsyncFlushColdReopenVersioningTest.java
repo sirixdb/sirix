@@ -19,8 +19,9 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.NamePage;
 import io.sirix.page.PageReference;
-import io.sirix.node.RevisionReferencesNode;
+import io.sirix.node.HashCountEntryNode;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
@@ -126,6 +127,7 @@ final class AsyncFlushColdReopenVersioningTest {
         updatedNodeKey = wtx.insertStringValueAsFirstChild("before-update").getNodeKey();
         assertTrue(wtx.moveTo(arrayNodeKey));
         deletedNodeKey = wtx.insertStringValueAsFirstChild("delete-me").getNodeKey();
+        addTwoPages(wtx);
         wtx.commit();
       }
 
@@ -238,6 +240,7 @@ final class AsyncFlushColdReopenVersioningTest {
           final JsonNodeTrx wtx = session.beginNodeTrx()) {
         wtx.insertArrayAsFirstChild();
         valueNodeKey = wtx.insertStringValueAsFirstChild("base").getNodeKey();
+        addTwoPages(wtx);
         wtx.commit();
       }
 
@@ -357,9 +360,18 @@ final class AsyncFlushColdReopenVersioningTest {
                                                  .build());
   }
 
+  /** A flush writes the page of the values only if it is not one of the last two (TXN-314). */
+  private static void addTwoPages(final JsonNodeTrx wtx) {
+    for (int i = 0; i < 2 * Constants.NDP_NODE_COUNT; i++) {
+      wtx.insertStringValueAsRightSibling("other");
+    }
+  }
+
   private static void rotatePastFlushedDocumentPage(final StorageEngineWriter writer) {
-    final long changedNodeKey = writer.getActualRevisionRootPage().getMaxNodeKeyInChangedNodesIndex() + 1;
-    writer.createRecord(new RevisionReferencesNode(changedNodeKey, new int[] {1}), IndexType.CHANGED_NODES, -1);
+    // Any record outside the document: these documents have no names, so the dictionary stays unread.
+    final NamePage names = writer.getNamePage(writer.getActualRevisionRootPage());
+    final int dictionary = NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET;
+    writer.createRecord(new HashCountEntryNode(names.getMaxNodeKey(dictionary) + 1, 1), IndexType.NAME, dictionary);
     writer.asyncFlush();
     writer.awaitPendingAsyncFlush();
   }

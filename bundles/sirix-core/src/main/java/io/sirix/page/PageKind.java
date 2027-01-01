@@ -126,7 +126,8 @@ public enum PageKind {
     private static final byte FLAG_OVERFLOW_SLOT_SIDECAR = 0x02;
 
     /** Every envelope bit this record-page reader understands. */
-    private static final byte ALLOWED_FLAGS = ChunkedBodyConfig.FLAG_CHUNKED_BODY | FLAG_OVERFLOW_SLOT_SIDECAR;
+    private static final byte ALLOWED_FLAGS =
+        ChunkedBodyConfig.FLAG_CHUNKED_BODY | FLAG_OVERFLOW_SLOT_SIDECAR | OlderFragmentChecksums.FLAG;
 
     /**
      * Thread-local scratch for the compact directory read during slotted-page deserialization.
@@ -155,32 +156,41 @@ public enum PageKind {
       // Envelope flag bit 0x01 is the body discriminator: set = chunk-framed body, clear = monolith.
       // Any other bit still fails the fence every page kind applies to unknown extensions.
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
-      return deserializeSlottedPage(resourceConfig, source, (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0,
-          (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0, false);
+      final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
+      final KeyValueLeafPage page = deserializeSlottedPage(resourceConfig, source,
+          (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0, (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0, false);
+      page.setOlderFragmentChecksums(olderFragmentChecksums);
+      return page;
     }
 
     @Override
     public Page deserializePageLazily(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
         final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+      final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
       final boolean chunkedBody = (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0;
-      return deserializeSlottedPage(resourceConfig, source, chunkedBody, (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0,
-          chunkedBody);
+      final KeyValueLeafPage page = deserializeSlottedPage(resourceConfig, source, chunkedBody,
+          (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0, chunkedBody);
+      page.setOlderFragmentChecksums(olderFragmentChecksums);
+      return page;
     }
 
     @Override
     public long probeRegionTableOffset(final BytesIn<?> source, final long[] out, final long @Nullable [] bitmapOut) {
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+      out[5] = OlderFragmentChecksums.skip(source, flags);
       final boolean chunkedBody = (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0;
       out[3] = KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID;
       out[4] = 0L;
       out[0] = Utils.getVarLong(source); // recordPageKey
-      out[1] = source.readInt(); // revision
-      IndexType.getType(source.readByte());
+      final int revision = source.readInt();
+      out[1] = revision;
+      final IndexType indexType = readSlottedIndexType(source, out[0]);
       // Read the header even when the caller does not need its bitmap: its positive completeness
       // certificate says whether bounded column reads may trust that no value lives in overflow.
       final byte[] headerBitmapBytes = headerBitmapScratch.get();
       source.read(headerBitmapBytes, 0, PageLayout.DISK_HEADER_BITMAP_SIZE);
+      validateHeader(headerBitmapBytes, out[0], revision, indexType);
       out[4] = PageLayout.hasCompleteColumnCoverage(headerBitmapBytes)
           ? 1L
           : 0L;
@@ -193,7 +203,7 @@ public enum PageKind {
       source.readInt(); // onDiskHeapSize
       final int templateCount = source.readByte() & 0xFF;
       if (templateCount > 0) {
-        skipStructuralFlags(source);
+        readStructuralFlags(source, out[0]);
       }
       source.readInt(); // templatePoolBytes
       if (chunkedBody) {
@@ -242,18 +252,19 @@ public enum PageKind {
     public RegionsOnlyPage deserializeRegionsOnlyPage(final ResourceConfiguration resourceConfig,
         final BytesIn<?> source, final int regionKindMask, final int regionDeferMask) {
       final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+      final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
       final boolean chunkedBody = (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0;
       final boolean hasOverflowSlotSidecar = (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0;
       final long recordPageKey = Utils.getVarLong(source);
       final int revision = source.readInt();
-      // indexType: read (not skipped) so the byte is consumed exactly like the full parse does.
-      IndexType.getType(source.readByte());
+      final IndexType indexType = readSlottedIndexType(source, recordPageKey);
 
       // The regions carry their own slot ids, so a single-fragment read needs nothing from here —
       // but a FRAGMENT's populated-slot bitmap decides which fragment owns a slot during versioned
       // reconstruction, and it costs one 160-byte read we are passing over anyway.
       final byte[] headerBitmapBytes = headerBitmapScratch.get();
       source.read(headerBitmapBytes);
+      validateHeader(headerBitmapBytes, recordPageKey, revision, indexType);
       final long[] slotBitmap = new long[PageLayout.BITMAP_WORDS];
       PageLayout.copyBitmapTo(headerBitmapBytes, slotBitmap);
 
@@ -264,7 +275,7 @@ public enum PageKind {
       source.readInt(); // onDiskHeapSize
       final int templateCount = source.readByte() & 0xFF;
       if (templateCount > 0) {
-        skipStructuralFlags(source);
+        readStructuralFlags(source, recordPageKey);
       }
       source.readInt(); // templatePoolBytes
       long fsstSymbolTableId = KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID;
@@ -296,8 +307,18 @@ public enum PageKind {
           throw new SirixIOException("overlong-entry bitmap/count mismatch on page " + recordPageKey + ": bitmap="
               + overlongEntries.cardinality() + ", count=" + overlongEntrySize);
         }
-        for (int i = 0; i < overlongEntrySize; i++) {
-          source.readLong();
+        if (overlongEntrySize > 0) {
+          final int form = OverflowReferences.readForm(source);
+          final int width = OverflowReferences.readKeyWidth(source, "record page", recordPageKey);
+          final int hashBytes = OverflowReferences.hashBytes(form);
+          OverflowReferences.requireKeyBytes(source, overlongEntrySize, width + hashBytes, "record page",
+              recordPageKey);
+          long keyBits = 0;
+          for (int i = 0; i < overlongEntrySize; i++) {
+            keyBits |= OverflowReferences.readKey(source, width, "record page", recordPageKey);
+            source.skip(hashBytes);
+          }
+          OverflowReferences.checkKeyWidth(width, keyBits, "record page", recordPageKey);
         }
         final int sideSlotCount = hasOverflowSlotSidecar
             ? skipOverflowSlotSidecar(source, recordPageKey, overlongEntries, slotBitmap)
@@ -315,8 +336,10 @@ public enum PageKind {
           REGION_TABLE_BYTES_READ.add(source.position() - beforeRegions);
           REGION_PAGES_DECODED.increment();
         }
-        return new RegionsOnlyPage(recordPageKey, revision, populatedCount + sideSlotCount, fsstSymbolTableId,
-            regionTable, slotBitmap, overlongEntries.isEmpty() && overlongEntrySize == 0);
+        final RegionsOnlyPage page = new RegionsOnlyPage(recordPageKey, revision, populatedCount + sideSlotCount,
+            fsstSymbolTableId, regionTable, slotBitmap, overlongEntries.isEmpty() && overlongEntrySize == 0);
+        page.setOlderFragmentChecksums(olderFragmentChecksums);
+        return page;
       } catch (final RuntimeException | Error failure) {
         try {
           regionTable.close();
@@ -326,6 +349,31 @@ public enum PageKind {
           }
         }
         throw failure;
+      }
+    }
+
+    /** Node history has a page kind of its own (FMT-241); in a slotted page it is damage. */
+    private static IndexType readSlottedIndexType(final BytesIn<?> source, final long pageKey) {
+      final IndexType indexType = IndexType.getType(source.readByte());
+      if (indexType == IndexType.RECORD_TO_REVISIONS) {
+        throw new SirixIOException("page " + pageKey + " holds node history in a slotted record page");
+      }
+      return indexType;
+    }
+
+    /**
+     * The 160-byte header repeats the key, the revision and the index type that stand before it, and
+     * has no flag this reader does not know (FMT-245).
+     */
+    private static void validateHeader(final byte[] headerBitmap, final long pageKey, final int revision,
+        final IndexType indexType) {
+      if (!PageLayout.repeats(headerBitmap, pageKey, revision, indexType.getID())) {
+        throw new SirixIOException("page " + pageKey + " of revision " + revision + " and index type " + indexType
+            + " has a header that names another page");
+      }
+      if (PageLayout.unknownFlags(headerBitmap) != 0) {
+        throw new SirixIOException("page " + pageKey + " declares unknown header flags 0x"
+            + Integer.toHexString(PageLayout.unknownFlags(headerBitmap)));
       }
     }
 
@@ -425,7 +473,7 @@ public enum PageKind {
      * Decode one record page inside its thread's BodyScratch: whatever the decode borrows to stage the
      * body goes back to the allocator when it returns or throws.
      */
-    private Page deserializeSlottedPage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+    private KeyValueLeafPage deserializeSlottedPage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
         final boolean chunkedBody, final boolean hasOverflowSlotSidecar, final boolean lazyChunks) {
       final BodyScratch bodyScratch = BODY_SCRATCH.get();
       bodyScratch.enter();
@@ -436,7 +484,7 @@ public enum PageKind {
       }
     }
 
-    private Page decodeSlottedPage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+    private KeyValueLeafPage decodeSlottedPage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
         final boolean chunkedBody, final boolean hasOverflowSlotSidecar, final boolean lazyChunks) {
       // The offset-table template dedup (and the compressed heap codec) is
       // always active on the KVL on-disk wire format. A page with a
@@ -446,7 +494,7 @@ public enum PageKind {
       final boolean offsetTableDedup = true;
       final long recordPageKey = Utils.getVarLong(source);
       final int revision = source.readInt();
-      final IndexType indexType = IndexType.getType(source.readByte());
+      final IndexType indexType = readSlottedIndexType(source, recordPageKey);
 
       final MemorySegmentAllocator memorySegmentAllocator = Allocators.getInstance();
 
@@ -455,6 +503,7 @@ public enum PageKind {
       // PageLayout#getBitmapWord(byte[], int).
       final byte[] headerBitmapBytes = headerBitmapScratch.get();
       source.read(headerBitmapBytes);
+      validateHeader(headerBitmapBytes, recordPageKey, revision, indexType);
       final int populatedCount = PageLayout.getPopulatedCount(headerBitmapBytes);
       validatePopulatedCount(recordPageKey, headerBitmapBytes, populatedCount);
 
@@ -660,20 +709,9 @@ public enum PageKind {
           // [if hashElisionActive] zeroHashBitmap (ceil(populatedCount/8) bytes)
           // [if parentKeyColumnActive] int columnLen + column bytes
           // heap bytes (onDiskHeapSize)
-          final int structuralFlags = source.readByte() & 0xFF;
-          // A second flags byte only exists when one of the levers that did not fit the first is on,
-          // so a page using none of them is byte-identical to what a pre-change writer produced.
-          final int extendedFlags = (structuralFlags & STRUCT_FLAG_EXTENDED) != 0
-              ? source.readByte() & 0xFF
-              : 0;
-          if ((extendedFlags & ~(EXT_FLAG_RIGHT_SIB_COLUMN | EXT_FLAG_LEFT_SIB_COLUMN)) != 0) {
-            throw new SirixIOException("page " + recordPageKey + " declares unknown extended structural flags 0x"
-                + Integer.toHexString(extendedFlags));
-          }
-          if ((structuralFlags & STRUCT_FLAG_EXTENDED) != 0 && extendedFlags == 0) {
-            throw new SirixIOException(
-                "page " + recordPageKey + " announces an extended structural-flags byte that turns nothing on");
-          }
+          final int allFlags = readStructuralFlags(source, recordPageKey);
+          final int structuralFlags = allFlags & 0xFF;
+          final int extendedFlags = allFlags >>> Byte.SIZE;
           rightSibColumnActive = (extendedFlags & EXT_FLAG_RIGHT_SIB_COLUMN) != 0;
           leftSibColumnActive = (extendedFlags & EXT_FLAG_LEFT_SIB_COLUMN) != 0;
           hashElisionActive = (structuralFlags & STRUCT_FLAG_HASH_ELISION) != 0;
@@ -1493,14 +1531,32 @@ public enum PageKind {
           throw new SirixIOException("overlong-entry bitmap/count mismatch on page " + recordPageKey + ": bitmap="
               + overlongEntriesBitmap.cardinality() + ", count=" + overlongEntrySize);
         }
+        final int overflowHashForm;
+        final int overflowKeyWidth;
+        if (overlongEntrySize > 0) {
+          overflowHashForm = OverflowReferences.readForm(source);
+          overflowKeyWidth = OverflowReferences.readKeyWidth(source, "record page", recordPageKey);
+          OverflowReferences.requireKeyBytes(source, overlongEntrySize,
+              overflowKeyWidth + OverflowReferences.hashBytes(overflowHashForm), "record page", recordPageKey);
+        } else {
+          overflowHashForm = SerializationType.HASH_FORM_NONE;
+          overflowKeyWidth = 0;
+        }
         final Map<Long, PageReference> references = new LinkedHashMap<>(overlongEntrySize);
+        long overflowKeyBits = 0;
         var setBit = -1;
         for (int index = 0; index < overlongEntrySize; index++) {
           setBit = overlongEntriesBitmap.nextSetBit(setBit + 1);
           final long key = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + setBit;
           final PageReference reference = new PageReference();
-          reference.setKey(source.readLong());
+          final long overflowKey = OverflowReferences.readKey(source, overflowKeyWidth, "record page", recordPageKey);
+          overflowKeyBits |= overflowKey;
+          reference.setKey(overflowKey);
+          OverflowReferences.readHash(source, overflowHashForm, reference);
           references.put(key, reference);
+        }
+        if (overlongEntrySize > 0) {
+          OverflowReferences.checkKeyWidth(overflowKeyWidth, overflowKeyBits, "record page", recordPageKey);
         }
 
         // Create the page before decoding the optional sidecar so its packed native storage owns
@@ -1819,6 +1875,13 @@ public enum PageKind {
       // copies preserved slots from completePageRef for DIFFERENTIAL/INCREMENTAL versioning
       keyValueLeafPage.addReferences(resourceConfig);
 
+      if (keyValueLeafPage.getIndexType() == IndexType.RECORD_TO_REVISIONS) {
+        writeNodeHistory(resourceConfig, sink, keyValueLeafPage, disposableWriterTable == null);
+        finishEncoding(resourceConfig, sink, keyValueLeafPage, disposableWriterTable == null, encodeStartNanos,
+            encodeStartPosition);
+        return;
+      }
+
       if (TRIE_LANE_DIAG && keyValueLeafPage.getIndexType() == IndexType.DOCUMENT
           && keyValueLeafPage.globalStringDictionaries() != null) {
         // [DIAG] slot 0 as STAGED, before the body encode: the one-page-per-load 22-byte slot is
@@ -1836,8 +1899,11 @@ public enum PageKind {
       if (keyValueLeafPage.getSideSlotCount() != 0) {
         envelopeFlags |= FLAG_OVERFLOW_SLOT_SIDECAR;
       }
+      final long[] olderFragmentChecksums = keyValueLeafPage.getOlderFragmentChecksums();
+      envelopeFlags |= OlderFragmentChecksums.flag(olderFragmentChecksums);
       sink.writeByte(KEYVALUELEAFPAGE.id);
       writeVersionAndFlags(sink, envelopeFlags);
+      OlderFragmentChecksums.write(sink, olderFragmentChecksums);
 
       // Write metadata
       Utils.putVarLong(sink, keyValueLeafPage.getPageKey());
@@ -2009,6 +2075,32 @@ public enum PageKind {
         PageSectionDiag.recordRecords(populatedCount);
       }
 
+      finishEncoding(resourceConfig, sink, keyValueLeafPage, disposableWriterTable == null, encodeStartNanos,
+          encodeStartPosition);
+    }
+
+    /** Write the page as runs (FMT-241). The salt is kept only on a frame the caller still owns. */
+    private static void writeNodeHistory(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
+        final KeyValueLeafPage page, final boolean ownsFrame) {
+      final MemorySegment frame = page.getSlottedPage();
+      if (ownsFrame) {
+        PageLayout.initializeSalt(frame, resourceConfig.saltRecordPages);
+      }
+      final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
+      encoder.add(page);
+      encoder.write(sink, page.getPageKey(), page.getRevision(),
+          PageLayout.saltForWrite(frame, resourceConfig.saltRecordPages), page.getReferencesMap(),
+          page.getOlderFragmentChecksums());
+    }
+
+    /**
+     * Cache the finished encoding where that is allowed and release what only the encoding needed.
+     *
+     * @param ownsFrame whether the page's own frame was encoded, not a disposable copy
+     */
+    private static void finishEncoding(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
+        final KeyValueLeafPage keyValueLeafPage, final boolean ownsFrame, final long encodeStartNanos,
+        final long encodeStartPosition) {
       // Compress the serialized data — but NOT when the page still carries unresolved overflow
       // references (#1076). Their disk keys are only assigned when the OverflowPages are written
       // during the recursive commit, which runs AFTER the parallel pre-serialization pass;
@@ -2017,7 +2109,7 @@ public enum PageKind {
       // time with the real keys (compressStringValues/addReferences are idempotent for the
       // second pass; the revision's symbol table was handed to the page before the first).
       boolean hasUnresolvedOverflowReferences = false;
-      for (final PageReference overflowReference : references.values()) {
+      for (final PageReference overflowReference : keyValueLeafPage.getReferencesMap().values()) {
         if (overflowReference.getKey() == Constants.NULL_ID_LONG || IOStorage.isSpillKey(overflowReference.getKey())) {
           hasUnresolvedOverflowReferences = true;
           break;
@@ -2033,7 +2125,7 @@ public enum PageKind {
       keyValueLeafPage.clearRecordsForGC();
 
       if (PAGE_SECTION_DIAG) {
-        PageSectionDiag.recordFullEncode(keyValueLeafPage.getIndexType().getID(), disposableWriterTable == null
+        PageSectionDiag.recordFullEncode(keyValueLeafPage.getIndexType().getID(), ownsFrame
             ? PageSectionDiag.SER_PATH_WRITE
             : PageSectionDiag.SER_PATH_SNAPSHOT, System.nanoTime() - encodeStartNanos,
             sink.writePosition() - encodeStartPosition, keyValueLeafPage.getPageKey());
@@ -2049,14 +2141,29 @@ public enum PageKind {
       var overlongEntriesBitmap = new BitSet(Constants.NDP_NODE_COUNT);
       final var overlongEntriesSortedByKey = references.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList();
 
+      long frameBits = 0;
+      boolean hasHash = false;
       for (final Map.Entry<Long, PageReference> entry : overlongEntriesSortedByKey) {
         final var pageOffset = StorageEngineReader.recordPageOffset(entry.getKey());
         overlongEntriesBitmap.set(pageOffset);
+        final PageReference reference = entry.getValue();
+        frameBits |= OverflowReferences.frameNumber(reference.getKey());
+        hasHash |= reference.hasHash();
       }
       SerializationType.serializeBitSet(sink, overlongEntriesBitmap);
       sink.writeInt(overlongEntriesSortedByKey.size());
+      if (overlongEntriesSortedByKey.isEmpty()) {
+        return;
+      }
+      final int form = hasHash
+          ? SerializationType.HASH_FORM_CRC32C
+          : SerializationType.HASH_FORM_NONE;
+      sink.writeByte((byte) form);
+      final int width = OverflowReferences.keyWidth(frameBits);
+      sink.writeByte((byte) width);
       for (final var entry : overlongEntriesSortedByKey) {
-        sink.writeLong(entry.getValue().getKey());
+        OverflowReferences.writeKey(sink, width, entry.getValue().getKey());
+        OverflowReferences.writeHash(sink, form, entry.getValue());
       }
     }
 
@@ -5303,11 +5410,11 @@ public enum PageKind {
      * <p>
      * Two cases, discriminated by the leading int: {@code 0} — the page has no symbol table and its
      * strings are stored raw; {@link #FSST_SYMBOL_TABLE_REFERENCE_MARKER} — a {@code varLong}
-     * dictionary id follows, naming a table stored as a record under
-     * {@link NamePage#fsstSymbolTableOffset}. Tables are never embedded in page bytes: a table runs to
-     * a couple of kilobytes and is identical across every page of a revision, so embedding charged that
-     * much per page — several megabytes across a large resource — on top of re-parsing it per page on
-     * read. The id costs two or three bytes.
+     * dictionary id follows, naming a table stored as a record in {@link ValuePage#SYMBOL_TABLES}.
+     * Tables are never embedded in page bytes: a table runs to a couple of kilobytes and is identical
+     * across every page of a revision, so embedding charged that much per page — several megabytes
+     * across a large resource — on top of re-parsing it per page on read. The id costs two or three
+     * bytes.
      *
      * <p>
      * A page holding table bytes without an id is refused outright. Its compressed slots would be
@@ -5385,22 +5492,21 @@ public enum PageKind {
 
           final Int2LongMap maxNodeKeys = PageKind.deserializeMaxNodeKeys(source);
           final Int2LongMap maxHotPageKeys = PageKind.deserializeMaxHotPageKeys(source);
-          final int numberOfArrays = source.readInt();
           final Int2IntMap currentMaxLevelsOfIndirectPages =
               PageKind.deserializeCurrentMaxLevelsOfIndirectPages(source);
 
           final NamePage namePage =
-              new NamePage(delegate, maxNodeKeys, maxHotPageKeys, currentMaxLevelsOfIndirectPages, numberOfArrays);
+              new NamePage(delegate, maxNodeKeys, maxHotPageKeys, currentMaxLevelsOfIndirectPages);
           // Approach B: per-dictionary live entry node-keys (Roaring) for O(live) reconstruction.
-          final int liveEntryNodeKeySize = source.readInt();
+          final int liveEntryNodeKeySize = readCount(source, Integer.BYTES, "live-key bitmaps");
           for (int i = 0; i < liveEntryNodeKeySize; i++) {
-            final int sizeInBytes = source.readInt();
+            final int sizeInBytes = readCount(source, Byte.BYTES, "live-key bitmap");
             final byte[] buf = new byte[sizeInBytes];
             source.read(buf, 0, sizeInBytes);
             final Roaring64Bitmap bitmap = new Roaring64Bitmap();
             try {
               bitmap.deserialize(ByteBuffer.wrap(buf));
-            } catch (final IOException e) {
+            } catch (final IOException | RuntimeException e) {
               throw new IllegalStateException("NamePage live-key bitmap deserialization failed", e);
             }
             namePage.putLiveEntryNodeKeys(i, bitmap);
@@ -5435,8 +5541,6 @@ public enum PageKind {
       }
 
       PageKind.serializeMaxHotPageKeys(sink, namePage.maxHotPageKeysForSerialization());
-
-      sink.writeInt(namePage.getNumberOfArrays());
 
       final int currentMaxLevelOfIndirectPagesSize = namePage.getCurrentMaxLevelOfIndirectPagesSize();
       sink.writeInt(currentMaxLevelOfIndirectPagesSize);
@@ -5537,18 +5641,16 @@ public enum PageKind {
                 + lastRevertRevision + " lies after it");
           }
           final long maxNodeKeyInDocumentIndex = source.readLong();
-          final long maxNodeKeyInChangedNodesIndex = source.readLong();
           final long maxNodeKeyInRecordToRevisionsIndex = source.readLong();
           final long revisionTimestampMicros = source.readLong();
           String commitMessage = null;
           User user = null;
           if (source.readBoolean()) {
-            final byte[] commitMessageBytes = new byte[source.readInt()];
+            final byte[] commitMessageBytes = new byte[readCount(source, Byte.BYTES, "commit message")];
             source.read(commitMessageBytes);
             commitMessage = new String(commitMessageBytes, Constants.DEFAULT_ENCODING);
           }
           final int currentMaxLevelOfDocumentIndexIndirectPages = source.readByte() & 0xFF;
-          final int currentMaxLevelOfChangedNodesIndirectPages = source.readByte() & 0xFF;
           final int currentMaxLevelOfRecordToRevisionsIndirectPages = source.readByte() & 0xFF;
 
           if (source.readBoolean()) {
@@ -5557,9 +5659,8 @@ public enum PageKind {
           }
 
           requireFullyConsumed(source);
-          return new RevisionRootPage(delegate, revision, maxNodeKeyInDocumentIndex, maxNodeKeyInChangedNodesIndex,
-              maxNodeKeyInRecordToRevisionsIndex, revisionTimestampMicros, commitMessage,
-              currentMaxLevelOfDocumentIndexIndirectPages, currentMaxLevelOfChangedNodesIndirectPages,
+          return new RevisionRootPage(delegate, revision, maxNodeKeyInDocumentIndex, maxNodeKeyInRecordToRevisionsIndex,
+              revisionTimestampMicros, commitMessage, currentMaxLevelOfDocumentIndexIndirectPages,
               currentMaxLevelOfRecordToRevisionsIndirectPages, user, lastRevertRevision);
         }
         default -> throw new IllegalStateException();
@@ -5585,13 +5686,10 @@ public enum PageKind {
       // initial variables from RevisionRootPage, to serialize
       final int revision = revisionRootPage.getRevision();
       final long maxNodeKeyInDocumentIndex = revisionRootPage.getMaxNodeKeyInDocumentIndex();
-      final long maxNodeKeyInChangedNodesIndex = revisionRootPage.getMaxNodeKeyInChangedNodesIndex();
       final long maxNodeKeyInRecordToRevisionsIndex = revisionRootPage.getMaxNodeKeyInRecordToRevisionsIndex();
       final String commitMessage = revisionRootPage.getCommitMessage();
       final int currentMaxLevelOfDocumentIndexIndirectPages =
           revisionRootPage.getCurrentMaxLevelOfDocumentIndexIndirectPages();
-      final int currentMaxLevelOfChangedNodesIndirectPages =
-          revisionRootPage.getCurrentMaxLevelOfChangedNodesIndexIndirectPages();
       final int currentMaxLevelOfRecordToRevisionsIndirectPages =
           revisionRootPage.getCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages();
       // The effective commit timestamp of TXN-310 in the epoch microseconds of VER-201; assigned
@@ -5600,7 +5698,6 @@ public enum PageKind {
 
       sink.writeInt(revision);
       sink.writeLong(maxNodeKeyInDocumentIndex);
-      sink.writeLong(maxNodeKeyInChangedNodesIndex);
       sink.writeLong(maxNodeKeyInRecordToRevisionsIndex);
       sink.writeLong(revisionTimestampMicros);
       sink.writeBoolean(commitMessage != null);
@@ -5612,7 +5709,6 @@ public enum PageKind {
       }
 
       sink.writeByte((byte) currentMaxLevelOfDocumentIndexIndirectPages);
-      sink.writeByte((byte) currentMaxLevelOfChangedNodesIndirectPages);
       sink.writeByte((byte) currentMaxLevelOfRecordToRevisionsIndirectPages);
 
       final Optional<User> user = revisionRootPage.getUser();
@@ -5640,13 +5736,13 @@ public enum PageKind {
         case V0 -> {
           Page delegate = PageUtils.createDelegate(source, type);
 
-          final int maxNodeKeysSize = source.readInt();
+          final int maxNodeKeysSize = readCount(source, Long.BYTES, "maximum node keys");
           Int2LongMap maxNodeKeys = new Int2LongOpenHashMap(maxNodeKeysSize);
           for (int i = 0; i < maxNodeKeysSize; i++) {
             maxNodeKeys.put(i, source.readLong());
           }
 
-          final int currentMaxLevelOfIndirectPagesSize = source.readInt();
+          final int currentMaxLevelOfIndirectPagesSize = readCount(source, Byte.BYTES, "levels of indirect pages");
           Int2IntMap currentMaxLevelsOfIndirectPages = new Int2IntOpenHashMap(currentMaxLevelOfIndirectPagesSize);
           for (int i = 0; i < currentMaxLevelOfIndirectPagesSize; i++) {
             currentMaxLevelsOfIndirectPages.put(i, source.readByte() & 0xFF);
@@ -5854,7 +5950,7 @@ public enum PageKind {
     @Override
     public void serializePage(ResourceConfiguration resourceConfig, BytesOut<?> sink, Page page,
         SerializationType type) {
-      serializeHOTLeaf(resourceConfig, sink, (HOTLeafPage) page, HOTLeafBodyWriter.DEFAULT_MODES);
+      serializeHOTLeaf(resourceConfig, sink, (HOTLeafPage) page);
     }
   },
 
@@ -5904,6 +6000,7 @@ public enum PageKind {
         for (int i = 0; i < numChunks; i++) {
           extractionMasks[i] = source.readLong();
         }
+        requireExtractionOrder(mostSignificantBitIndex, extractionPositions, extractionMasks);
         totalDiscBits = 0;
         for (final long mask : extractionMasks) {
           totalDiscBits += Long.bitCount(mask);
@@ -5936,23 +6033,19 @@ public enum PageKind {
         }
       }
 
-      // Read child references with embedded pageFragments — mirrors
-      // SerializationType.readPageFragments so HOT leaf fragment chains survive parent round-trip.
-      // Database/resource ids on PageFragmentKeyImpl are placeholders and patched by
-      // Reader.fixupPageReferenceIds on the parent's references after this returns.
+      // Read the child references: one reference block (FMT-228). Database and
+      // resource ids of the fragment entries are placeholders, patched by
+      // PageUtils.fixupPageReferenceIds on the parent's references after this returns.
       final PageReference[] children = new PageReference[numChildren];
+      final long referenceBase = ReferenceBlock.readBase(source);
+      final int hashForm = ReferenceBlock.readHashForm(source);
+      int seen = 0;
       for (int i = 0; i < numChildren; i++) {
         final PageReference ref = new PageReference();
-        final long childKey = source.readLong();
-        ref.setKey(childKey);
-        final int fragmentCount = source.readByte() & 0xff;
-        for (int f = 0; f < fragmentCount; f++) {
-          final int fragRevision = source.readInt();
-          final long fragKey = source.readLong();
-          ref.addPageFragment(new PageFragmentKeyImpl(fragRevision, fragKey, 0L, 0L));
-        }
+        seen |= ReferenceBlock.readReference(source, referenceBase, hashForm, ref);
         children[i] = ref;
       }
+      ReferenceBlock.finish(referenceBase, hashForm, seen);
 
       requireFullyConsumed(source);
       // Create appropriate node type and layout
@@ -6010,33 +6103,26 @@ public enum PageKind {
       // Write partial keys (width determined by total number of discriminative bits)
       hotIndirect.writePartialKeys(sink);
 
-      // Write child references — embed pageFragments so the leaf fragment chain
-      // (built by VersioningType.bumpHOTPageFragmentChain at CoW time) survives
-      // round-trip through the parent indirect page on disk.
+      // Write the child references as one reference block (FMT-228). It embeds the fragment lists,
+      // so the leaf fragment chain (built by VersioningType.bumpHOTPageFragmentChain at CoW time)
+      // survives the round trip through the parent.
       final int numChildren = hotIndirect.getNumChildren();
+      long summary = 0;
+      for (int i = 0; i < numChildren; i++) {
+        final PageReference ref = hotIndirect.getChildReference(i);
+        if (ref != null) {
+          summary = ReferenceBlock.summarize(summary, ref);
+        }
+      }
+      ReferenceBlock.writeHeader(sink, summary);
       for (int i = 0; i < numChildren; i++) {
         final PageReference ref = hotIndirect.getChildReference(i);
         if (ref == null) {
-          sink.writeLong(Constants.NULL_ID_LONG);
-          sink.writeByte((byte) 0);
-          continue;
-        }
-        sink.writeLong(ref.getKey());
-        final var fragments = ref.getPageFragments();
-        final int fragmentCount = fragments.size();
-        if (fragmentCount > SerializationType.MAX_OLDER_FRAGMENTS) {
-          // One byte on the wire — a silent (byte) wrap would mis-frame everything after.
-          throw new IllegalStateException("Too many page fragments to serialize: " + fragmentCount + " (max "
-              + SerializationType.MAX_OLDER_FRAGMENTS + ")");
-        }
-        sink.writeByte((byte) fragmentCount);
-        for (int f = 0; f < fragmentCount; f++) {
-          final var fragKey = fragments.get(f);
-          sink.writeInt(fragKey.revision());
-          sink.writeLong(fragKey.key());
+          ReferenceBlock.writeAbsent(sink);
+        } else {
+          ReferenceBlock.writeReference(sink, summary, ref);
         }
       }
-
     }
   },
 
@@ -6232,7 +6318,55 @@ public enum PageKind {
 
       PageKind.serializeMaxHotPageKeys(sink, changeLogPage.maxHotPageKeysForSerialization());
     }
+  },
+
+  /**
+   * A leaf of the record-to-revisions index (FMT-241). In memory it is a {@link KeyValueLeafPage}
+   * whose frame keeps the runs and lists of the image; {@link #KEYVALUELEAFPAGE} writes it, because a
+   * page is chosen for writing by its class.
+   */
+  NODE_HISTORY_PAGE((byte) 21) {
+    @Override
+    public Page deserializePage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+        final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
+      final byte flags = readVersionAndFlagsAllowing(source, NodeHistoryFrame.ALLOWED_FLAGS);
+      final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
+      final KeyValueLeafPage page = NodeHistoryFrame.read(resourceConfig, source, flags);
+      page.setOlderFragmentChecksums(olderFragmentChecksums);
+      return page;
+    }
+
+    @Override
+    public void serializePage(final ResourceConfiguration resourceConfig, final BytesOut<?> sink, final Page page,
+        final SerializationType type) {
+      KEYVALUELEAFPAGE.serializePage(resourceConfig, sink, page, type);
+    }
+  },
+
+  /**
+   * {@link ValuePage}: symbol tables and whole text values of projections (FMT-274). IDs 22 and 23
+   * are taken by a row form that is in work.
+   */
+  VALUE_PAGE((byte) 24, ValuePage.class) {
+    @Override
+    public Page deserializePage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+        final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
+      final BinaryEncodingVersion binaryVersion = readVersionAndFlags(source);
+      return switch (binaryVersion) {
+        case V0 -> ValuePage.read(source);
+        default -> throw new IllegalStateException("Unknown binary encoding version: " + binaryVersion);
+      };
+    }
+
+    @Override
+    public void serializePage(final ResourceConfiguration resourceConfig, final BytesOut<?> sink, final Page page,
+        final SerializationType type) {
+      sink.writeByte(VALUE_PAGE.id);
+      writeVersionAndFlags(sink);
+      ((ValuePage) page).write(sink);
+    }
   };
+
 
   private static void writeDelegateType(Page delegate, BytesOut<?> sink) {
     switch (delegate) {
@@ -6252,8 +6386,23 @@ public enum PageKind {
     }
   }
 
+  /**
+   * Read the number of entries that follow, and prove that the page can hold them before anything is
+   * sized by it (FMT-246).
+   *
+   * @param entryBytes the fewest bytes one entry takes
+   */
+  private static int readCount(final BytesIn<?> source, final int entryBytes, final String entries) {
+    final int count = source.readInt();
+    if (count < 0 || (long) count * entryBytes > source.remaining()) {
+      throw new IllegalStateException("Corrupt metadata page: " + count + " as the size of its " + entries + ", with "
+          + source.remaining() + " bytes left");
+    }
+    return count;
+  }
+
   private static Int2LongMap deserializeMaxNodeKeys(final BytesIn<?> source) {
-    final int maxNodeKeysSize = source.readInt();
+    final int maxNodeKeysSize = readCount(source, Long.BYTES, "maximum node keys");
     final Int2LongMap maxNodeKeys = new Int2LongOpenHashMap((int) Math.ceil(maxNodeKeysSize / 0.75));
 
     for (int i = 0; i < maxNodeKeysSize; i++) {
@@ -6338,7 +6487,7 @@ public enum PageKind {
   }
 
   private static Int2IntMap deserializeCurrentMaxLevelsOfIndirectPages(final BytesIn<?> source) {
-    final int currentMaxLevelOfIndirectPagesSize = source.readInt();
+    final int currentMaxLevelOfIndirectPagesSize = readCount(source, Byte.BYTES, "levels of indirect pages");
     final Int2IntMap currentMaxLevelsOfIndirectPages =
         new Int2IntOpenHashMap((int) Math.ceil(currentMaxLevelOfIndirectPagesSize / 0.75));
 
@@ -6378,6 +6527,27 @@ public enum PageKind {
     REGION_BODY_BYTES_SKIPPED.reset();
     REGION_TABLE_BYTES_READ.reset();
     REGION_PAGES_DECODED.reset();
+  }
+
+  /**
+   * Check the one form of the extraction bytes of a HOT indirect page (FMT-305): distances that start
+   * at zero and increase, counted from the byte of the leading bit, which the first mask byte
+   * repeats.
+   */
+  private static void requireExtractionOrder(final short leadingBit, final byte[] distances, final long[] masks) {
+    if (leadingBit < 0 || distances.length == 0 || distances[0] != 0) {
+      throw new IllegalStateException("Corrupt HOT indirect extraction bytes: " + distances.length
+          + " bytes that do not start at the leading bit " + leadingBit);
+    }
+    if (Long.numberOfLeadingZeros(masks[0]) != (leadingBit & 7)) {
+      throw new IllegalStateException(
+          "Corrupt HOT indirect extraction masks: the first bit is not the leading bit " + leadingBit);
+    }
+    for (int i = 1; i < distances.length; i++) {
+      if ((distances[i] & 0xFF) <= (distances[i - 1] & 0xFF)) {
+        throw new IllegalStateException("Corrupt HOT indirect extraction bytes: distance " + i + " does not increase");
+      }
+    }
   }
 
   private static void requireFullyConsumed(final BytesIn<?> source) {
@@ -6479,15 +6649,12 @@ public enum PageKind {
   /** Tiny introsort partitions are faster as a branch-light in-place insertion pass. */
   private static final int HOT_LEAF_SIDE_REFERENCE_INSERTION_SORT_THRESHOLD = 24;
 
-  /**
-   * Write a kind-12 frame whose body may use only {@code enabledModes} (FMT-217); production passes
-   * {@link HOTLeafBodyWriter#DEFAULT_MODES}, conformance tests pass the policy they exercise.
-   */
+  /** Write a kind-12 frame: the changed entries or all of them, encoded in sections (FMT-217). */
   static void serializeHOTLeaf(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
-      final HOTLeafPage hotLeaf, final int enabledModes) {
+      final HOTLeafPage hotLeaf) {
     if (hotLeaf.hasPackedBody()) {
       try (HOTLeafPage mutable = hotLeaf.copyForRead()) {
-        serializeHOTLeaf(resourceConfig, sink, mutable, enabledModes);
+        serializeHOTLeaf(resourceConfig, sink, mutable);
       }
       return;
     }
@@ -6519,27 +6686,17 @@ public enum PageKind {
         || hotLeaf.getUsedSlotsSize() > HOTLeafPage.DEFAULT_SIZE) {
       throw new IllegalStateException("Invalid HOT leaf dimensions for serialization");
     }
-    final HOTLeafBodyWriter packed = emittedEntryCount != 0 && enabledModes != 0
-        ? HOTLeafBodyWriter.prepare(hotLeaf, emittedEntryCount, sparseEmit, enabledModes)
-        : null;
-    final int mode = packed == null
-        ? 0
-        : packed.mode();
+    // Read and check the slots before the first byte is written.
+    final HOTLeafBodyWriter sections = emittedEntryCount == 0
+        ? null
+        : HOTLeafBodyWriter.prepare(hotLeaf, emittedEntryCount, sparseEmit);
 
     sink.writeByte(HOT_LEAF_PAGE.id);
-    int flags = hasSegmentRefs
+    final long[] olderFragmentChecksums = hotLeaf.getOlderFragmentChecksums();
+    writeVersionAndFlags(sink, (byte) (OlderFragmentChecksums.flag(olderFragmentChecksums) | (hasSegmentRefs
         ? HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS
-        : 0;
-    if (emittedEntryCount != 0) {
-      flags |= HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS;
-    }
-    if (mode != 0) {
-      flags |= HOTLeafBody.FLAG_BODY_MODE;
-    }
-    writeVersionAndFlags(sink, (byte) flags);
-    if (mode != 0) {
-      sink.writeByte((byte) mode);
-    }
+        : 0)));
+    OlderFragmentChecksums.write(sink, olderFragmentChecksums);
 
     // Write header
     Utils.putVarLong(sink, hotLeaf.getPageKey());
@@ -6552,140 +6709,14 @@ public enum PageKind {
     sink.writeShort((short) prefixLen);
     sink.write(prefix, 0, prefixLen);
 
-    if (mode != 0) {
-      sink.writeInt(hotLeaf.isCompleteDump()
-          ? emittedEntryCount | Integer.MIN_VALUE
-          : emittedEntryCount);
-      sink.writeInt(packed.used());
-      packed.write(sink, hotLeaf, emittedEntryCount);
-    } else if (sparseEmit) {
-      final int dirtyCount = emittedEntryCount;
-      final int dirtyUsed = hotLeaf.getDirtyEntriesUsedSize();
-      final int encodedDirtyCount = hotLeaf.isCompleteDump()
-          ? dirtyCount | 0x80000000
-          : dirtyCount;
-      sink.writeInt(encodedDirtyCount);
-      sink.writeInt(dirtyUsed);
-      serializeSparseHOTLeafEntries(sink, hotLeaf, dirtyCount, dirtyUsed);
-    } else {
-      serializeFullHOTLeafEntries(sink, hotLeaf);
+    sink.writeInt(hotLeaf.isCompleteDump()
+        ? emittedEntryCount | Integer.MIN_VALUE
+        : emittedEntryCount);
+    if (sections != null) {
+      sections.write(sink);
     }
     if (hasSegmentRefs) {
       serializeSegmentRefs(sink, hotLeaf);
-    }
-  }
-
-  /** Validate and pack a full image without changing the source leaf's slots or ownership. */
-  private static void serializeFullHOTLeafEntries(final BytesOut<?> sink, final HOTLeafPage hotLeaf) {
-    final int entryCount = hotLeaf.getEntryCount();
-    final int usedSize = hotLeaf.getUsedSlotsSize();
-    final MemorySegment slots = hotLeaf.slots();
-    int liveSize = 0;
-    for (int i = 0; i < entryCount; i++) {
-      final int offset = hotLeaf.getSlotOffset(i);
-      final int size = hotLeaf.getSlotSize(i);
-      // The u16 directory holds no negative offset and every slot carries both length headers.
-      if (offset > usedSize - size) {
-        throw new IllegalStateException("Invalid full HOT-leaf slot " + i + ": offset=" + offset + ", size=" + size
-            + ", usedSlotBytes=" + usedSize);
-      }
-      liveSize = Math.addExact(liveSize, size);
-    }
-    if (liveSize > usedSize || usedSize > slots.byteSize()) {
-      throw new IllegalStateException(
-          "Invalid full HOT-leaf payload: live=" + liveSize + ", used=" + usedSize + ", capacity=" + slots.byteSize());
-    }
-    final int encodedFullCount = hotLeaf.isCompleteDump()
-        ? entryCount | 0x80000000
-        : entryCount;
-    sink.writeInt(encodedFullCount);
-    sink.writeInt(liveSize);
-
-    if (liveSize == usedSize) {
-      // Already dense: preserve the physical order and copy in one bulk write.
-      for (int i = 0; i < entryCount; i++) {
-        sink.writeShort((short) hotLeaf.getSlotOffset(i));
-      }
-      sink.writeSegment(slots, 0L, usedSize);
-    } else {
-      // Growing/shrinking replacements and deletes leave retired records below the high-water
-      // mark. Pack only the serialized image; the source's offsets, dirty bits and native ownership
-      // must remain unchanged. Direct segment ranges need neither scratch nor per-slot arrays.
-      int packedOffset = 0;
-      for (int i = 0; i < entryCount; i++) {
-        sink.writeShort((short) packedOffset);
-        packedOffset += hotLeaf.getSlotSize(i);
-      }
-      for (int i = 0; i < entryCount; i++) {
-        sink.writeSegment(slots, hotLeaf.getSlotOffset(i), hotLeaf.getSlotSize(i));
-      }
-    }
-  }
-
-  /**
-   * Emit sparse slot offsets and payload in two bitmap passes. The old path first copied both into a
-   * per-spill {@code int[]} and {@code byte[]}; writing offsets in pass one and exact slot segment
-   * ranges in pass two retains the same packed order without either allocation.
-   */
-  private static void serializeSparseHOTLeafEntries(final BytesOut<?> sink, final HOTLeafPage hotLeaf,
-      final int expectedEntryCount, final int expectedPayloadBytes) {
-    final int entryCount = hotLeaf.getEntryCount();
-    final int usedSlotBytes = hotLeaf.getUsedSlotsSize();
-    final MemorySegment slots = hotLeaf.slots();
-    if (expectedEntryCount <= 0 || expectedEntryCount > entryCount || entryCount > HOTLeafPage.MAX_ENTRIES
-        || expectedPayloadBytes <= 0 || expectedPayloadBytes > usedSlotBytes || usedSlotBytes > slots.byteSize()) {
-      throw new IllegalStateException("Invalid sparse HOT-leaf bounds: dirtyCount=" + expectedEntryCount
-          + ", entryCount=" + entryCount + ", dirtyBytes=" + expectedPayloadBytes + ", usedSlotBytes=" + usedSlotBytes
-          + ", slotCapacity=" + slots.byteSize());
-    }
-
-    int emittedEntries = 0;
-    int packedOffset = 0;
-    final int bitmapWordCount = (HOTLeafPage.MAX_ENTRIES + Long.SIZE - 1) / Long.SIZE;
-    for (int wordIndex = 0; wordIndex < bitmapWordCount; wordIndex++) {
-      long word = hotLeaf.getDirtyBitmapWord(wordIndex);
-      while (word != 0L) {
-        final int entryIndex = (wordIndex << 6) | Long.numberOfTrailingZeros(word);
-        if (entryIndex < entryCount) {
-          final int slotOffset = hotLeaf.getSlotOffset(entryIndex);
-          final int slotSize = hotLeaf.getSlotSize(entryIndex);
-          if (emittedEntries >= expectedEntryCount || slotOffset < 0 || slotSize <= 0
-              || slotOffset > usedSlotBytes - slotSize) {
-            throw new IllegalStateException("Invalid dirty HOT-leaf slot " + entryIndex + ": offset=" + slotOffset
-                + ", size=" + slotSize + ", usedSlotBytes=" + usedSlotBytes);
-          }
-          sink.writeShort((short) packedOffset);
-          packedOffset += slotSize;
-          emittedEntries++;
-        }
-        word &= word - 1L;
-      }
-    }
-    validateSparseHOTLeafPass(expectedEntryCount, expectedPayloadBytes, emittedEntries, packedOffset, "offset");
-
-    emittedEntries = 0;
-    int emittedBytes = 0;
-    for (int wordIndex = 0; wordIndex < bitmapWordCount; wordIndex++) {
-      long word = hotLeaf.getDirtyBitmapWord(wordIndex);
-      while (word != 0L) {
-        final int entryIndex = (wordIndex << 6) | Long.numberOfTrailingZeros(word);
-        if (entryIndex < entryCount) {
-          final int slotSize = hotLeaf.getSlotSize(entryIndex);
-          sink.writeSegment(slots, hotLeaf.getSlotOffset(entryIndex), slotSize);
-          emittedBytes += slotSize;
-          emittedEntries++;
-        }
-        word &= word - 1L;
-      }
-    }
-    validateSparseHOTLeafPass(expectedEntryCount, expectedPayloadBytes, emittedEntries, emittedBytes, "payload");
-  }
-
-  private static void validateSparseHOTLeafPass(final int expectedEntryCount, final int expectedPayloadBytes,
-      final int actualEntryCount, final int actualPayloadBytes, final String pass) {
-    if (actualEntryCount != expectedEntryCount || actualPayloadBytes != expectedPayloadBytes) {
-      throw new IllegalStateException("Sparse HOT-leaf " + pass + " pass changed beneath serialization: entries="
-          + actualEntryCount + '/' + expectedEntryCount + ", bytes=" + actualPayloadBytes + '/' + expectedPayloadBytes);
     }
   }
 
@@ -6940,16 +6971,15 @@ public enum PageKind {
   }
 
   /**
-   * Inspect the existing self-contained wire image while its verified input is borrowed. Binary
-   * search reads only bounded slot headers; the side trailer is streamed without creating a map. Only
-   * the selected value and its side reference escape. This does not transfer input ownership.
+   * Inspect the self-contained wire image while its verified input is borrowed. The search compares
+   * packed keys in place; the side trailer is streamed without creating a map. Only the selected
+   * value and its side reference escape. This does not transfer input ownership.
    */
   static @Nullable HOTLeafEntry deserializeHOTProjectionEntry(final BytesIn<?> source, final byte[] key,
       final long sideReferenceKey) {
     Objects.requireNonNull(key);
-    final byte flags = readVersionAndFlagsAllowing(source, HOTLeafPage.SLOT_DIRECTORY_FLAGS);
-    final int mode = HOTLeafBody.readMode(source, flags);
-    HOTLeafBody.requireIndexMode(mode, IndexType.PROJECTION);
+    final byte flags = readVersionAndFlagsAllowing(source, HOTLeafPage.ENVELOPE_FLAGS);
+    OlderFragmentChecksums.requireNone(source, flags);
     final long pageKey = HOTLeafBody.readPageKey(source);
     final int revision = source.readInt();
     if (pageKey < 0 || revision < 0 || IndexType.getType(source.readByte()) != IndexType.PROJECTION) {
@@ -6961,60 +6991,10 @@ public enum PageKind {
       final byte value = source.readByte();
       prefixMatches &= i < key.length && key[i] == value;
     }
-    final int count = source.readInt() & Integer.MAX_VALUE;
-    final int used = source.readInt();
-    HOTLeafBody.requireDirectory(flags, count, used, source.remaining());
-    if (mode != 0) {
-      final byte[] value = HOTLeafBody.selectBorrowed(source, mode, count, used, key, prefixLength, prefixMatches);
-      return readHOTProjectionSide(source, flags, value, sideReferenceKey);
-    }
-    final long offsets = source.position();
-    final long slots = offsets + (long) count * Short.BYTES;
-    byte[] value = null;
-    if (prefixMatches) {
-      int low = 0;
-      int high = count - 1;
-      while (low <= high) {
-        final int middle = (low + high) >>> 1;
-        source.position(offsets + (long) middle * Short.BYTES);
-        final int offset = Short.toUnsignedInt(source.readShort());
-        if (offset > used - 2 * Short.BYTES) {
-          throw new IllegalStateException("Invalid projection slot offset");
-        }
-        source.position(slots + offset);
-        final int suffixLength = Short.toUnsignedInt(source.readShort());
-        if (suffixLength > used - offset - 2 * Short.BYTES) {
-          throw new IllegalStateException("Invalid projection slot key length");
-        }
-        final long suffix = source.position();
-        final int wanted = key.length - prefixLength;
-        int comparison = 0;
-        for (int i = 0, length = Math.min(suffixLength, wanted); i < length; i++) {
-          comparison = (source.readByte() & 255) - (key[prefixLength + i] & 255);
-          if (comparison != 0) {
-            break;
-          }
-        }
-        if (comparison == 0) {
-          comparison = Integer.compare(suffixLength, wanted);
-        }
-        if (comparison < 0) {
-          low = middle + 1;
-        } else if (comparison > 0) {
-          high = middle - 1;
-        } else {
-          source.position(suffix + suffixLength);
-          final int length = Short.toUnsignedInt(source.readShort());
-          if (length > slots + used - source.position()) {
-            throw new IllegalStateException("Invalid projection slot value length");
-          }
-          value = new byte[length];
-          source.read(value);
-          break;
-        }
-      }
-    }
-    source.position(slots + used);
+    final int count = HOTLeafBody.requireCount(source.readInt() & Integer.MAX_VALUE);
+    final byte[] value = count == 0
+        ? null
+        : HOTLeafBody.selectBorrowed(source, IndexType.PROJECTION, count, key, prefixLength, prefixMatches);
     return readHOTProjectionSide(source, flags, value, sideReferenceKey);
   }
 
@@ -7044,31 +7024,6 @@ public enum PageKind {
         : new HOTLeafEntry(value, side);
   }
 
-  /**
-   * Decode the mode-zero u16 slot directory and refuse any slot start past the last legal one. The
-   * in-memory directory is u16 like the wire, so segment input is one bounds-checked intrinsic copy;
-   * the bound is a heap-only max reduction and a single compare.
-   */
-  private static void readHOTLeafDirectory(final BytesIn<?> source, final char[] slotOffsets, final int count,
-      final int usedSlotBytes) {
-    if (source instanceof MemorySegmentBytesIn segmentSource) {
-      final long start = segmentSource.position();
-      MemorySegment.copy(segmentSource.getSource(), LE.CHAR, start, slotOffsets, 0, count);
-      segmentSource.position(start + (long) count * Character.BYTES);
-    } else {
-      for (int i = 0; i < count; i++) {
-        slotOffsets[i] = (char) source.readShort();
-      }
-    }
-    int maxOffset = 0;
-    for (int i = 0; i < count; i++) {
-      maxOffset = Math.max(maxOffset, slotOffsets[i]);
-    }
-    if (count != 0 && maxOffset > usedSlotBytes - 2 * Short.BYTES) {
-      throw new IllegalStateException("Invalid HOT slot offset");
-    }
-  }
-
   /** Read the existing HOT wire image without allocating writable capacity or routing metadata. */
   static HOTLeafPage deserializeHOTLeafFragment(final BytesIn<?> source) {
     return deserializeHOTLeaf(source, null, true);
@@ -7076,19 +7031,19 @@ public enum PageKind {
 
   private static HOTLeafPage deserializeHOTLeaf(final BytesIn<?> source,
       final ByteHandler.DecompressionResult decompressionResult, final boolean compactFragment) {
-    final byte envelopeFlags = readVersionAndFlagsAllowing(source, HOTLeafPage.SLOT_DIRECTORY_FLAGS);
-    final int bodyMode = HOTLeafBody.readMode(source, envelopeFlags);
+    final byte envelopeFlags = readVersionAndFlagsAllowing(source, HOTLeafPage.ENVELOPE_FLAGS);
+    final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, envelopeFlags);
 
     // Read header
     final long recordPageKey = HOTLeafBody.readPageKey(source);
     final int revision = source.readInt();
     final IndexType indexType = IndexType.getType(source.readByte());
-    HOTLeafBody.requireIndexMode(bodyMode, indexType);
 
     // Read the common page prefix.
     final int commonPrefixLen = Short.toUnsignedInt(source.readShort());
-    if (commonPrefixLen + 2L * Integer.BYTES > source.remaining()) {
-      throw new IllegalStateException("Truncated HOT prefix or dimensions");
+    // The entry-count word behind the prefix belongs to every leaf.
+    if (commonPrefixLen + Integer.BYTES > source.remaining()) {
+      throw new IllegalStateException("Truncated HOT leaf prefix");
     }
     final byte[] commonPrefix;
     if (commonPrefixLen > 0) {
@@ -7100,134 +7055,84 @@ public enum PageKind {
 
     final int rawEntryCount = source.readInt();
     final boolean completeDump = (rawEntryCount & 0x80000000) != 0;
-    final int entryCount = rawEntryCount & 0x7FFFFFFF;
-    final int usedSlotMemorySize = source.readInt();
-    HOTLeafBody.requireDirectory(envelopeFlags, entryCount, usedSlotMemorySize, source.remaining());
-    if (bodyMode != 0) {
-      final HOTLeafBody body = HOTLeafBody.read(source, bodyMode, entryCount, usedSlotMemorySize);
-      body.validate(commonPrefixLen, indexType);
-      return retainPackedHOTLeaf(source, decompressionResult, compactFragment, body, entryCount, usedSlotMemorySize,
-          recordPageKey, revision, indexType, commonPrefix, envelopeFlags, completeDump);
-    }
-
-    // Read slot offsets. An ordinary image keeps MAX_ENTRIES of capacity for insertions after
-    // deserialization. An immutable compact raw image owns exactly its entries; HOTLeafPage restores
-    // the full writable directory in every copy.
-    final char[] slotOffsets = new char[compactFragment
-        ? entryCount
-        : HOTLeafPage.MAX_ENTRIES];
-    readHOTLeafDirectory(source, slotOffsets, entryCount, usedSlotMemorySize);
-
-    // Read slot memory (zero-copy when possible). The ownership variables deliberately cover the
-    // entire acquisition-to-return interval: the optional side-reference trailer is parsed only
-    // after the leaf exists, and corrupt/truncated trailer bytes must close that unpublished leaf
-    // instead of stranding either its transferred decompression frame or its copying-path frame.
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
-    final boolean canZeroCopy =
-        !compactFragment && decompressionResult != null && source instanceof MemorySegmentBytesIn;
-    Runnable acquiredFrameOwner = null;
-    HOTLeafPage page = null;
-    try {
-      final MemorySegment slotMemory;
-      // Base of the allocation backing slotMemory, when slotMemory is only a slice of it. The
-      // allocator's live-slot map is keyed by the address it handed out, so the page has to be
-      // told the base or its optimistic read stamps silently bind to "not slot-backed" and stop
-      // validating anything. Null on the copying path, where slotMemory IS the allocation.
-      final MemorySegment stampBase;
-      if (compactFragment) {
-        // Own only the packed slot bytes. No allocator frame or PEXT index is needed to answer
-        // a point lookup. This is a complete raw image in the existing fragment cache;
-        // ranges still reconstruct it and writers take their ordinary full-capacity copy.
-        //
-        // The image lives in a compact-image pool block this page owns outright and gives back from
-        // its teardown, which publishes closed and invalidates its stamp binding first, so a stale
-        // optimistic reader cannot certify bytes a later lease overwrote. A refused lease decodes into
-        // a scratch lease the fragment cache never retains (MEM-301). Native storage keeps the shared
-        // leaf accessors on the native-only path; see PageLayout#getBitmapWord(byte[], int).
-        acquiredFrameOwner = compactImageOwner(usedSlotMemorySize);
-        final MemorySegment owned = compactImageSegment(acquiredFrameOwner, usedSlotMemorySize);
-        if (source instanceof MemorySegmentBytesIn segmentSource) {
-          MemorySegment.copy(segmentSource.getSource(), source.position(), owned, 0L, usedSlotMemorySize);
-          source.skip(usedSlotMemorySize);
-        } else {
-          final byte[] slots = new byte[usedSlotMemorySize];
-          source.read(slots);
-          MemorySegment.copy(slots, 0, owned, ValueLayout.JAVA_BYTE, 0L, usedSlotMemorySize);
-        }
-        slotMemory = owned;
-        stampBase = null;
-      } else if (canZeroCopy) {
-        final MemorySegment sourceSegment = ((MemorySegmentBytesIn) source).getSource();
-        slotMemory = sourceSegment.asSlice(source.position(), usedSlotMemorySize);
-        // Parsing stays bounded to the decompressed view; ownership is of the buffer behind it. The
-        // releaser taken below frees the whole backing allocation — a pooled allocator frame rounded
-        // up to its size class — so that, not the view, is what this page retains and is charged.
-        stampBase = decompressionResult.backingBuffer();
-        source.skip(usedSlotMemorySize);
-        acquiredFrameOwner = Objects.requireNonNull(decompressionResult.transferOwnership(),
-            "HOT-leaf decompression-frame ownership was already transferred");
-      } else {
-        stampBase = null;
-        // Construct the owner before entering the allocator. No heap allocation is then needed
-        // between a successful native-frame acquisition and publication into HOTLeafPage.
-        final HOTLeafAllocatedFrameOwner allocatedFrameOwner = new HOTLeafAllocatedFrameOwner(allocator);
-        acquiredFrameOwner = allocatedFrameOwner;
-        slotMemory = Objects.requireNonNull(allocator.allocate(HOTLeafPage.DEFAULT_SIZE));
-        allocatedFrameOwner.bind(slotMemory);
-        if (source instanceof MemorySegmentBytesIn msSource) {
-          MemorySegment.copy(msSource.getSource(), source.position(), slotMemory, 0, usedSlotMemorySize);
-          source.skip(usedSlotMemorySize);
-        } else {
-          final byte[] slotData = new byte[usedSlotMemorySize];
-          source.read(slotData);
-          MemorySegment.copy(slotData, 0, slotMemory, ValueLayout.JAVA_BYTE, 0, usedSlotMemorySize);
-        }
-      }
-
-      page = new HOTLeafPage(recordPageKey, revision, indexType, slotMemory, acquiredFrameOwner, slotOffsets,
-          entryCount, usedSlotMemorySize, commonPrefix, commonPrefixLen, compactFragment);
-      // Before the page is published: without this the zero-copy leaf's stamp binds to the slice's
-      // address, which is not an allocator key, and every validateStamp degrades to a closed-flag
-      // check for the page's whole lifetime.
-      page.setStampBaseSegment(stampBase);
-      page.setCompleteDump(completeDump);
-      readHOTLeafTrailer(source, envelopeFlags, page);
-      return page;
-    } catch (final RuntimeException | Error failure) {
-      closeUnpublishedHOTLeaf(page, acquiredFrameOwner, failure);
-      throw failure;
-    }
+    final int entryCount = HOTLeafBody.requireCount(rawEntryCount & Integer.MAX_VALUE);
+    final HOTLeafBody body = entryCount == 0
+        ? null
+        : HOTLeafBody.read(source, indexType, entryCount);
+    final HOTLeafPage page = retainHOTLeaf(source, decompressionResult, compactFragment, body, entryCount,
+        recordPageKey, revision, indexType, commonPrefix, envelopeFlags, completeDump);
+    page.setOlderFragmentChecksums(olderFragmentChecksums);
+    return page;
   }
 
-  private static HOTLeafPage retainPackedHOTLeaf(final BytesIn<?> source,
+  /**
+   * Publish a leaf over its sections as stored (FMT-236). The ownership variable covers the whole
+   * interval from acquisition to return: the side-reference trailer is parsed only after the leaf
+   * exists, and damaged trailer bytes must close that unpublished leaf instead of stranding its
+   * frame. An empty leaf has no sections; it gets ordinary slots of no bytes.
+   */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S107", "java:S3776"})
+  private static HOTLeafPage retainHOTLeaf(final BytesIn<?> source,
       final ByteHandler.@Nullable DecompressionResult decompressionResult, final boolean compactFragment,
-      final HOTLeafBody body, final int count, final int used, final long pageKey, final int revision,
+      final @Nullable HOTLeafBody body, final int count, final long pageKey, final int revision,
       final IndexType indexType, final byte[] prefix, final byte flags, final boolean completeDump) {
     Runnable owner = null;
     HOTLeafPage page = null;
     try {
-      final HOTLeafBody retained;
+      final int size = body == null
+          ? 0
+          : body.byteSize();
+      final MemorySegment memory;
+      // Base of the allocation behind memory when memory is only a slice of it. The allocator's
+      // live-slot map is keyed by the address it handed out, so without the base the page's optimistic
+      // read stamps would bind to "not slot-backed" and validate nothing.
       final MemorySegment allocation;
       if (compactFragment) {
-        // A pool block, or a scratch lease when the account refuses; see deserializeHOTLeaf.
+        // The image lives in a compact-image pool block this page owns outright and gives back from
+        // its teardown, which publishes closed and invalidates its stamp binding first, so a stale
+        // optimistic reader cannot certify bytes a later lease overwrote. A refused lease decodes into
+        // a scratch lease the fragment cache never retains (MEM-301).
         allocation = null;
-        owner = compactImageOwner(body.byteSize());
-        retained = body.retainIn(compactImageSegment(owner, body.byteSize()));
-      } else if (decompressionResult != null && source instanceof MemorySegmentBytesIn) {
+        owner = compactImageOwner(size);
+        memory = compactImageSegment(owner, size);
+        if (body != null) {
+          body.retainIn(memory);
+        }
+      } else if (decompressionResult != null && source instanceof MemorySegmentBytesIn segmentSource) {
+        // Reading stays bounded to the decompressed view; ownership is of the buffer behind it. The
+        // releaser frees the whole backing allocation, so that is what this page retains and is charged.
         allocation = decompressionResult.backingBuffer();
         owner = Objects.requireNonNull(decompressionResult.transferOwnership(),
             "HOT-leaf decompression-frame ownership was already transferred");
-        retained = body;
+        memory = body == null
+            ? segmentSource.getSource().asSlice(source.position(), 0)
+            : body.region();
       } else {
+        // Construct the owner before entering the allocator. No heap allocation is then needed between
+        // a successful native-frame acquisition and publication into HOTLeafPage.
         final MemorySegmentAllocator allocator = Allocators.getInstance();
         final HOTLeafAllocatedFrameOwner frame = new HOTLeafAllocatedFrameOwner(allocator);
         owner = frame;
-        allocation = Objects.requireNonNull(allocator.allocate(body.byteSize()));
+        allocation = Objects.requireNonNull(allocator.allocate(body == null
+            ? HOTLeafPage.DEFAULT_SIZE
+            : size));
         frame.bind(allocation);
-        retained = body.retainIn(allocation);
+        memory = body == null
+            ? allocation
+            : body.retainIn(allocation).region();
       }
-      page = new HOTLeafPage(pageKey, revision, indexType, retained.slots(), owner, null, count, used, prefix,
-          prefix.length, compactFragment, retained);
+      if (body == null) {
+        page = new HOTLeafPage(pageKey, revision, indexType, memory, owner, new char[compactFragment
+            ? 0
+            : HOTLeafPage.MAX_ENTRIES], 0, 0, prefix, prefix.length, compactFragment);
+      } else {
+        page = new HOTLeafPage(pageKey, revision, indexType, memory, owner, null, count, body.ordinaryBytes(), prefix,
+            prefix.length, compactFragment, body);
+      }
       page.setStampBaseSegment(allocation);
       page.setCompleteDump(completeDump);
       readHOTLeafTrailer(source, flags, page);
@@ -8205,21 +8110,40 @@ public enum PageKind {
   /** {@code expandEntryInto} range discriminator: the slot's left-sibling varint. */
   private static final int INJECT_LEFT_SIB_KEY = 6;
 
+  /** The structural flags a 1.0 reader knows (FMT-245). */
+  private static final int KNOWN_STRUCT_FLAGS = STRUCT_FLAG_HASH_ELISION | STRUCT_FLAG_PARENT_KEY_COLUMN
+      | STRUCT_FLAG_PATH_NODE_KEY_COLUMN | STRUCT_FLAG_VALUE_ELISION | STRUCT_FLAG_NAME_KEY_ELISION
+      | STRUCT_FLAG_DERIVED_ELISION | STRUCT_FLAG_EXTENDED;
+
+  /** The extended structural flags a 1.0 reader knows (FMT-245). */
+  private static final int KNOWN_EXT_FLAGS = EXT_FLAG_RIGHT_SIB_COLUMN | EXT_FLAG_LEFT_SIB_COLUMN;
+
   /**
-   * Step over a deduplicated body's structural-flags byte — and the extended byte behind it, when the
-   * first one says there is one.
+   * Read the structural flags of a page with templates. A second flags byte only exists when one of
+   * the levers that did not fit the first is on, so a page using none of them is byte-identical to
+   * what a pre-change writer produced.
    *
-   * <p>
-   * Three readers parse this header independently: the full deserialization, the region-table probe
-   * and the regions-only decode. Sharing the step is what keeps a new flag from silently desynching
-   * two of them, which is exactly what an extra byte nobody skipped would do.
-   *
-   * @param source positioned at the structural-flags byte
+   * @return the flags byte, and the extended flags in the bits above it
    */
-  private static void skipStructuralFlags(final BytesIn<?> source) {
-    if ((source.readByte() & STRUCT_FLAG_EXTENDED) != 0) {
-      source.readByte();
+  private static int readStructuralFlags(final BytesIn<?> source, final long pageKey) {
+    final int structuralFlags = source.readByte() & 0xFF;
+    if ((structuralFlags & ~KNOWN_STRUCT_FLAGS) != 0) {
+      throw new SirixIOException(
+          "page " + pageKey + " declares unknown structural flags 0x" + Integer.toHexString(structuralFlags));
     }
+    if ((structuralFlags & STRUCT_FLAG_EXTENDED) == 0) {
+      return structuralFlags;
+    }
+    final int extendedFlags = source.readByte() & 0xFF;
+    if ((extendedFlags & ~KNOWN_EXT_FLAGS) != 0) {
+      throw new SirixIOException(
+          "page " + pageKey + " declares unknown extended structural flags 0x" + Integer.toHexString(extendedFlags));
+    }
+    if (extendedFlags == 0) {
+      throw new SirixIOException(
+          "page " + pageKey + " announces an extended structural-flags byte that turns nothing on");
+    }
+    return structuralFlags | extendedFlags << Byte.SIZE;
   }
 
   /** Post-codec attribution class: a fused {@code OBJECT_NAMED_*} record. */
@@ -9685,9 +9609,10 @@ public enum PageKind {
    *
    * @param source positioned at the page envelope (kind byte already consumed)
    * @param out receives {@code [recordPageKey, revision, populatedCount, fsstDictId,
-   *        hasCompleteColumnCoverage]}. The dictionary id is only knowable this early on a chunked
-   *        page, which hoists it into the body prefix; a monolith page keeps it in the tail and
-   *        reports {@code 0} here
+   *        hasCompleteColumnCoverage, olderFragmentChecksumCount]}. The dictionary id is only
+   *        knowable this early on a chunked page, which hoists it into the body prefix; a monolith
+   *        page keeps it in the tail and reports {@code 0} here. The last one is the length of the
+   *        checksum list (FMT-249), which a bounded read does not take
    * @param bitmapOut receives the page's {@link PageLayout#BITMAP_WORDS} slot-bitmap words; pass
    *        {@code null} to skip the bitmap. A caller that may have to merge page fragments MUST pass
    *        one: the bitmap is what says which slots a fragment defines, and a fragment without it is

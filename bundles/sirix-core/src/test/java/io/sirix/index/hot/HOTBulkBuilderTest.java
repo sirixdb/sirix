@@ -116,7 +116,7 @@ final class HOTBulkBuilderTest {
     final PageReference[] children = {new PageReference(), new PageReference()};
     for (final IndexType type : new IndexType[] {IndexType.CAS, IndexType.VALIDTIME}) {
       assertThrows(IllegalArgumentException.class,
-          () -> HOTBulkBuilder.assembleIndirect(new int[] {10 * Byte.SIZE, 256 * Byte.SIZE}, new int[] {0, 1}, children,
+          () -> HOTBulkBuilder.assembleIndirect(new int[] {10 * Byte.SIZE, 266 * Byte.SIZE}, new int[] {0, 1}, children,
               1, 1, type, allocator::getAndIncrement));
     }
     assertEquals(1, allocator.get());

@@ -539,9 +539,9 @@ public final class ToolHandlers {
         if (wtx.isStringValue()) {
           wtx.setStringValue(value);
         } else if (wtx.isNumberValue()) {
-          wtx.setNumberValue(Double.parseDouble(value));
+          wtx.setNumberValue(numberOf(value));
         } else if (wtx.isBooleanValue()) {
-          wtx.setBooleanValue(Boolean.parseBoolean(value));
+          wtx.setBooleanValue(booleanOf(value));
         } else if (wtx.isObjectKey()) {
           wtx.setObjectKeyName(value);
         } else {
@@ -553,6 +553,23 @@ public final class ToolHandlers {
         return textResult("Update completed (revision " + CommittedWriter.close(wtx) + ")");
       }
     });
+  }
+
+  /** The number a JSON text stands for, exactly (TXN-921). */
+  private static Number numberOf(final String value) {
+    final JsonNode number = MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(value);
+    if (number == null || !number.isNumber()) {
+      throw new IllegalArgumentException("value must be a JSON number");
+    }
+    return JsonNumber.stringToNumber(value.strip());
+  }
+
+  private static boolean booleanOf(final String value) {
+    return switch (value.strip()) {
+      case "true" -> true;
+      case "false" -> false;
+      default -> throw new IllegalArgumentException("value must be true or false");
+    };
   }
 
   public CallToolResult delete(@Nullable McpSyncServerExchange exchange, CallToolRequest request) {

@@ -59,7 +59,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | `f439321ae821118266704dfa807bc293b5f15e0c3bb29cb8e5c64d3e61210a8f` |
 | `io.sirix.api.RecordHistoryVisitor` | expert | [RecordHistoryVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordHistoryVisitor.java) | `cb1bb9de1c97472f3871a99a2d24f9b6cfcfeec213aa4b83a88925a05f468d26` |
 | `io.sirix.api.RecordRunVisitor` | expert | [RecordRunVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordRunVisitor.java) | `df3e035a2bee35a8aac3a2dcc9bfda74bfa271fc059bcdc4b3f1b0c3c333d870` |
-| `io.sirix.api.ResourceSession` | stable | [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java) | `d4af1108025df0c31ed7ce6eff3397dcea5833a7f7c74b7665173ed799386f78` |
+| `io.sirix.api.ResourceSession` | stable | [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java) | `1c05a430c5dbec4c1acd7cb6d10b277b3802208dbe12dfcf403bed21a96ea18d` |
 | `io.sirix.api.RevisionInfo` | stable | [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java) | `99730608dfa0c9f220695d1857aa314ca715d8bb66a1faca138a217bbe26beaa` |
 | `io.sirix.api.SirixAxis` | expert | [SirixAxis.java](../bundles/sirix-core/src/main/java/io/sirix/api/SirixAxis.java) | `31c7981411ab28a693c301d86d0adef2ead62f6233d93aaf5e7e1a6c7801c38f` |
 | `io.sirix.api.StorageEngineReader` | internal | [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java) | `8ab08eb98512b7153f8e603aae7009729eccd75af302b7bedcdd3ddc1777c2d2` |
@@ -92,7 +92,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.exception.SirixIOException` | stable | [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixIOException.java) | `b189cb7a4f0e4351821972388f8da11d09c8e3b152e4b18834f28b26b736f9d7` |
 | `io.sirix.exception.CommitOutcomeUnknownException` | stable | [CommitOutcomeUnknownException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/CommitOutcomeUnknownException.java) | `7dec934517cfa9580a1b287983d3660bb2060056eaf00403dc211d21b5f8aa6b` |
 | `io.sirix.exception.SirixRevisionPrunedException` | stable | [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java) | `6c9334f9a82dde5bebc7659aa616465558342316594a0a6b66a6b941ff494265` |
-| `io.sirix.exception.SirixPreconditionFailedException` | stable | [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java) | `e581df415028e2e421496fb50ac67eeb9201d98906ae16443147afdbb56784ad` |
+| `io.sirix.exception.SirixPreconditionFailedException` | stable | [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java) | `a82051a105c1376891896d830e758af8b6ac29cdccd00b495d055fb80bf8c63a` |
 | `io.sirix.exception.UnsupportedStoreFeatureException` | stable | [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java) | `72e71d48acd6eb597490cee052fb1ee5097cb57e8b186cc1bc7791315ddb1ccb` |
 | `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `b7559f7ad0a1ac12096ddfdc52874e01bf6afd73776b37a83daabe6412d5c2c8` |
 | `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `28d22cfc64ca5f00e9d51e743960034bfdc28629ff739e0ea81e038ccaf887bf` |
@@ -470,7 +470,7 @@ Source: [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/
 [internal] default void ensureFsstSymbolTable(KeyValueLeafPage page);
 [internal] RevisionRootPage getActualRevisionRootPage();
 [internal] String getName(int nameKey, NodeKind recordKind);
-[internal] int getNameCount(int nameKey, NodeKind recordKind);
+[internal] long getNameCount(int nameKey, NodeKind recordKind);
 [internal] byte[] getRawName(int nameKey, NodeKind recordKind);
 [internal] @Override void close();
 [internal] NodeStorageEngineReader.PageReferenceToPage getRecordPage(IndexLogKey indexLogKey);
@@ -487,6 +487,7 @@ Source: [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/
 [internal] PathSummaryPage getPathSummaryPage(RevisionRootPage revisionRoot);
 [internal] DeweyIDPage getDeweyIDPage(RevisionRootPage revisionRoot);
 [internal] VectorPage getVectorPage(RevisionRootPage revisionRoot);
+[internal] @Nullable ValuePage getValuePage(RevisionRootPage revisionRoot);
 [internal] ProjectionIndexPage getProjectionIndexPage(RevisionRootPage revisionRoot);
 [internal] ValidTimeIndexPage getValidTimeIndexPage(RevisionRootPage revisionRoot);
 [internal] TemporalAggregateIndexPage getTemporalAggregateIndexPage(RevisionRootPage revisionRoot);
@@ -561,6 +562,7 @@ Source: [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/
 [internal] void markTransactionRollbackOnly(Throwable cause);
 [internal] void assertTransactionWritable();
 [internal] <P extends Page> P prepareSecondaryIndexPage(IndexType indexType);
+[internal] ValuePage prepareValuePage();
 [internal] default void allocateForDocumentCreation();
 [internal] default KeyValueLeafPage getAllocKvl();
 [internal] default int getAllocSlotOffset();
@@ -942,7 +944,7 @@ Source: [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/a
 [internal] int getURIKey();
 [internal] int getPrefixKey();
 [internal] int getLocalNameKey();
-[internal] int getNameCount(String name, NodeKind kind);
+[internal] long getNameCount(String name, NodeKind kind);
 [internal] int getTypeKey();
 [stable] long getAttributeKey(int index);
 [stable] @Override boolean hasChildren();
@@ -1183,7 +1185,6 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public boolean hasValidTimeSupport();
 [internal] public static void serialize(final ResourceConfiguration config) throws SirixIOException;
 [internal] public static ResourceConfiguration deserialize(final Path file) throws SirixIOException;
-[internal] public static void requireSupportedBinaryEncoding(final Path resource);
 ```
 
 ### io.sirix.access.ResourceConfiguration.ResourcePaths

@@ -107,6 +107,6 @@ public final class ResourceSettingsExtensionsTest {
   }
 
   private static void write(final Path resource, final JsonObject settings) throws Exception {
-    Files.writeString(resource.resolve("ressetting.obj"), settings.toString());
+    StoreTextFiles.writeSettings(resource.resolve("ressetting.obj"), settings.toString());
   }
 }

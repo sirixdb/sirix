@@ -99,11 +99,14 @@ public final class PageReference {
   /** Runtime-only discriminator for committed index-root cache entries; never serialized. */
   private int cacheRevision = Constants.NULL_ID_INT;
 
-  /** XXH3-64 of the referenced page fragment. Valid only when {@link #pageHashPresent} is true. */
+  /** Checksum of the referenced page. Valid only when {@link #pageHashPresent} is true. */
   private long pageHash;
 
-  /** Explicit checksum presence; every {@code long} value, including zero, is a valid XXH3 result. */
+  /** Explicit checksum presence; zero is a valid result of either algorithm. */
   private boolean pageHashPresent;
+
+  /** Record overflow references use CRC32C, including while awaiting their first write. */
+  private boolean overflowChecksum;
 
   private List<PageFragmentKey> pageFragments;
 
@@ -149,6 +152,7 @@ public final class PageReference {
     cacheRevision = reference.cacheRevision;
     pageHash = reference.pageHash;
     pageHashPresent = reference.pageHashPresent;
+    overflowChecksum = reference.overflowChecksum;
     // Preserve the shared immutable empty sentinel. The overwhelmingly common reference has no
     // fragments, and allocating an empty ArrayList for every CoW/reference copy retained roughly
     // one million otherwise-useless lists in a 10M-row ClickBench live-heap histogram. A later
@@ -230,6 +234,20 @@ public final class PageReference {
   public PageReference setKey(final long key) {
     hash = 0;
     this.key = key;
+    return this;
+  }
+
+  /**
+   * Name {@code fragment} as the page of this reference: its key, and its checksum from the list of
+   * the page that names it as an older fragment (FMT-249).
+   *
+   * @param fragment the fragment to name
+   * @param checksum the XXH3-64 of the stored fragment
+   * @return this instance
+   */
+  public PageReference setToFragment(final PageFragmentKey fragment, final long checksum) {
+    setKey(fragment.key());
+    setHash(checksum);
     return this;
   }
 
@@ -456,6 +474,7 @@ public final class PageReference {
       key = persistentKey;
       pageHash = terminal.persistentHash;
       pageHashPresent = terminal.persistentHashPresent;
+      overflowChecksum = false;
       logKey = Constants.NULL_ID_INT;
       activeTilGeneration = -1;
       transactionLogReference = null;
@@ -486,7 +505,8 @@ public final class PageReference {
    */
   public boolean isVirginStructuralPlaceholder() {
     return key == Constants.NULL_ID_LONG && logKey == Constants.NULL_ID_INT && activeTilGeneration == -1 && page == null
-        && transactionLogReference == null && !hasPendingPageWrite() && pageFragments.isEmpty() && !pageHashPresent;
+        && transactionLogReference == null && !hasPendingPageWrite() && pageFragments.isEmpty() && !pageHashPresent
+        && !overflowChecksum;
   }
 
   /**
@@ -594,6 +614,9 @@ public final class PageReference {
       throw new IllegalStateException("This page reference has no pending immutable-page write");
     }
     final Page pendingPage = page;
+    if (persistentHashPresent && overflowChecksum) {
+      checkOverflowChecksum(persistentHash);
+    }
     pageHash = persistentHash;
     pageHashPresent = persistentHashPresent;
     setKey(persistentKey);
@@ -743,12 +766,50 @@ public final class PageReference {
   public void setHash(final long pageHash) {
     this.pageHash = pageHash;
     pageHashPresent = true;
+    overflowChecksum = false;
+  }
+
+  /** Mark a fresh record overflow reference before writing its immutable page. */
+  public void requestOverflowChecksum() {
+    if (pageHashPresent && !overflowChecksum) {
+      throw new IllegalStateException("Cannot reinterpret an existing page checksum as CRC32C");
+    }
+    overflowChecksum = true;
+  }
+
+  /** Whether the owning reference selects CRC32C for its overflow page. */
+  public boolean usesOverflowChecksum() {
+    return overflowChecksum;
+  }
+
+  /** Store a present unsigned CRC32C, including zero. */
+  public void setOverflowHash(final long checksum) {
+    checkOverflowChecksum(checksum);
+    pageHash = checksum;
+    pageHashPresent = true;
+    overflowChecksum = true;
+  }
+
+  private static void checkOverflowChecksum(final long checksum) {
+    if ((checksum & 0xFFFF_FFFFL) != checksum) {
+      throw new IllegalArgumentException("CRC32C must fit in four bytes: " + checksum);
+    }
+  }
+
+  /** Install a writer result using the algorithm selected by this reference. */
+  public void setWrittenHash(final long checksum) {
+    if (overflowChecksum) {
+      setOverflowHash(checksum);
+    } else {
+      setHash(checksum);
+    }
   }
 
   /** Remove the checksum and reset its primitive storage. */
   public void clearHash() {
     pageHash = 0L;
     pageHashPresent = false;
+    overflowChecksum = false;
   }
 
   /** Whether this reference carries a checksum. */
@@ -771,6 +832,7 @@ public final class PageReference {
     }
     pageHash = source.pageHash;
     pageHashPresent = source.pageHashPresent;
+    overflowChecksum = source.overflowChecksum;
   }
 
   /**

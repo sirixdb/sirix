@@ -204,11 +204,6 @@ public final class NumberRegion {
         : bits;
   }
 
-  /** Bytes a tag's byte-aligned packed run occupies. */
-  public static int packedBytes(final int valueCount, final int bitWidth) {
-    return (int) (((long) valueCount * bitWidth + 7L) >>> 3);
-  }
-
   /**
    * Write {@link #ENC_COMPACT_ZM} instead of {@link #ENC_BIT_PACKED_ZM} on the bit-packed path when
    * enabled. Off by default because the compact codec adds ~2-7 bytes/region of framing overhead
@@ -636,7 +631,7 @@ public final class NumberRegion {
             ? 0L
             : tagMin[i];
         tagValueOffset[i] = (int) offset;
-        offset += packedBytes(tagCount[i], width);
+        offset += HeapBits.packedBytes(tagCount[i], width);
       }
       if (offset > payload.byteSize()) {
         throw new IllegalArgumentException(
@@ -971,7 +966,7 @@ public final class NumberRegion {
         bytes += VarInt.sizeOfUnsigned(tagSpread);
         final int width = widthForSpread(tagSpread);
         tagWidths[t] = (byte) width;
-        perTagValueBytes += packedBytes(tagCount[t], width);
+        perTagValueBytes += HeapBits.packedBytes(tagCount[t], width);
       }
       return checkedEncodedLength(bytes + perTagValueBytes);
     }
@@ -1117,7 +1112,7 @@ public final class NumberRegion {
           putLong(output, position + (i << 3), sortedValues[i]);
         }
       } else {
-        bitPackLongs(output, position, sortedValues, 0, count, valueBase, valueBitWidth & 0xFF);
+        HeapBits.pack(output, position, sortedValues, 0, count, valueBase, valueBitWidth & 0xFF);
       }
       encodedLength = totalBytes;
       return totalBytes;
@@ -1182,8 +1177,8 @@ public final class NumberRegion {
           }
           cursor += n << 3;
         } else {
-          bitPackLongs(output, cursor, sortedValues, start, n, tagMin[t], width);
-          cursor += packedBytes(n, width);
+          HeapBits.pack(output, cursor, sortedValues, start, n, tagMin[t], width);
+          cursor += HeapBits.packedBytes(n, width);
         }
       }
       return cursor;
@@ -1420,40 +1415,6 @@ public final class NumberRegion {
 
   private static int bitsToBytes(final long bits) {
     return (int) ((bits + 7L) >>> 3);
-  }
-
-  /**
-   * Pack {@code values[from, from + count)} as {@code bitWidth}-bit residuals of {@code base}, low
-   * bits first, starting at {@code out[outOff]}.
-   *
-   * <p>
-   * Every byte of {@code [outOff, outOff + packedBytes(count, bitWidth))} is assigned, the trailing
-   * partial byte included, so a reused output buffer cannot leak the previous page's bits onto the
-   * wire. Widths above 57 must not come here — {@code v << bitsInBuf} would drop the high bits — and
-   * do not: the callers cap at {@link BitUnpackSimd#MAX_BIT_WIDTH} and store wider tags raw.
-   */
-  private static void bitPackLongs(final byte[] out, final int outOff, final long[] values, final int from,
-      final int count, final long base, final int bitWidth) {
-    long buf = 0L;
-    int bitsInBuf = 0;
-    int writePos = outOff;
-    final long mask = bitWidth == 64
-        ? ~0L
-        : (1L << bitWidth) - 1L;
-    for (int k = 0; k < count; k++) {
-      final int i = from + k;
-      final long v = (values[i] - base) & mask;
-      buf |= v << bitsInBuf;
-      bitsInBuf += bitWidth;
-      while (bitsInBuf >= 8) {
-        out[writePos++] = (byte) buf;
-        buf >>>= 8;
-        bitsInBuf -= 8;
-      }
-    }
-    if (bitsInBuf > 0) {
-      out[writePos] = (byte) buf;
-    }
   }
 
   private static long bitUnpackLong(final MemorySegment data, final int baseOff, final int bitWidth, final int index) {

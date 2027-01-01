@@ -447,12 +447,24 @@ public abstract class AbstractHOTIndexReader<K> {
         final HOTTrieReader.LowerBoundResult lowerBound = trie.lowerBound(rootRef, fromBytes, compositeLen);
         HOTLeafPage leaf = lowerBound.leaf;
         int idx = lowerBound.indexInLeaf;
+        // The seek found chunk 0 itself. Its key is the one that was sought, so the walk neither
+        // compares it again nor takes its length and its chunk number out of the leaf.
+        boolean atChunkZero = lowerBound.exact;
         boolean torn = false;
         while (leaf != null) {
           boolean stop = false;
           try {
             final int entryCount = leaf.getEntryCount();
             while (idx < entryCount) {
+              if (atChunkZero) {
+                atChunkZero = false;
+                if (!accumulator.addChunk(leaf, leaf.valueRef(idx), 0L, trie)) {
+                  torn = true;
+                  break;
+                }
+                idx++;
+                continue;
+              }
               final int cmp = leaf.compareKeyPrefix(idx, prefixBuf, prefixLen);
               if (cmp > 0) {
                 stop = true;
@@ -501,14 +513,14 @@ public abstract class AbstractHOTIndexReader<K> {
       final int compositeLen, final NodeReferencesSerializer.ChunkAccumulator accumulator, final HOTTrieReader trie) {
     final int keyLength = leaf.getKeyLength(index);
     if (keyLength == compositeLen) {
-      final long trailer = leaf.readKeyIntBE(index, prefixLen) & 0xFFFFFFFFL;
+      final long trailer = Integer.toUnsignedLong(leaf.readKeyIntBE(index, prefixLen, keyLength));
       return accumulator.addChunk(leaf, leaf.valueRef(index), trailer << 16, trie);
     }
     if ((indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
         && keyLength == compositeLen + PostingDeltas.SUFFIX_BYTES) {
-      final long suffix = leaf.readKeyIntBE(index, compositeLen) & 0xFFFFFFFFL;
+      final long suffix = Integer.toUnsignedLong(leaf.readKeyIntBE(index, compositeLen, keyLength));
       if (PostingDeltas.isDelta(suffix)) {
-        final long chunkIdx = leaf.readKeyIntBE(index, prefixLen) & 0xFFFFFFFFL;
+        final long chunkIdx = Integer.toUnsignedLong(leaf.readKeyIntBE(index, prefixLen, keyLength));
         return accumulator.applyDelta(leaf, leaf.valueRef(index), chunkIdx, suffix, trie);
       }
     }
@@ -843,6 +855,11 @@ public abstract class AbstractHOTIndexReader<K> {
         new NodeReferencesSerializer.ChunkAccumulator();
     private Map.@Nullable Entry<K, NodeReferences> nextEntry;
     private boolean closed;
+    /**
+     * Set by the first accepted slot. CAS and VALIDTIME groups are contiguous and ordered, so no slot
+     * behind an accepted one can belong to the excluded lower group again.
+     */
+    private boolean behindLowerBound;
 
     /**
      * @param lowerBoundKey serialized logical lower bound, or {@code null} for unbounded
@@ -943,10 +960,14 @@ public abstract class AbstractHOTIndexReader<K> {
      * excluded groups here covers every base and delta slot without allocating their keys. NAME keys
      * can also extend a bound's logical prefix, so their comparison removes the chunk trailer.
      */
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private boolean slotWithinBounds(final HOTLeafPage leaf, final int idx) {
       final byte[] lower = lowerBoundKey;
       if (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME) {
-        if (lower != null && !lowerInclusive && leaf.compareKeyPrefix(idx, lower, lower.length) == 0) {
+        if (lower != null && !lowerInclusive && !behindLowerBound
+            && leaf.compareKeyPrefix(idx, lower, lower.length) == 0) {
           return false;
         }
         final byte[] upper = upperBoundKey;
@@ -975,6 +996,9 @@ public abstract class AbstractHOTIndexReader<K> {
       return true;
     }
 
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private void advance() {
       // Cleared up front, not just on the exits: a throw out of the loop below (corrupt slot
       // payload) must not leave a stale entry behind for hasNext() to report.
@@ -993,10 +1017,7 @@ public abstract class AbstractHOTIndexReader<K> {
           final int idx = cursor.currentEntryIndex();
           final boolean skip;
           try {
-            // <=, not <: a composite of exactly CHUNK_IDX_BYTES carries a ZERO-length logical key, which
-            // would emit an entry whose deserializeKey reads past the buffer. Such a slot is not a
-            // well-formed chunk composite either way.
-            skip = leaf.getKeyLength(idx) <= HOTKeySerializer.CHUNK_IDX_BYTES || !slotWithinBounds(leaf, idx);
+            skip = !slotWithinBounds(leaf, idx);
           } catch (RuntimeException e) {
             if (cursor.validateLeaf()) {
               throw e; // stable bytes — genuine corruption, not a torn read
@@ -1010,6 +1031,7 @@ public abstract class AbstractHOTIndexReader<K> {
           }
           tornRounds = 0;
           if (!skip) {
+            behindLowerBound = true;
             break;
           }
           cursor.advance();
@@ -1048,6 +1070,13 @@ public abstract class AbstractHOTIndexReader<K> {
           }
           groupComposite = candidate;
         }
+        if (groupComposite.length <= HOTKeySerializer.CHUNK_IDX_BYTES) {
+          // <=, not <: a composite of exactly CHUNK_IDX_BYTES carries a ZERO-length logical key, which
+          // would emit an entry whose deserializeKey reads past the buffer. Such a slot is not a
+          // well-formed chunk composite either way.
+          cursor.advance();
+          continue;
+        }
         final int prefixLen = logicalKeyLength(groupComposite);
         final int compositeLen = prefixLen + HOTKeySerializer.CHUNK_IDX_BYTES;
         if (prefixLen <= 0 || (groupComposite.length != compositeLen
@@ -1062,23 +1091,32 @@ public abstract class AbstractHOTIndexReader<K> {
         // re-seek the group's first slot by its validated composite, and re-merge from scratch.
         group: for (int groupAttempt = 0;; groupAttempt++) {
           checkTornBound(groupAttempt);
+          // The cursor still stands on the slot groupComposite was copied from, so that slot needs
+          // neither its length nor a compare with its own key.
+          boolean head = groupAttempt == 0;
           while (cursor.hasNext()) {
             final HOTLeafPage leaf = cursor.currentLeafPage();
             final int idx = cursor.currentEntryIndex();
             final boolean groupEnd;
             try {
-              final int keyLength = leaf.getKeyLength(idx);
-              final boolean delta = (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
+              final boolean inGroup = head || leaf.compareKeyPrefix(idx, groupComposite, prefixLen) == 0;
+              // Most groups have one slot: the length of the slot behind it is not needed.
+              final int keyLength = head || !inGroup
+                  ? groupComposite.length
+                  : leaf.getKeyLength(idx);
+              // The head's key is in groupComposite, where four of its bytes are one load.
+              final byte[] copy = head
+                  ? groupComposite
+                  : null;
+              final boolean delta = inGroup && (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
                   && keyLength == compositeLen + PostingDeltas.SUFFIX_BYTES
-                  && leaf.compareKeyPrefix(idx, groupComposite, prefixLen) == 0
-                  && PostingDeltas.isDelta(leaf.readKeyIntBE(idx, compositeLen) & 0xFFFFFFFFL);
-              groupEnd =
-                  !delta && (keyLength != compositeLen || leaf.compareKeyPrefix(idx, groupComposite, prefixLen) != 0);
+                  && PostingDeltas.isDelta(keyIntBE(copy, leaf, idx, compositeLen, keyLength));
+              groupEnd = !delta && (keyLength != compositeLen || !inGroup);
               if (!groupEnd) {
-                final long trailer = leaf.readKeyIntBE(idx, prefixLen) & 0xFFFFFFFFL;
+                final long trailer = keyIntBE(copy, leaf, idx, prefixLen, keyLength);
                 final boolean ok = delta
                     ? accumulator.applyDelta(leaf, leaf.valueRef(idx), trailer,
-                        leaf.readKeyIntBE(idx, compositeLen) & 0xFFFFFFFFL, trieReader)
+                        keyIntBE(copy, leaf, idx, compositeLen, keyLength), trieReader)
                     : accumulator.addChunk(leaf, leaf.valueRef(idx), trailer << 16, trieReader);
                 if (!ok) {
                   accumulator.reset();
@@ -1102,6 +1140,7 @@ public abstract class AbstractHOTIndexReader<K> {
             if (groupEnd) {
               break;
             }
+            head = false;
             cursor.advance();
           }
           break;
@@ -1113,6 +1152,17 @@ public abstract class AbstractHOTIndexReader<K> {
           return;
         }
       }
+    }
+
+    /**
+     * The four bytes at {@code pos} of the key of slot {@code idx} as an unsigned big-endian number:
+     * from {@code copy} if the walk holds a validated copy of that key, else from the leaf.
+     */
+    private static long keyIntBE(final byte @Nullable [] copy, final HOTLeafPage leaf, final int idx, final int pos,
+        final int keyLength) {
+      return Integer.toUnsignedLong(copy == null
+          ? leaf.readKeyIntBE(idx, pos, keyLength)
+          : HOTKeySerializer.readChunkIdx(copy, pos, HOTKeySerializer.CHUNK_IDX_BYTES));
     }
 
     /** Bounded torn-recovery: refresh the cursor's leaf and let the caller re-evaluate in place. */

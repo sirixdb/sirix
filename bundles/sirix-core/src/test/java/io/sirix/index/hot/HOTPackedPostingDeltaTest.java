@@ -1,5 +1,6 @@
 package io.sirix.index.hot;
 
+import io.sirix.page.HOTLeafFrames;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -9,13 +10,11 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
-import io.sirix.index.hot.page.HOTLeafBody;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.interval.ValidTimeKey;
 import io.sirix.index.interval.ValidTimeKeySerializer;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import io.sirix.settings.VersioningType;
@@ -32,15 +31,13 @@ import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Posting deltas survive mode-zero commits (FMT-217) and reconstruction from explicitly packed
- * posting inputs (FMT-214). Packing preserves ordinary chunk length and chronological delta
- * results.
+ * Posting deltas survive commits and reconstruction from stored leaves (FMT-235). The stored form
+ * preserves the ordinary chunk length and chronological delta results.
  */
 final class HOTPackedPostingDeltaTest {
 
@@ -62,7 +59,7 @@ final class HOTPackedPostingDeltaTest {
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  void postingsAddedAsDeltasStayRemovableAfterAModeZeroCommit(final VersioningType versioningType) {
+  void postingsAddedAsDeltasStayRemovableAfterACommit(final VersioningType versioningType) {
     final Path databasePath = temporaryDirectory.resolve("db");
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(databasePath)));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
@@ -79,7 +76,7 @@ final class HOTPackedPostingDeltaTest {
         try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
           final HOTLeafPage committed = rtx.getStorageEngineReader().getHOTLeafPage(IndexType.VALIDTIME, INDEX_NUMBER);
           assertNotNull(committed);
-          assertFalse(committed.hasPackedBody());
+          assertTrue(committed.hasPackedBody());
         }
         try (JsonNodeTrx wtx = session.beginNodeTrx()) {
           assertTrue(writer(wtx).remove(KEY, POSTINGS), "the last posting, added after the chunk turned hot");
@@ -88,7 +85,7 @@ final class HOTPackedPostingDeltaTest {
         try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
           final HOTLeafPage committed = rtx.getStorageEngineReader().getHOTLeafPage(IndexType.VALIDTIME, INDEX_NUMBER);
           assertNotNull(committed);
-          assertFalse(committed.hasPackedBody());
+          assertEquals(versioningType == VersioningType.FULL, committed.hasPackedBody());
           final NodeReferences postings = HOTIndexReader.create(rtx.getStorageEngineReader(),
               ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, INDEX_NUMBER).get(KEY, SearchMode.EQUAL);
           assertNotNull(postings);
@@ -123,19 +120,14 @@ final class HOTPackedPostingDeltaTest {
         removed.getNodeKeys().addLong(POSTINGS);
         assertTrue(deltas.put(addKey, NodeReferencesSerializer.serialize(added)));
         assertTrue(deltas.put(removeKey, NodeReferencesSerializer.serialize(removed)));
-        final byte[] packedFrame = HOTLeafPackingPolicy.serialize(config, base, HOTLeafBody.POSTING_FRAMES);
-        final byte[] ordinaryFrame = HOTLeafPackingPolicy.serialize(config, deltas, 0);
-        assertEquals(0x0c, packedFrame[2]);
-        assertEquals(0x10, packedFrame[3]);
-        assertEquals(0x04, ordinaryFrame[2]);
+        final byte[] packedFrame = HOTLeafFrames.write(config, base);
+        final byte[] ordinaryFrame = HOTLeafFrames.write(config, deltas);
         try (HOTLeafPage packed = read(config, packedFrame); HOTLeafPage ordinary = read(config, ordinaryFrame)) {
           assertTrue(packed.hasPackedBody());
-          assertFalse(ordinary.hasPackedBody());
+          assertTrue(ordinary.hasPackedBody());
           final long ref = packed.valueRef(packed.findEntry(baseKey));
-          assertTrue(packed.isPostingFrame(ref));
-          assertTrue(HOTLeafPage.refLength(ref) < HOT_CHUNK_BYTES);
-          assertEquals(2 + Long.BYTES * POSTINGS, packed.ordinaryValueLength(ref));
-          assertTrue(packed.ordinaryValueLength(ref) >= HOT_CHUNK_BYTES);
+          assertEquals(2 + Long.BYTES * POSTINGS, HOTLeafPage.refLength(ref));
+          assertTrue(HOTLeafPage.refLength(ref) >= HOT_CHUNK_BYTES);
           assertPostingDeltaResult(packed, ordinary, baseKey, addKey, removeKey);
           try (HOTLeafPage reconstructed = versioningType.combineHOTLeafPages(List.of(ordinary, packed), 3, null)) {
             assertEquals(3, reconstructed.getEntryCount());
@@ -148,7 +140,7 @@ final class HOTPackedPostingDeltaTest {
     }
   }
 
-  /** FMT-214: singleton frames are legal deltas; a multi-ordinal value is not a delta. */
+  /** FMT-235: singleton postings are legal deltas; a multi-ordinal value is not a delta. */
   @Test
   void packedSingletonDeltasPreserveTheOrdinalAndRejectMultipleOrdinals() throws Exception {
     final ResourceConfiguration config = ResourceConfiguration.newBuilder(RESOURCE).build();
@@ -161,11 +153,9 @@ final class HOTPackedPostingDeltaTest {
         multiple.getNodeKeys().addLong(512);
         assertTrue(source.put(new byte[] {1}, NodeReferencesSerializer.serialize(singleton)));
         assertTrue(source.put(new byte[] {2}, NodeReferencesSerializer.serialize(multiple)));
-        final byte[] frame = HOTLeafPackingPolicy.serialize(config, source, HOTLeafBody.POSTING_FRAMES);
-        assertEquals(0x10, frame[3]);
+        final byte[] frame = HOTLeafFrames.write(config, source);
         try (HOTLeafPage packed = read(config, frame)) {
-          assertTrue(packed.isPostingFrame(packed.valueRef(0)));
-          assertTrue(packed.isPostingFrame(packed.valueRef(1)));
+          assertTrue(packed.hasPackedBody());
           final NodeReferencesSerializer.ChunkAccumulator accumulator = new NodeReferencesSerializer.ChunkAccumulator();
           assertTrue(accumulator.applyDelta(packed, packed.valueRef(0), 3, PostingDeltas.suffix(0, false), null));
           assertArrayEquals(new long[] {(3L << 16) | 65_535}, accumulator.toNodeReferencesAndReset().toSortedArray());

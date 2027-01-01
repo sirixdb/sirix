@@ -175,19 +175,19 @@ final class KeyedTrieWriter {
   /**
    * Set a new indirect page in the appropriate index structure.
    */
-  private void setNewIndirectPage(final StorageEngineReader storageEngineReader, final RevisionRootPage revisionRoot,
+  private void setNewIndirectPage(final StorageEngineWriter storageEngineWriter, final RevisionRootPage revisionRoot,
       final IndexType indexType, final int index, final PageReference pageReference) {
     // $CASES-OMITTED$
     switch (indexType) {
       case DOCUMENT -> revisionRoot.setOrCreateReference(0, pageReference);
-      case CHANGED_NODES -> revisionRoot.setOrCreateReference(1, pageReference);
       case RECORD_TO_REVISIONS -> revisionRoot.setOrCreateReference(2, pageReference);
       case CAS, PATH, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
         throw new IllegalArgumentException(indexType + " indexes use HOT storage");
-      case NAME -> storageEngineReader.getNamePage(revisionRoot).setOrCreateReference(index, pageReference);
+      case NAME -> storageEngineWriter.getNamePage(revisionRoot).setOrCreateReference(index, pageReference);
       case PATH_SUMMARY ->
-        storageEngineReader.getPathSummaryPage(revisionRoot).setOrCreateReference(index, pageReference);
-      case VECTOR -> storageEngineReader.getVectorPage(revisionRoot).setOrCreateReference(index, pageReference);
+        storageEngineWriter.getPathSummaryPage(revisionRoot).setOrCreateReference(index, pageReference);
+      case VECTOR -> storageEngineWriter.getVectorPage(revisionRoot).setOrCreateReference(index, pageReference);
+      case VALUE -> storageEngineWriter.prepareValuePage().growSubTrie(index, pageReference);
       default ->
         throw new IllegalStateException("Only defined for node, path summary, text value and attribute value pages!");
     }
@@ -196,20 +196,20 @@ final class KeyedTrieWriter {
   /**
    * Increment the current maximum indirect page trie level for the given index type.
    */
-  private int incrementCurrentMaxIndirectPageTreeLevel(final StorageEngineReader storageEngineReader,
+  private int incrementCurrentMaxIndirectPageTreeLevel(final StorageEngineWriter storageEngineWriter,
       final RevisionRootPage revisionRoot, final IndexType indexType, final int index) {
     // $CASES-OMITTED$
     return switch (indexType) {
       case DOCUMENT -> revisionRoot.incrementAndGetCurrentMaxLevelOfDocumentIndexIndirectPages();
-      case CHANGED_NODES -> revisionRoot.incrementAndGetCurrentMaxLevelOfChangedNodesIndexIndirectPages();
       case RECORD_TO_REVISIONS -> revisionRoot.incrementAndGetCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages();
       case CAS, PATH, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
         throw new IllegalArgumentException(indexType + " indexes use HOT storage");
-      case NAME -> storageEngineReader.getNamePage(revisionRoot).incrementAndGetCurrentMaxLevelOfIndirectPages(index);
+      case NAME -> storageEngineWriter.getNamePage(revisionRoot).incrementAndGetCurrentMaxLevelOfIndirectPages(index);
       case PATH_SUMMARY ->
-        storageEngineReader.getPathSummaryPage(revisionRoot).incrementAndGetCurrentMaxLevelOfIndirectPages(index);
+        storageEngineWriter.getPathSummaryPage(revisionRoot).incrementAndGetCurrentMaxLevelOfIndirectPages(index);
       case VECTOR ->
-        storageEngineReader.getVectorPage(revisionRoot).incrementAndGetCurrentMaxLevelOfIndirectPages(index);
+        storageEngineWriter.getVectorPage(revisionRoot).incrementAndGetCurrentMaxLevelOfIndirectPages(index);
+      case VALUE -> storageEngineWriter.prepareValuePage().incrementAndGetHeight(index);
       default ->
         throw new IllegalStateException("Only defined for node, path summary, text value and attribute value pages!");
     };

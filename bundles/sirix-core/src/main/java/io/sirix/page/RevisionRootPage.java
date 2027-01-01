@@ -59,12 +59,7 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   private static final int INDIRECT_DOCUMENT_INDEX_REFERENCE_OFFSET = 0;
 
   /**
-   * Offset of indirect page reference.
-   */
-  private static final int INDIRECT_CHANGED_NODES_INDEX_REFERENCE_OFFSET = 1;
-
-  /**
-   * Offset of node to revisions page reference.
+   * Offset of node to revisions page reference. Offset 1 is retired (FMT-224).
    */
   private static final int INDIRECT_RECORD_TO_REVISIONS_INDEX_REFERENCE_OFFSET = 2;
 
@@ -113,21 +108,22 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   private static final int CHANGE_LOG_REFERENCE_OFFSET = 12;
 
   /**
+   * Offset of the value page (FMT-274). Offset 13 is reserved (FMT-225), and offset 14 is taken by
+   * the shape table of a row form that is in work (FMT-227).
+   */
+  private static final int VALUE_REFERENCE_OFFSET = 15;
+
+  /**
    * Number of sibling references held in this revision root page (the highest reference offset plus
    * one). Kept in sync with the {@code *_REFERENCE_OFFSET} constants above and with the
    * {@code BitmapReferencesPage} deserialization in {@code PageKind.REVISIONROOTPAGE}.
    */
-  public static final int REVISION_ROOT_PAGE_REFERENCE_COUNT = 13;
+  public static final int REVISION_ROOT_PAGE_REFERENCE_COUNT = 16;
 
   /**
    * Last allocated node key.
    */
   private long maxNodeKeyInDocumentIndex;
-
-  /**
-   * Last allocated node key.
-   */
-  private long maxNodeKeyInChangedNodesIndex;
 
   /**
    * Last allocated node key.
@@ -161,11 +157,6 @@ public final class RevisionRootPage extends AbstractForwardingPage {
    * Current maximum level of indirect pages in the document index tree.
    */
   private int currentMaxLevelOfDocumentIndexIndirectPages;
-
-  /**
-   * Current maximum level of indirect pages in the changed nodes index tree.
-   */
-  private int currentMaxLevelOfChangedNodesIndirectPages;
 
   /**
    * Current maximum level of indirect pages in the record to revisions index tree.
@@ -202,10 +193,8 @@ public final class RevisionRootPage extends AbstractForwardingPage {
     getOrCreateReference(VALIDTIME_REFERENCE_OFFSET).setPage(new ValidTimeIndexPage());
     revision = Constants.UBP_ROOT_REVISION_NUMBER;
     maxNodeKeyInDocumentIndex = -1L;
-    maxNodeKeyInChangedNodesIndex = -1L;
     maxNodeKeyInRecordToRevisionsIndex = -1L;
     currentMaxLevelOfDocumentIndexIndirectPages = 0;
-    currentMaxLevelOfChangedNodesIndirectPages = 0;
     currentMaxLevelOfRecordToRevisionsIndirectPages = 0;
   }
 
@@ -215,13 +204,10 @@ public final class RevisionRootPage extends AbstractForwardingPage {
    * @param delegate Page
    * @param revision int revision
    * @param maxNodeKeyInDocumentIndex Last allocated node key.
-   * @param maxNodeKeyInChangedNodesIndex Last allocated node key.
    * @param maxNodeKeyInRecordToRevisionsIndex Last allocated node key.
    * @param revisionTimestampMicros Effective commit timestamp of the revision, in epoch microseconds.
    * @param commitMessage Optional commit message.
    * @param currentMaxLevelOfDocumentIndexIndirectPages Current maximum level of indirect pages in the
-   *        document index tree.
-   * @param currentMaxLevelOfChangedNodesIndirectPages Current maximum level of indirect pages in the
    *        document index tree.
    * @param currentMaxLevelOfRecordToRevisionsIndirectPages Current maximum level of indirect pages in
    *        the document index tree.
@@ -230,22 +216,19 @@ public final class RevisionRootPage extends AbstractForwardingPage {
    *        reverted
    */
   RevisionRootPage(final Page delegate, final int revision, final long maxNodeKeyInDocumentIndex,
-      final long maxNodeKeyInChangedNodesIndex, final long maxNodeKeyInRecordToRevisionsIndex,
-      final long revisionTimestampMicros, final String commitMessage,
-      final int currentMaxLevelOfDocumentIndexIndirectPages, final int currentMaxLevelOfChangedNodesIndirectPages,
-      final int currentMaxLevelOfRecordToRevisionsIndirectPages, final User user, final int lastRevertRevision) {
+      final long maxNodeKeyInRecordToRevisionsIndex, final long revisionTimestampMicros, final String commitMessage,
+      final int currentMaxLevelOfDocumentIndexIndirectPages, final int currentMaxLevelOfRecordToRevisionsIndirectPages,
+      final User user, final int lastRevertRevision) {
     this.delegate = delegate;
     this.lastRevertRevision = lastRevertRevision;
     this.revision = revision;
     this.maxNodeKeyInDocumentIndex = maxNodeKeyInDocumentIndex;
-    this.maxNodeKeyInChangedNodesIndex = maxNodeKeyInChangedNodesIndex;
     this.maxNodeKeyInRecordToRevisionsIndex = maxNodeKeyInRecordToRevisionsIndex;
     this.revisionTimestampMicros = revisionTimestampMicros;
     // A deserialized page carries the timestamp the revision committed with.
     this.commitTimestampAssigned = true;
     this.commitMessage = commitMessage;
     this.currentMaxLevelOfDocumentIndexIndirectPages = currentMaxLevelOfDocumentIndexIndirectPages;
-    this.currentMaxLevelOfChangedNodesIndirectPages = currentMaxLevelOfChangedNodesIndirectPages;
     this.currentMaxLevelOfRecordToRevisionsIndirectPages = currentMaxLevelOfRecordToRevisionsIndirectPages;
     this.user = user;
   }
@@ -262,14 +245,12 @@ public final class RevisionRootPage extends AbstractForwardingPage {
     revision = representRev;
     user = committedRevisionRootPage.user;
     maxNodeKeyInDocumentIndex = committedRevisionRootPage.maxNodeKeyInDocumentIndex;
-    maxNodeKeyInChangedNodesIndex = committedRevisionRootPage.maxNodeKeyInChangedNodesIndex;
     maxNodeKeyInRecordToRevisionsIndex = committedRevisionRootPage.maxNodeKeyInRecordToRevisionsIndex;
     revisionTimestampMicros = committedRevisionRootPage.revisionTimestampMicros;
     predecessorTimestampMicros = committedRevisionRootPage.revisionTimestampMicros;
     hasPredecessorTimestamp = true;
     commitMessage = committedRevisionRootPage.commitMessage;
     currentMaxLevelOfDocumentIndexIndirectPages = committedRevisionRootPage.currentMaxLevelOfDocumentIndexIndirectPages;
-    currentMaxLevelOfChangedNodesIndirectPages = committedRevisionRootPage.currentMaxLevelOfChangedNodesIndirectPages;
     currentMaxLevelOfRecordToRevisionsIndirectPages =
         committedRevisionRootPage.currentMaxLevelOfRecordToRevisionsIndirectPages;
     // FMT-209: the carry-forward seam; every later revision root keeps the last-revert revision.
@@ -340,15 +321,6 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   }
 
   /**
-   * Get indirect page reference of changed nodes index.
-   *
-   * @return Indirect page reference of changed nodes index.
-   */
-  public PageReference getIndirectChangedNodesIndexPageReference() {
-    return getOrCreateReference(INDIRECT_CHANGED_NODES_INDEX_REFERENCE_OFFSET);
-  }
-
-  /**
    * Get indirect page reference.
    *
    * @return Indirect changed nodes index page reference.
@@ -400,6 +372,21 @@ public final class RevisionRootPage extends AbstractForwardingPage {
 
   public PageReference getChangeLogIndexPageReference() {
     return getOrCreateReference(CHANGE_LOG_REFERENCE_OFFSET);
+  }
+
+  /**
+   * The value page (FMT-274).
+   *
+   * @return its reference, or {@code null} if this revision has no symbol table and no whole text
+   *         value of a projection. Asking does not give the page a slot
+   */
+  public @Nullable PageReference getValuePageReference() {
+    return ((BitmapReferencesPage) delegate).referenceAtOffset(VALUE_REFERENCE_OFFSET);
+  }
+
+  /** The reference of the value page, for the writer that adds the first symbol table or value. */
+  public PageReference getOrCreateValuePageReference() {
+    return getOrCreateReference(VALUE_REFERENCE_OFFSET);
   }
 
   /**
@@ -463,31 +450,6 @@ public final class RevisionRootPage extends AbstractForwardingPage {
     final long first = maxNodeKeyInDocumentIndex + 1;
     maxNodeKeyInDocumentIndex += count;
     return first;
-  }
-
-  /**
-   * Get last allocated node key in changed nodes index.
-   *
-   * @return Last allocated node key in changed nodes index
-   */
-  public long getMaxNodeKeyInChangedNodesIndex() {
-    return maxNodeKeyInChangedNodesIndex;
-  }
-
-  /**
-   * Increment number of nodes by one while allocating another key in changed nodes index.
-   */
-  public long incrementAndGetMaxNodeKeyInChangedNodesIndex() {
-    return ++maxNodeKeyInChangedNodesIndex;
-  }
-
-  /**
-   * Set the maximum node key in the revision in the changed nodes index.
-   *
-   * @param maxNodeKeyInChangedNodesIndex new maximum node key
-   */
-  public void setMaxNodeKeyInInChangedNodesIndex(final long maxNodeKeyInChangedNodesIndex) {
-    this.maxNodeKeyInChangedNodesIndex = maxNodeKeyInChangedNodesIndex;
   }
 
   /**
@@ -618,14 +580,6 @@ public final class RevisionRootPage extends AbstractForwardingPage {
     return ++currentMaxLevelOfDocumentIndexIndirectPages;
   }
 
-  public int getCurrentMaxLevelOfChangedNodesIndexIndirectPages() {
-    return currentMaxLevelOfChangedNodesIndirectPages;
-  }
-
-  public int incrementAndGetCurrentMaxLevelOfChangedNodesIndexIndirectPages() {
-    return ++currentMaxLevelOfChangedNodesIndirectPages;
-  }
-
   public int getCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages() {
     return currentMaxLevelOfRecordToRevisionsIndirectPages;
   }
@@ -671,23 +625,6 @@ public final class RevisionRootPage extends AbstractForwardingPage {
         && reference.getLogKey() == Constants.NULL_ID_INT) {
       PageUtils.createKeyedTrie(databaseType, reference, IndexType.DOCUMENT, storageEngineReader, log);
       incrementAndGetMaxNodeKeyInDocumentIndex();
-    }
-  }
-
-  /**
-   * Initialize record to revisions index tree.
-   *
-   * @param databaseType The type of database.
-   * @param storageEngineReader {@link StorageEngineReader} instance
-   * @param log the transaction intent log
-   */
-  public void createChangedNodesIndexTree(final DatabaseType databaseType,
-      final StorageEngineReader storageEngineReader, final TransactionIntentLog log) {
-    PageReference reference = getIndirectChangedNodesIndexPageReference();
-    if (reference.getPage() == null && reference.getKey() == Constants.NULL_ID_LONG
-        && reference.getLogKey() == Constants.NULL_ID_INT) {
-      PageUtils.createKeyedTrie(databaseType, reference, IndexType.CHANGED_NODES, storageEngineReader, log);
-      incrementAndGetMaxNodeKeyInChangedNodesIndex();
     }
   }
 

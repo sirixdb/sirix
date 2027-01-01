@@ -76,7 +76,9 @@ final class StringRegionPerTagCompletenessTest {
   /**
    * V0 wire snapshot of the all-or-nothing completeness fixture with the later codec levers off. The
    * current layout omits primitive-leaf hashes and their offset entries. The round-trip tests above
-   * separately check every reconstructed record.
+   * separately check every reconstructed record. Behind the count of overflow references stand their
+   * checksum form 0, their width 1 and the frame number 0 of a page that is not written yet
+   * (FMT-249).
    */
   private static final String GOLDEN_KILL_SWITCH_PAGE =
       "0100000001000000010000000000000000010000001f00d5060000d506000001000000000000000000ffffff7f000000"
@@ -91,7 +93,7 @@ final class StringRegionPerTagCompletenessTest {
           + "00ca000000cb000000cc000000cd000000ce000000cf000000d0000000d1000000d2000000d3000000d4000000d50000"
           + "00d6000000d7000000d8000000d9000000da000000db000000dc000000dd000000de000000df000000e0000000e10000"
           + "00e2000000e3000000e4000000e5000000900100001f00ffffff7f00010069f00f0102030405060708090a0b0c0d0e0f"
-          + "101112131415161718191a1b1c1d1e04000000004001000000f1ffffffffffffff00000000";
+          + "101112131415161718191a1b1c1d1e0400000000400100000000010000000000";
 
   private Arena arena;
   private boolean perTagCompletenessBefore;
@@ -430,6 +432,7 @@ final class StringRegionPerTagCompletenessTest {
    */
   private static KeyValueLeafPage roundTrip(final ResourceConfiguration config, final KeyValueLeafPage page) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+    OverflowPagePlaces.assign(config, page);
     PageKind.KEYVALUELEAFPAGE.serializePage(config, sink, page, SerializationType.DATA);
     final BytesIn<?> source = sink.bytesForRead();
     source.readByte();

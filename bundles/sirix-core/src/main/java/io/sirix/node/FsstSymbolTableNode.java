@@ -31,20 +31,22 @@ import static java.util.Objects.requireNonNull;
 /**
  * One FSST symbol table, stored as a record so that it is versioned like any other.
  *
- * <p>A symbol table is not derivable from the pages that use it: the compressed bytes on a page are
+ * <p>
+ * A symbol table is not derivable from the pages that use it: the compressed bytes on a page are
  * meaningless without the exact table they were encoded against. That makes it the one piece of
- * string state that <em>must</em> be versioned. Storing it as a record in the name dictionary's
- * trie gets that for free — copy-on-write keeps every revision's table reachable from that
- * revision's root, so a page written at revision N still decodes after revision N+1 builds a new
- * one.
+ * string state that <em>must</em> be versioned. Storing it as a record below the value page gets
+ * that for free — copy-on-write keeps every revision's table reachable from that revision's root,
+ * so a page written at revision N still decodes after revision N+1 builds a new one.
  *
- * <p>The alternative — the symbol table embedded in every page, which is what the write path did
+ * <p>
+ * The alternative — the symbol table embedded in every page, which is what the write path did
  * before — costs the table's bytes once per page, rebuilds it once per page, and re-parses it once
  * per page on read. Building it per page is also why it never paid for itself: the table needs a
  * few dozen samples of real strings before it beats the raw bytes, and a single page rarely
  * supplies them.
  *
- * <p>Tables are immutable once written. A rebuild allocates a <em>new</em> node key rather than
+ * <p>
+ * Tables are immutable once written. A rebuild allocates a <em>new</em> node key rather than
  * overwriting an existing table, because overwriting would silently corrupt every page in every
  * earlier revision that still points at it.
  *
@@ -66,16 +68,15 @@ public final class FsstSymbolTableNode implements DataRecord {
    *
    * @param nodeKey the node key, which is also the dictionary id pages refer to
    * @param table the serialized symbol table; never {@code null} and never empty, since an empty
-   *        table means "do not compress" and is represented by the absence of a reference rather
-   *        than by a record
+   *        table means "do not compress" and is represented by the absence of a reference rather than
+   *        by a record
    * @throws IllegalArgumentException if {@code table} is empty
    */
   public FsstSymbolTableNode(final long nodeKey, final byte[] table) {
     this.nodeKey = nodeKey;
     this.table = requireNonNull(table, "table must not be null");
     if (table.length == 0) {
-      throw new IllegalArgumentException(
-          "an empty symbol table must not be stored; pages omit the reference instead");
+      throw new IllegalArgumentException("an empty symbol table must not be stored; pages omit the reference instead");
     }
   }
 
@@ -87,9 +88,10 @@ public final class FsstSymbolTableNode implements DataRecord {
   /**
    * The serialized symbol table.
    *
-   * <p>Returned directly rather than copied: this sits on the read path of every compressed string
-   * and the array is treated as immutable throughout — {@link io.sirix.utils.FSSTCompressor} only
-   * ever reads it. Callers must not modify it.
+   * <p>
+   * Returned directly rather than copied: this sits on the read path of every compressed string and
+   * the array is treated as immutable throughout — {@link io.sirix.utils.FSSTCompressor} only ever
+   * reads it. Callers must not modify it.
    *
    * @return the serialized symbol table
    */

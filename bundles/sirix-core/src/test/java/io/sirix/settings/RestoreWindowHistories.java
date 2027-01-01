@@ -84,14 +84,11 @@ final class RestoreWindowHistories {
    */
   enum PageKind {
     DOCUMENT(DocumentHistory::new), PATH_SUMMARY(PathSummaryHistory::new), NAME_DICTIONARY(
-        NameDictionaryHistory::new), RECORD_TO_REVISIONS(
-            () -> new RecordHistory(IndexType.RECORD_TO_REVISIONS, 0, false)), CHANGED_NODES(
-                () -> new RecordHistory(IndexType.CHANGED_NODES, -1, true)), HOT_PATH(PathIndexHistory::new), HOT_CAS(
-                    () -> new CasIndexHistory(BASE_ENTRIES)), HOT_CAS_TWO_LEAVES(
-                        () -> new CasIndexHistory(ENTRIES_OF_TWO_LEAVES)), HOT_NAME(
-                            NameIndexHistory::new), HOT_VALIDTIME(ValidTimeHistory::new), HOT_PROJECTION(
-                                ProjectionHistory::new), HOT_TEMPORAL_AGGREGATE(
-                                    TemporalAggregateHistory::new), HOT_CHANGE_LOG(ChangeLogHistory::new);
+        NameDictionaryHistory::new), RECORD_TO_REVISIONS(RecordHistory::new), HOT_PATH(PathIndexHistory::new), HOT_CAS(
+            () -> new CasIndexHistory(BASE_ENTRIES)), HOT_CAS_TWO_LEAVES(
+                () -> new CasIndexHistory(ENTRIES_OF_TWO_LEAVES)), HOT_NAME(NameIndexHistory::new), HOT_VALIDTIME(
+                    ValidTimeHistory::new), HOT_PROJECTION(ProjectionHistory::new), HOT_TEMPORAL_AGGREGATE(
+                        TemporalAggregateHistory::new), HOT_CHANGE_LOG(ChangeLogHistory::new);
 
     private final Supplier<History> factory;
 
@@ -251,7 +248,7 @@ final class RestoreWindowHistories {
     String find(final JsonResourceSession session, final JsonNodeReadOnlyTrx rtx, final String name) {
       final int key = rtx.keyForName(name);
       final StorageEngineReader reader = rtx.getStorageEngineReader();
-      final int count = reader.getNameCount(key, NodeKind.OBJECT_NAMED_STRING);
+      final long count = reader.getNameCount(key, NodeKind.OBJECT_NAMED_STRING);
       return count <= 0
           ? null
           : reader.getName(key, NodeKind.OBJECT_NAMED_STRING) + " x" + count;
@@ -350,17 +347,9 @@ final class RestoreWindowHistories {
 
   /** Records written straight to one of the record-page tries which node transactions share. */
   private static final class RecordHistory implements History {
+    private static final int FIRST_UPDATE = 10_000;
     private final TreeMap<Long, int[]> model = new TreeMap<>();
-    private final IndexType type;
-    private final int index;
-    private final boolean denseKeys;
     private long nextKey = 1;
-
-    private RecordHistory(final IndexType type, final int index, final boolean denseKeys) {
-      this.type = type;
-      this.index = index;
-      this.denseKeys = denseKeys;
-    }
 
     @Override
     public void configure(final ResourceConfiguration.Builder builder) {
@@ -376,11 +365,9 @@ final class RestoreWindowHistories {
 
     private void insert(final StorageEngineWriter writer, final int payload) {
       final long key = nextKey;
-      nextKey += denseKeys
-          ? 1
-          : 3;
+      nextKey += 3;
       final int[] revisions = {payload};
-      writer.persistRecord(new RevisionReferencesNode(key, revisions), type, index);
+      writer.persistRecord(new RevisionReferencesNode(key, revisions), IndexType.RECORD_TO_REVISIONS, 0);
       model.put(key, revisions);
     }
 
@@ -390,13 +377,15 @@ final class RestoreWindowHistories {
       final List<Long> keys = new ArrayList<>(model.keySet());
       final long updated = keys.get((commit * 7) % keys.size());
       final long removed = keys.get((commit * 7 + 3) % keys.size());
-      final RevisionReferencesNode record = writer.prepareRecordForModification(updated, type, index);
-      record.addRevision(1_000 + commit);
+      final RevisionReferencesNode revisionRecord =
+          writer.prepareRecordForModification(updated, IndexType.RECORD_TO_REVISIONS, 0);
+      // A history is strictly ascending (VER-207, FMT-241): behind every value a record is inserted with.
+      revisionRecord.addRevision(FIRST_UPDATE + commit);
       final int[] old = model.get(updated);
       final int[] extended = Arrays.copyOf(old, old.length + 1);
-      extended[old.length] = 1_000 + commit;
+      extended[old.length] = FIRST_UPDATE + commit;
       model.put(updated, extended);
-      writer.removeRecord(removed, type, index);
+      writer.removeRecord(removed, IndexType.RECORD_TO_REVISIONS, 0);
       model.remove(removed);
       insert(writer, 2_000 + commit);
     }
@@ -412,8 +401,8 @@ final class RestoreWindowHistories {
     public Map<String, String> read(final JsonResourceSession session, final JsonNodeReadOnlyTrx rtx) {
       final Map<String, String> content = new TreeMap<>();
       for (long key = 1; key < nextKey; key++) {
-        final DataRecord record = rtx.getStorageEngineReader().getRecord(key, type, index);
-        if (record instanceof RevisionReferencesNode revisions) {
+        final DataRecord dataRecord = rtx.getStorageEngineReader().getRecord(key, IndexType.RECORD_TO_REVISIONS, 0);
+        if (dataRecord instanceof RevisionReferencesNode revisions) {
           content.put(Long.toString(key), Arrays.toString(revisions.getRevisions()));
         }
       }

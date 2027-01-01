@@ -11,9 +11,12 @@ import io.sirix.page.pax.RegionTable;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -217,5 +220,22 @@ final class ChunkedRegionReadTest {
         reader.close();
       }
     }
+  }
+
+  /**
+   * The checksums of the older fragments, 8 bytes each, stand in front of what the first read looks
+   * for. It is not longer than the restore window makes necessary.
+   */
+  @ParameterizedTest
+  @Verifies("FMT-249")
+  @CsvSource({"FULL, 32, 256", "DIFFERENTIAL, 32, 256", "INCREMENTAL, 1, 256", "SLIDING_SNAPSHOT, 3, 256",
+      "SLIDING_SNAPSHOT, 5, 256", "SLIDING_SNAPSHOT, 6, 264", "INCREMENTAL, 6, 264", "INCREMENTAL, 32, 472",
+      "SLIDING_SNAPSHOT, 256, 2264", "SLIDING_SNAPSHOT, 1000, 2264"})
+  void theFirstReadGrowsWithTheLongestChecksumList(final VersioningType versioning, final int window, final int bytes) {
+    assertEquals(bytes,
+        AbstractReader.regionProbeBytes(ResourceConfiguration.newBuilder("r")
+                                                             .versioningApproach(versioning)
+                                                             .maxNumberOfRevisionsToRestore(window)
+                                                             .build()));
   }
 }

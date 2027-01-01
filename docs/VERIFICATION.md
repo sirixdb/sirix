@@ -15,6 +15,9 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Structural-invariant fuzzing | Every mutation keeps sibling/parent/child links, childCount, descendantCount and hashes mutually consistent | `sirix-core/src/test/java/io/sirix/access/node/json/JsonStructuralFuzzTest.java` |
 | Fixed-corpus sweeps | Adversarial shapes (control chars, astral pairs, 2^128 numbers, …) round-trip and serialize valid metadata | `JsonCorrectnessSweepTest`, `JsonUnicodeTest`, `JsonNumberEdgeCaseTest` |
 | Concurrency invariant harnesses | Eviction watermark safety, slot-allocation exclusivity, guard/close protocol, cache weight accounting and page-to-key cache ownership under contention | `RevisionEpochTrackerWatermarkSafetyTest`, `ShardedPageCacheInvariantStressTest` |
+| Damaged stores | What each read answers after one bit of one place of a store is flipped, by region of the file: refused, declined, a wrong answer, an endless loop, a large allocation. A tool that reports and asserts nothing; results in the [format freeze audit](FORMAT_FREEZE_AUDIT.md) | `sirix-core/src/test/java/io/sirix/fuzz/FormatDamageFuzz.java` |
+| Nothing is lost | Every revision of a random JSON or XML history equals a model outside the store after every commit, by the cursor and by each declared index, for four versioning types and restore windows 1, 2, 3 and 8; and again after a power loss at every write and sync | `StoredHistoryDifferentialTest`, `StoredXmlHistoryTest`, `ExactOrRefusedTest`, `StoredHistoryPowerLossTest` in the default lane. Longer: `./gradlew :sirix-core:test --tests 'io.sirix.durability.*' -Dsirix.history.seed=100 -Dsirix.history.count=3 -Dsirix.history.steps=12`, `-Dsirix.history.records=500`, and `--tests '*StoredHistoryPowerLossTest' -Dsirix.history.crashes=100000 -Dsirix.history.seed=11`. A failure names its seed. [Results](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) |
+| A damaged or exchanged page never answers | Each fragment that a read needs, the newest and the older ones of a chain, with a changed byte, replaced by another fragment of the same page and by a valid page of another place: every read ends with the corruption error (FMT-249) | `FragmentReplacementTest`, `OlderFragmentChecksumsReadTest` in the default lane. Longer: `-Dsirix.replacement.damages=12`. [Counts](FRAGMENT_CHECKSUMS.md#proof-that-nothing-is-lost) |
 | Crash recovery | Acknowledged revisions survive, visible revisions are complete, and derived indexes recover | `PowerLossSimulationTest`, `CrashRecoveryInjectionTest`, `DerivedIndexCrashRecoveryTest` in [durability.yml](../.github/workflows/durability.yml) |
 | Bitemporal soak | Long-running bitemporal workloads stay within the heap growth bound | `BitemporalSoakStressTest` in [stress.yml](../.github/workflows/stress.yml) |
 | Work-budget tests | A load or query does **no materially more work** than it should (leaves read, route taken, pages left pinned), where its answer would be identical either way | `sirix-query/src/test/java/io/sirix/query/budget/`, `sirix-core/.../index/projection/*WorkBudgetTest.java`; rules in `sirix-core/src/test/java/io/sirix/budget/README.md` |
@@ -1096,12 +1099,10 @@ python3 .github/scripts/dco_signoff.py check --base-sha "$(git rev-parse origin/
 ## HOT leaf encoding release acceptance
 
 Use the [paired read and allocation gate](../bundles/sirix-benchmarks/scripts/HOT_LEAF_CODEC_GATE.md)
-for the FMT-210 through FMT-217 change. Score the leaf read endpoints
+for a change to FMT-210, FMT-211, FMT-217 or FMT-233 through FMT-236. Score the leaf read endpoints
 individually against the recorded main baseline. Apply the zero-allocation criterion on
 the JVM and native image. Record which paths the allocation counters cover.
-Run the existing [work budgets](#running-the-layers) with their existing
-bounds. Include a warmed allocation budget for packed ordinal search and
-sorted intersection with preallocated inputs and results.
+Run the existing [work budgets](#running-the-layers) with their existing bounds.
 
 Once the leaf endpoints pass, run the SH1 t250k and t1M read legs
 with warm reads, a fresh process with a warm OS cache, and device-cold
@@ -1110,12 +1111,11 @@ each projection payload category proposed for default outer compression.
 Record the category, its paired result and the writer setting in the
 change review before enabling the policy. On equivalent datasets and
 revision histories, total stored bytes must fall below main. Report
-bytes and percentage changes for the whole store and by page kind.
+bytes and percentage changes for the whole store and by page kind. Count the lanes of the leaves with
+the [leaf census](../bundles/sirix-query/bench/hot-leaf-bytes/README.md).
 
-Include the packed leaf modes in the HOT eviction reconstruction
-sweeps using explicit packing-policy inputs; the production writer policy is owned by
-[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
-Exercise one-byte length fields and framed postings under frame replacement. Compare stable
+Run the HOT eviction reconstruction sweeps with keys that give both key forms
+([FMT-234](../spec/FMT-disk-format.md#fmt-234--hot-leaf-key-section)). Compare stable
 historical reads and reconstructed keys, values and postings with
 an independent non-evicting oracle.
 
@@ -1158,8 +1158,8 @@ The normal core task also runs `:sirix-core:hotLeafNarrowVectorAllocationTest`, 
 HotSpot C2 fork with `-XX:MaxVectorSize=16`. Its JVM arguments unlock experimental
 options before disabling JVMCI; verify this fork on the CI Temurin JDK as well as
 the workstation JDK, since invalid ordering prevents any test from running.
-It retains the strict raw/encoded codec
-allocation gate and checks both cached lookup overloads against unsigned key ordering
+It holds leaf writing, loading and selection to
+the bytes the former slot form allocated, and checks both cached lookup overloads against unsigned key ordering
 and zero allocation for byte, short and int partial keys. It holds the routing through an indirect
 page to the same zero (`HOTNodeLookupAllocationTest`) and runs the commit budgets of
 `HOTCommitAllocationBudgetTest`, whose folded graph is 64 bytes smaller at this width because the
@@ -1265,6 +1265,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
                            --tests 'io.sirix.index.hot.HOTStoredRouteWorkTest' \
                            --tests 'io.sirix.index.hot.page.HOTFragmentMergeWorkTest' \
                            --tests 'io.sirix.index.projection.*WorkBudgetTest' \
+                           --tests 'io.sirix.page.*WorkBudgetTest' \
+                           --tests 'io.sirix.index.interval.ValidTimeScanWorkTest' \
                            --tests 'io.sirix.access.trx.node.WriterCatalogueHandoffTest' \
                            --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest' \
                            --tests 'io.sirix.index.projection.ProjectionOpenRowGroupTailTest' \

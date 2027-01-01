@@ -1024,12 +1024,14 @@ position among the measured windows follows compiler load and timing.
 |---|---|---|
 | `sirix-core` `ZeroAllocationBudgetTest` | the instrument itself | no top tier |
 | `sirix-core` `DiffReadWorkObservationAllocationTest` | unobserved diff cursor position accounting | no top tier |
+| `sirix-core` `HeldRecordPagesAllocationBudgetTest` | the choice of the record pages a flush holds back | no top tier |
 | `sirix-core` `DiffReadWireAllocationBudgetTest` | output of unescaped and escaped UTF-8 diff values | no top tier |
 | `sirix-core` `CommitTimestampProbeAllocationBudgetTest` | instant to epoch-microsecond conversion | no top tier |
 | `sirix-core` `OwnHashAllocationBudgetTest` | own hash of a bound XML element, text, comment and processing instruction | no top tier |
 | `sirix-core` `RuntimeRequirementsAllocationBudgetTest` | JVM option check after the first | no top tier |
 | `sirix-core` `XmlHashFoldAllocationBudgetTest` | XML rolling import fold and inverse carry on writable records | no top tier |
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
+| `sirix-core` `ReferenceBlockWriteAllocationBudgetTest` (FMT-228) | write of the reference block of a full and a bitmap body | no top tier |
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
 | `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
 | `sirix-core` `ValidTimeSplitAllocationBudgetTest` | reading the stored bounds of a record and planning its valid-time split | no top tier |
@@ -1038,12 +1040,15 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
 | `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |
+| `sirix-core` `ProjectionIntegerFormsAllocationTest` | decoding an integer projection lane into a slab and summing it from its segment, in each of its forms | no top tier |
+| `sirix-core` `ValuePageAllocationBudgetTest` (FMT-277) | asking for the value page and the newest symbol table of a revision, and giving out keys for values | no top tier |
+| `sirix-core` `ChangeLogLookupAllocationBudgetTest` | looking up the flags of a record in the change log, found and not found, inside and outside the first part of a block | no top tier |
 | `sirix-core` `NarrowSubsetSearchAllocationTest` (CONV-310) | the search over the partial keys of an indirect HOT page on a processor without 256-bit vectors | no top tier |
 | `sirix-core` `FrameReuseAllocationBudgetTest` | an optimistic read | drained top tier: the class's reuse budgets are bounded by handles the top tier scalar-replaces |
 | `sirix-core` `HOTCommitAllocationBudgetTest` | session workspace acquisition, clean-root and resident-dirty normalization, spine metadata propagation, a refused fold | drained top tier: the class's fold and publication budgets hold only in top-tier code |
 | `sirix-core` `HOTLeafLookupAllocationTest` | prepared cached lookups | drained top tier: the lookup's vectors exist only in top-tier code |
 | `sirix-core` `HOTNodeLookupAllocationTest` (CONV-310) | the routing of a key through an indirect HOT page, for one, two and four bytes per partial key, with and without a gather of key bytes | drained top tier: the search's vectors exist only in top-tier code |
-| `sirix-core` `HOTLeafCodecAllocationTest` | the raw leaf writer and the cached leaf lookup | drained top tier: the class's arm-to-arm comparison needs the same JVM |
+| `sirix-core` `HOTLeafCodecAllocationTest` | the leaf writer and the cached leaf lookup | drained top tier: the class's other bounds are those of the former slot form, counted in top-tier code |
 | `sirix-query` `StoredDateTimeAllocationBudgetTest` | the fixed-layout primitive parse, a repeated stored field cast | no top tier |
 | `sirix-query` `BitemporalLoaderBudgetTest` | canonical event parsing, the interval replacement/read/write cycle | no top tier |
 

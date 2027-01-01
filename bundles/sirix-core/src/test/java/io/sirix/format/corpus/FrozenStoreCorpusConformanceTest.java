@@ -62,7 +62,6 @@ final class FrozenStoreCorpusConformanceTest {
     for (final Path archive : CorpusFreeze.archives(CorpusInventory.repository().resolve(CorpusFreeze.RELEASES))) {
       final Path store = work.resolve("frozen-" + CorpusFreeze.memberOf(archive));
       CorpusFiles.unpack(archive, store);
-      CorpusFiles.relocate(store, store.toString());
       stores.put(CorpusFreeze.memberOf(archive), store);
     }
   }
@@ -204,7 +203,6 @@ final class FrozenStoreCorpusConformanceTest {
     CorpusFiles.pack(store(member), archive);
     final Path copy = archive.resolveSibling("copy");
     CorpusFiles.unpack(archive, copy);
-    CorpusFiles.relocate(copy, copy.toString());
     return copy;
   }
 

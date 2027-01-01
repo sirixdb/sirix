@@ -4,6 +4,7 @@
 package io.sirix.index.hot;
 
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.AbstractHOTIndexWriter.LeafLimit;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
@@ -1051,8 +1052,8 @@ public final class HOTIncrementalInsert {
     final int[] bits = scratch.unionBits;
     final int firstByte = bits[0] >>> 3;
     final int lastByte = bits[unionCount - 1] >>> 3;
-    if (lastByte - firstByte >= Long.BYTES && lastByte > 255) {
-      return 0; // MultiMask has u8 byte positions; SingleMask has an int start position.
+    if (!HOTIndirectPage.canNameDiscriminativeBytes(firstByte, lastByte)) {
+      return 0; // MultiMask names a key byte by a u8 distance from its first one.
     }
     final int[] partials = scratch.partials;
     final PageReference[] children = scratch.children;
@@ -1348,6 +1349,15 @@ public final class HOTIncrementalInsert {
   public static HOTIndirectPage consolidateNodeLeaves(final HOTIndirectPage node, final int targetMaxEntries,
       final int revision, final IndexType indexType, final LongSupplier pageKeyAllocator,
       final List<PageReference> droppedLeavesOut, final HOTLeafPage[] retentionScratch) {
+    return consolidateNodeLeaves(node, targetMaxEntries, revision, indexType, pageKeyAllocator, droppedLeavesOut,
+        retentionScratch, null);
+  }
+
+  /** Consolidation for a writer with an optional ordinary-slot byte limit. */
+  static HOTIndirectPage consolidateNodeLeaves(final HOTIndirectPage node, final int targetMaxEntries,
+      final int revision, final IndexType indexType, final LongSupplier pageKeyAllocator,
+      final List<PageReference> droppedLeavesOut, final HOTLeafPage[] retentionScratch,
+      final @Nullable LeafLimit leafLimit) {
     Objects.requireNonNull(node, "node");
     Objects.requireNonNull(retentionScratch, "retentionScratch");
     if (retentionScratch.length < HOTIndirectPage.MAX_NODE_ENTRIES) {
@@ -1401,7 +1411,8 @@ public final class HOTIncrementalInsert {
               continue;
             }
             if (left.getEntryCount() + right.getEntryCount() > targetMaxEntries || left.segmentRefCount() != 0
-                || right.segmentRefCount() != 0) {
+                || right.segmentRefCount() != 0
+                || (leafLimit != null && exceedsMergedLeafLimit(left, right, leafLimit))) {
               retainedCount = releaseConsolidationGuards(retainedLeaves, retainedCount, heldBeforePair, null);
               continue;
             }
@@ -1474,6 +1485,32 @@ public final class HOTIncrementalInsert {
       }
       throw failure;
     }
+  }
+
+  /** The union is sorted, so its prefix is the prefix of its two extreme keys. */
+  private static boolean exceedsMergedLeafLimit(final HOTLeafPage left, final HOTLeafPage right,
+      final LeafLimit limit) {
+    final byte[] first = (left.getEntryCount() == 0
+        ? right
+        : left).getFirstKey();
+    final byte[] last = (right.getEntryCount() == 0
+        ? left
+        : right).getLastKey();
+    final int mismatch = Arrays.mismatch(first, last);
+    final int shared = mismatch < 0
+        ? first.length
+        : mismatch;
+    return ordinarySizeWithPrefix(left, shared) + ordinarySizeWithPrefix(right, shared) > limit.bytes(first, shared);
+  }
+
+  /** Live ordinary slots only, with each suffix adjusted to the union's prefix. */
+  private static long ordinarySizeWithPrefix(final HOTLeafPage leaf, final int shared) {
+    final int count = leaf.getEntryCount();
+    long size = (long) (leaf.getCommonPrefixLen() - shared) * count;
+    for (int entry = 0; entry < count; entry++) {
+      size += leaf.getSlotSize(entry);
+    }
+    return size;
   }
 
   private static void releaseConsolidationGuards(final HOTLeafPage[] leaves, final int count,

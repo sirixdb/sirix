@@ -173,6 +173,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    */
   private static volatile int consolidationIntervalForTesting;
 
+  /** Null if leaves may fill their pages; see {@link #limitLeaves}. */
+  private @Nullable LeafLimit leafLimit;
+
   /** This writer's consolidation cadence: the production constant unless a test overrode it. */
   private final int consolidationInterval;
 
@@ -588,6 +591,56 @@ public abstract class AbstractHOTIndexWriter<K> {
     this.consolidationInterval = cadenceOverride > 0
         ? cadenceOverride
         : CONSOLIDATION_INTERVAL;
+  }
+
+  /**
+   * Split a leaf before its slots take more bytes than {@code limit} allows, keys and lengths
+   * included, instead of when they no longer fit the page. For an index whose commits are small: they
+   * store again what leaves the versioning window, which grows with the leaf.
+   */
+  protected final void limitLeaves(final LeafLimit limit) {
+    leafLimit = requireNonNull(limit);
+  }
+
+  /** How many bytes the slots of a leaf may take. */
+  @FunctionalInterface
+  protected interface LeafLimit {
+    /**
+     * The limit of the leaf that {@code key} comes into, whose keys then share {@code shared} bytes.
+     */
+    int bytes(byte[] key, int shared);
+  }
+
+  /**
+   * Whether the entry would take {@code leaf} past its limit, garbage left aside. A key that does not
+   * share the whole prefix of the leaf gives the rest of it back to every slot. A value that takes
+   * the place of one at least as long takes a leaf nowhere.
+   *
+   * @param leaf a leaf this writer may change, because it may have to be packed to tell
+   * @param position where the leaf has the key, as {@link HOTLeafPage#findEntry(byte[], int)} answers
+   */
+  private boolean exceedsLeafLimit(final HOTLeafPage leaf, final int position, final byte[] key, final int keyLen,
+      final int valueLen) {
+    final LeafLimit limit = leafLimit;
+    if (limit == null) {
+      return false;
+    }
+    final int residentLength = position < 0
+        ? -1
+        : HOTLeafPage.refLength(leaf.valueRef(position));
+    if (valueLen <= residentLength || !leaf.canSplit()) {
+      return false;
+    }
+    final int prefix = leaf.getCommonPrefixLen();
+    final int mismatch = Arrays.mismatch(leaf.getCommonPrefix(), 0, prefix, key, 0, keyLen);
+    final int shared = mismatch < 0
+        ? prefix
+        : mismatch;
+    final int added = residentLength < 0
+        ? keyLen - shared + valueLen + 2 * Short.BYTES
+        : valueLen - residentLength;
+    final long free = limit.bytes(key, shared) - added - (long) (prefix - shared) * leaf.getEntryCount();
+    return leaf.getUsedSlotsSize() > free && (leaf.compact() == 0 || leaf.getUsedSlotsSize() > free);
   }
 
   /**
@@ -1141,6 +1194,7 @@ public abstract class AbstractHOTIndexWriter<K> {
   private HOTLeafPage takeLeafIntoSlot(final PageReference slot, final HOTLeafPage leaf) {
     final HOTLeafPage copy = cowHOTLeafForModification(slot, leaf);
     slot.setPageFragments(List.of());
+    copy.setOlderFragmentChecksums(null);
     copy.markAllEntriesDirty();
     return copy;
   }
@@ -5256,6 +5310,15 @@ public abstract class AbstractHOTIndexWriter<K> {
     return OffPathOverflow.HANDLED;
   }
 
+  /** The value in an array of its length if the index stores opaque values, else null. */
+  private byte @Nullable [] opaqueValue(final byte[] valueBuf, final int valueLen) {
+    return indexType.hasOpaqueValues()
+        ? valueLen == valueBuf.length
+            ? valueBuf
+            : Arrays.copyOf(valueBuf, valueLen)
+        : null;
+  }
+
   /**
    * The merge outcome of {@link #doIndex}: the key belongs inside the routed leaf/bucket. Merges it
    * in; on bucket overflow splits the leaf page and integrates the resulting
@@ -5268,11 +5331,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     // payload (including the zero-length tombstone), so a duplicate must replace the prior value
     // byte-for-byte. Keep the opaque value slice exact once;
     // callers normally already provide an exact array, so the hot path allocates nothing.
-    final byte[] projectionValue = indexType.hasOpaqueValues()
-        ? valueLen == valueBuf.length
-            ? valueBuf
-            : Arrays.copyOf(valueBuf, valueLen)
-        : null;
+    final byte[] projectionValue = opaqueValue(valueBuf, valueLen);
     // The descent analysis has just searched this very leaf; no second search.
     final int position = descentScratch.position();
     if (position >= 0 && (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
@@ -5304,11 +5363,16 @@ public abstract class AbstractHOTIndexWriter<K> {
    * resurrect an older value.
    * </p>
    *
-   * @param position where the leaf has the key, as {@link HOTLeafPage#findEntry(byte[], int)} answers
-   * @return {@code false} iff the entry does not fit; the entries of the leaf are then as they were
+   * @param position where the leaf has the key, as {@link HOTLeafPage#findEntry(byte[], int)}
+   *        answers; packing the leaf for its limit does not move it
+   * @return {@code false} iff the entry does not fit the page or the limit of the index; the entries
+   *         of the leaf are then as they were
    */
-  private static boolean storeEntry(final HOTLeafPage leaf, final int position, final byte[] keyBuf, final int keyLen,
+  private boolean storeEntry(final HOTLeafPage leaf, final int position, final byte[] keyBuf, final int keyLen,
       final byte[] valueBuf, final int valueLen, final byte @Nullable [] opaqueValue) {
+    if (exceedsLeafLimit(leaf, position, keyBuf, keyLen, valueLen)) {
+      return false;
+    }
     return opaqueValue != null
         ? leaf.putOrReplaceAt(position, keyBuf, keyLen, opaqueValue)
         : leaf.mergeWithNodeRefsAt(position, keyBuf, keyLen, valueBuf, valueLen);
@@ -5320,8 +5384,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    * <p>
    * Whether the entry changes the leaf is decided on the stored page. Whether it fits is decided on
    * the copy, since only the leaf's own insert can tell what a shorter common prefix or a repack
-   * makes of its bytes; the copy enters the log once it holds the entry. A full leaf is therefore
-   * split from its stored page and leaves no unchanged copy in the log.
+   * makes of its bytes, and only a private copy may be packed to compare it with a limit; the copy
+   * enters the log once it holds the entry. A full leaf is therefore split from its stored page and
+   * leaves no unchanged copy in the log.
    * </p>
    *
    * @param position where the stored leaf has the key, as {@link HOTLeafPage#findEntry(byte[], int)}
@@ -6748,15 +6813,16 @@ public abstract class AbstractHOTIndexWriter<K> {
    *
    * <p>
    * The room counts from the full page, not from the leaf's memory: a stored leaf is in memory of its
-   * exact size and gets a full page when it is written to. The size of a packed one is not known.
+   * exact size and gets a full page when it is written to. A packed one answers with the bytes its
+   * entries take at most once they are in ordinary slots.
    * </p>
    */
   private static boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
     final int prefixLength = leaf.getCommonPrefixLen();
     return leaf.getEntryCount() < HOTLeafPage.MAX_ENTRIES && keySlice.length >= prefixLength
         && Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) < 0
-        && !leaf.hasPackedBody() && HOTLeafPage.DEFAULT_SIZE - leaf.getUsedSlotsSize() >= 2 * Short.BYTES
-            + keySlice.length - prefixLength + valueSlice.length;
+        && HOTLeafPage.DEFAULT_SIZE - leaf.getUsedSlotsSize() >= 2 * Short.BYTES + keySlice.length - prefixLength
+            + valueSlice.length;
   }
 
   /**
@@ -6812,7 +6878,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       final List<PageReference> orphanedLeaves = new ArrayList<>(HOTIndirectPage.MAX_NODE_ENTRIES);
       final HOTIndirectPage consolidated = HOTIncrementalInsert.consolidateNodeLeaves(parent, CONSOLIDATION_TARGET,
           storageEngineWriter.getRevisionNumber(), indexType, pageKeyAllocator, orphanedLeaves,
-          consolidationRetentionScratch());
+          consolidationRetentionScratch(), leafLimit);
       if (consolidated == parent) {
         return false;
       }
@@ -9745,7 +9811,7 @@ public abstract class AbstractHOTIndexWriter<K> {
   private static int leastSignificantDiscBit(HOTIndirectPage node) {
     if (node.getLayoutType() == HOTIndirectPage.LayoutType.MULTI_MASK) {
       final int last = node.getNumExtractionBytes() - 1; // highest key-byte position
-      final int bytePos = node.getExtractionPositions()[last] & 0xFF;
+      final int bytePos = node.getExtractionBytePosition(last);
       final long[] masks = node.getExtractionMasks();
       final int byteMask = (int) ((masks[last / 8] >>> ((7 - last % 8) * 8)) & 0xFFL);
       // Largest MSB-first bit-in-byte set = 7 - (trailing zeros of the byte mask).

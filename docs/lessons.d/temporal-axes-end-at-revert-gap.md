@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| The temporal axes ended at the first revision without the node. That was right while a node lived in one unbroken run of revisions; a revert republishes nodes under their old keys and opens gaps. A specification written later described the stop as it was, and its test pinned it on a history with a revert. | When an operation can break an invariant that readers rely on, list those readers in the operation's requirement and test each of them across it. When a document writes existing behaviour down, mark each rule as decided or as observed, and check the observed ones against a brute-force definition before they become normative. Before calling behaviour a defect, search every normative document for it, not only `spec/`. | [Temporal axes and reverts](postmortems/2026-12-temporal-axes-end-at-revert-gap.md), `TemporalAxesAcrossRevertsConformanceTest`, `NodeHistoryAcrossRevertsPropertyTest`, `TemporalNavigationTest` |

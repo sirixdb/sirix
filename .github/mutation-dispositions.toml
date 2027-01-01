@@ -25,6 +25,45 @@
 # After a refactor, `pr_mutation.py dispositions --check/--remap` lists stale entries and
 # proposes their new identities for review.
 
+# TXN-921: lines of the exact text and number routes that PIT reports as SURVIVED.
+[[mutant]]
+class = "io.sirix.service.json.shredder.JsonPartitioner$RecordsArrayProbe"
+method = "captureKey"
+descriptor = "(BLio/sirix/service/json/shredder/JsonStructureScanner;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [69]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+justification = """The two differ at depth 0 only, and there expectingKey[0], the last operand, is always false:
+structural() sets a field for the depth of an opened container, which is at least 1, or for a comma where
+containerIsObject[0] holds, and that field is set by an opened container too. So the condition is false both
+times, one array load later at most, for a top-level string."""
+
+[[mutant]]
+class = "io.sirix.service.json.shredder.JsonPartitioner$BoundaryCollector"
+method = "acceptArrayElement"
+descriptor = "(BJLio/sirix/service/json/shredder/JsonStructureScanner;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [117]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+justification = """lastRecordEnd is -1 or offset + 1 of a byte behind the bracket that opened the array, so it is at
+least 2 and never 0, the one value for which the two differ."""
+
+[[mutant]]
+class = "io.sirix.service.json.shredder.JsonPartitioner$BoundaryCollector"
+method = "finish"
+descriptor = "(Ljava/nio/file/Path;Lio/sirix/service/json/shredder/JsonPartitioner$Format;Ljava/lang/String;)Lio/sirix/service/json/shredder/JsonPartitioner$Plan;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [94]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+justification = """contentEnd is -1, or the end of the last record or the offset of the bracket that closes the array.
+Both lie behind the opening bracket, so it is never 0, the one value for which the two differ."""
+
 # REST-309/310: individually reviewed identities from PR #1552's complete PIT report.
 [[mutant]]
 class = "io.sirix.service.json.serialize.DiffReadWork"
@@ -115,36 +154,6 @@ Only that boundary takes one extra constant-time compensation step under CONV-20
 with no allocation or data-dependent work added.
 The hosted sampled report executed 600 tests and retained this exact boundary mutant."""
 
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafBody"
-method = "differingBit"
-descriptor = "(II)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [27]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "48d3fe9efdfbe9031ce1faea43eb71ff2e749570"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time
-step. The single input is a common tail length end that is a multiple of 8 with no difference found
-before it: the mutant runs one more iteration at pos == end. keyTailWord pads bytes beyond a key with
-zeros, so for equal lengths both words are zero and the loop ends as before (-1); for unequal lengths
-the existing Math.min caps the returned bit at end * 8, the original's result. That iteration is the one
-extra constant-time step."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafBody"
-method = "readWord"
-descriptor = "(II)J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [61]
-description = "Replaced integer subtraction with addition"
-kind = "equivalent"
-checked_at = "48d3fe9efdfbe9031ce1faea43eb71ff2e749570"
-justification = """The shift count 48 - i * 8 becomes 48 + i * 8, where i is 0 or 4 at this statement. For
-i = 0 both are 48. For i = 4 the original shifts by 16 and the mutant by 80; the JLS masks a long
-shift count to its low six bits (80 & 63 = 16), so both execute the identical shift. Results, errors and
-cost are the same for every input."""
-
 # FMT-305: two boundaries the NAME key encoding and the frontier route walk make unreachable.
 # Each argument was checked by applying the mutant to a source copy and running the behaviour
 # tests, not by reading the code alone.
@@ -163,23 +172,6 @@ child that is not an indirect page, so it cannot take more steps than the block 
 level split builds at most a root over one nest node over the parts. MAX_PATH_DEPTH is 64, so one
 extra permitted step changes no answer for any block a frontier join can assemble, and a structure
 that really reached that depth would have been refused long before this question is asked."""
-
-[[mutant]]
-class = "io.sirix.index.hot.NameKeySerializer"
-method = "utf8Width"
-descriptor = "(I)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [5]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "1cc911a0c28814ac59defcb5f847f5ef7d04338a"
-justification = """0x80 is the only argument whose answer the mutant changes, and it never arrives.
-This method is asked for the width of a UTF-8 LEAD byte: callers pass `encoded[prefix] & 0xFF` where
-prefix advances by whole character widths, `encoded[0] & 0xFF`, or a char of a string
-AsciiKeyBytes.isAsciiPrefix accepted, which is below 0x80. 0x80 is a continuation byte and cannot
-lead a character of well-formed UTF-8, which is what String.getBytes(UTF_8) produces. Every other
-byte takes the same branch under both forms."""
-
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
@@ -226,7 +218,6 @@ checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
 justification = """TXN-613 CLI reporting: This internal CLI formatter receives only backup/restore summaries: each derived resourceName is Path.getFileName().toString() for an existing resource directory and cannot be null. Null names cannot be supplied through either public command. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
 
 # FMT-216 overflow frame decoders: diagnostic text of a refusal.
-
 [[mutant]]
 class = "io.sirix.page.ByteRunCodec"
 method = "decode"
@@ -336,7 +327,6 @@ path = "bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.ja
 sha256 = "25dd015d2325ec33c46128873c960d8fc57e400bca49613f8645bf90b2bb0c02"
 
 # SirixLZ77Codec Java fallback: loosened extension bounds that refuse the same frames later.
-
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
 method = "decodeCoreSafe"
@@ -418,7 +408,6 @@ same IllegalStateException. Valid frames take identical steps. On a refused fram
 ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # JavaLz4BlockDecoder: copy-strategy boundaries (decision 102's cost-only boundary class).
-
 [[mutant]]
 class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
 method = "decodeHeap"
@@ -633,51 +622,6 @@ programs. The only resource that branch names, /native/linux-aarch64/libsirix_lz
 a missing resource and return null, and the Java decoder runs. Re-review when a linux-aarch64 library is
 bundled (issue 1450)."""
 
-# HOTPostingFrame (FMT-214): boundaries that are unreachable or decide nothing.
-
-[[mutant]]
-class = "io.sirix.index.hot.HOTPostingFrame"
-method = "encodeIfSmaller"
-descriptor = "(Ljava/lang/foreign/MemorySegment;IILjava/lang/foreign/MemorySegment;I)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [5]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """length < 2 becomes length <= 2. The only input that changes arm is length == 2, which the original
-also rejects one statement later: the count byte it then reads is either 0 or makes 2 + count * 8 differ
-from 2, and both return 0, the 'keep the source form' result. The mutant returns the same 0 earlier,
-without that read; nothing is written in either program."""
-
-[[mutant]]
-class = "io.sirix.index.hot.HOTPostingFrame"
-method = "encodeIfSmaller"
-descriptor = "(Ljava/lang/foreign/MemorySegment;IILjava/lang/foreign/MemorySegment;I)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [129]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """packedLength >= length becomes packedLength > length; they differ only when the packed frame is exactly
-as long as its source. That input cannot occur: the source is 2 + 8c bytes for c ordinals and the frame
-5 + (c - 1)w with w = 0 only for c = 1 and w in {1, 2} otherwise, and 5 = 10, 4 + c = 2 + 8c and
-3 + 2c = 2 + 8c have no solution in positive integers. Every reachable input takes the same arm."""
-
-[[mutant]]
-class = "io.sirix.index.hot.HOTPostingFrame"
-method = "indexOf"
-descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [53]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """bit < wanted becomes bit <= wanted; they differ only when bit == wanted, and the statement just before
-returns middle for that input, so the mutated comparison never sees it. Every reachable input takes the
-same arm."""
-
-# PageKind: overflow envelope boundary that decides nothing.
-
 [[mutant]]
 class = "io.sirix.page.PageKind"
 method = "deserializeCompressedOverflowPayload"
@@ -700,119 +644,6 @@ because storedLength - position is negative. Ordinary and projection reads there
 IllegalStateException before exposing data, with no decoded-payload reservation."""
 
 # Cost-only or practically unreachable boundaries approved by the maintainer.
-
-[[mutant]]
-class = "io.sirix.index.hot.HOTPostingFrame"
-method = "intersect"
-descriptor = "(Ljava/lang/foreign/MemorySegment;ILjava/lang/foreign/MemorySegment;ILjava/util/function/IntConsumer;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [65]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """a <= b becomes a < b; the only input that changes arm is a == b, just after that ordinal was emitted.
-The original then advances both sides, the mutant advances only the right side and advances the left
-on the next iteration (both postings are strictly ascending, so the new right ordinal exceeds a), or
-returns when the right side is exhausted, where no later left ordinal could match. The same ordinals
-are emitted in the same order; each equal pair costs one extra constant-time loop iteration. Maintainer
-decision (key pit-cost-boundaries-2, 2026-11-27)."""
-
-# Cost-only or equally valid writer choices approved by the maintainer (pit-cost-boundaries-3).
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTProjectionImage"
-method = "indexPackedWordSlots"
-descriptor = "()[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [17]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
-packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
-the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
-turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
-8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTProjectionImage"
-method = "indexPackedWordSlots"
-descriptor = "()[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [19]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
-packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
-the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
-turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
-8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTProjectionImage"
-method = "indexPackedWordSlots"
-descriptor = "()[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [22]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
-packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
-the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
-turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
-8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
-
-# HOTLeafPage: decision 102's cost-only boundary class.
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafPage"
-method = "msdbWith"
-descriptor = "(I[BI)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [46]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "5d0279c8cffc85d7e264744cc08d8c758be4f1db"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is i == max(keyLength, otherLen): the mutant runs one
-more iteration in which both operands are past their ends and read as zero, so the difference is zero and
-the loop ends as before, returning or refusing exactly as the original.
-Re-reviewed at the suffix-address widening: offset + 2L addresses the same u16 slot suffix; the packed loop and its zero extension are unchanged."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafPage"
-method = "readKeyIntBE"
-descriptor = "(II)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [27]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "5d0279c8cffc85d7e264744cc08d8c758be4f1db"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is pos == commonPrefixLen: the original reads the
-four bytes as the first word of the packed key tail, the mutant assembles the same four key bytes one by
-one through packedKeyByte; both return the same big-endian int.
-Re-reviewed at the suffix-address widening: offset + 2L preserves every valid u16 slot address; the packed branch and its checked four-byte range are unchanged."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafPage"
-method = "insertAtSuffixSegmentRange"
-descriptor = "(I[BIILjava/lang/foreign/MemorySegment;JIZ)Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [172]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input
-is an empty value (valueLen == 0): the mutant calls MemorySegment.copy for zero bytes, which writes nothing;
-its offsets are in range (callers check valueOff + valueLen against the source, and the slot space was
-reserved before this point), so no exception differs either."""
-
-# HOTLeafPage: masked immutability guards, SIMD path choice and heap estimate (pit-cost-boundaries-4).
-
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "ensureMutableSlotMemory"
@@ -900,14 +731,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [24]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -917,14 +749,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [27]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -934,14 +767,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [24]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -951,14 +785,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [27]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -968,14 +803,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [5]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1017,24 +853,6 @@ scalar lane loop instead of the 256-bit vector compare (or the reverse). Both pr
 bitmap for every input; the scalar loop is what hosts without AVX2 run. Cost-only. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
 
 [[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafPage"
-method = "estimatedRetainedHeapBytesUnderSideReferenceRead"
-descriptor = "()J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [18]
-description = "Replaced long addition with subtraction"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The packed body's 128-byte share of the heap estimate is subtracted instead of added, so a packed leaf's
-estimated retained heap is 256 bytes lower. The estimate only weighs the leaf for cache accounting; no read,
-write or result depends on it. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
-
-# FMT-216 pre-allocation token scan: the remaining literal-span bound, mirrored from the
-# bounded decoder (the same argument as the SirixLZ77Codec entries above).
-# The scan runs for a payload beyond the reader's decode landing; a smaller one is verified by its
-# bounded decode.
-
-[[mutant]]
 class = "io.sirix.page.PageKind"
 method = "validateOverflowLz77Tokens"
 descriptor = "([BIII)V"
@@ -1060,7 +878,6 @@ above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # PR #1562: Auth.handle's unused Route return, required so Kotlin 2.5.0 compiles
 # RoutingContext.currentRoute() as Route rather than Route?.
-
 [[mutant]]
 class = "io.sirix.rest.Auth"
 method = "handle"
@@ -1319,7 +1136,6 @@ The call is kept deliberately as a guard on a data-safety path for a later brack
 without marking the transaction rollback-only; a comment at the call site says so."""
 
 # MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
-
 [[mutant]]
 class = "io.sirix.cache.CompactImagePool"
 method = "blockBytesFor"
@@ -1396,28 +1212,6 @@ description = "Replaced long addition with subtraction"
 kind = "equivalent"
 checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
 justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA counter that the compare-and-set only compares for equality. Stepping it down by 2^32 instead of up changes it on every push and pop just the same and wraps after the same 2^32 operations, while the low word naming the top block is unchanged. Results, errors and allocation are identical; concurrentLeasesAreExclusive exercises the stack under contention."""
-
-# QRY-801: jn:last-existing reads the record's revision list at the resolved revision.
-[[mutant]]
-class = "io.sirix.query.function.jn.temporal.LastExisting"
-method = "execute"
-descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [108]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "2b988a51527929444948b66693e93d93b1a839e8"
-justification = """Boundary exception of CONV-201. The revision list is read through a
-storage reader opened at the resolved revision, so its last entry is never above it: the
-mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
-single boundary input revision == mostRecent. There the original answers
-itemIn(item, revision), or itemIn(item, revision - 1) when that revision does not hold the
-node. The mutant asks `exists` whether the revision holds the node and then answers
-itemIn(item, mostRecent), which is the same revision, or itemIn(item, revision - 1). Both
-answer the same node of the same revision with the same collection and hand out one reader;
-no error or persisted state differs. The only difference is one extra read-only transaction
-opened and closed at that one boundary input when the node is there, which reads the
-revision root and costs the same at any data size: one extra constant-time step."""
 
 # TXN-909 (left sibling key in every own hash). The two setParentKey entries are on lines the
 # formatter joined when computeHash of the record changed; the layout constant they add is zero and
@@ -1507,16 +1301,765 @@ state or cost differs on a regular file."""
 [[mutant]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
 method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [64]
+indexes = [65]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
+checked_at = "15f5ee2fa37008d3e483afca50f97b12ed66f8d2"
 justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
+
+# FMT-237/FMT-238: change-log slabs and flag blocks, and the packed runs they are made of.
+[[mutant]]
+class = "io.sirix.page.pax.HeapBits"
+method = "unpack"
+descriptor = "([BII[JII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [64]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9cf1ab90d8dca88b8d3c1aa9a27888eb57b09e5e"
+justification = """The comparison chooses between two values from a load and one from a load. The mutant takes values of
+exactly 28 bits, the widest that are paired, one by one. Both loops read the same bits of the same words, so every
+value is the same. The cost is one more load for every two values of that one width."""
+
+[[mutant]]
+class = "io.sirix.page.pax.HeapBits"
+method = "unpackBytes"
+descriptor = "([BII[BII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [76]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9cf1ab90d8dca88b8d3c1aa9a27888eb57b09e5e"
+justification = """The loop runs once per eight values. If their number is a multiple of eight, the mutant enters it once
+more with none left. The position is then the end of the run, which the range check has found inside the array or at
+its end; wordAt reads nothing outside the array there, whatever it returns is dropped, and no byte is stored. The
+cost is one eight-byte load per call."""
+
+[[mutant]]
+class = "io.sirix.page.pax.HeapBits"
+method = "unpackBytes"
+descriptor = "([BII[BII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [143]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9cf1ab90d8dca88b8d3c1aa9a27888eb57b09e5e"
+justification = """The branch chooses between storing eight bytes at once and storing the bytes that are left one by one. At
+the mutated boundary eight are left, and the loop stores the same eight bytes of the same word to the same places.
+Only the last group of a call can have exactly eight left, so the cost is at most eight byte stores per call."""
+
+[[mutant]]
+class = "io.sirix.page.pax.HeapBits"
+method = "wordAt"
+descriptor = "([BI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [12]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9cf1ab90d8dca88b8d3c1aa9a27888eb57b09e5e"
+justification = """The branch chooses between the load at the position and the load of the last eight bytes of the array,
+shifted by the distance. At the mutated boundary, position == length - 8, both loads are the same and the shift is
+by zero, so both return the same word. The cost is one shift."""
+
+[[mutant]]
+class = "io.sirix.page.pax.HeapBits"
+method = "wordAt"
+descriptor = "([BI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [24]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9cf1ab90d8dca88b8d3c1aa9a27888eb57b09e5e"
+justification = """The branch chooses between one eight-byte load and a loop that assembles the bytes up to the end of the
+array. It is reached only for a position behind length - 8. At the mutated boundary the array has exactly eight
+bytes, and the loop assembles the bytes from the position on in the same order as the shifted load. The cost is at
+most seven steps, and only for arrays of eight bytes."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogSlabDecoder"
+method = "readStrings"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [61]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """FMT-237: the mutant also refuses a string that ends exactly where the slab ends. Every string must be
+used by a column, and columns follow the strings, so a slab whose string bytes reach its end is refused in either
+case: the original finds no byte for the first number lane, or a string no column used. Both throw the same
+IllegalStateException with the same message, before any row value is set."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogSlabDecoder"
+method = "readSets"
+descriptor = "(IIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [9]
+description = "Replaced long subtraction with addition"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """FMT-237: the limit only bounds the member count before arrays are sized by it. The mutant raises it by
+48 members. A count between the two limits needs more lane bytes than remain, so the number lane read next refuses
+it with the same exception, before an array of that size is allocated: lane() checks the bytes first. No accepted
+slab changes, and the bound on allocations by remaining bytes stays."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogSlabEncoder$Output"
+method = "numbers"
+descriptor = "([JII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [91]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """FMT-237: the comparison tells whether the divisor so far divides a distance; it does exactly when the
+rotated product is at most limit = (2^64 - 1) / divisor. The mutant also asks for a new common divisor when the
+product equals limit. The divisor divides the distance then, so the greatest common divisor of both is the divisor
+again, and shift, inverse and limit are computed to the same values. The product is the quotient, so only distances
+of at least 2^64 - divisor are concerned: one value of a lane, which costs one step of the Euclidean algorithm.
+The stored bytes are the same."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogFlagBlock"
+method = "loadIndex"
+descriptor = "(Ljava/lang/foreign/MemorySegment;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [57]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """FMT-238: the loop unpacks the records of a block in runs of 64. If their number is a multiple of 64 the
+mutant enters it once more with an empty run. HeapBits.unpack reads nothing for 0 values, and the offsets it
+checks lie at the end of lanes that Index.parse has found inside the part. Nothing is stored to offsets or rowOf.
+The cost is two calls without values per block that a maintenance changes, beside at most 16 full runs."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogFlagBlock"
+method = "index"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [234]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """FMT-238: the loop packs the records of a block in runs of 64. If their number is a multiple of 64 the
+mutant enters it once more with an empty run. HeapBits.pack writes nothing for 0 values and accepts an offset at
+the end of the run, which lies inside the part, so part 0 has the same bytes. The cost is one call without values per
+block that is written, at most 16 runs long."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogStorage"
+method = "locateFlags"
+descriptor = "(Lio/sirix/index/changelog/ChangeLogFlagWork;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [21]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
+17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
+answer. FMT-238 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
+reported with the same exception one attempt later."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogStorage"
+method = "holdFlagPart"
+descriptor = "(Lio/sirix/index/changelog/ChangeLogFlagWork;JII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
+17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
+answer. FMT-238 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
+reported with the same exception one attempt later."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogStorage"
+method = "loadFlagBlock"
+descriptor = "(Lio/sirix/index/changelog/ChangeLogFlagBlock;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
+17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
+answer. FMT-238 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
+reported with the same exception one attempt later."""
+
+# FMT-240: integer lanes of a projection column body.
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIntegerForms"
+method = "encode"
+descriptor = "(Ljava/io/ByteArrayOutputStream;[JI)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [104]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """FMT-240: a divisor of 1 is no divisor form. With the mutant it is considered with the
+plain code width, or one that the 28-bit limit refuses, so its length is the plain length plus
+nine bytes. That is above nine tenths of the plain length, so encode never writes it, and the
+bound handed to collectEntries stays mostBytes, the smaller of the two. The bytes written and
+the work done are the same for every column."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIntegerForms"
+method = "inverseOf"
+descriptor = "(J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [13]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """bits takes the values 3, 6, 12, 24, 48 and 96. None of them is 64, the only value at which the
+two comparisons differ, so the loop runs five times for every divisor in both programs."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIntegerForms"
+method = "translate"
+descriptor = "(JLio/sirix/index/projection/ProjectionIntegerForms$Bound;JJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [42]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """FMT-240, filters: the bounds differ only at quotient == BEYOND_EVERY_CODE. That value is above
+every code of at most 28 bits. The mutant then returns the quotient itself, the quotient plus
+one, or -1 for EXACT. Codes compare with the first two exactly as with BEYOND_EVERY_CODE, and
+no code equals -1 or BEYOND_EVERY_CODE. Every filter answers the same; the difference is one
+multiplication at this single input."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionColumnSegmentFoldScan"
+method = "predicateNumeric"
+descriptor = "(Lio/sirix/index/projection/ProjectionColumnStore;[Lio/sirix/index/projection/ProjectionIndexScan$ColumnPredicate;)[Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [9]
+description = "replaced return value with null for io/sirix/index/projection/ProjectionColumnSegmentFoldScan::predicateNumeric"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant replaces the shared empty array for a scan without predicates by null. Its only readers
+index it with the position of a predicate (openRowGroup and the predicate evaluation, loops over
+predicates.length), so without predicates it is never dereferenced. Results, errors, allocation
+and work are the same."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionColumnSegmentFoldScan"
+method = "resolvePredicateBytes"
+descriptor = "(Lio/sirix/index/projection/ProjectionColumnStore;[Lio/sirix/index/projection/ProjectionIndexScan$ColumnPredicate;Lio/sirix/index/projection/ProjectionColumnStore$ColumnSegmentFetcher;)[[[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [21]
+description = "replaced return value with null for io/sirix/index/projection/ProjectionColumnSegmentFoldScan::resolvePredicateBytes"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant replaces the shared empty array for a scan without predicates by null. Its only reader
+is openRowGroup, a loop over predicates.length that indexes it with the position of a predicate,
+so without predicates it is never dereferenced. Results, errors, allocation and work are the
+same."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionColumnSegmentFoldScan$Stream"
+method = "blockBase"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [8]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """A row group has at most MAX_ROWS = 1024 rows (FMT chapter) and a block is BLOCK_VALUES = 1024
+values, so the only block of a row group starts at value 0. Both arms of the conditional are 0
+for valueStart 0, whatever the width. The byte position, and with it every value read, is the
+same, and each arm is constant arithmetic."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumMapped"
+descriptor = "([BIII[J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [35]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
+most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
+finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
+the run's array is read. The difference is one group per call decoded one by one."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumMapped"
+descriptor = "([BIII[J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [38]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumMapped"
+descriptor = "([BIII[J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [148]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumPacked"
+descriptor = "([BIIII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [62]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """narrowestNotLoaded is NARROWEST_NOT_LOADED: 0 where a load is put together from bytes, 57 where it is
+one instruction. The mutant differs only at a width equal to it. Widths up to 31 returned before, so
+0 never occurs here. No writer emits 57 (rangeWidth goes from 56 to 64), and a scan refuses it
+as an unassigned selector. Were it to occur, sumLoaded would give the same sum: 57 bits that
+start at one of the bits 0 to 7 of a load end inside it, and the 56 bits behind the last load hold no
+such code."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumPacked"
+descriptor = "([BIIII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [301]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at left == 0, when the blocks before took every code. It then makes one pass
+more, whose block is masked with (1 << 0) - 1, so it adds 0. If that pass loads a word, wordAt accepts
+a position behind the array and reads no byte there. The sum is the same; the difference is that one
+pass per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumPacked"
+descriptor = "([BIIII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [346]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at left == codes, a last block that is full. It then masks the block with
+codes * width ones, at most 63, which are all the bits sumOfBlock takes from it. The sum is the same;
+the difference is one shift and one AND per call, as only the last block can have left == codes."""
+
+# FMT-249: bounds that no input of the contract can reach.
+[[mutant]]
+class = "io.sirix.io.filechannel.FileChannelReader"
+method = "readRegionsFromChunk"
+descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/access/ResourceConfiguration;II)Lio/sirix/page/RegionsOnlyPage;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [27]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
+justification = """The sum is the least capacity asked of borrow(), which takes the larger one of it and BUFFER_BYTES.
+BUFFER_BYTES is at least 64 KiB for every value of its property. regionProbeBytes() is at most
+256 + 8 * (255 - 4) = 2,264, so 4 + probe is at most 2,268 and 4 - probe is negative: both borrow
+BUFFER_BYTES, the same buffer at the same cost. The limit of the read is set from its own sum."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "buildPextIndex"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [259]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
+justification = """The comparison is bits > 32. The mask gets at most one bit for each of the entryCount - 1
+neighbouring pairs, and the only caller, the constructor, builds the index for 16 to PEXT_MAX_ENTRIES = 32
+entries. So bits is at most 31, and bits > 32 and bits >= 32 are both false for every leaf."""
+
+[[mutant]]
+class = "io.sirix.page.OlderFragmentChecksums"
+method = "mismatch"
+descriptor = "(II)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
+justification = """The method words the refusal of a list whose length is not the expected one. It is private and each of its
+callers calls it only for actual != expected (requireNone: 0 against a count of at least 1, which readCount
+checks). The two comparisons differ only for equal numbers."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "copyInternal"
+descriptor = "(JIZ)Lio/sirix/index/hot/page/HOTLeafPage;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [114]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
+test = "io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest#aCopyOfAnIndexLeafMakesItsSideMapOnce"
+justification = """With exactly two side pages the mutant makes a second map of the same capacity for each copy of the leaf.
+The entries are the same either way. A commit copies every index leaf that it changes, so this is an allocation
+for each of them. The allocation budget test runs outside the PIT lane, because coverage instrumentation
+distorts allocation counts; it fails on the mutant (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java
+@@ -3820,7 +3820,7 @@
+       // page can never contain this marker, and map replacement/removal does not mutate the shared ref.
+       beginSideReferenceRead();
+       try {
+-        if (pageReferences.size() > SIDE_REFERENCE_CAPACITY) {
++        if (pageReferences.size() >= SIDE_REFERENCE_CAPACITY) {
+           copy.pageReferences = new SideReferenceMap(pageReferences.size());
+         }
+         for (var entry : pageReferences.long2ObjectEntrySet()) {
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+OlderFragmentChecksumsAllocationBudgetTest > aCopyOfAnIndexLeafMakesItsSideMapOnce() FAILED
+    org.opentest4j.AssertionFailedError: expected: <208> but was: <368>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:673)
+        at app//io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest.aCopyOfAnIndexLeafMakesItsSideMapOnce(OlderFragmentChecksumsAllocationBudgetTest.java:109)
+
+6 tests completed, 1 failed
+
+BUILD FAILED'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java"
+sha256 = "a75132434a14c1716d5fadb540698b6907a15e3d2a290a7a01f4be873b18ae3f"
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "copyInternal"
+descriptor = "(JIZ)Lio/sirix/index/hot/page/HOTLeafPage;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [114]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
+test = "io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest#aCopyOfAnIndexLeafMakesItsSideMapOnce"
+justification = """The mutant makes a second map for each copy of a leaf with up to two side pages, and lets the map of a larger one grow in steps.
+The entries are the same either way. A commit copies every index leaf that it changes, so this is an allocation
+for each of them. The allocation budget test runs outside the PIT lane, because coverage instrumentation
+distorts allocation counts; it fails on the mutant (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java
+@@ -3820,7 +3820,7 @@
+       // page can never contain this marker, and map replacement/removal does not mutate the shared ref.
+       beginSideReferenceRead();
+       try {
+-        if (pageReferences.size() > SIDE_REFERENCE_CAPACITY) {
++        if (pageReferences.size() <= SIDE_REFERENCE_CAPACITY) {
+           copy.pageReferences = new SideReferenceMap(pageReferences.size());
+         }
+         for (var entry : pageReferences.long2ObjectEntrySet()) {
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+OlderFragmentChecksumsAllocationBudgetTest > aCopyOfAnIndexLeafMakesItsSideMapOnce() FAILED
+    org.opentest4j.AssertionFailedError: expected: <208> but was: <232>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:673)
+        at app//io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest.aCopyOfAnIndexLeafMakesItsSideMapOnce(OlderFragmentChecksumsAllocationBudgetTest.java:109)
+
+6 tests completed, 1 failed
+
+BUILD FAILED'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java"
+sha256 = "a75132434a14c1716d5fadb540698b6907a15e3d2a290a7a01f4be873b18ae3f"
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackInto"
+descriptor = "([BIIIJLjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [201]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
+number of codes that were all taken in pairs. It then loads the last word although no code is left;
+lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
+would use the word does not run. Result and errors are the same; the difference is that one load of
+at most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackInto"
+descriptor = "([BIIIJLjava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [264]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """narrowestNotLoaded is NARROWEST_NOT_LOADED: 0 where a load is put together from bytes, 57 where it is
+one instruction. The mutant differs only at a width equal to it. Widths up to 28 returned before, so
+0 never occurs here. No writer emits 57 (rangeWidth goes from 56 to 64), and decodeForBitPackedColumnInto refuses it
+as an unassigned selector. Were it to occur, unpackLoaded would give the same cells: 57 bits that
+start at one of the bits 0 to 7 of a load end inside it, and the 56 bits behind the last load hold no
+such code."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackInto"
+descriptor = "([BIIIJ[JII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [194]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
+number of codes that were all taken in pairs. It then loads the last word although no code is left;
+lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
+would use the word does not run. Result and errors are the same; the difference is that one load of
+at most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackInto"
+descriptor = "([BIIIJ[JII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [254]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """narrowestNotLoaded is NARROWEST_NOT_LOADED: 0 where a load is put together from bytes, 57 where it is
+one instruction. The mutant differs only at a width equal to it. Widths up to 28 returned before, so
+0 never occurs here. No writer emits 57 (rangeWidth goes from 56 to 64), and
+decodeForBitPackedColumnInto refuses it as an unassigned selector. Were it to occur, unpackLoaded
+would give the same cells: 57 bits that start at one of the bits 0 to 7 of a load end inside it, and
+the 56 bits behind the last load hold no such code."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[JLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
+most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
+finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
+the run's array is read. The difference is one group per call decoded one by one."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[JLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [34]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[JLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [195]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[J[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
+most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
+finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
+the run's array is read. The difference is one group per call decoded one by one."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[J[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [34]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[J[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [192]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackScaledInto"
+descriptor = "([BIIIJJLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [106]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
+number of codes that were all taken in pairs. It then loads the last word although no code is left;
+lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
+would use the word does not run. Result and errors are the same; the difference is that one load of
+at most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackScaledInto"
+descriptor = "([BIIIJJ[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [100]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run of an even
+number of codes that were all taken in pairs. It then loads the last word although no code is left;
+lastWord reads only bytes inside the array and accepts the position behind the run. The loop that
+would use the word does not run. Result and errors are the same; the difference is that one load of
+at most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "wordAt"
+descriptor = "([BI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [8]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only at pos == src.length - 8, the last position from which eight bytes lie
+inside the array. lastWord returns exactly these eight bytes as the same little-endian word, so
+every value is the same. It is the last word of a run; the difference is how that one is loaded."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec$SegmentOutput"
+method = "putWord"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+justification = """The mutant differs only when exactly eight bytes are free. write then stores eight zeros in them
+without growing the array, count goes back by eight, and the word replaces the zeros. Bytes and
+length of the array are the same as without the mutant; the difference is that one store of eight
+bytes at this single fill level."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionColumnSegmentFoldScan$Scratch"
+method = "predicateStreams"
+descriptor = "(I)[Lio/sirix/index/projection/ProjectionColumnSegmentFoldScan$Stream;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "751fb3c58bded43946669cfca4fae2673860c0e2"
+test = "io.sirix.index.projection.ProjectionIntegerFormsAllocationTest#foldingAColumnAllocatesNothing"
+justification = """Where a filter has as many predicates as the widest one this thread has run, none included, the
+mutant copies the array of their states in every scan: an allocation on the read path. The
+clean-fork allocation test, which runs outside the PIT lane because coverage instrumentation
+distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionColumnSegmentFoldScan.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionColumnSegmentFoldScan.java
+@@ -82,7 +82,7 @@
+      * the last segment they were opened on.
+      */
+     Stream[] predicateStreams(final int n) {
+-      if (predicates.length < n) {
++      if (predicates.length <= n) {
+         final int before = predicates.length;
+         predicates = Arrays.copyOf(predicates, n);
+         for (int i = before; i < n; i++) {
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.index.projection.ProjectionIntegerFormsAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+6 tests completed, 3 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:zeroAllocationBudgetTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 3s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionColumnSegmentFoldScan.java"
+sha256 = "e6deb231352d45246c438c3715118a37612216c3b75bbd52479565d093ff2ab8"
 
 # REST-204/REST-212: the two node-key guards of WriteTarget.precondition, from the changed-line
 # PIT report of this change. Their boundary input is the document root, which every factory has
@@ -1591,10 +2134,10 @@ patch = '''
 @@ -17,7 +17,7 @@ import kotlin.system.exitProcess
   */
  const val EXIT_COMMIT_OUTCOME_UNKNOWN = 3
- 
+
 -fun main(args: Array<String>) = main(args, System.err, ::exitProcess)
 +fun main(args: Array<String>) = main(args, System.err) { _: Int -> throw RuntimeException("System.exit returned normally, while it was supposed to halt JVM.") }
- 
+
  /**
   * The program, with the stream it reports on and the way it ends the process passed in: [exit] is
 '''
@@ -1632,6 +2175,22 @@ and of its deletes only the one index() kept is a candidate. The comparison ther
 meets equal values, and < and <= take the same branch at each step: same result, same number of
 steps, no other effect. JsonNetOperationsTest and JsonDiffReplayPropertyTest run the search over
 several groups and orders."""
+
+# VER-208: the one exit of a ranged axis that yields no transaction.
+[[mutant]]
+class = "io.sirix.axis.temporal.FutureAxis"
+method = "computeNext"
+descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [114]
+description = "replaced return value with null for io/sirix/axis/temporal/FutureAxis::computeNext"
+kind = "equivalent"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
+justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
+computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
+iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
+returned value with null, the value it already is. State, result, the transactions closed before
+the statement and the work done are identical for every input."""
 
 # FMT-218: the log line of the catch arm that turns an unusable commit file into a recomputed diff.
 [[mutant]]
@@ -1825,17 +2384,583 @@ class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "mergeIntoStoredLeaf"
 descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I[BI[BI[B)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [207]
+indexes = [209]
 description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
 kind = "equivalent"
-checked_at = "4a6556d98608889507c2a47a87267b58f0bf1a56"
-justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
-same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
-The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
-has the same entries, prefix and free space, and storeEntry with the same key and value, at the place a search
-of that leaf finds, succeeds again: the
-original returns true in every case. The mutant keeps the call and replaces only its result by true. No
-result, error, stored page or cost differs."""
+checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
+justification = """TXN-313: this return is reached only after storeEntry took the same entry into a first copy of the
+same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy
+(tryLogRouteAndCopy is false). dropLeafCopy has put the fragment chain of the reference back, so ownLeaf
+resolves the same stored fragments again. They are immutable, they are combined by the same method, and a
+leaf that is not in the log enters the cache only from them, so the second copy has the same entries, the
+same prefix and the same live bytes. Whether storeEntry succeeds depends on these alone: it packs a leaf
+before it refuses one. findEntry therefore finds the same place, the posting union decided on the stored
+leaf still holds, and storeEntry returns true again. The mutant keeps that call and replaces only its
+result by true. No result, error, stored page or cost differs."""
+
+# FMT-601 to FMT-604: aggregate parts in narrow columns, from the lane's complete report of the core module.
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "field"
+descriptor = "(JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-604: a part repeats eight bytes between neighbouring chunks, so a field of at most 64 bits that
+starts at the first bit of byte 2,040 of a chunk lies in that chunk and in the next one with the
+same bits. compareUnsigned(offset, STRIDE_BITS) >= 0 becomes > 0, which differs for offset ==
+STRIDE_BITS only: the field is then read from the current chunk instead of the next one. The value
+is the same. At this single boundary input the two programs differ by one constant-time lookup of an
+already named chunk, which the mutant leaves out, so it never reads more."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "endpointsThrough"
+descriptor = "(J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [62]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "778e471a7159906af988d531a5bec900a187a17f"
+justification = """FMT-604: last is the last chunk in which an endpoint can start, and never more than the last chunk
+of the part. last > 0 becomes last >= 0, which differs only for last == 0, a part whose endpoints all
+start in chunk 0. The mutant then looks for the chunk among chunk 0 alone, where the search loop does
+not run, takes all endpoints because the chunk is the last one, and selects chunk 0, which is already
+open. No other chunk is read and the answer is the same; for this input the mutant makes one extra
+constant-time step, the selection of the open chunk."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$TreeVectors"
+method = "add"
+descriptor = "(IILit/unimi/dsi/fastutil/longs/Long2LongRBTreeMap;Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [40]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-601: a frequency vector stores values with a net frequency only. Builder.frequency removes a
+value from its map as soon as its count reaches 0, and nothing else writes to these maps, so no
+entry has the count 0. entry < 0 and entry <= 0 therefore take the same branch for every entry: a
+negative frequency of a checkpoint is refused and a positive one is stored. Results, refusals, bytes
+and work are the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Totals"
+method = "settleSums"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [78]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "7c799e0a47e4d3ace2b26a5e29f79fff9f4f75ba"
+justification = """FMT-601: the base of a sum column is its smallest value. compare(sum, smallest) < 0 becomes <= 0,
+which differs only when the value equals the smallest one so far; the mutant then assigns the two
+words the local variables already hold. Base, width, stored bytes and errors are the same, and at this single
+boundary input the mutant makes one extra constant-time step, the assignment of two equal words."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Totals"
+method = "settleSums"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [96]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "7c799e0a47e4d3ace2b26a5e29f79fff9f4f75ba"
+justification = """FMT-601: the width of a sum column follows from its largest value. compare(sum, largest) > 0
+becomes >= 0, which differs only when the value equals the largest one so far; the mutant then
+assigns the two words the local variables already hold. Base, width, stored bytes and errors are the same,
+and at this single boundary input the mutant makes one extra constant-time step, the assignment of
+two equal words."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateColumns"
+method = "group"
+descriptor = "(Lio/sirix/index/projection/ProjectionIndexRowGroupPage;ILjava/util/List;)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [126]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-603: a group key starts with its one-byte prefix, so ChangeLogGroupKey.start returns 1 and every
+put function returns either an offset above the one it was given or -1. The offset is therefore
+never 0, and offset < 0 and offset <= 0 take the same branch for every row: a key above 2,048 bytes
+is not servable, every other key is returned. Results, errors and work are the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Range"
+method = "width"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [8]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-601: a column whose rows all hold one value has the width 0, and so has a column without rows.
+smallest > largest becomes >=, which differs only when both are equal, that is for a column of one
+distinct value. The original then returns bits(largest - smallest) = bits(0) = 0 and the mutant
+returns 0. The stored width, base and bytes are the same, and at this single boundary input the
+mutant leaves out one constant-time step."""
+
+# VER-208: the two axes end with `return endOfData();`, the contract of AbstractComputingIterator.
+[[mutant]]
+class = "io.sirix.axis.temporal.PastAxis"
+method = "computeNext"
+descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [101]
+description = "replaced return value with null for io/sirix/axis/temporal/PastAxis::computeNext"
+kind = "equivalent"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
+justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
+computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
+iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
+returned value with null, the value it already is. State, result, the transactions closed before
+the statement and the work done are identical for every input."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "readKeyIntBE"
+descriptor = "(III)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [25]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is pos == commonPrefixLen: the original reads the
+four bytes as the first word of the packed key tail, the mutant assembles the same four key bytes one by
+one through packedKeyByte; both return the same big-endian int."""
+
+# HOTLeafPage: masked immutability guards, SIMD path choice and heap estimate (pit-cost-boundaries-4).
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "requireAscendingWords"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [28]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """at is i plus a multiple of count, and i lies between 1 and count - 1, so at never equals end, a
+multiple of count. The two comparisons agree for every input, with the same work."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "requireAscendingWords"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [54]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """at is i plus a multiple of count, and i lies between 1 and count - 1, so at never equals end, a
+multiple of count. The two comparisons agree for every input, with the same work."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "requireAscendingWords"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [68]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """With at < end the loop above ended because the two words differ. They are therefore never equal
+here, and > and >= agree for every input, with the same work."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "insertAtSuffixSegmentRange"
+descriptor = "(I[BIILjava/lang/foreign/MemorySegment;JI)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [24]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is an empty value (valueLen == 0): the mutant calls MemorySegment.copy for zero bytes,
+which writes nothing; putRange checked the source and its range, and the slot was reserved before
+this point, so no exception differs either."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "packedMsdbWith"
+descriptor = "(I[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [77]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is pos == end: the mutant compares one more word, in which both keys are past their
+ends and read as zero, so the difference is zero and the loop ends as before, refusing equal keys
+exactly as the original."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "packedMsdbWith"
+descriptor = "(I[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [66]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """The sum replaces the length of the other key's rest in the end of the loop, which grows by twice the
+common prefix. Two different keys differ in a word before the original end, so the loop returns from
+the same word after the same work. Only for equal keys does the loop reach its end; those violate
+the method's contract, every further word reads as zero on both sides, and both programs refuse them
+with the same exception."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "postingOrdinalCount"
+descriptor = "(J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [6]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """The two comparisons differ only at ref == 0, a value of zero bytes at the start of the slots. It has
+no posting mark (FMT-235), so the next condition gives -1 for it: both programs return -1 with a
+constant number of steps."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "writeOrdinarySlots"
+descriptor = "(Ljava/lang/foreign/MemorySegment;[C)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """The single input would be a leaf of zero bytes. A leaf has sections only when it has an entry
+(PageKind reads none for an entry count of zero), and each entry takes at least four bytes of
+ordinary slots, so the decoder returns -1 or at least 4 and both comparisons agree for every input."""
+
+[[mutant]]
+class = "io.sirix.index.hot.NodeReferencesSerializer$ChunkAccumulator"
+method = "addChunkFromSlot"
+descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;JJLio/sirix/index/hot/reader/HOTTrieReader;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [38]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """The comparisons differ only when a payload is exactly as long as the whole slot region. A payload
+lies behind its key length, key and value length inside that region and its length is a u16
+(FMT-210), so no stored or written leaf has such a slot. On a torn read both programs raise a
+RuntimeException or fail the leaf validation, and the caller retries either way."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "codeAt"
+descriptor = "(II)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [21]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is bits == ONE_LOAD_BITS (57): the mutant goes on to the second condition, which holds
+for every shift from 0 to 7 because 57 <= 64 - 7, so the same single load gives the same code."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "compareKeyTail"
+descriptor = "(I[BIIZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [36]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
+justification = """No input reaches the line with length == 0, the only one for which the mutant differs, so results and work are
+the same. The line belongs to keys stored as bit columns. compareKeyBytes, their only caller here, returns before it
+when no byte behind the common prefix is compared. The other caller, packedCompareSuffixWithKey, checks candidates of
+the routing index, which is built over suffixes stored as bytes only (HOTLeafPage, hasSuffixBytes)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "compareKeyTail"
+descriptor = "(I[BIIZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [59]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is length == 8 with equal words: the mutant calls the loop for the following words,
+whose first condition (8 < length) fails at once, and returns the same zero."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "compareRange"
+descriptor = "(I[BIIZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [56]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is i == length, a compared length that is a multiple of eight: the mutant compares an
+empty rest, for which both reads return zero without touching memory, and returns zero as the
+original does."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "compareWord"
+descriptor = "(II[BIIZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [36]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is from == key.length - 8: the mutant calls probeWord, which makes the same load and
+clears bytes behind the key that both words lose in the shift that follows."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "compareWord"
+descriptor = "(II[BIIZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [51]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "9c0fa331a9de867d550ba2a6b029aa5d89d6f46d"
+justification = """The replaced difference is the number of key bytes that are left, by which probeWord clears bytes
+behind the key. compareWord shifts exactly those bytes out of both words afterwards, so clearing
+fewer of them changes nothing. probeWord is called here only when less than eight bytes of the array
+follow, so it takes the last eight bytes of the array, and its mask depends on that number modulo
+eight only: the mutant adds twice pos, a multiple of sixteen. An array of less than eight bytes has
+no second word, and in the first pos is zero. The same loads, shifts and compare run."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "copyPosting"
+descriptor = "(JI[BII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [12]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is i == length - 8, the last whole word of a copied range: the mutant writes these
+eight bytes with the bounded loop for a shorter rest instead of one store, and the bytes are the
+same."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "isKeyTailAtLeast"
+descriptor = "(II)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [6]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is length == leastKey: the mutant reads the length of the key, which is no shorter than
+the shortest of the leaf, and returns true as well."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "keyTailInt"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [34]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is pos == constantFrom: the mutant unpacks the codes of one or two words, in which the
+bits from pos on do not vary, and returns the same int as the constant words give."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "probeWord"
+descriptor = "([BII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [17]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is from == key.length - 8: the mutant reads the last eight bytes of the array in the
+next branch, where the shift for this input is zero, and clears the same bytes behind the key."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "probeWord"
+descriptor = "([BII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [41]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is an array of exactly eight bytes: the mutant assembles the at most seven remaining
+bytes in the bounded loop for shorter arrays and returns the same word."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "wordLE"
+descriptor = "(I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [6]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is at == lastWord: the mutant reads the last eight bytes of the image through
+readWordSafe, which makes the same load after a check of its own."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "writeKeyWords"
+descriptor = "([BI[B[C)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [122]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is left == 0, a key that ends where the word starts: the mask behind keeps all eight
+bytes of the destination, so the mutant writes back what it read. The array has a word behind the
+slot region, so the access is inside it."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "writeKeyWords"
+descriptor = "([BI[B[C)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [156]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is bits == ONE_LOAD_BITS (57): the mutant goes on to the second condition, which is
+false for every shift from 0 to 7 because 57 <= 64 - 7, so it takes the same code from the same
+load."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "writeOrdinarySlots"
+descriptor = "([B[J[B[C)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [6]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is a leaf of exactly MAX_SECTION_BYTES, twice a slot region. The array has room for it,
+and the loop returns the same -1 at the entry that does not fit, because its entries take more than
+a slot region: opaque values and suffix bytes take as much there, node keys four times as much, and
+columns and masks take less than 8 KB of the sections."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "writeOrdinarySlots"
+descriptor = "([B[J[B[C)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+justification = """The single input is a leaf of exactly as many ordinals as the array has places, 8,192: the mutant
+returns -1 at once. The original decodes them and returns the same -1 at the entry that does not
+fit, because 8,192 ordinals of eight bytes fill a slot region without the lengths and keys that
+every entry has besides. The mutant does less work for this input and the same for every other."""
+
+# FMT-241: node history as runs, and the packer its lanes share with the other packed columns.
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "encodeStarts"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """FMT-241: the loop that lists the starts runs at most 128 times, because more
+runs take the start map. One more pass writes the byte at startsAt + runs, the first byte behind the
+starts. With long lists it is the first byte of their ends, which encodeLanes assigns afterwards;
+without them it lies at the end of the lanes and is not written out. The buffer has at least 16 KB
+and lanes without long lists stay below 6 KB (128 codes, 127 lists of nine gaps), so the byte always
+exists. The image is the same, and the cost is one constant-time step at the end of the loop."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "placeOf"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [54]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """A step of the hash becomes (hash - x) * factor instead of (hash + x) * factor.
+For a fixed remainder both are one-to-one in hash and in x, because the factor is odd, so they
+tell the same lists apart. The number is only where the search in the table starts: insertion and
+search share it, equalsList or equalsWaiting alone decides which list is found, and the page image
+is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
+that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
+one subtraction instead of one addition."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "placeOf"
+descriptor = "([III)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [24]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """A step of the hash becomes (hash - x) * factor instead of (hash + x) * factor.
+For a fixed remainder both are one-to-one in hash and in x, because the factor is odd, so they
+tell the same lists apart. The number is only where the search in the table starts: insertion and
+search share it, equalsList or equalsWaiting alone decides which list is found, and the page image
+is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
+that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
+one subtraction instead of one addition."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJ)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """count returns at least 1 or -1, never 0, so "< 0" and "<= 0" refuse the same
+lists."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "varint"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [13]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """The mutant reads a sixth byte when five have their high bit set. Whatever it
+is, the varint is refused: with a payload other than 0 the value is at least 2^35, beyond an int,
+with payload 0 the varint is not minimal, and with a high bit the loop ends. The byte lies in the
+slack that every caller keeps behind a list."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineReader"
+method = "getSlottedValue"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [79]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "00a5da0d21f7eeb892443c8d01594a4847381b6d"
+justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
+property sets, and all it guards is one line in the log about a record that a page does not have. The method
+returns null behind it either way."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1911,58 +3036,763 @@ justification = """The source line is `return false`. It stands in a try block w
 keeps the constant in a local while it closes them, and PIT sees a variable. The mutant returns the same false
 after the same calls."""
 
-# REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
 [[mutant]]
-class = "io.sirix.rest.crud.ReadResponseKt"
-method = "isReadAsXml"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [211]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
-justification = """The removed call is the one the compiler emits where the function resumes after its only
-suspension, the lookup of the stored type; only a null check and the return follow it. After a successful lookup
-the call does nothing. After a failed one the original throws, and the coroutine machinery resumes the
-caller with that exception. The mutant returns the Result.Failure object it was resumed with instead,
-and the machinery resumes the caller with Result.success(object), which for the inline class Result is
-that same failure: the caller's own throwOnFailure raises the same exception. Status, body and logged
-cause are equal; GetHandlerFormatTest.aFailedFormatLookupIsLoggedWithItsCause observes them for GET and
-HEAD and passes with the mutant. The report of this commit measured SURVIVED."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.ReadResponseKt"
-method = "requireReadable"
-descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [42]
-description = "removed call to io/sirix/api/NodeReadOnlyTrx::close"
-kind = "equivalent"
-checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
-justification = """The removed call closes the reader opened only to learn whether the revision can be read.
-Both callers are in AbstractHeadHandler.head, inside database.use: closing the database closes the
-session, and that closes every reader still open on it, before the handler answers and also when it
-throws. The branch is taken only for a session that is not an InternalResourceSession; both sessions of
-the engine are one, so no request to the server reaches it. No status, header, body or persisted byte
-differs; the reader is released at the end of the same request instead of a few calls earlier. The
-report of this commit measured SURVIVED over 4 tests."""
-
-# QRY-806: the bounded wait of a query's scope for its running reads.
-[[mutant]]
-class = "io.sirix.access.ReadTransactionScope"
-method = "awaitTasks"
-descriptor = "(J)Ljava/util/List;"
+class = "io.sirix.page.NodeHistoryFrame"
+method = "joinedListInSlot"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;JJ)[I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [23]
+indexes = [18]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "adf6fdbc4592e81687c0b7f83aa5166b5e8370e7"
-justification = """QRY-806: the mutant enters the loop once more when exactly zero nanoseconds
-remain. TimeUnit.timedWait does nothing for a timeout of zero: it does not wait, does not leave the
-monitor and does not look at the interrupt flag. The loop then subtracts the time that has passed
-since the start, so it ends as soon as the clock has moved by one nanosecond. The set of running
-tasks cannot change meanwhile, because the monitor is held, so the returned names, the interrupt
-state and what is closed are the same. The path is only reached while a read outlasts its bound."""
+checked_at = "8dc65728dba62d4ac7bb35cc60634503366475ef"
+justification = """The two differ for a common list of no bytes only. A slot with a joined list exists in the memory
+of a page under modification alone, and writeJoinedImage alone makes one, from a common list of a page whose reader
+refuses a list without revisions (FMT-244), so of at least two bytes. The value never comes."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "addGaps"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI[IIIJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [21]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Gaps of exactly 8 bits are read four or one at a time instead of eight at a time. Every way takes the same bits
+of the lane and adds them in the same order. A block has at most 32 gaps. It differs only at a single boundary
+input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "addGaps"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI[IIIJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [29]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The last whole eight gaps are read one after the other by the loop behind, from the same word of the lane. The
+revisions are the same. It differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "addGaps"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI[IIIJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [348]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Gaps of exactly the widest width of which one word holds four are read one at a time by the last loop. It takes
+the same bits of the lane and adds them in the same order. A block has at most 32 gaps. It differs only at a
+single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "addGaps"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI[IIIJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [356]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The last whole four gaps are read one after the other by the loop behind, from the same bits of the lane. The
+revisions are the same. It differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "behind"
+descriptor = "([IIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [12]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Either comparison of the line. The mutant ends the steps one step early when they would end at the last
+revision, or at one that equals the wanted one. The loop below then counts the up to eight revisions behind the
+place that are not larger, all of the eight, so it returns the same place. It differs only at a single boundary
+input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "behind"
+descriptor = "([IIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [21]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Either comparison of the line. The mutant ends the steps one step early when they would end at the last
+revision, or at one that equals the wanted one. The loop below then counts the up to eight revisions behind the
+place that are not larger, all of the eight, so it returns the same place. It differs only at a single boundary
+input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [356]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Two comparisons of the line, each proved. putHighBits returns -1 or a sum of at least 1, because a block that
+says it has outliers and has none is refused before and an outlier without high bits by putHighBits, so "< 0"
+and "<= 0" refuse the same lists. A block whose outliers alone lead to revision 2^31 - 1 holds at least one gap,
+and each gap adds at least 1, so it ends beyond 2^31 - 1 and its list is refused behind the block in any case."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [362]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Two comparisons of the line, each proved. putHighBits returns -1 or a sum of at least 1, because a block that
+says it has outliers and has none is refused before and an outlier without high bits by putHighBits, so "< 0"
+and "<= 0" refuse the same lists. A block whose outliers alone lead to revision 2^31 - 1 holds at least one gap,
+and each gap adds at least 1, so it ends beyond 2^31 - 1 and its list is refused behind the block in any case."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [378]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """A block of exactly the widest gaps that the vector code takes is decoded by addGaps instead. Both turn the same
+bits into the same revisions, which RevisionListCodecPropertyTest compares for every width. A block has 32 gaps.
+It differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [433]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """A block with gaps of exactly 8 bits is decoded by addGaps instead of addNarrowGaps. Both turn the same bits into
+the same revisions, which RevisionListCodecPropertyTest compares for every width. A block has at most 32 gaps.
+It differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [468]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The mutant refuses a repetition whose held gaps end at revision 2^31 - 1. The repetition covers more gaps than
+it holds, which the decoder has checked before, and each adds at least 1, so its last revision is beyond 2^31 -
+1 and the next comparison refuses the list. Such bytes are damage, and the mutant does a few steps less on them."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decodeJoined"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJJJ)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """count returns at least 1 or -1, never 0, so "< 0" and "<= 0" refuse the same common lists."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "encode"
+descriptor = "([II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [87]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """With alone + groups equal to 4 the mutant measures the held gaps of the repetition too. The repetition is
+written only when they take less than one byte, so when all of them are 0. All gaps of the group are 0 then,
+alone is 0, and the other condition holds already. The list has the same bytes. The mutant measures at most 32
+gaps once more. It differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "encode"
+descriptor = "([II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [6]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The buffer gets five bytes for each gap instead of five for each gap and ten more. Neither bound is reached: n
+gaps take at most 3.875 n bytes, one for the head of each 32 of them and one to round up, and the two varints in
+front take at most ten. That is less than 5 n for every n above 51, and for fewer gaps the first buffer of 256
+bytes is large enough. The bytes of the list are the same."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "join"
+descriptor = "([II[II)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [68]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Either comparison of the line. When the next common revision equals the own one the mutant calls behind for the
+place of the first revision larger than revision - 1, which is that same place, because the common revisions
+ascend. It differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "joinOwn"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJ[II)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """count returns at least 1 or -1, never 0, so "< 0" and "<= 0" refuse the same own parts."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "reach"
+descriptor = "([IIIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [17]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """With next equal to end the mutant computes one difference of two revisions that both exist, and the loop below
+is not entered because its own condition is false. The reach is the same. It differs only at a single boundary
+input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "repeat"
+descriptor = "([IIIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [18]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """With a distance of exactly REPEAT_DISTANCE the mutant stores one more round of that many revisions in the first
+loop, each from the same place and with the same growth, and the loop behind goes on with twice the distance and
+twice the growth, which is the same sum. The revisions are the same. It differs only at a single boundary input,
+by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "repetition"
+descriptor = "([IIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [17]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The mutant goes on when longest is 0. The first period that periodCandidates can name is 1, which is larger than
+longest, so the loop returns found, which is 0, at its first look: the value that the line itself returns. It
+differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "repetition"
+descriptor = "([IIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [182]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """With a reach of exactly two groups the mutant looks at the other periods as well. A period of at most 32 gaps
+that also covers these 64 gaps has a common period with this one (Fine and Wilf), so both end at the same gap,
+and only a larger number of groups replaces what was found. The list has the same bytes. The search is over at
+most 31 periods, so the additional work is bounded by a constant. It differs only at a single boundary input, by
+at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "split"
+descriptor = "([II[II[II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [86]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The line is reached at the first place where the two lists differ, so revisions[i] and common[next] are never
+equal when both exist, and "<" and "<=" choose the same one."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "writeBlock"
+descriptor = "(III)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [103]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """With a widest gap of exactly 2 bits the mutant writes the lane with HeapBits.pack instead of writeSketch. Both
+write the lowest width bits of the same gaps in the same order, so the bytes are the same; NodeHistoryImage
+packs them a third way and the property tests compare them. The block has at most 32 gaps. It differs only at a
+single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "writeSketch"
+descriptor = "(II)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [41]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The mutant writes one more byte behind the lane. The caller writes the outliers or the next head there
+afterwards, or the list ends in front of it, and the buffer has room for it because its bound is never reached.
+The list has the same bytes. It differs only at a single boundary input, by at most one extra constant-time
+step."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "addList"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JIIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [83]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The table of lists is probed one place at a time, and the mutant probes downwards instead of upwards. In an
+encode of slotted entries this is the only place that searches or fills the table, so insertion and search still
+agree: the search meets every list of the same hash before the first empty place, and there always is one,
+because the table has twice as many places as a page has lists. equalsList alone decides which list is found, so
+the page image is the same, after as many steps on average."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "addRuns"
+descriptor = "(Ljava/lang/foreign/MemorySegment;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [47]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """With exactly eight lists before a fragment the mutant puts them into the table one fragment earlier. The lists
+of that fragment are still compared one by one, which internShort and internPacked decide themselves, and
+hashLists goes on behind the lists that the table holds already, so the next fragment does not hash them again.
+The merged page is the same. It differs only at a single boundary input, by at most one extra constant-time
+step."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "encodeCommonNumbers"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The mutant stores one more value behind those of the joined lists, in an array that has room for it, and pack
+below takes the first lanes.joinedLists values only. The number it looks up belongs to a list of this page or to
+one whose common list begin has cleared, so the lookup stays in its arrays. The image is the same. It differs
+only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.io.SegmentXxh3"
+method = "hash"
+descriptor = "(Ljava/lang/foreign/MemorySegment;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [74]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """When the stripes fill the last block the mutant enters the loop once more with done equal to stripes. The number
+of stripes of that block is 0, so the inner loop reads nothing, and the sums are scrambled only for 16 stripes.
+No sum changes and the hash is the same. It differs only at a single boundary input, by at most one extra
+constant-time step."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryJoiner"
+method = "isAlike"
+descriptor = "(Lio/sirix/page/NodeHistoryJoiner$Revisions;Lio/sirix/page/NodeHistoryJoiner$Revisions;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [82]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The branch in front of it has taken every pair without a difference, so difference is never 0 here, and "> 0"
+and ">= 0" step back in the same list."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryJoiner"
+method = "isWorthIt"
+descriptor = "(Lio/sirix/page/NodeHistoryEncoder;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [57]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """split returns the number of own revisions, of which the first revision of the list is always one, or -1. It
+never returns 0, so "> 0" and ">= 0" accept the same lists."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryJoiner"
+method = "isWorthIt"
+descriptor = "(Lio/sirix/page/NodeHistoryEncoder;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [92]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """splitBefore is -1 or a result of split, which is at least 1 or -1, because the first revision of a list is
+always an own one. It is never 0, so "> 0" and ">= 0" choose the same number."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryJoiner"
+method = "split"
+descriptor = "(Lio/sirix/page/NodeHistoryJoiner$Revisions;Lio/sirix/page/NodeHistoryJoiner$Revisions;I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Either count. A decoded list has at least one revision or the count -1. A common list that was built from alike
+lists has one at least as well: each of the chosen lists shares four of its last eight revisions with one of
+them, so one of those eight belongs to half of them. The count is never 0, so "< 0" and "<= 0" refuse the same
+lists."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryJoiner"
+method = "split"
+descriptor = "(Lio/sirix/page/NodeHistoryJoiner$Revisions;Lio/sirix/page/NodeHistoryJoiner$Revisions;I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [8]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """Either count. A decoded list has at least one revision or the count -1. A common list that was built from alike
+lists has one at least as well: each of the chosen lists shares four of its last eight revisions with one of
+them, so one of those eight belongs to half of them. The count is never 0, so "< 0" and "<= 0" refuse the same
+lists."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryJoiner"
+method = "splitAll"
+descriptor = "(Lio/sirix/page/NodeHistoryEncoder;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [85]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """split returns the number of own revisions, of which the first revision of the list is always one, or -1. It
+never returns 0, so "< 0" and "<= 0" pass over the same lists."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryCommonLists"
+method = "of"
+descriptor = "(Ljava/lang/foreign/MemorySegment;)Lio/sirix/page/NodeHistoryCommonLists;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [45]
+description = "Replaced Unsigned Shift Right with Shift Left"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """The mutant hands count an end of from * 2^32 instead of the end of the list. count uses the end only to refuse a
+number of revisions that the bytes cannot hold. A page with such a list is refused when it is read
+(NodeHistoryFrame.requireIntact), and a page that was merged has its lists from the encoder, so every number
+that arrives here is one the bytes can hold, and the larger end accepts it as well. from is behind the header of
+the frame and never 0. The result and the work are the same."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryJoiner$Revisions"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;II)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [26]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
+justification = """RevisionListCodec.count returns at least 1 or -1, never 0, so "> 0" and ">= 0" decode the same lists."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "placeOf"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [29]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """A step of the hash becomes (hash - x) * factor instead of (hash + x) * factor.
+For a fixed remainder both are one-to-one in hash and in x, because the factor is odd, so they
+tell the same lists apart. The number is only where the search in the table starts: insertion and
+search share it, equalsList or equalsWaiting alone decides which list is found, and the page image
+is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
+that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
+one subtraction instead of one addition."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "encodeLanes"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [100]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+justification = """For a page without packed lists the mutant calls encodeLongLists. Its loops have no list to go over, longBytes
+is 0 and so is the width of the ends, and HeapBits.pack stores no byte for one value of width 0.
+commonNumberWidth is 0 as well. The image is the same. It differs only at a single boundary input, by at most
+one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "readLongNodeHistory"
+descriptor = "(J)Lio/sirix/node/interfaces/DataRecord;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [38]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+justification = """An image of exactly the header goes on to longListInSlot. No packed or joined list has so short an image,
+because its packed gaps take at least a byte, so the kind or the form differs there or the empty list is
+refused, and the result is null as well. The general way reads the slot then. It differs only at a single
+boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "writeNodeHistoryImages"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [21]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+justification = """writeRecordImage returns the bytes of the image it wrote, or minus the bytes of the image it had no room for. An
+image has at least the byte of its kind, so the result is never 0, and "< 0" and "<= 0" choose the same way for
+every entry."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "writeNodeHistoryImages"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [124]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+justification = """When the copies end exactly at the wanted bytes the mutant copies once more, and Math.min(done, bytes - done) is
+0 bytes then. The page is the same. It differs only at a single boundary input, by at most one extra constant-
+time step."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [53]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+test = "io.sirix.page.NodeHistoryLookupAllocationBudgetTest#longListsAreReadWithVectorsOnlyOnceAProcessIsWarm"
+justification = """The mutant reads long lists with vectors before the process is warm, and without them once it is. The revisions
+are the same either way, so no test of the result can tell. While a process is cold a vector operation allocates
+its vectors. The clean-fork allocation test, which runs outside the PIT lane because coverage instrumentation
+distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+diff --git a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+--- a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+@@ -404,7 +404,7 @@
+     at += varintBytes(first);
+     revisions[0] = (int) first;
+     final boolean vectors =
+-        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.NATIVE;
++        count >= LEAST_FOR_VECTORS && !BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.NATIVE;
+     long revision = first;
+     for (int block = 1; block < count;) {
+       final int rest = count - block;
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.NodeHistoryLookupAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest
+
+NodeHistoryLookupAllocationBudgetTest > longListsAreReadWithVectorsOnlyOnceAProcessIsWarm() FAILED
+    org.opentest4j.AssertionFailedError: expected: <3225600> but was: <255705600>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:673)
+        at app//io.sirix.page.NodeHistoryLookupAllocationBudgetTest.longListsAreReadWithVectorsOnlyOnceAProcessIsWarm(NodeHistoryLookupAllocationBudgetTest.java:118)
+
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+3 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
+
+BUILD FAILED in 8s
+6 actionable tasks: 2 executed, 4 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
+sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [51]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+test = "io.sirix.page.NodeHistoryLookupAllocationBudgetTest#longListsAreReadWithVectorsOnlyOnceAProcessIsWarm"
+justification = """The mutant leaves the vectors out where the processor has them. The revisions are the same either way, so no
+test of the result can tell. The warm process then pays the loop over single words for every long list. The
+clean-fork allocation test, which runs outside the PIT lane because coverage instrumentation distorts allocation
+counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+diff --git a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+--- a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+@@ -404,7 +404,7 @@
+     at += varintBytes(first);
+     revisions[0] = (int) first;
+     final boolean vectors =
+-        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.NATIVE;
++        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && !RevisionGapVectors.NATIVE;
+     long revision = first;
+     for (int block = 1; block < count;) {
+       final int rest = count - block;
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.NodeHistoryLookupAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+NodeHistoryLookupAllocationBudgetTest > longListsAreReadWithVectorsOnlyOnceAProcessIsWarm() FAILED
+    org.opentest4j.AssertionFailedError: a warm process allocated 3225600 bytes, the lists 3225600 ==> expected: <true> but was: <false>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1210)
+        at app//io.sirix.page.NodeHistoryLookupAllocationBudgetTest.longListsAreReadWithVectorsOnlyOnceAProcessIsWarm(NodeHistoryLookupAllocationBudgetTest.java:121)
+
+3 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
+
+BUILD FAILED in 5s
+6 actionable tasks: 2 executed, 4 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
+sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJI[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [372]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "2909a9dc8eaa892b3f0eee7dd63cf55836e203ff"
+test = "io.sirix.page.NodeHistoryLookupAllocationBudgetTest#longListsAreReadWithVectorsOnlyOnceAProcessIsWarm"
+justification = """The mutant takes the vector code where the list was judged unfit for it, and the loop where it was judged fit.
+The revisions are the same either way, so no test of the result can tell. While a process is cold a vector
+operation allocates its vectors. The clean-fork allocation test, which runs outside the PIT lane because
+coverage instrumentation distorts allocation counts, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+diff --git a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+--- a/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java
+@@ -455,7 +455,7 @@
+           return false;
+         }
+       }
+-      if (vectors && held == BLOCK && width <= RevisionGapVectors.WIDEST) {
++      if (!vectors && held == BLOCK && width <= RevisionGapVectors.WIDEST) {
+         if (width <= RevisionGapVectors.WIDEST_OF_EIGHT) {
+           RevisionGapVectors.addGaps(source, lane, width, revisions, block, BLOCK, (int) revision);
+         } else {
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.NodeHistoryLookupAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+NodeHistoryLookupAllocationBudgetTest > longListsAreReadWithVectorsOnlyOnceAProcessIsWarm() FAILED
+    org.opentest4j.AssertionFailedError: expected: <3225600> but was: <255705600>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:673)
+        at app//io.sirix.page.NodeHistoryLookupAllocationBudgetTest.longListsAreReadWithVectorsOnlyOnceAProcessIsWarm(NodeHistoryLookupAllocationBudgetTest.java:118)
+
+3 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
+
+BUILD FAILED in 4s
+6 actionable tasks: 2 executed, 4 up-to-date'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
+sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "valueBucket"
+descriptor = "(JILio/sirix/api/StorageEngineReader;)Lio/sirix/node/ValueDictionaryValueBucketNode;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [19]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
+justification = """The check compares (firstId - 1) >>> 8 with the number of the bucket. Every ValueDictionaryValueBucketNode, one
+that was read from a page too, goes through its constructor, which refuses a firstId that is not 256 * k + 1 with k >= 0
+(VALUES_PER_BUCKET is 256). firstId - 1 is then 256 * k and firstId + 1 is 256 * k + 2. Neither leaves the int range,
+and both give k when shifted by 8, so the check accepts and refuses the same nodes in either form at the same cost."""
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "writeCollisionPlan"
+descriptor = "(Lio/sirix/index/projection/GlobalValueDictionaryRadix$CollisionTree;Lio/sirix/index/projection/GlobalValueDictionaryRadix$KeyCursor;Lio/sirix/api/StorageEngineWriter;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [63]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "69fd451e974f044f4f0a6581462468f68346654f"
+justification = """The depth of the left child is used by one check alone, which refuses a planned node at
+MAX_COLLISION_TREE_DEPTH or deeper. Every planned node comes from plannedCollision, which refuses a height above
+MAX_COLLISION_TREE_DEPTH, and a node at depth d has a root of height d + 1 at least. So d stays below the bound with
+"depth + 1", and with "depth - 1" it is smaller still: the check never fires in either form, and the keys, records and
+number of steps are the same."""
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "writeCollisionPlan"
+descriptor = "(Lio/sirix/index/projection/GlobalValueDictionaryRadix$CollisionTree;Lio/sirix/index/projection/GlobalValueDictionaryRadix$KeyCursor;Lio/sirix/api/StorageEngineWriter;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [74]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "69fd451e974f044f4f0a6581462468f68346654f"
+justification = """The depth of the right child is used by one check alone, which refuses a planned node at
+MAX_COLLISION_TREE_DEPTH or deeper. Every planned node comes from plannedCollision, which refuses a height above
+MAX_COLLISION_TREE_DEPTH, and a node at depth d has a root of height d + 1 at least. So d stays below the bound with
+"depth + 1", and with "depth - 1" it is smaller still: the check never fires in either form, and the keys, records and
+number of steps are the same."""
 
 [[mutant]]
 class = "io.sirix.diff.algorithm.fmse.EditScript"
@@ -2204,3 +4034,280 @@ read only if the reader is given a new source, which nobody can do here, and by 
 contract of StAX it does not close the source. The reader is garbage behind the call. No
 result, refusal, open file or allocation differs. The call keeps the contract of the
 interface."""
+
+# FMT-605: the totals of a part of one chunk, read where the chunk is stored.
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [773]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: a sum column wider than 64 bits holds the upper bits behind the lower 64. width > 64
+becomes >= 64, which differs only for a column of exactly 64 bits; the mutant then adds a field of 0
+bits to the upper word. TemporalAggregatePacking.fieldAt masks such a field to 0 and refuses it only if
+it starts behind the end of the chunk, but it starts where the column ends, and the length of the part
+was checked before. Answer, refusals and allocation are the same, and at this single width the mutant
+makes one extra constant-time step, the load of an empty field from the chunk already read."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "descend"
+descriptor = "(JLjava/util/List;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: a node begins with its identity and two links, and one load gives all three where they fit
+into 64 bits. headBits <= 64 becomes < 64, which differs only for a head of exactly 64 bits; the mutant then
+loads the identity alone and the link afterwards, as for wider heads, and both give the same values. The
+link starts inside the head, and the fields of the asked vectors, read before it, start behind the head, so
+no other chunk is read. At this single width the mutant makes one extra constant-time step for a
+node, the load of the link from a chunk already read."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "locate"
+descriptor = "([BJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [164]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-604: a part of up to 2,048 bytes is one chunk. bytes <= CHUNK_BYTES becomes <, which differs only
+for a part of exactly 2,048 bytes; the mutant then takes the count from chunkCount(2048) - 1, which is
+the same 0. No chunk is read, and at this single length the mutant makes one extra constant-time step,
+the division in chunkCount."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "vector"
+descriptor = "(JI)Lio/sirix/index/aggregate/TemporalAggregateParts$Vector;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [28]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: the start and the size of a vector lie next to each other, and one load gives both where
+they fit into 64 bits. startWidth + sizeWidth <= 64 becomes < 64, which differs only for a sum of exactly 64;
+the mutant then loads the size and, unless it is 0, the start, as for wider pairs, and gets the same two
+values. Both fields start at or behind the start of the one load, inside its 64 bits. At this single width
+the mutant makes one extra constant-time step for a vector, a second load."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "<init>"
+descriptor = "(II[Z[Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.IncrementsMutator"
+indexes = [51]
+description = "Changed increment from 1 to -1"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: withExtrema counts the lanes that keep extrema and is read in two places, both of which only
+compare it with 0. Counting down gives 0 for no such lane and a negative number for 1 to 16 lanes, so
+both comparisons have the same result for every declaration. The layout, the bytes and the work are
+the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "lengths"
+descriptor = "([BI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: beyond says by how many bytes a word of lengths would pass the end of the lengths. beyond <= 0
+becomes < 0, which differs only for beyond == 0, a word that ends with the lengths. Then fixed - 8 equals
+start, so the mutant loads the same word and shifts it by 0. The result is the same after one load
+in either form."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregatePacking"
+method = "fieldAt"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [75]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: a lent chunk has eight bytes or more, and a field that starts in its first bytes was answered
+before. Behind that answer bitOffset < 0 becomes <= 0, which differs only for the offset 0. That offset
+starts in byte 0, and byte 0 lies before the last seven bytes of every chunk of eight, so it never comes
+here. Answers, refusals and work are the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregatePacking"
+method = "fieldAt"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [108]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: only a field of no bits starts at the end of its chunk; a wider one was refused before.
+first < size becomes <=, which differs only there. The mutant then loads the last word of the chunk, and
+the mask of a field of no bits makes it 0, the answer without the load. At this one place the mutant
+makes one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
+method = "replaceNode"
+descriptor = "(Lio/sirix/api/xml/XmlNodeReadOnlyTrx;)Lio/sirix/api/xml/XmlNodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [154]
+description = "removed call to io/sirix/access/trx/node/xml/XmlNodeTrxImpl::checkName"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """TXN-921: the name comes from the cursor of a reader that stands on a stored namespace. Every stored
+namespace name passed the same checkName: insertNamespace and setName, the only two calls that store
+one, ask it before they store. So the check never refuses here, and without it insertNamespace asks it
+once more behind the removal. Answers and stored bytes are the same, with one test less."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"
+method = "copyNodeWithKey"
+descriptor = "(Lio/sirix/api/json/JsonNodeReadOnlyTrx;Lio/sirix/service/InsertPosition;)Lio/sirix/api/json/JsonNodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [131]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "6504635abb140023ee884f105478c004e3496883"
+justification = """TXN-921: a named object or array copied to a place for values is judged as a value without a name. The
+kind that the choice yields goes to validateCopyPosition alone. That method refuses the document and the
+unknown kind, asks whether the kind has a name, and nothing else of it, so OBJECT and ARRAY get the same
+answer at every place. JsonResourceCopy makes the copy from the kind of the source, not from this one."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "lengths"
+descriptor = "(Ljava/lang/foreign/MemorySegment;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f065e0b3ba802de0dd27bea26572e8c98b7d7a0e"
+justification = """FMT-601: the lengths of a lent chunk, read as those of an array. beyond <= 0 becomes < 0, which
+differs only for beyond == 0, a word that ends with the lengths. Then fixed - 8 equals start, so the
+mutant loads the same word and shifts it by 0. The result is the same after one load in either form."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Builder"
+method = "mergeOpened"
+descriptor = "(Lio/sirix/index/aggregate/TemporalAggregateParts$Part;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f065e0b3ba802de0dd27bea26572e8c98b7d7a0e"
+justification = """FMT-601: endpointCount > 1 becomes >= 1, which differs only for a part with exactly one endpoint. No
+writer stores one: every change adds at its start and takes the same away at its later end, and an
+endpoint without a difference is absent, so the differences of a part add up to 0 and it has no
+endpoint or two at least. For such bytes from elsewhere the answer and the refusals are the same, and
+the mutant allocates one row that it does not read, once for the part."""
+
+# TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
+[[mutant]]
+class = "io.sirix.index.path.summary.PathSummaryWriter"
+method = "adaptPathForRenamedOrMovedNode"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [64]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
+justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
+-1 for no child or the key of a child path node from the child lookup, and only path nodes
+below the document root are children: the document root has key 0 and is nobody's child. The
+lookup therefore never returns 0, and both comparisons take the same branch for every input."""
+
+# REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "isReadAsXml"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [211]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call is the one the compiler emits where the function resumes after its only
+suspension, the lookup of the stored type; only a null check and the return follow it. After a successful lookup
+the call does nothing. After a failed one the original throws, and the coroutine machinery resumes the
+caller with that exception. The mutant returns the Result.Failure object it was resumed with instead,
+and the machinery resumes the caller with Result.success(object), which for the inline class Result is
+that same failure: the caller's own throwOnFailure raises the same exception. Status, body and logged
+cause are equal; GetHandlerFormatTest.aFailedFormatLookupIsLoggedWithItsCause observes them for GET and
+HEAD and passes with the mutant. The report of this commit measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "requireReadable"
+descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [42]
+description = "removed call to io/sirix/api/NodeReadOnlyTrx::close"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call closes the reader opened only to learn whether the revision can be read.
+Both callers are in AbstractHeadHandler.head, inside database.use: closing the database closes the
+session, and that closes every reader still open on it, before the handler answers and also when it
+throws. The branch is taken only for a session that is not an InternalResourceSession; both sessions of
+the engine are one, so no request to the server reaches it. No status, header, body or persisted byte
+differs; the reader is released at the end of the same request instead of a few calls earlier. The
+report of this commit measured SURVIVED over 4 tests."""
+
+# QRY-806: the bounded wait of a query's scope for its running reads.
+[[mutant]]
+class = "io.sirix.access.ReadTransactionScope"
+method = "awaitTasks"
+descriptor = "(J)Ljava/util/List;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "adf6fdbc4592e81687c0b7f83aa5166b5e8370e7"
+justification = """QRY-806: the mutant enters the loop once more when exactly zero nanoseconds
+remain. TimeUnit.timedWait does nothing for a timeout of zero: it does not wait, does not leave the
+monitor and does not look at the interrupt flag. The loop then subtracts the time that has passed
+since the start, so it ends as soon as the clock has moved by one nanosecond. The set of running
+tasks cannot change meanwhile, because the monitor is held, so the returned names, the interrupt
+state and what is closed are the same. The path is only reached while a read outlasts its bound."""
+
+# FMT-249: the last number of a source that ends with it.
+[[mutant]]
+class = "io.sirix.node.MemorySegmentBytesIn"
+method = "readUnsignedLong"
+descriptor = "(I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "661230fe23f46ace438cfba9881617b98482ba22"
+justification = """The two differ at one input only: exactly eight bytes remain. The original then
+reads them with one load and masks what lies behind the number; the mutant takes the byte route that
+the method uses for fewer than eight bytes. Both return the same number for every width from 1 to 8,
+leave the position behind it and allocate nothing. Within CONV-201's boundary-step exception: a
+decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
+extra step there is a loop over at most eight bytes that are already in the same cache line or its
+neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.node.ByteArrayBytesIn"
+method = "readUnsignedLong"
+descriptor = "(I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "661230fe23f46ace438cfba9881617b98482ba22"
+justification = """The two differ at one input only: exactly eight bytes remain. The original then
+reads them with one load and masks what lies behind the number; the mutant takes the byte route that
+the method uses for fewer than eight bytes. Both return the same number for every width from 1 to 8,
+leave the position behind it and allocate nothing. Within CONV-201's boundary-step exception: a
+decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
+extra step there is a loop over at most eight bytes that are already in the same cache line or its
+neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""

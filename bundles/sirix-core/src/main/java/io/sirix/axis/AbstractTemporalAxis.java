@@ -49,7 +49,7 @@ public abstract class AbstractTemporalAxis<R extends NodeReadOnlyTrx & NodeCurso
    * @param nodeKey the node to move to
    * @return whether the reader now reads that node
    */
-  private static <T extends NodeReadOnlyTrx & NodeCursor> boolean movedTo(final T reader, final long nodeKey) {
+  protected static <T extends NodeReadOnlyTrx & NodeCursor> boolean movedTo(final T reader, final long nodeKey) {
     try {
       return reader.moveTo(nodeKey);
     } catch (final RuntimeException | Error failure) {

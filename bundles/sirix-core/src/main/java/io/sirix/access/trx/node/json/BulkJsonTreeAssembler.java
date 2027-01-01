@@ -17,7 +17,7 @@ import java.io.IOException;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.util.Arrays;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 
@@ -136,7 +136,7 @@ public final class BulkJsonTreeAssembler {
    */
   private final Long2ObjectOpenHashMap<Object2LongOpenHashMap<String>> pcrMemo = new Long2ObjectOpenHashMap<>();
 
-  private final Long2IntOpenHashMap pendingPathReferences = new Long2IntOpenHashMap();
+  private final Long2LongOpenHashMap pendingPathReferences = new Long2LongOpenHashMap();
 
   /** Key AFTER the last record boundary accounted to the epoch machinery. */
   private long epochAccountedUpToKey;
@@ -654,9 +654,9 @@ public final class BulkJsonTreeAssembler {
       pendingPathReferences.clear();
       return;
     }
-    for (final var iterator = pendingPathReferences.long2IntEntrySet().fastIterator(); iterator.hasNext();) {
+    for (final var iterator = pendingPathReferences.long2LongEntrySet().fastIterator(); iterator.hasNext();) {
       final var entry = iterator.next();
-      pathSummaryWriter.addReferences(entry.getLongKey(), entry.getIntValue());
+      pathSummaryWriter.addReferences(entry.getLongKey(), entry.getLongValue());
     }
     pendingPathReferences.clear();
   }

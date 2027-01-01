@@ -309,6 +309,7 @@ class JsonUpdate(location: Path) :
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
         document: Buffer, ctx: RoutingContext
     ) {
+        val json = textOf(document)
         val vertxContext = ctx.vertx().orCreateContext
 
         vertxContext.executeBlocking {
@@ -346,7 +347,7 @@ class JsonUpdate(location: Path) :
                             wtx.moveToFirstChild()
                         }
 
-                        val jsonReader = JsonShredder.createStringReader(document.toString(Charsets.UTF_8))
+                        val jsonReader = JsonShredder.createStringReader(json)
 
                         if (jsonReader.peek() != JsonToken.BEGIN_ARRAY && jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
                             insertScalar(insertionModeByName, wtx, jsonReader, commitMessage, commitTimestamp)

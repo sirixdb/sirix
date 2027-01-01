@@ -247,8 +247,10 @@ final class OverflowRecordOwnershipTest {
         final var storage = writer.getStorageEngineWriter();
         storage.asyncFlush();
         storage.awaitPendingAsyncFlush();
-        assertCarrierWritten(storage, key, false);
+        // TXN-314 holds the changed document tail and its overflow carriers on the first flush.
+        // Let it rest for one epoch so that the next flush can write its carriers.
         rotatePastFlushedPage(storage);
+        assertCarrierWritten(storage, key, false);
         assertValue(writer, unchangedKey, UNCHANGED);
         assertValue(writer, key, FLUSHED);
         writer.commit();
@@ -331,8 +333,9 @@ final class OverflowRecordOwnershipTest {
 
   private static void rotatePastFlushedPage(final StorageEngineWriter storage) {
     // The first flush can defer the document page until its side pages have been stored.
-    final long key = storage.getActualRevisionRootPage().getMaxNodeKeyInChangedNodesIndex() + 1;
-    storage.createRecord(new RevisionReferencesNode(key, new int[] {1}), IndexType.CHANGED_NODES, -1);
+    // The page of another index: a history of a node key that no node has yet.
+    final long key = storage.getActualRevisionRootPage().getMaxNodeKeyInRecordToRevisionsIndex() + 1;
+    storage.createRecord(new RevisionReferencesNode(key, new int[] {1}), IndexType.RECORD_TO_REVISIONS, 0);
     storage.asyncFlush();
     storage.awaitPendingAsyncFlush();
   }

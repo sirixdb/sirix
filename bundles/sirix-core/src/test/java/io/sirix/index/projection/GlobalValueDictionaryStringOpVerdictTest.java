@@ -8,13 +8,11 @@ import static io.sirix.utils.StringComparisonOracle.compareStrings;
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
-import io.sirix.page.NamePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
@@ -104,8 +102,7 @@ final class GlobalValueDictionaryStringOpVerdictTest {
         dictionary.intern(utf8, 0, utf8.length);
       }
       final var writer = wtx.getStorageEngineWriter();
-      final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-      headerKey = dictionary.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+      headerKey = dictionary.flush(writer);
       wtx.commit();
     }
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH);

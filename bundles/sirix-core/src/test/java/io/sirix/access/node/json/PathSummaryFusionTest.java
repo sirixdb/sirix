@@ -64,8 +64,8 @@ public final class PathSummaryFusionTest {
    * Walk the path summary and snapshot {@code (qname → references)} for level-1 entries. Asserts each
    * is registered with the canonical fused pathKind {@link NodeKind#OBJECT_NAMED_OBJECT}.
    */
-  private static Map<String, Integer> level1Refs(final PathSummaryReader summary) {
-    final Map<String, Integer> out = new HashMap<>();
+  private static Map<String, Long> level1Refs(final PathSummaryReader summary) {
+    final Map<String, Long> out = new HashMap<>();
     final Axis axis = new DescendantAxis(summary);
     while (axis.hasNext()) {
       axis.nextLong();
@@ -92,7 +92,7 @@ public final class PathSummaryFusionTest {
         wtx.commit();
       }
       try (final var summary = session.openPathSummary()) {
-        final Map<String, Integer> refs = level1Refs(summary);
+        final Map<String, Long> refs = level1Refs(summary);
         assertEquals(4, refs.size(),
             "expected exactly 4 level-1 path entries for the 4 fused primitive fields, got: " + refs);
         assertEquals(1, refs.get("s"), "string-valued field 's' refcount");
@@ -113,7 +113,7 @@ public final class PathSummaryFusionTest {
       }
       try (final var summary = session.openPathSummary()) {
         final Axis axis = new DescendantAxis(summary);
-        int nameRefs = -1;
+        long nameRefs = -1;
         while (axis.hasNext()) {
           axis.nextLong();
           final QNm name = summary.getName();
@@ -144,7 +144,7 @@ public final class PathSummaryFusionTest {
         wtx.commit();
       }
       try (final var summary = session.openPathSummary()) {
-        int kRefs = -1;
+        long kRefs = -1;
         final Axis axis = new DescendantAxis(summary);
         while (axis.hasNext()) {
           axis.nextLong();
@@ -344,8 +344,8 @@ public final class PathSummaryFusionTest {
       }
       try (final var summary = session.openPathSummary()) {
         final Axis axis = new DescendantAxis(summary);
-        Integer oldRefs = null;
-        Integer newRefs = null;
+        Long oldRefs = null;
+        Long newRefs = null;
         while (axis.hasNext()) {
           axis.nextLong();
           final QNm name = summary.getName();
@@ -362,7 +362,7 @@ public final class PathSummaryFusionTest {
         }
         assertNull(oldRefs,
             "after setObjectKeyName, the old 'oldName' path entry must be gone, but found refs=" + oldRefs);
-        assertEquals(Integer.valueOf(1), newRefs,
+        assertEquals(Long.valueOf(1), newRefs,
             "after setObjectKeyName, the new 'newName' path entry must hold the migrated reference");
       }
     }

@@ -3,6 +3,8 @@
  */
 package io.sirix.page;
 
+import java.util.List;
+import java.util.ArrayList;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.JsonTestHelper;
 import io.sirix.access.ResourceConfiguration;
@@ -11,12 +13,10 @@ import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
-import io.sirix.node.BytesOut;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.node.PooledBytesOut;
 import io.sirix.node.PooledGrowingSegment;
-import io.sirix.node.Utils;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -30,11 +30,9 @@ import java.util.SplittableRandom;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Wire and ownership coverage for the native HOT-leaf full-payload write path. */
+/** Wire and ownership coverage of the HOT-leaf write path over a reused sink. */
 final class HOTLeafPageNativeWireTest {
 
   private static final int SERIALIZATION_CAPACITY =
@@ -46,30 +44,19 @@ final class HOTLeafPageNativeWireTest {
   }
 
   @Test
-  void fullPayloadUsesExactSegmentWriteAndRetainsLegacyWire() {
+  void aReusedSinkKeepsNothingOfTheLeafBefore() {
     final ResourceConfiguration config = fullConfig("hot-leaf-native-wire");
     final HOTLeafPage pageA = populatedLeaf(256);
     final HOTLeafPage pageB = populatedLeaf(17);
     pageA.setCompleteDump(true);
 
-    try (TrackingMemorySegmentBytesOut actualSink = new TrackingMemorySegmentBytesOut(SERIALIZATION_CAPACITY)) {
-      final byte[] firstAWire = serialize(config, actualSink, pageA);
+    try (MemorySegmentBytesOut sink = new MemorySegmentBytesOut(SERIALIZATION_CAPACITY)) {
+      final byte[] firstAWire = serialize(config, sink, pageA);
+      assertArrayEquals(expectedWire(pageB, 0, 17), serialize(config, sink, pageB));
+      final byte[] secondAWire = serialize(config, sink, pageA);
 
-      assertEquals(1, actualSink.segmentWriteCount);
-      assertSame(pageA.slots(), actualSink.segmentSource,
-          "the serializer must pass the leaf-owned slot segment directly to BytesOut");
-      assertEquals(0L, actualSink.segmentSourceOffset);
-      assertEquals(pageA.getUsedSlotsSize(), actualSink.segmentLength,
-          "only the declared live slot prefix belongs on the wire");
-
-      serialize(config, actualSink, pageB);
-      final byte[] secondAWire = serialize(config, actualSink, pageA);
-
-      assertEquals(3, actualSink.segmentWriteCount);
-      assertSame(pageA.slots(), actualSink.segmentSource);
       assertArrayEquals(firstAWire, secondAWire, "A/B/A reuse must not retain page B's bounds or payload");
-      assertArrayEquals(serializeWithHeapPayload(config, pageA), secondAWire,
-          "the native bulk write must not change the V0 HOT-leaf wire layout");
+      assertArrayEquals(expectedWire(pageA, 0, 256), secondAWire);
     } finally {
       pageB.close();
       pageA.close();
@@ -77,28 +64,25 @@ final class HOTLeafPageNativeWireTest {
   }
 
   @Test
-  void sparsePayloadAbaUsesDirectSlotRangesAndRetainsLegacyWire() {
+  void sparsePayloadHoldsTheDirtyEntriesOnly() {
     final ResourceConfiguration config = slidingConfig("hot-leaf-native-sparse-wire");
     final HOTLeafPage baseA = populatedLeaf(64);
     final HOTLeafPage baseB = populatedLeaf(64);
     final HOTLeafPage pageA = baseA.copy();
     final HOTLeafPage pageB = baseB.copy();
 
-    try (TrackingMemorySegmentBytesOut sink = new TrackingMemorySegmentBytesOut(SERIALIZATION_CAPACITY)) {
+    try (MemorySegmentBytesOut sink = new MemorySegmentBytesOut(SERIALIZATION_CAPACITY)) {
       assertTrue(pageA.put(keyOf(64), valueOf(64)));
       for (int i = 64; i < 96; i++) {
         assertTrue(pageB.put(keyOf(i), valueOf(i)));
       }
 
       final byte[] firstAWire = serialize(config, sink, pageA);
-      serialize(config, sink, pageB);
+      assertArrayEquals(expectedWire(pageB, 64, 96), serialize(config, sink, pageB));
       final byte[] secondAWire = serialize(config, sink, pageA);
 
-      assertEquals(34, sink.segmentWriteCount, "sparse serialization must issue one exact segment copy per dirty slot");
-      assertSame(pageA.slots(), sink.segmentSource);
-      assertArrayEquals(firstAWire, secondAWire, "A/B/A reuse must not retain page B's packed offsets or payload");
-      assertArrayEquals(serializeWithHeapPayload(config, pageA), secondAWire,
-          "the direct two-pass sparse encoding must retain the packed V0 wire");
+      assertArrayEquals(firstAWire, secondAWire, "A/B/A reuse must not retain page B's entries");
+      assertArrayEquals(expectedWire(pageA, 64, 65), secondAWire);
     } finally {
       pageB.close();
       pageA.close();
@@ -128,10 +112,10 @@ final class HOTLeafPageNativeWireTest {
       final byte[] pageBWire = serialize(config, sink, pageB);
       final byte[] secondAWire = serialize(config, sink, pageA);
 
-      assertArrayEquals(serializeWithHeapPayload(config, pageB), pageBWire,
-          "allocation-free large-prefix sort must retain the legacy signed-long wire order");
+      assertArrayEquals(expectedWire(pageB, 0, 8), pageBWire,
+          "allocation-free large-prefix sort must keep the signed-long wire order");
       assertArrayEquals(firstAWire, secondAWire, "A/B/A scratch reuse must ignore page B's stale sorted-key tail");
-      assertArrayEquals(serializeWithHeapPayload(config, pageA), secondAWire,
+      assertArrayEquals(expectedWire(pageA, 0, 8), secondAWire,
           "reusable primitive key scratch must retain deterministic signed-long ordering");
 
       coldPage = (HOTLeafPage) new PagePersister().deserializePage(config, Bytes.wrapForRead(secondAWire),
@@ -198,12 +182,12 @@ final class HOTLeafPageNativeWireTest {
     HOTLeafPage coldPage = null;
 
     try {
-      PageKind.serializeHOTLeaf(config, sink, page, 0);
+      PageKind.HOT_LEAF_PAGE.serializePage(config, sink, page, SerializationType.DATA);
       final byte[] firstWire = sink.toByteArray();
 
       // The second pass reuses the already-sized sink: this is the recurring pinned-spill shape.
       sink.clear();
-      PageKind.serializeHOTLeaf(config, sink, page, 0);
+      PageKind.HOT_LEAF_PAGE.serializePage(config, sink, page, SerializationType.DATA);
       assertEquals(firstWire.length, sink.position());
 
       // writeSegment is a synchronous copy, not an ownership hand-off. Reusing both source and sink
@@ -234,7 +218,7 @@ final class HOTLeafPageNativeWireTest {
   }
 
   @Test
-  void bulkSlotOffsetsReadLegacyWireAtEveryAlignment() throws IOException {
+  void aLeafReadsBackAtEveryAlignment() throws IOException {
     final ResourceConfiguration config = fullConfig("hot-leaf-bulk-offsets");
     for (final int count : new int[] {0, 1, HOTLeafPage.MAX_ENTRIES - 1, HOTLeafPage.MAX_ENTRIES}) {
       final HOTLeafPage original = new HOTLeafPage(17L, 23, IndexType.PROJECTION);
@@ -243,7 +227,7 @@ final class HOTLeafPageNativeWireTest {
           assertTrue(original.put(keyOf(i), Arrays.copyOf(valueOf(i), 1 + i % 23)));
         }
         original.setCompleteDump(true);
-        final byte[] wire = serializeWithHeapPayload(config, original);
+        final byte[] wire = serialize(config, original);
         assertDecodedLeaf(config, original, new ByteArrayBytesIn(wire), wire.length);
 
         try (Arena arena = Arena.ofConfined()) {
@@ -269,8 +253,8 @@ final class HOTLeafPageNativeWireTest {
     try {
       assertTrue(changed.put(keyOf(64), valueOf(64)));
       assertEquals(1, changed.getDirtyEntryCount());
-      final byte[] sparseWire = serializeWithHeapPayload(config, changed);
-      final byte[] nextWire = serializeWithHeapPayload(config, base);
+      final byte[] sparseWire = serialize(config, changed);
+      final byte[] nextWire = serialize(config, base);
       final byte[] stream = Arrays.copyOf(sparseWire, sparseWire.length + nextWire.length);
       System.arraycopy(nextWire, 0, stream, sparseWire.length, nextWire.length);
       try (HOTLeafPage sparse = (HOTLeafPage) new PagePersister().deserializePage(config,
@@ -294,30 +278,12 @@ final class HOTLeafPageNativeWireTest {
     }
   }
 
-  @Test
-  void truncatedSlotOffsetsAreRejectedByBulkAndScalarReaders() {
-    final ResourceConfiguration config = fullConfig("hot-leaf-truncated-offsets");
-    final HOTLeafPage original = populatedLeaf(17);
-    try {
-      final byte[] wire = serializeWithHeapPayload(config, original);
-      final byte[] truncated = Arrays.copyOf(wire, wire.length - original.getUsedSlotsSize() - 1);
-      final BytesIn<?>[] sources =
-          {new ByteArrayBytesIn(truncated), new MemorySegmentBytesIn(MemorySegment.ofArray(truncated))};
-      for (final BytesIn<?> source : sources) {
-        assertThrows(IllegalStateException.class,
-            () -> new PagePersister().deserializePage(config, source, SerializationType.DATA));
-      }
-    } finally {
-      original.close();
-    }
-  }
-
   private static void assertDecodedLeaf(final ResourceConfiguration config, final HOTLeafPage original,
       final BytesIn<?> source, final long expectedPosition) throws IOException {
     final HOTLeafPage decoded =
         (HOTLeafPage) new PagePersister().deserializePage(config, source, SerializationType.DATA);
     try {
-      assertEquals(expectedPosition, source.position(), "read exactly the offsets and the following payload");
+      assertEquals(expectedPosition, source.position(), "read exactly this image");
       assertEquals(original.getEntryCount(), decoded.getEntryCount());
       assertEquals(original.isCompleteDump(), decoded.isCompleteDump());
       for (int i = 0; i < original.getEntryCount(); i++) {
@@ -332,71 +298,30 @@ final class HOTLeafPageNativeWireTest {
   private static byte[] serialize(final ResourceConfiguration config, final MemorySegmentBytesOut sink,
       final HOTLeafPage page) {
     sink.clear();
-    PageKind.serializeHOTLeaf(config, sink, page, 0);
+    PageKind.HOT_LEAF_PAGE.serializePage(config, sink, page, SerializationType.DATA);
     return sink.toByteArray();
   }
 
-  private static byte[] serializeWithHeapPayload(final ResourceConfiguration config, final HOTLeafPage page) {
+  private static byte[] serialize(final ResourceConfiguration config, final HOTLeafPage page) {
     try (MemorySegmentBytesOut sink = new MemorySegmentBytesOut(SERIALIZATION_CAPACITY)) {
-      final boolean hasSegmentReferences = page.segmentRefCount() > 0;
-      sink.writeByte(PageKind.HOT_LEAF_PAGE.getID());
-      final int flags = (hasSegmentReferences
-          ? 1
-          : 0)
-          | (page.getEntryCount() == 0
-              ? 0
-              : 4);
-      PageKind.writeVersionAndFlags(sink, (byte) flags);
-      Utils.putVarLong(sink, page.getPageKey());
-      sink.writeInt(page.getRevision());
-      sink.writeByte(page.getIndexType().getID());
-
-      final byte[] prefix = page.getCommonPrefix();
-      final int prefixLength = page.getCommonPrefixLen();
-      sink.writeShort((short) prefixLength);
-      sink.write(prefix, 0, prefixLength);
-
-      final boolean sparseEmit =
-          config.versioningType != VersioningType.FULL && page.getCompletePageRef() != null && page.hasDirty();
-      if (sparseEmit) {
-        final int dirtyCount = page.getDirtyEntryCount();
-        final int dirtyBytes = page.getDirtyEntriesUsedSize();
-        sink.writeInt(page.isCompleteDump()
-            ? dirtyCount | 0x80000000
-            : dirtyCount);
-        sink.writeInt(dirtyBytes);
-
-        final byte[] packedPayload = new byte[dirtyBytes];
-        final int[] packedOffsets = new int[dirtyCount];
-        assertEquals(dirtyBytes, page.packDirtyEntries(packedPayload, packedOffsets));
-        for (int i = 0; i < dirtyCount; i++) {
-          sink.writeShort((short) packedOffsets[i]);
-        }
-        sink.write(packedPayload);
-      } else {
-        sink.writeInt(page.isCompleteDump()
-            ? page.getEntryCount() | 0x80000000
-            : page.getEntryCount());
-        sink.writeInt(page.getUsedSlotsSize());
-        for (int i = 0; i < page.getEntryCount(); i++) {
-          sink.writeShort((short) page.getSlotOffset(i));
-        }
-
-        final byte[] slotPayload = new byte[page.getUsedSlotsSize()];
-        MemorySegment.copy(page.slots(), ValueLayout.JAVA_BYTE, 0L, slotPayload, 0, slotPayload.length);
-        sink.write(slotPayload);
-      }
-
-      if (hasSegmentReferences) {
-        final long[] keys = page.overflowPageRefKeysSorted();
-        Utils.putVarLong(sink, keys.length);
-        for (final long key : keys) {
-          sink.writeLong(key);
-          sink.writeLong(page.getPageReference(key).getKey());
-        }
-      }
-      return sink.toByteArray();
+      return serialize(config, sink, page);
     }
+  }
+
+  /** The image of the entries {@code from} to {@code to} of a page, by the reference codec. */
+  private static byte[] expectedWire(final HOTLeafPage page, final int from, final int to) {
+    final List<HOTLeafReferenceCodec.Entry> entries = new ArrayList<>();
+    for (int i = from; i < to; i++) {
+      entries.add(new HOTLeafReferenceCodec.Entry(keyOf(i), valueOf(i)));
+    }
+    final long[] keys = page.overflowPageRefKeysSorted();
+    final long[] pairs = new long[2 * keys.length];
+    for (int i = 0; i < keys.length; i++) {
+      pairs[2 * i] = keys[i];
+      pairs[2 * i + 1] = page.getPageReference(keys[i]).getKey();
+    }
+    return HOTLeafReferenceCodec.encode(IndexType.PROJECTION, page.getPageKey(), page.getRevision(),
+        page.getCommonPrefixLen(), entries, page.isCompleteDump(), pairs, HOTLeafReferenceCodec.KeyForm.CHOSEN);
   }
 
   private static void addDurableSideReference(final HOTLeafPage page, final long compositeKey, final long durableKey) {
@@ -449,26 +374,5 @@ final class HOTLeafPageNativeWireTest {
                                                                                   .versioningApproach(
                                                                                       VersioningType.SLIDING_SNAPSHOT)
                                                                                   .build();
-  }
-
-  private static final class TrackingMemorySegmentBytesOut extends MemorySegmentBytesOut {
-    private int segmentWriteCount;
-    private MemorySegment segmentSource;
-    private long segmentSourceOffset;
-    private long segmentLength;
-
-    private TrackingMemorySegmentBytesOut(final int initialCapacity) {
-      super(initialCapacity);
-    }
-
-    @Override
-    public BytesOut<MemorySegment> writeSegment(final MemorySegment source, final long sourceOffset,
-        final long length) {
-      segmentWriteCount++;
-      segmentSource = source;
-      segmentSourceOffset = sourceOffset;
-      segmentLength = length;
-      return super.writeSegment(source, sourceOffset, length);
-    }
   }
 }

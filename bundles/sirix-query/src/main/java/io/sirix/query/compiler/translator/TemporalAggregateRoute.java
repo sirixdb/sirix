@@ -14,6 +14,7 @@ import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.sequence.ItemSequence;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.index.changelog.ChangeLogGroupKey;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.index.Indexes;
@@ -44,8 +45,6 @@ import io.sirix.query.scan.SirixVectorizedExecutor;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -239,11 +238,13 @@ public final class TemporalAggregateRoute {
     final long coordinate = DomainHolder.DOMAIN.point(point.instant());
     final TemporalAggregateParts parts = new TemporalAggregateParts(spec, DomainHolder.DOMAIN.height());
     final PointReader points = parts.reader(storage.parts());
+    final Asked asked = Asked.of(request, lanes);
     final boolean admitted = storage.groups(sourceRows, (key, group) -> {
       if (group.rows() == 0) {
         return;
       }
-      final AggregateSummary summary = points.point(group.parts(), coordinate);
+      final AggregateSummary summary =
+          points.point(group.parts(), coordinate, null, asked.counted, asked.added, asked.extremes);
       if (summary.count() == 0) {
         return;
       }
@@ -302,11 +303,13 @@ public final class TemporalAggregateRoute {
     final long[] keys = new long[groups.length];
     final boolean[] present = new boolean[groups.length];
     final boolean[] supported = {true};
+    final Asked asked = Asked.of(request, lanes);
     final boolean admitted = storage.groups(sourceRows, (key, group) -> {
       if (!supported[0] || group.rows() == 0) {
         return;
       }
-      final AggregateSummary summary = points.point(group.parts(), coordinate);
+      final AggregateSummary summary =
+          points.point(group.parts(), coordinate, null, asked.counted, asked.added, asked.extremes);
       if (summary.count() == 0) {
         return;
       }
@@ -349,21 +352,19 @@ public final class TemporalAggregateRoute {
   }
 
   private static boolean readIntegralGroupKeys(final byte[] key, final long[] keys, final boolean[] present) {
-    final ByteBuffer buffer = ByteBuffer.wrap(key);
-    if (buffer.get() != 1) {
-      throw new IllegalStateException("Invalid temporal group key");
-    }
+    int offset = ChangeLogGroupKey.first(key);
     for (int index = 0; index < keys.length; index++) {
-      final byte kind = buffer.get();
-      if (kind != 0 && kind != 1) {
+      final int kind = ChangeLogGroupKey.kind(key, offset);
+      if (kind != ChangeLogGroupKey.MISSING && kind != ChangeLogGroupKey.INTEGER) {
         return false;
       }
-      present[index] = kind == 1;
-      keys[index] = kind == 1
-          ? buffer.getLong()
+      present[index] = kind == ChangeLogGroupKey.INTEGER;
+      keys[index] = present[index]
+          ? ChangeLogGroupKey.longAt(key, offset)
           : 0;
+      offset = ChangeLogGroupKey.end(key, offset);
     }
-    if (buffer.hasRemaining()) {
+    if (offset != key.length) {
       throw new IllegalStateException("Trailing temporal group key bytes");
     }
     return true;
@@ -400,11 +401,13 @@ public final class TemporalAggregateRoute {
       final long sourceRows = point.document().getResourceSession().getResourceConfig().storeChildCount()
           ? array.getChildCount()
           : ((JsonDBArray) point.document()).length().longValue();
+      final Asked asked = Asked.of(request, lanes);
       final boolean admitted = storage.groups(sourceRows, (key, group) -> {
         if (group.rows() == 0 && !tail.contains(key)) {
           return;
         }
-        final AggregateSummary summary = tail.point(storage.parts(), group.parts(), key, coordinate);
+        final AggregateSummary summary =
+            tail.point(storage.parts(), group.parts(), key, coordinate, asked.counted, asked.added, asked.extremes);
         collectGroup(results, summary, key, spec, groups);
       });
       if (!admitted) {
@@ -412,10 +415,43 @@ public final class TemporalAggregateRoute {
       }
       for (final byte[] key : tail.keys()) {
         if (storage.get(key) == null) {
-          collectGroup(results, tail.point(storage.parts(), new long[0], key, coordinate), key, spec, groups);
+          collectGroup(results,
+              tail.point(storage.parts(), new long[0], key, coordinate, asked.counted, asked.added, asked.extremes),
+              key, spec, groups);
         }
       }
       return servedGroups(request, groups, lanes, results);
+    }
+  }
+
+  /**
+   * What a request asks of the lanes, one bit for each lane: the stored parts are read for nothing
+   * else (FMT-605).
+   *
+   * @param counted the lanes whose number of present values is returned
+   * @param added the lanes whose sum is returned
+   * @param extremes the lanes whose minimum or maximum is returned
+   */
+  private record Asked(long counted, long added, long extremes) {
+    private static Asked of(final RoutedGroupRequest request, final int[] lanes) {
+      long counted = 0;
+      long added = 0;
+      long extremes = 0;
+      for (int index = 0; index < lanes.length; index++) {
+        final int lane = lanes[index];
+        if (lane < 0) {
+          // The number of records, which every answer has.
+          continue;
+        }
+        final long bit = 1L << lane;
+        switch (request.funcs()[index]) {
+          case "count" -> counted |= bit;
+          case "sum" -> added |= bit;
+          case "min", "max" -> extremes |= bit;
+          default -> throw new IllegalStateException("Unadmitted aggregate function");
+        }
+      }
+      return new Asked(counted, added, extremes);
     }
   }
 
@@ -602,31 +638,20 @@ public final class TemporalAggregateRoute {
   }
 
   private static Sequence[] groupValues(final byte[] key, final int columns) {
-    final ByteBuffer buffer = ByteBuffer.wrap(key);
-    if (buffer.get() != 1) {
-      throw new IllegalStateException("Invalid temporal group key");
-    }
     final Sequence[] values = new Sequence[columns];
+    int offset = ChangeLogGroupKey.first(key);
     for (int i = 0; i < columns; i++) {
-      values[i] = switch (buffer.get()) {
-        case 0 -> null;
-        case 1 -> new Int64(buffer.getLong());
-        case 2 -> {
-          final int length = buffer.getInt();
-          if (length < 0 || length > buffer.remaining()) {
-            throw new IllegalStateException("Invalid temporal group string");
-          }
-          final byte[] utf8 = new byte[length];
-          buffer.get(utf8);
-          yield new Str(new String(utf8, StandardCharsets.UTF_8));
-        }
-        case 3 -> buffer.get() == 0
-            ? Bool.FALSE
-            : Bool.TRUE;
-        default -> throw new IllegalStateException("Invalid temporal group value kind");
+      values[i] = switch (ChangeLogGroupKey.kind(key, offset)) {
+        case ChangeLogGroupKey.MISSING -> null;
+        case ChangeLogGroupKey.INTEGER -> new Int64(ChangeLogGroupKey.longAt(key, offset));
+        case ChangeLogGroupKey.STRING -> new Str(ChangeLogGroupKey.stringAt(key, offset));
+        default -> ChangeLogGroupKey.booleanAt(key, offset)
+            ? Bool.TRUE
+            : Bool.FALSE;
       };
+      offset = ChangeLogGroupKey.end(key, offset);
     }
-    if (buffer.hasRemaining()) {
+    if (offset != key.length) {
       throw new IllegalStateException("Trailing temporal group key bytes");
     }
     return values;

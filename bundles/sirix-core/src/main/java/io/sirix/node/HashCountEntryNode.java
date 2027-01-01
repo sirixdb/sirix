@@ -22,11 +22,10 @@
 package io.sirix.node;
 
 import io.sirix.utils.ToStringHelper;
-import java.util.Objects;
 import io.sirix.node.interfaces.DataRecord;
 
 /**
- * Hash entry node.
+ * The number of nodes of a revision that carry one name (FMT-502).
  *
  * @author Johannes Lichtenberger <a href="mailto:lichtenberger.johannes@gmail.com">mail</a>
  *
@@ -35,15 +34,15 @@ public final class HashCountEntryNode implements DataRecord {
 
   private final long nodeKey;
 
-  private int value;
+  private long value;
 
   /**
    * Constructor.
    *
    * @param nodeKey the node key
-   * @param value the String value
+   * @param value the number of nodes
    */
-  public HashCountEntryNode(final long nodeKey, final int value) {
+  public HashCountEntryNode(final long nodeKey, final long value) {
     this.nodeKey = nodeKey;
     this.value = value;
   }
@@ -53,34 +52,43 @@ public final class HashCountEntryNode implements DataRecord {
     return NodeKind.HASH_NAME_COUNT_TO_NAME_ENTRY;
   }
 
-  public int getValue() {
+  public long getValue() {
     return value;
   }
 
+  /**
+   * Counts one more node.
+   *
+   * @return this record
+   * @throws ArithmeticException if the count would pass {@link Long#MAX_VALUE}; it is then unchanged
+   */
   public HashCountEntryNode incrementValue() {
-    value++;
+    value = Math.incrementExact(value);
     return this;
   }
 
   /**
    * Batched form of {@link #incrementValue()} for delta application; {@code delta} must be positive.
    */
-  public HashCountEntryNode incrementValueBy(final int delta) {
+  public HashCountEntryNode incrementValueBy(final long delta) {
     if (delta <= 0) {
       throw new IllegalArgumentException("delta must be positive: " + delta);
     }
-    value += delta;
+    value = Math.addExact(value, delta);
     return this;
   }
 
   public HashCountEntryNode decrementValue() {
+    if (value <= 0) {
+      throw new IllegalStateException("The name is not in use: " + value);
+    }
     value--;
     return this;
   }
 
   @Override
   public int hashCode() {
-    return Integer.hashCode(value);
+    return Long.hashCode(value);
   }
 
   @Override
@@ -88,7 +96,7 @@ public final class HashCountEntryNode implements DataRecord {
     if (!(obj instanceof HashCountEntryNode other))
       return false;
 
-    return Objects.equals(value, other.value);
+    return value == other.value;
   }
 
   @Override

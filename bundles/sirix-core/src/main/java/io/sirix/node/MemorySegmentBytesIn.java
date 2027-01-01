@@ -44,6 +44,16 @@ public class MemorySegmentBytesIn implements BytesIn<MemorySegment> {
   }
 
   @Override
+  public long readUnsignedLong(final int width) {
+    if (memorySegment.byteSize() - position >= Long.BYTES) {
+      final long value = SegmentAccess.getLongLE(memorySegment, position);
+      position += width;
+      return value & (-1L >>> ((Long.BYTES - width) * Byte.SIZE));
+    }
+    return BytesIn.super.readUnsignedLong(width);
+  }
+
+  @Override
   public byte readByte() {
     byte value = SegmentAccess.getByte(memorySegment, position);
     position += Byte.BYTES;
@@ -79,7 +89,7 @@ public class MemorySegmentBytesIn implements BytesIn<MemorySegment> {
   @Override
   public BigInteger readBigInteger() {
     int length = readInt();
-    if (length < 0) {
+    if (length <= 0 || length > remaining()) {
       throw new IllegalStateException("Invalid BigInteger length: " + length);
     }
     byte[] bytes = new byte[length];
@@ -93,7 +103,7 @@ public class MemorySegmentBytesIn implements BytesIn<MemorySegment> {
     if (length == -1) {
       return null;
     }
-    if (length < 0) {
+    if (length < 0 || length > remaining()) {
       throw new IllegalStateException("Invalid string length: " + length);
     }
     byte[] bytes = new byte[length];

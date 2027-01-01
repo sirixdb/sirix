@@ -40,6 +40,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public final class JsonShredderTest {
 
@@ -64,10 +65,14 @@ public final class JsonShredderTest {
     JsonTestHelper.deleteEverything();
   }
 
+  /** TXN-921: a bare word is no JSON; a reader that takes it takes a long number for a string too. */
   @Test
-  public void test() throws IOException {
-    try (final var jsonStringReader = JsonShredder.createStringReader("test")) {
-      assertEquals("test", jsonStringReader.nextString());
+  public void aStringReaderReadsJsonOnly() throws IOException {
+    try (final var quoted = JsonShredder.createStringReader("\"test\"")) {
+      assertEquals("test", quoted.nextString());
+    }
+    try (final var bare = JsonShredder.createStringReader("test")) {
+      assertThrows(IOException.class, bare::nextString);
     }
   }
 

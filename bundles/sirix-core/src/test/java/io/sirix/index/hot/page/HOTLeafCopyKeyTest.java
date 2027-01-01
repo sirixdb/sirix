@@ -6,7 +6,7 @@ package io.sirix.index.hot.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.page.HOTLeafPackingPolicy;
+import io.sirix.page.HOTLeafFrames;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import org.junit.jupiter.api.Test;
@@ -36,7 +36,7 @@ final class HOTLeafCopyKeyTest {
         assertTrue(leaf.put(key, new byte[] {(byte) 0xEE, key[key.length - 1]}));
       }
       check(leaf);
-      final byte[] frame = HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES);
+      final byte[] frame = HOTLeafFrames.write(CONFIG, leaf);
       try (HOTLeafPage stored = (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(frame),
           SerializationType.DATA)) {
         assertTrue(stored.hasPackedBody());

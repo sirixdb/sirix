@@ -1156,6 +1156,9 @@ public final class BufferManagerImpl implements BufferManager {
     // history, permanently. The page sweep failing is bad; the page sweep failing SILENTLY while the
     // answers derived from it survive is unrecoverable, so the second sweep must not depend on the
     // first one finishing. clearAllCaches has had this guarantee all along.
+    // As for one resource: a database made again under the same id must not be answered with the
+    // names of the one before it.
+    namesCache.removeIf(key -> key.databaseId() == databaseId);
     // CRITICAL FIX: Remove all pages belonging to this database from global caches
     // This prevents cache pollution when database is removed and recreated with same ID
     // THREAD-SAFE: Collect keys first, then remove atomically to avoid concurrent modification
@@ -1257,6 +1260,10 @@ public final class BufferManagerImpl implements BufferManager {
     // (databaseId, resourceId, ...) and a resource recreated with the same ids would otherwise be
     // served its predecessor's verdicts, records and warm markers.
     clearDictionaryCachesForResource(databaseId, resourceId);
+    // TXN-404: names are kept by revision number, and a truncate gives the numbers it frees to the
+    // next commits. Left here, the names of a removed revision answered for the one that took its
+    // number.
+    namesCache.removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is

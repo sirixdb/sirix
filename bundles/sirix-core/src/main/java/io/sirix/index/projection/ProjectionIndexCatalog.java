@@ -11,10 +11,9 @@ import io.sirix.access.trx.node.IndexController;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.HeapCacheBudget;
 import io.sirix.cache.HeapCacheBudget.Pool;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.SegmentDictionaryDirectoryNode;
-import io.sirix.access.DatabaseType;
 import org.jspecify.annotations.Nullable;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.ResourceSession;
@@ -976,14 +975,8 @@ public final class ProjectionIndexCatalog {
     if (anchors == null || anchors.length == 0) {
       return null;
     }
-    final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(reader);
-    if (!namePage.hasProjectionValueDictionary(databaseType)) {
-      return null;
-    }
-    final DataRecord record =
-        namePage.getProjectionValueDictionaryRecord(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, databaseType, reader);
-    return record instanceof SegmentDictionaryDirectoryNode directory
+    final DataRecord stored = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, reader);
+    return stored instanceof SegmentDictionaryDirectoryNode directory
         ? directory.segmentStarts()
         : null;
   }

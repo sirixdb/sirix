@@ -9,8 +9,7 @@ import io.sirix.node.HashCountEntryNode;
 import io.sirix.node.HashEntryNode;
 import io.sirix.node.NodeKind;
 import io.sirix.settings.Constants;
-import it.unimi.dsi.fastutil.ints.Int2IntMap;
-import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -50,7 +49,7 @@ public final class Names {
   /**
    * Map which is used to count the occurences of a name mapping.
    */
-  private final Int2IntMap countNameMapping;
+  private final Int2LongMap countNameMapping;
 
   private long maxNodeKey;
 
@@ -65,7 +64,7 @@ public final class Names {
     this.indexNumber = indexNumber;
     countNodeMap = new Int2LongOpenHashMap();
     nameMap = new Int2ObjectOpenHashMap<>();
-    countNameMapping = new Int2IntOpenHashMap();
+    countNameMapping = new Int2LongOpenHashMap();
   }
 
   /**
@@ -78,7 +77,7 @@ public final class Names {
     this.maxNodeKey = names.maxNodeKey;
     this.countNodeMap = new Int2LongOpenHashMap(names.countNodeMap);
     this.nameMap = new Int2ObjectOpenHashMap<>(names.nameMap);
-    this.countNameMapping = new Int2IntOpenHashMap(names.countNameMapping);
+    this.countNameMapping = new Int2LongOpenHashMap(names.countNameMapping);
   }
 
   /**
@@ -99,7 +98,7 @@ public final class Names {
     // count, which is what actually bounds the populated entries below.
     countNodeMap = new Int2LongOpenHashMap();
     nameMap = new Int2ObjectOpenHashMap<>();
-    countNameMapping = new Int2IntOpenHashMap();
+    countNameMapping = new Int2LongOpenHashMap();
 
     // TODO: Next refactoring iteration: Move this to a factory, just assign stuff in constructors
     for (long i = 1; i < maxNodeKey; i += 2) {
@@ -145,7 +144,7 @@ public final class Names {
     this.maxNodeKey = maxNodeKey;
     countNodeMap = new Int2LongOpenHashMap();
     nameMap = new Int2ObjectOpenHashMap<>();
-    countNameMapping = new Int2IntOpenHashMap();
+    countNameMapping = new Int2LongOpenHashMap();
 
     final LongIterator it = liveEntryNodeKeys.getLongIterator();
     while (it.hasNext()) {
@@ -217,29 +216,62 @@ public final class Names {
   }
 
   /**
-   * Remove a name.
+   * Remove one occurrence of a name. The entry of the last one goes with it, unless the next key of
+   * the probe chain is in use: then it stays with a count of 0 (FMT-503), because a name that was
+   * placed behind it is only found by a walk over it.
    *
    * @param key the key to remove
    */
   public void removeName(final int key, final StorageEngineWriter storageEngineWriter) {
-    final int prevValue = countNameMapping.get(key);
+    final long prevValue = countNameMapping.get(key);
     if (prevValue != 0) {
       final long countNodeKey = countNodeMap.get(key);
 
       if (prevValue - 1 == 0) {
-        nameMap.remove(key);
-        countNameMapping.remove(key);
-
-        storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
-        storageEngineWriter.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+        countNameMapping.put(key, 0);
+        releaseUnusedEntries(key, storageEngineWriter);
+        if (!nameMap.containsKey(key)) {
+          return;
+        }
       } else {
         countNameMapping.put(key, prevValue - 1);
+      }
+      final HashCountEntryNode hashCountEntryNode =
+          storageEngineWriter.prepareRecordForModification(countNodeKey, IndexType.NAME, indexNumber);
+      hashCountEntryNode.decrementValue();
+    }
+  }
 
-        final HashCountEntryNode hashCountEntryNode =
-            storageEngineWriter.prepareRecordForModification(countNodeKey, IndexType.NAME, indexNumber);
-        hashCountEntryNode.decrementValue();
+  /**
+   * Remove the entry at {@code lastKey} and the ones in front of it, as long as each has a count of 0
+   * and no entry behind it (FMT-503).
+   */
+  private void releaseUnusedEntries(final int lastKey, final StorageEngineWriter storageEngineWriter) {
+    int key = lastKey;
+    while (nameMap.containsKey(key) && countNameMapping.get(key) == 0 && !nameMap.containsKey(nextKey(key))) {
+      nameMap.remove(key);
+      countNameMapping.remove(key);
+      final long countNodeKey = countNodeMap.remove(key);
+      storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
+      storageEngineWriter.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+
+      if (key == 0) {
+        // Two keys lead to 0: the largest one, and the one in front of the "no name" key.
+        releaseUnusedEntries(Integer.MAX_VALUE, storageEngineWriter);
+        key = NO_NAME_KEY - 1;
+      } else if (key == Integer.MIN_VALUE) {
+        return;
+      } else {
+        key--;
       }
     }
+  }
+
+  /** The key behind this one in every probe chain. */
+  private static int nextKey(final int key) {
+    return key == Integer.MAX_VALUE || key == NO_NAME_KEY - 1
+        ? 0
+        : key + 1;
   }
 
   /**
@@ -266,6 +298,11 @@ public final class Names {
     final NameEntry previousEntry = nameMap.get(key);
 
     if (previousEntry == null) {
+      // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
+      // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
+      // row even though only the first occurrence needs stored bytes. It comes first because it
+      // refuses a name that has no exact form (TXN-921), and nothing may have changed by then.
+      final byte[] encoded = Utf8.encode(name);
       maxNodeKey++;
 
       final HashEntryNode hashEntryNode = new HashEntryNode(maxNodeKey, key, name);
@@ -277,17 +314,12 @@ public final class Names {
       countNodeMap.put(key, maxNodeKey);
       storageEngineWriter.createRecord(hashCountEntryNode, IndexType.NAME, indexNumber);
 
-      // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
-      // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
-      // row even though only the first occurrence needs stored bytes.
-      nameMap.put(key, new NameEntry(name, getBytes(name)));
+      nameMap.put(key, new NameEntry(name, encoded));
       countNameMapping.put(key, 1);
 
       return key;
     } else {
-      final int previousIntegerValue = countNameMapping.get(key);
-
-      countNameMapping.put(key, previousIntegerValue + 1);
+      countNameMapping.put(key, Math.incrementExact(countNameMapping.get(key)));
 
       final long nodeKey = countNodeMap.get(key);
 
@@ -332,13 +364,14 @@ public final class Names {
       addCount(key, 1, writer);
       return;
     }
+    final byte[] encoded = Utf8.encode(name);
     final long entryKey = Math.addExact(maxNodeKey, 1);
     final long countKey = Math.addExact(entryKey, 1);
     writer.createRecord(new HashEntryNode(entryKey, key, name), IndexType.NAME, indexNumber);
     writer.createRecord(new HashCountEntryNode(countKey, 1), IndexType.NAME, indexNumber);
     maxNodeKey = countKey;
     countNodeMap.put(key, countKey);
-    nameMap.put(key, new NameEntry(name, getBytes(name)));
+    nameMap.put(key, new NameEntry(name, encoded));
     countNameMapping.put(key, 1);
   }
 
@@ -354,14 +387,14 @@ public final class Names {
    * @param delta how many additional occurrences to record; must be positive
    * @param storageEngineWriter the writer for the count-record modification
    */
-  public void addCount(final int key, final int delta, final StorageEngineWriter storageEngineWriter) {
+  public void addCount(final int key, final long delta, final StorageEngineWriter storageEngineWriter) {
     if (delta <= 0) {
       throw new IllegalArgumentException("delta must be positive: " + delta);
     }
     if (!countNameMapping.containsKey(key)) {
       throw new IllegalArgumentException("name key " + key + " is not interned; addCount only batches EXISTING names");
     }
-    countNameMapping.put(key, countNameMapping.get(key) + delta);
+    countNameMapping.put(key, Math.addExact(countNameMapping.get(key), delta));
     final long nodeKey = countNodeMap.get(key);
     final HashCountEntryNode hashCountEntryNode =
         storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.NAME, indexNumber);
@@ -383,15 +416,10 @@ public final class Names {
    * the same field agreeing on a key.
    *
    * <p>
-   * KNOWN LIMITATION, pre-existing and NOT addressed here: {@link #removeName} clears a slot outright
-   * when a name's last occurrence goes away, which truncates the chain of anything that had probed
-   * past it. Delete every record named {@code "Aa"} and then add one named {@code "BB"} and the walk
-   * stops at the freed 2112, giving {@code "BB"} a second entry alongside the 2113 it already owns.
-   * The standard repair is a tombstone, and it cannot be applied here as it stands: a key is not an
-   * internal slot number but a value persisted in every record that carries the name, so entries can
-   * be neither shifted nor renumbered, and tombstones would have to be part of the on-disk
-   * dictionary. The hazard needs a name to be fully deleted first; what this method fixes fired on
-   * the very first document containing a collision.
+   * A key is persisted in every record that carries the name, so entries can be neither shifted nor
+   * renumbered when a name goes. {@link #removeName} therefore leaves no free key in front of an
+   * entry that a walk could need to reach. The entry of a removed name still belongs to that name: it
+   * comes back to life with the next occurrence and is never given to another one.
    *
    * @param name the name to locate
    * @param hash {@code String.hashCode()} of the name, the head of its probe chain
@@ -411,19 +439,14 @@ public final class Names {
       if (stored == null || stored.string().equals(name)) {
         return key;
       }
-      key = key == Integer.MAX_VALUE
-          ? 0
-          : key + 1;
-      if (key == NO_NAME_KEY) {
-        key = 0;
-      }
+      key = nextKey(key);
     }
 
     throw new IllegalStateException("Name dictionary " + indexNumber + " is full; cannot store '" + name + "'.");
   }
 
   /**
-   * Get the name for the key.
+   * Get the name for the key. A removed name whose entry is kept (FMT-503) is still returned.
    *
    * @param key the key to look up
    * @return the string the key maps to, or {@code null} if no mapping exists
@@ -441,7 +464,7 @@ public final class Names {
    * @param key the key to lookup
    * @return number of nodes with the same name
    */
-  public int getCount(final int key) {
+  public long getCount(final int key) {
     return countNameMapping.get(key);
   }
 

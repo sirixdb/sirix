@@ -30,6 +30,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 /**
  * Test-only {@link IOStorage} that wires a REAL {@link FileChannelWriter}/{@link FileChannelReader}
@@ -37,7 +38,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * channels wrapped in {@link RecordingFileChannel}s. Every write/force the production commit
  * protocol issues is thereby captured while still being applied to the real files.
  *
- * <p>Injection is purely test-scoped: {@link #install(Path, PowerLossRecorder)} registers a
+ * <p>
+ * Injection is purely test-scoped: {@link #install(Path, PowerLossRecorder)} registers a
  * {@link StorageProvider} named {@code FILE_CHANNEL} in the {@link StorageProviders} registry
  * (consulted by {@code StorageType.getStorage} BEFORE the built-in types). The provider returns a
  * recording storage only for resources under the registered recording root and delegates to the
@@ -59,10 +61,12 @@ final class PowerLossRecordingStorage implements IOStorage {
       final AsyncCache<Integer, RevisionFileData> cache, final RevisionIndexHolder revisionIndexHolder,
       final PowerLossRecorder recorder) {
     this.resourceFile = resourceConfig.resourcePath;
-    this.resourceUuidMsb =
-        resourceConfig.resourceUuid != null ? resourceConfig.resourceUuid.getMostSignificantBits() : 0L;
-    this.resourceUuidLsb =
-        resourceConfig.resourceUuid != null ? resourceConfig.resourceUuid.getLeastSignificantBits() : 0L;
+    this.resourceUuidMsb = resourceConfig.resourceUuid != null
+        ? resourceConfig.resourceUuid.getMostSignificantBits()
+        : 0L;
+    this.resourceUuidLsb = resourceConfig.resourceUuid != null
+        ? resourceConfig.resourceUuid.getLeastSignificantBits()
+        : 0L;
     this.byteHandlerPipeline = resourceConfig.byteHandlePipeline;
     this.cache = cache;
     this.revisionIndexHolder = revisionIndexHolder;
@@ -135,23 +139,22 @@ final class PowerLossRecordingStorage implements IOStorage {
       // helpers production uses, so harness and writer can never drift.
       final boolean preallocatedCommit = IOStorage.preallocatedCommitsEnabled();
       final boolean lazyRevisionRecords = IOStorage.lazyRevisionRecordsEnabled();
-      final FileChannel revisionsChannel =
-          openRecording(revisionsFilePath(), PowerLossRecorder.TargetFile.REVISIONS, false,
-                        lazyRevisionRecords
-                            ? PowerLossRecorder.WriteDurability.NONE
-                            : PowerLossRecorder.WriteDurability.SYNC);
+      final FileChannel revisionsChannel = openRecording(revisionsFilePath(), PowerLossRecorder.TargetFile.REVISIONS,
+          false, lazyRevisionRecords
+              ? PowerLossRecorder.WriteDurability.NONE
+              : PowerLossRecorder.WriteDurability.SYNC);
       final FileChannel dataChannel = openRecording(dataFilePath(), PowerLossRecorder.TargetFile.DATA, true);
       final FileChannel beaconChannel = openRecording(dataFilePath(), PowerLossRecorder.TargetFile.DATA, true,
-                                                      PowerLossRecorder.WriteDurability.DSYNC);
+          PowerLossRecorder.WriteDurability.DSYNC);
 
       final var pipeline = new ByteHandlerPipeline(byteHandlerPipeline);
       final var pagePersister = new PagePersister();
       final var reader = new FileChannelReader(dataChannel, revisionsChannel, pipeline, SerializationType.DATA,
           pagePersister, cache.synchronous());
       // This harness models the FILE_CHANNEL backend, which supports the preallocated profile.
-      return new FileChannelWriter(dataChannel, revisionsChannel, beaconChannel, SerializationType.DATA,
-          pagePersister, cache, revisionIndexHolder, reader, preallocatedCommit, lazyRevisionRecords,
-          revisionsFilePath(), resourceUuidMsb, resourceUuidLsb);
+      return new FileChannelWriter(dataChannel, revisionsChannel, beaconChannel, SerializationType.DATA, pagePersister,
+          cache, revisionIndexHolder, reader, preallocatedCommit, lazyRevisionRecords, revisionsFilePath(),
+          resourceUuidMsb, resourceUuidLsb);
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
@@ -185,7 +188,7 @@ final class PowerLossRecordingStorage implements IOStorage {
   // ---- provider installation ----
 
   private static final AtomicReference<Path> RECORDING_ROOT = new AtomicReference<>();
-  private static final AtomicReference<PowerLossRecorder> RECORDER = new AtomicReference<>();
+  private static final AtomicReference<Function<Path, PowerLossRecorder>> RECORDERS = new AtomicReference<>();
   private static final String PROVIDER_NAME = "FILE_CHANNEL";
 
   /** The provider instance currently registered, for exact removal on uninstall. */
@@ -197,8 +200,15 @@ final class PowerLossRecordingStorage implements IOStorage {
    * FILE_CHANNEL storage.
    */
   static void install(final Path recordingRoot, final PowerLossRecorder recorder) {
+    install(recordingRoot, resource -> recorder);
+  }
+
+  /**
+   * The same with a recorder for each resource, which {@code recorders} finds by the resource path.
+   */
+  static void install(final Path recordingRoot, final Function<Path, PowerLossRecorder> recorders) {
     RECORDING_ROOT.set(recordingRoot.toAbsolutePath().normalize());
-    RECORDER.set(recorder);
+    RECORDERS.set(recorders);
 
     final StorageProvider provider = new StorageProvider() {
       @Override
@@ -214,22 +224,20 @@ final class PowerLossRecordingStorage implements IOStorage {
       @Override
       public IOStorage createStorage(final ResourceConfiguration resourceConfig) {
         final Path root = RECORDING_ROOT.get();
-        final PowerLossRecorder activeRecorder = RECORDER.get();
-        if (root != null && activeRecorder != null
+        final Function<Path, PowerLossRecorder> recording = RECORDERS.get();
+        if (root != null && recording != null
             && resourceConfig.resourcePath.toAbsolutePath().normalize().startsWith(root)) {
           // Same cache/index wiring as StorageType.FILE_CHANNEL.getInstance, with a plain
           // per-path AsyncCache registered in the shared repository so readers and writers of
           // this resource share one RevisionFileData view.
-          final Path cacheKey = resourceConfig.resourcePath
-              .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-              .resolve(IOStorage.FILENAME);
-          final AsyncCache<Integer, RevisionFileData> cache = StorageType.CACHE_REPOSITORY
-              .computeIfAbsent(cacheKey, p -> Caffeine.newBuilder()
-                                                      .maximumSize(10_000)
-                                                      .<Integer, RevisionFileData>buildAsync());
+          final Path cacheKey = resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                                                           .resolve(IOStorage.FILENAME);
+          final AsyncCache<Integer, RevisionFileData> revisionCache = StorageType.CACHE_REPOSITORY.computeIfAbsent(
+              cacheKey, p -> Caffeine.newBuilder().maximumSize(10_000).<Integer, RevisionFileData>buildAsync());
           final RevisionIndexHolder holder = StorageType.getRevisionIndexHolder(resourceConfig);
-          final var storage = new PowerLossRecordingStorage(resourceConfig, cache, holder, activeRecorder);
-          storage.loadRevisionFileDataIntoMemory(cache);
+          final var storage = new PowerLossRecordingStorage(resourceConfig, revisionCache, holder,
+              recording.apply(resourceConfig.resourcePath));
+          storage.loadRevisionFileDataIntoMemory(revisionCache);
           storage.loadRevisionIndex(holder);
           return storage;
         }
@@ -240,8 +248,8 @@ final class PowerLossRecordingStorage implements IOStorage {
     final Map<String, StorageProvider> providers = providersMap();
     final StorageProvider previous = providers.putIfAbsent(PROVIDER_NAME, provider);
     if (previous != null) {
-      throw new IllegalStateException("A FILE_CHANNEL storage provider is already registered: " + previous
-          + " — refusing to shadow it");
+      throw new IllegalStateException(
+          "A FILE_CHANNEL storage provider is already registered: " + previous + " — refusing to shadow it");
     }
     INSTALLED.set(provider);
   }
@@ -252,7 +260,7 @@ final class PowerLossRecordingStorage implements IOStorage {
       providersMap().remove(PROVIDER_NAME, installed);
     }
     RECORDING_ROOT.set(null);
-    RECORDER.set(null);
+    RECORDERS.set(null);
   }
 
   @SuppressWarnings("unchecked")

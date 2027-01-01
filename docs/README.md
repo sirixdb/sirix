@@ -58,9 +58,19 @@ reports help readers understand and use those contracts.
 | [STORE_LOAD_FUNCTIONS_SPEC.md](STORE_LOAD_FUNCTIONS_SPEC.md) | Spec | The store, load, replace and drop functions for JSON and XML: behaviour, refusals and the tests that hold them. |
 | [TEMPORAL_FUNCTIONS_SPEC.md](TEMPORAL_FUNCTIONS_SPEC.md) | Spec | The temporal navigation functions (`jn:first`, `jn:last`, `jn:previous`, `jn:next`, `jn:past`, `jn:future`, `jn:all-times`). |
 | [DISK_FORMAT.md](DISK_FORMAT.md) | Reference | The V0 on-disk format: pages, superblock, binary encoding, and the byte-level contract a format version has to keep. |
+| [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) | Reference | Where the checksum of an older page fragment stands and why no damage is missed: the source of each checksum for every page kind, versioning type and event, tamper evidence, counts, and the open choices. |
+| [PARENT_DELTAS.md](PARENT_DELTAS.md) | Design | Counts for the reserved flag of an indirect page: what a parent page that stores only its changed references would save and cost, the best form, and what the flag must be able to say. |
+| [COMPACT_REFERENCE_BLOCK.md](COMPACT_REFERENCE_BLOCK.md) | Reference | A candidate layout for parent pages (issue 1395), not decided: what changes, the requirements and invariants, counted bytes against `main`, the timing plan that decides, and the open choices. |
+| [NODE_HISTORY_LAYOUT_STUDY.md](NODE_HISTORY_LAYOUT_STUDY.md) | Report | The counts behind the node-history page: sizes and work before and after, what costs more than before and why, and the accepted choices. |
+| [VALUE_PAGE.md](VALUE_PAGE.md) | Design | The page of the symbol tables and the whole values of projections: design in short, counts against the name page, and the choices with the price of the other one. |
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
+| [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) | Report | The seven parts of the 1.0 format joined: merges, decisions where parts met, how to take one out, counted bytes and work against `main`, and what costs more. |
+| [STORAGE_BASE.md](STORAGE_BASE.md) | Report | The second landing of the 1.0 format: value page, data integrity, path summary and fragment checksums joined with the format; decisions, counts against `main`, what costs more, proof that nothing is lost, and what is open. |
+| [FORMAT_PULL_REQUEST.md](FORMAT_PULL_REQUEST.md) | Report | The text for the pull request of the joined 1.0 format: a section per part, contract class, vision check, and what needs the maintainer's decision. |
+| [HOT_LEAF_SECTIONS.md](HOT_LEAF_SECTIONS.md) | Design | The layout of a HOT leaf by example, its limits, and the choices still open. |
 | [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
 | [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) | Guide | Declaring and maintaining versioned grouped point aggregates over a covering projection, with admission and fallback rules. |
+| [TEMPORAL_AGGREGATE_BYTES.md](TEMPORAL_AGGREGATE_BYTES.md) | Report | Stored bytes, chunk reads and allocations of the temporal aggregate structure, counted lane by lane. |
 | [PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md) | Reference | Normative contract for the V0 storage format: exact record lookup, document-order routing, and local update/delete/insert/move maintenance. |
 | [SEGMENT_PROJECTION_INDEXES.md](SEGMENT_PROJECTION_INDEXES.md) | Reference | Specification of the projection storage format, dictionaries, sorted views, read structures, query routes and I/O layer, with the 2026 ClickBench/JSONBench campaign record, its measured results and open questions. |
 | [INDEX_ROUTED_ROW_SOURCE.md](INDEX_ROUTED_ROW_SOURCE.md) | Reference | Admission and fallback contract for index-selected projection rows, grouped computed lets and column-side joins. |
@@ -69,6 +79,7 @@ reports help readers understand and use those contracts.
 | [PROJECTION_INDEX_HYBRID_EXPLAINED.md](PROJECTION_INDEX_HYBRID_EXPLAINED.md) | Design | That layout in plain English, for a reader who wants the idea before the byte map. |
 | [PROJECTION_INDEX_WHY_NOT_SUBSLOT_SEGMENTS.md](PROJECTION_INDEX_WHY_NOT_SUBSLOT_SEGMENTS.md) | Design | Why a segment is not split across many HOT slots, and the measurements that settled it. |
 | [PROJECTION_READ_PERFORMANCE.md](PROJECTION_READ_PERFORMANCE.md) | Design | The projection read routes, the stored metadata and column encodings each of them depends on, and what they are not allowed to special-case. |
+| [PROJECTION_INTEGER_FORMS.md](PROJECTION_INTEGER_FORMS.md) | Report | Counted bytes and executed instructions of the integer forms of projection columns, and the open choices behind them. |
 | [PROJECTION_OPEN_ROW_GROUP_TAIL_VERIFICATION.md](PROJECTION_OPEN_ROW_GROUP_TAIL_VERIFICATION.md) | Report | The verification record for open row-group tails: the JSONBench replay and the earlier campaign evidence. |
 
 ## Storage engine internals
@@ -98,6 +109,8 @@ proposals alongside the descriptions of implemented designs.
 | [ZERO_COPY_PLAN.md](ZERO_COPY_PLAN.md) | Design | Plan for zero-copy page deserialization based on the profiling evidence. |
 | [ROWSTORE_RANGED_DECODE_PLAN.md](ROWSTORE_RANGED_DECODE_PLAN.md) | Design | Pre-implementation design for a chunked body format that decodes one record without decoding the whole page. |
 | [BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md](BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md) | Report | The audit of the binary encoding's forward compatibility: what was found, what was fixed, and what stays open. |
+| [CHANGE_LOG_ENCODING.md](CHANGE_LOG_ENCODING.md) | Report | Stored bytes of the projection change log, lane by lane, before and after its column form, and the layouts that were counted. |
+| [FORMAT_FREEZE_AUDIT.md](FORMAT_FREEZE_AUDIT.md) | Report | The audit of the 1.0 on-disk format before its freeze: what has to change first, what should, what may stay, and what each region of a store does when it is damaged. |
 | [STORAGE_COST.md](STORAGE_COST.md) | Report | The 2026-06 baseline decomposition of per-revision storage cost, and the reductions measured against it. |
 | [HOT_HISTORY_READ_VERIFICATION.md](HOT_HISTORY_READ_VERIFICATION.md) | Report | The verification of historical HOT last-key reads, including the accepted parent p99 straddle. |
 

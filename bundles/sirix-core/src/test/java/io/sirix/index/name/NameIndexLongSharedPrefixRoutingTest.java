@@ -52,14 +52,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A NAME index must stay exact and structurally valid when the discriminative bytes of its keys sit
- * beyond the range a routing node can name (issue 1391).
+ * further apart than a routing node can name (issue 1391).
  *
  * <p>
- * HOT names a discriminative key byte either in a one-byte {@code MULTI_MASK} extraction position
- * or in a two-byte {@code SINGLE_MASK} base position. CAS and VALIDTIME keep their keys inside the
- * first width; NAME keys are serialized names of unbounded length. The family below differs at byte
- * 250 and again at bytes 314 to 316, so a node that routes on both regions spans more than one
- * eight-byte window and has to name byte 314 — which does not fit a byte.
+ * HOT names a discriminative key byte either by its distance from the node's first one, in the one
+ * byte of a {@code MULTI_MASK} extraction position, or inside the eight-byte window of a
+ * {@code SINGLE_MASK}. CAS and VALIDTIME keep their keys shorter than the largest distance; NAME
+ * keys reach 4096 bytes. The family below differs at byte 250 and again at bytes 551 to 553, a
+ * distance of 301, which does not fit a byte, so no node can route on both regions.
  */
 final class NameIndexLongSharedPrefixRoutingTest {
 
@@ -69,9 +69,9 @@ final class NameIndexLongSharedPrefixRoutingTest {
   private static final String HEAD = "x".repeat(250);
 
   /**
-   * Filler between the two discriminative regions: forces a span wider than one eight-byte window.
+   * Filler between the two discriminative regions: puts them further apart than one node can name.
    */
-  private static final String GAP = "y".repeat(63);
+  private static final String GAP = "y".repeat(300);
 
   /** Two heads times this many tails exceeds a leaf page, so the build must route through a node. */
   private static final int TAILS = 300;
@@ -324,7 +324,7 @@ final class NameIndexLongSharedPrefixRoutingTest {
           ? 'a'
           : 'b');
     }
-    name.append("x".repeat(95));
+    name.append("x".repeat(20));
     final int branchBits = fanout == 2
         ? 1
         : 5;
@@ -333,7 +333,7 @@ final class NameIndexLongSharedPrefixRoutingTest {
           ? 'a'
           : 'b');
     }
-    name.append("y".repeat(200 - branchBits));
+    name.append("y".repeat(275 - branchBits));
     name.append((char) ('0' + tail / 100));
     name.append((char) ('0' + tail / 10 % 10));
     name.append((char) ('0' + tail % 10));
@@ -371,7 +371,7 @@ final class NameIndexLongSharedPrefixRoutingTest {
     return height;
   }
 
-  /** Every name of the family: shared head, a difference at byte 250 and one at bytes 314 to 316. */
+  /** Every name of the family: shared head, a difference at byte 250 and one at bytes 551 to 553. */
   private static List<QNm> family() {
     final List<QNm> names = new ArrayList<>(2 * TAILS);
     for (int head = 0; head < 2; head++) {
@@ -390,7 +390,7 @@ final class NameIndexLongSharedPrefixRoutingTest {
 
   /** The fixture document: one ordinary short name plus every name of {@code names}, once each. */
   private static String document(final List<QNm> names) {
-    final StringBuilder json = new StringBuilder(32 + names.size() * 330).append("[{\"a\":0");
+    final StringBuilder json = new StringBuilder(32 + names.size() * 570).append("[{\"a\":0");
     for (final QNm name : names) {
       json.append(",\"").append(name.getLocalName()).append("\":0");
     }

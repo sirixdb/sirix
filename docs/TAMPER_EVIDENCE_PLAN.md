@@ -16,10 +16,10 @@ and they are the hard ones to retrofit:
 - append-only single-log storage (FineLine-style: the data file *is* the log,
   no WAL, no in-place updates);
 - every commit produces an immutable, permanently addressable revision;
-- parent pages embed a hash of every referenced child page fragment
-  (`PageReference.hashInBytes`, serialized with the reference in
-  `SerializationType.writeHash`, verified on read — `verifyChecksumsOnRead`
-  already defaults to `true`);
+- parent pages embed a hash of the newest fragment of every child, and a
+  fragment embeds the hashes of the older fragments a read needs with it
+  ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)),
+  verified on read — `verifyChecksumsOnRead` already defaults to `true`;
 - a per-commit record in the revisions file (32 bytes: offset, timestamp,
   record checksum over the leading 16/24 bytes, and the `RevisionRootPage`'s
   own 64-bit page hash);
@@ -31,12 +31,6 @@ What it does **not** have is adversarial integrity:
 - every hash is **XXH3-64** (`HashAlgorithm.XXH3` is the only enum constant;
   `nodeHashFunction` is XXH3; superblock and record checksums are XXH3) —
   recomputable by anyone, collision-findable, not a security control;
-- the page-Merkle coverage has a hole: **older page fragments** are referenced
-  by `(revision, key)` *without* hashes (`PageFragmentKeyImpl`), and the
-  reconstruction path builds hash-less references, so under the default
-  `SLIDING_SNAPSHOT` versioning only the *newest* fragment of each page is
-  verified (the code itself carries a TODO for this in
-  `NodeStorageEngineReader`);
 - nothing chains commits; commit authorship (`CommitCredentials`) is
   unauthenticated metadata; no state ever leaves the machine.
 
@@ -64,7 +58,7 @@ Tamper *prevention* against C is impossible and out of scope.
 cryptographic Merkle DAG that covers **every byte reachable at every
 revision** — including reconstruction inputs and all secondary-index pages.
 
-Two gaps must close, not one:
+One gap must close; the second one closed with FMT-249:
 
 1. **Hash strength.** Add `SHA_256` (JDK, SHA-NI/ARMv8 intrinsics) and
    optionally `BLAKE3_256` (length-extension-resistant by design, needs a
@@ -76,12 +70,13 @@ Two gaps must close, not one:
    per resource by ledger mode plus a superblock layout-version bump — noting
    that `Superblock.validate` currently hard-rejects any version ≠ 0, so the
    migration needs an explicit compatibility branch, not just a new constant.
-2. **Fragment coverage.** Extend `PageFragmentKey` from `(revision, key)` to
-   `(revision, key, hash)` in ledger mode, so the parent's fragment list is
-   itself a Merkle commitment. Without this, a page reconstructed from older
-   fragments reads unverified bytes and the transitivity claim below is false
-   for every versioning type except `FULL`. Cost: 32 bytes per fragment key
-   (bounded by the snapshot window, ≤ N fragments per page).
+2. **Fragment coverage: done.** A page stored as a fragment lists the hashes of
+   its older fragments behind its envelope, so the hash of the newest fragment
+   commits to them and the parent's hash commits to all of them
+   ([design](FRAGMENT_CHECKSUMS.md#what-it-means-for-tamper-evidence)). In ledger
+   mode the entries of this list become 32 bytes wide, once per fragment and not
+   once per parent and commit. Hash form 2 of a reference block then speaks of the
+   newest fragment alone, as form 3 does.
 
 With both in place: `revHash(N) := pageHash(RevisionRootPage(N))`
 transitively commits to the document tree, the path summary, the DeweyID and

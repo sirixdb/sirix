@@ -3,6 +3,7 @@ package io.sirix.page.pax;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.IndexType;
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.settings.Constants;
 import java.util.Arrays;
@@ -46,6 +47,9 @@ public final class DocumentLongColumn {
         ? 0
         : RegionTable.maskOf(RegionTable.KIND_OBJECT_KEY_NAMEKEY));
     try (var page = pin.getReader().readRegionsOnly(ref, pin.getResourceSession().getResourceConfig(), mask, 0)) {
+      if (page != null) {
+        OlderFragmentChecksums.requireOfHead(ref, page.olderFragmentChecksumCount());
+      }
       return page != null && page.getPageKey() == pageKey && page.getRevision() <= revision
           && decode(page, nameKey, pathKey);
     }

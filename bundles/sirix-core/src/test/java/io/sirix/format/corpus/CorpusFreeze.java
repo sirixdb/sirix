@@ -77,13 +77,10 @@ final class CorpusFreeze {
         final Path store = stores.resolve(member.name());
         problems.addAll(inventory.check(member.name(), StoredForms.ofMember(declared, store)));
         problems.addAll(CorpusReader.check(store));
-        // The place on this machine is nobody's business.
-        CorpusFiles.relocate(store, "/corpus/" + member.name());
         final Path archive = packed.resolve(member.name() + CorpusFiles.ARCHIVE_SUFFIX);
         CorpusFiles.pack(store, archive);
         final Path unpacked = work.resolve("unpacked").resolve(member.name());
         CorpusFiles.unpack(archive, unpacked);
-        CorpusFiles.relocate(unpacked, unpacked.toString());
         problems.addAll(CorpusReader.check(unpacked));
         CorpusFiles.delete(unpacked);
       }

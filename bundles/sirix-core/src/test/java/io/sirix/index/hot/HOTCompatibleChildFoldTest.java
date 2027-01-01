@@ -26,16 +26,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** The oracle composes the original two routers for every possible eight-bit key. */
 final class HOTCompatibleChildFoldTest {
   @ParameterizedTest
-  @CsvSource({"249,256,true", "248,256,false", "247,255,true"})
-  void respectsTheUnsignedByteLimitOnlyForMultiMask(final int parentByte, final int childByte,
-      final boolean representable) {
+  @CsvSource({"249,256,true", "248,256,true", "248,503,true", "248,504,false", "247,255,true", "0,255,true",
+      "0,256,false"})
+  void foldsWheneverTheBytesLieAtMost255Apart(final int parentByte, final int childByte, final boolean representable) {
     try (HOTLeafPage a = leaf(1); HOTLeafPage b = leaf(2); HOTLeafPage c = leaf(3)) {
       final HOTIndirectPage child = HOTIndirectPage.createBiNode(4, 1, childByte * 8, ref(a), ref(b), 1);
       final HOTIndirectPage parent = HOTIndirectPage.createBiNode(5, 1, parentByte * 8, ref(child), ref(c), 2);
       final HOTIndirectPage folded =
           HOTIncrementalInsert.foldCompatibleChild(parent, 0, child, 1, 10, new HOTCommitNormalizer.Scratch());
       if (!representable) {
-        assertNull(folded, "a MultiMask must not truncate byte 256 to byte zero");
+        assertNull(folded, "a MultiMask must not truncate distance 256 to zero");
         return;
       }
       assertNotNull(folded);

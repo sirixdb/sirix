@@ -3,6 +3,7 @@ package io.sirix.access.trx.node;
 import io.sirix.utils.CommitTimestamps;
 
 import io.sirix.utils.ReplayWorkDiagnostics;
+import io.sirix.utils.Utf8;
 import io.sirix.utils.WorkerTermination;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.diff.DiagnosticDiffMap;
@@ -796,6 +797,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       CommitTimestamps.toEpochMicros(commitTimestamp);
     }
 
+    if (commitMessage != null) {
+      Utf8.check(commitMessage);
+    }
+
     // Public commit() is always a final (non-intermediate) commit.
     return commitInternal(commitMessage, commitTimestamp, false, false);
   }
@@ -1324,33 +1329,34 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     pathCountMaintenance.applyCollected(storageEngineWriter);
   }
 
-  /**
-   * Checking write access and intermediate commit.
-   *
-   * @throws SirixException if anything weird happens
-   */
-  protected void checkAccessAndCommit() {
+  /** Check admission before preflight reads any of the writer's mutable state. */
+  protected final void checkMutationAccess() {
     nodeReadOnlyTrx.assertNotClosed();
     assertRunning();
+  }
+
+  /** Rotate and count only after admission and all refusal checks have succeeded. */
+  protected final void accountMutation() {
     // Rotate the completed epoch before accounting for the mutation that is about to run. Doing
     // this after incrementing loses that mutation when commit/reset clears modificationCount and
     // lets every successor epoch contain maxNodeCount + 1 actual mutations.
-    intermediateCommitIfRequired();
-    mutationSequence++;
-    modificationCount++;
-  }
-
-  /**
-   * Fast-path for bulk insert: skips assertNotClosed/assertRunning (always true mid-shredder), keeps
-   * mod count + auto-commit logic. Uses intermediate commit to skip redundant I/O.
-   */
-  protected final void checkAccessAndCommitBulk() {
-    assertNotRollbackOnly();
     if (shouldRotateIntermediateEpoch()) {
       rotateIntermediateEpoch();
     }
     mutationSequence++;
     modificationCount++;
+  }
+
+  /** Check write access and account for a mutation with no intervening preflight. */
+  protected void checkAccessAndCommit() {
+    checkMutationAccess();
+    accountMutation();
+  }
+
+  /** A shredder has already established that its writer is open and running. */
+  protected final void checkAccessAndCommitBulk() {
+    assertNotRollbackOnly();
+    accountMutation();
   }
 
   /**
@@ -1377,16 +1383,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   /**
-   * Shared insertion preflight. A subtree shredder already established that the transaction is open
-   * and running before enabling bulk mode, so its per-node inserts retain count-based rotation while
-   * avoiding two redundant state checks. Standalone JSON/XML insertions keep the full public-mutator
-   * validation path.
+   * Admission for insertion preflight. The subtree shredder already established that the writer is
+   * open and running; the per-node insert still checks the terminal and rollback-only states.
    */
-  protected final void checkAccessAndCommitForInsert() {
+  protected final void checkMutationAccessForInsert() {
     if (nodeHashing.isBulkInsert()) {
-      checkAccessAndCommitBulk();
+      assertNotRollbackOnly();
     } else {
-      checkAccessAndCommit();
+      checkMutationAccess();
     }
   }
 
@@ -1466,18 +1470,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     // For records obtained via nodeReadOnlyTrx.getCurrentNode() (e.g., setName/setValue),
     // this ensures the page enters the TIL and the record gets into records[].
     storageEngineWriter.persistRecord(record, IndexType.DOCUMENT, -1);
-  }
-
-  /**
-   * Rotate a completed count-based epoch before the caller accounts for its next mutation.
-   *
-   * @throws SirixException if commit fails
-   */
-  private void intermediateCommitIfRequired() {
-    nodeReadOnlyTrx.assertNotClosed();
-    if (shouldRotateIntermediateEpoch()) {
-      rotateIntermediateEpoch();
-    }
   }
 
   /** Test the epoch bounds only at a compound-operation-safe mutation boundary. */

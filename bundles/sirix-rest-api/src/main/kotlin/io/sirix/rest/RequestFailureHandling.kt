@@ -1,5 +1,6 @@
 package io.sirix.rest
 
+import io.sirix.exception.UnstorableValueException
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.exception.CommitOutcomeUnknownException
@@ -129,6 +130,9 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         generateSequence(failure) { it.cause }.filterIsInstance<SecondRootElementException>().firstOrNull()
     // REST-209: a document that is not well-formed, or that JAPI-320 refuses, is the client's fault.
     val refusedXml = refusedXml(failure)
+    // TXN-921: the request holds a value that cannot be stored exactly; the message names it.
+    val unstorableValue =
+        generateSequence(failure) { it.cause }.filterIsInstance<UnstorableValueException>().firstOrNull()
     // REST-209: the revision exists and its content is gone for good, whichever read selected it. The
     // history loads its revisions on other threads, whose failure arrives wrapped.
     val pruned = generateSequence(failure) { it.cause }.filterIsInstance<SirixRevisionPrunedException>().firstOrNull()
@@ -145,6 +149,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         // IllegalArgumentException — a client error. Only the message branch below
         // existed, so these still surfaced with a 500 status.
         failure is IllegalArgumentException -> HttpResponseStatus.BAD_REQUEST.code()
+        unstorableValue != null -> HttpResponseStatus.BAD_REQUEST.code()
         pruned != null -> HttpResponseStatus.GONE.code()
         statusCode > 0 -> statusCode
         else -> HttpResponseStatus.INTERNAL_SERVER_ERROR.code()
@@ -158,6 +163,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         failure is QueryException -> failure.message ?: "Query error"
         refusedXml != null -> refusedXml.message ?: "Bad request"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
+        unstorableValue != null -> unstorableValue.message ?: "Bad request"
         pruned != null -> pruned.message
         resolvedStatus == 404 -> "Not found"
         resolvedStatus == 401 -> "Unauthorized"

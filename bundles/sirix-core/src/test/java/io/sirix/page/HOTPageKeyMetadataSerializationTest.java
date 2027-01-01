@@ -80,9 +80,9 @@ final class HOTPageKeyMetadataSerializationTest {
   }
 
   @Test
-  void nameIndexesCoexistWithEveryReservedJsonAndXmlSlot() {
-    assertNamePageSlotCoexistence(IndexDef.DbType.JSON, NamePage.JSON_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET);
-    assertNamePageSlotCoexistence(IndexDef.DbType.XML, NamePage.XML_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET);
+  void nameIndexesFollowTheDictionariesOfTheNames() {
+    assertNamePageSlotCoexistence(IndexDef.DbType.JSON, 0);
+    assertNamePageSlotCoexistence(IndexDef.DbType.XML, 3);
   }
 
   private static void assertNamePageSlotCoexistence(final IndexDef.DbType dbType, final int highestReservedSlot) {
@@ -111,7 +111,7 @@ final class HOTPageKeyMetadataSerializationTest {
   private static List<Page> hotContainerPages(final int firstIndex, final int farIndex) {
     return List.of(
         new NamePage(new ReferencesPage4(), new Int2LongOpenHashMap(), hotPageKeys(firstIndex, farIndex),
-            new Int2IntOpenHashMap(), 0),
+            new Int2IntOpenHashMap()),
         new CASPage(new ReferencesPage4(), hotPageKeys(firstIndex, farIndex)),
         new PathPage(new ReferencesPage4(), hotPageKeys(firstIndex, farIndex)),
         new ProjectionIndexPage(new ReferencesPage4(), hotPageKeys(firstIndex, farIndex)),

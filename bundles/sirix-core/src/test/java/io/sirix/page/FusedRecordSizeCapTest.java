@@ -100,6 +100,7 @@ final class FusedRecordSizeCapTest {
           "the fixture must sit exactly on the intended side of the cap, not near it");
 
       final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+      OverflowPagePlaces.assign(config, page);
       PageKind.KEYVALUELEAFPAGE.serializePage(config, sink, page, SerializationType.DATA);
 
       assertFalse(page.isFusedObjectNamedStringOverflowDescriptor(0),
@@ -185,6 +186,7 @@ final class FusedRecordSizeCapTest {
       }
 
       final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+      OverflowPagePlaces.assign(config, page);
       PageKind.KEYVALUELEAFPAGE.serializePage(config, sink, page, SerializationType.DATA);
 
       // The ceiling really was crossed, otherwise this witnesses nothing about the diversion.

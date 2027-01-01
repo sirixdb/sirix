@@ -51,6 +51,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -239,7 +240,7 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     // memory, and the catalogue reaches the file through a write whose failure is seen.
     final ByteArrayOutputStream catalogue = new ByteArrayOutputStream();
     try {
-      final SubtreePrinter serializer = new SubtreePrinter(new PrintStream(catalogue));
+      final SubtreePrinter serializer = new SubtreePrinter(new PrintStream(catalogue, false, StandardCharsets.UTF_8));
       serializer.print(indexes.materialize());
       serializer.end();
       catalogue.writeTo(out);
@@ -682,6 +683,14 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     final ChangeListener[] activeListeners = listenerSnapshot;
     for (int i = 0; i < activeListeners.length; i++) {
       activeListeners[i].structuralChange();
+    }
+  }
+
+  @Override
+  public void validateStructuralChange() {
+    final ChangeListener[] activeListeners = listenerSnapshot;
+    for (int i = 0; i < activeListeners.length; i++) {
+      activeListeners[i].validateStructuralChange();
     }
   }
 

@@ -218,7 +218,7 @@ public final class NumberRegionCompact {
         throw new IllegalArgumentException(
             "target too small: need " + (pos + bodyBytes - offset) + " bytes at offset " + offset);
       }
-      bitPack(target, bodyStart, values, count, minValue, bitWidth);
+      HeapBits.pack(target, bodyStart, values, 0, count, minValue, bitWidth);
       pos += (int) bodyBytes;
     }
     return pos - offset;
@@ -372,121 +372,6 @@ public final class NumberRegionCompact {
   }
 
   // ─────────────────────────────────────────────────────── bit-pack / unpack
-
-  /**
-   * Bit-pack {@code count} values starting at {@code baseOff}. Uses a fast 8-byte buffered path for
-   * widths ≤ 56 (where any single value plus up to 7 stray bits from a previous value still fits in a
-   * {@code long}); widths 57..64 use a direct per-value bit-level write that tolerates straddles
-   * across 64-bit words.
-   *
-   * <p>
-   * When {@code bitWidth == 64} the values are stored raw and {@code base} is assumed to be zero (set
-   * by the caller so reads don't double-add).
-   */
-  private static void bitPack(final byte[] target, final int baseOff, final long[] values, final int count,
-      final long base, final int bitWidth) {
-    if (bitWidth == 64) {
-      // Raw 64-bit path: base is 0 (spread overflow => caller forced min=0).
-      int off = baseOff;
-      for (int i = 0; i < count; i++) {
-        ARRAY_LONG_LE.set(target, off, values[i]);
-        off += 8;
-      }
-      return;
-    }
-    if (bitWidth <= 56) {
-      // Fast path: max(bitsInBuf) before flush = 7 + 56 = 63 bits, fits in long.
-      final long mask = (1L << bitWidth) - 1L;
-      long buf = 0L;
-      int bitsInBuf = 0;
-      int writePos = baseOff;
-      for (int i = 0; i < count; i++) {
-        final long v = (values[i] - base) & mask;
-        buf |= v << bitsInBuf;
-        bitsInBuf += bitWidth;
-        while (bitsInBuf >= 8) {
-          target[writePos++] = (byte) buf;
-          buf >>>= 8;
-          bitsInBuf -= 8;
-        }
-      }
-      if (bitsInBuf > 0) {
-        target[writePos] = (byte) buf;
-      }
-      return;
-    }
-    // Slow path: widths 57..63. Buffered accumulator would overflow, so we
-    // place each value by read-modify-writing the containing 64-bit word(s).
-    // We MUST clear any stale bits in the target region so the write is
-    // deterministic even when the target array holds leftover data from a
-    // previous use; we do this by masking OUT the destination bit range
-    // before OR'ing in the new value.
-    final long mask = (1L << bitWidth) - 1L;
-    for (int i = 0; i < count; i++) {
-      final long v = (values[i] - base) & mask;
-      final long bitOff = (long) i * (long) bitWidth;
-      final int byteOff = baseOff + (int) (bitOff >>> 3);
-      final int bitInByte = (int) (bitOff & 7L);
-      final long loWord = readUpToLongLE(target, byteOff);
-      final int bitsFromLo = Math.min(bitWidth, 64 - bitInByte);
-      final long loMask = bitsFromLo == 64
-          ? ~0L
-          : (((1L << bitsFromLo) - 1L) << bitInByte);
-      final long loShifted = (v & ((1L << bitsFromLo) - 1L)) << bitInByte;
-      final long loCombined = (loWord & ~loMask) | loShifted;
-      writeBitPackWord(target, byteOff, loCombined);
-      if (bitsFromLo < bitWidth) {
-        final int remaining = bitWidth - bitsFromLo;
-        final long hiMask = (1L << remaining) - 1L;
-        final long hiWord = readUpToLongLE(target, byteOff + 8);
-        final long hiValBits = (v >>> bitsFromLo) & hiMask;
-        final long hiCombined = (hiWord & ~hiMask) | hiValBits;
-        writeBitPackWordPartial(target, byteOff + 8, hiCombined, (remaining + 7) >>> 3);
-      }
-    }
-  }
-
-  /**
-   * Write up to 8 bytes LE; a full 8-byte unaligned store if possible, else byte-by-byte up to the
-   * array end.
-   */
-  private static void writeBitPackWord(final byte[] target, final int off, final long word) {
-    final int size = target.length;
-    if (off + 8 <= size) {
-      ARRAY_LONG_LE.set(target, off, word);
-      return;
-    }
-    final int remaining = Math.max(0, size - off);
-    for (int k = 0; k < remaining; k++) {
-      target[off + k] = (byte) (word >>> (k << 3));
-    }
-  }
-
-  /** Write up to {@code bytes} bytes of {@code word}, clamped to the array end. */
-  private static void writeBitPackWordPartial(final byte[] target, final int off, final long word, final int bytes) {
-    final int size = target.length;
-    final int limit = Math.min(bytes, Math.max(0, size - off));
-    for (int k = 0; k < limit; k++) {
-      target[off + k] = (byte) (word >>> (k << 3));
-    }
-  }
-
-  /** Array twin of {@link #readUpToLongLE(MemorySegment, long)}, for the read-modify-write packer. */
-  private static long readUpToLongLE(final byte[] src, final int off) {
-    final int size = src.length;
-    if (off + 8 <= size) {
-      return (long) ARRAY_LONG_LE.get(src, off);
-    }
-    if (off >= size) {
-      return 0L;
-    }
-    long v = 0L;
-    final int remaining = size - off;
-    for (int k = 0; k < remaining; k++) {
-      v |= ((long) (src[off + k] & 0xFF)) << (k << 3);
-    }
-    return v;
-  }
 
   /**
    * Unsigned bit-unpack. Handles widths 1..64. For widths ≤ 56 a single unaligned 64-bit load

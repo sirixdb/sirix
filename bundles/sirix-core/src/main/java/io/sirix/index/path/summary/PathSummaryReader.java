@@ -28,7 +28,6 @@ import io.sirix.cache.PathSummaryChildIndex;
 import io.sirix.cache.PathSummaryData;
 import io.sirix.cache.PathSummaryCacheKey;
 import io.sirix.exception.SirixException;
-import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.NullNode;
@@ -393,6 +392,8 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    * @param includeSelf if current node should be included or not
    * @return a set with bits set for each matching path node (its {@code pathNodeKey})
    */
+  // Sonar S4838: the axis hands out a Long, which is unboxed once, in the head of the loop.
+  @SuppressWarnings("java:S4838")
   public BitSet matchDescendants(final QNm name, final long pathNodeKey, final IncludeSelf includeSelf) {
     assertNotClosed();
     final Set<PathNode> set = qnmMapping.get(name);
@@ -401,8 +402,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     }
     moveTo(pathNodeKey);
     final BitSet matches = new BitSet();
-    for (final long nodeKey : new FilterAxis<>(new DescendantAxis(this, includeSelf),
-        new PathNameFilter(this, name.toString()))) {
+    for (final long nodeKey : new FilterAxis<>(new DescendantAxis(this, includeSelf), new PathNameFilter(this, name))) {
       matches.set((int) nodeKey);
     }
     return matches;
@@ -674,12 +674,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
 
     // Remember old node and fetch new one.
     final StructNode oldNode = currentNode;
-    StructNode newNode;
-    try {
-      newNode = storageEngineReader.getRecord(nodeKey, IndexType.PATH_SUMMARY, 0);
-    } catch (final SirixIOException e) {
-      newNode = null;
-    }
+    final StructNode newNode = storageEngineReader.getRecord(nodeKey, IndexType.PATH_SUMMARY, 0);
 
     if (newNode == null) {
       if (DEBUG_PATH_SUMMARY) {
@@ -1163,7 +1158,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    *
    * @return number of references of a node
    */
-  public int getReferences() {
+  public long getReferences() {
     assertNotClosed();
     if (currentNode.getKind() == NodeKind.XML_DOCUMENT) {
       return 1;

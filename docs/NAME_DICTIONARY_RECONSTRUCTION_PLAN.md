@@ -53,6 +53,9 @@ name workload (~1024 names churned every revision) OOMs at rev 196.
 - Five dictionaries by `indexNumber`/offset: XML `{attributes=0, elements=1, namespaces=2, PI=3}`,
   JSON `{jsonObjectKeys=0}`. XML and JSON resources are disjoint, so offset 0 never means two things
   within one resource — **but any code keyed by offset alone must also key by resource type.**
+- These are all dictionaries of the name page. The symbol tables and the whole values of projections, which
+  shared `maxNodeKeys` with them, stand below the [value page](VALUE_PAGE.md), so a counter behind 0 in JSON
+  and 3 in XML belongs to no dictionary.
 - `NamePage.maxNodeKeys` (`Int2LongMap`, offset→high-water) lives in the `NamePage`, is **CoW-copied
   per revision**, and is **only incremented** (`createRecord`/`incrementMaxNodeKey`); `removeName`
   deletes the two records but does **not** lower the high-water.

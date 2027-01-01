@@ -13,6 +13,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.interfaces.Page;
 import org.jspecify.annotations.Nullable;
 
@@ -165,7 +166,7 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * @param delta additional occurrences; must be positive
    * @param nodeKind the kind selecting the dictionary
    */
-  default void addNameCount(int key, int delta, NodeKind nodeKind) {
+  default void addNameCount(int key, long delta, NodeKind nodeKind) {
     throw new UnsupportedOperationException("batched name counting is not supported by this writer");
   }
 
@@ -364,6 +365,7 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * @return the key for the name
    * @throws NullPointerException if {@code kind} is {@code null}
    */
+  @Override
   int keyForName(String name, NodeKind kind);
 
   /**
@@ -527,18 +529,26 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * The first call for an exact revision-root slot fully copies the persisted page before it is
    * published to the transaction-intent log. Later calls return that same modified page. This is the
    * only supported mutation gateway for the PATH, CAS, NAME, PROJECTION, VALIDTIME,
-   * TEMPORAL_AGGREGATE, CHANGE_LOG and VECTOR container pages; callers must never mutate a page
-   * obtained from the underlying reader.
+   * TEMPORAL_AGGREGATE, CHANGE_LOG, VECTOR and VALUE container pages; callers must never mutate a
+   * page obtained from the underlying reader.
    * </p>
    *
-   * @param indexType one of PATH, CAS, NAME, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG or
-   *        VECTOR
+   * @param indexType one of PATH, CAS, NAME, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG,
+   *        VECTOR or VALUE
    * @param <P> the concrete container-page type selected by {@code indexType}
    * @return the transaction-private page which may be mutated by this writer
    * @throws IllegalArgumentException if {@code indexType} is not a secondary index type
    * @throws IllegalStateException if the revision-root slot or TIL entry has the wrong page type
    */
   <P extends Page> P prepareSecondaryIndexPage(IndexType indexType);
+
+  /**
+   * This transaction's private copy of the value page, or a new page if the resource has none. The
+   * commit writes it, so this is only for a caller that adds a symbol table or a value.
+   *
+   * @return the page, which may be changed
+   */
+  ValuePage prepareValuePage();
 
   /**
    * Allocate a record key and resolve the KVL page for direct-to-heap creation. After this call, read

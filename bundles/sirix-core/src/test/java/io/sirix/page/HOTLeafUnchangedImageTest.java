@@ -58,7 +58,7 @@ final class HOTLeafUnchangedImageTest {
   /** The number of entries in the image that {@code leaf} stores. */
   private static int storedEntries(final VersioningType versioning, final HOTLeafPage leaf) {
     try (BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
-      PageKind.serializeHOTLeaf(config(versioning), sink, leaf, 0);
+      PageKind.serializeHOTLeaf(config(versioning), sink, leaf);
       final ByteArrayBytesIn source = new ByteArrayBytesIn(sink.toByteArray());
       source.position(1);
       try (HOTLeafPage image =
@@ -73,8 +73,9 @@ final class HOTLeafUnchangedImageTest {
   void aCopyInWhichNothingChangedStopsTheSerializerByName(final VersioningType versioning) {
     assumeTrue(PageKind.class.desiredAssertionStatus(), "the check is a Java assertion");
     try (HOTLeafPage copy = stored.copyForRevision(2); BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
+      final var configValue = config(versioning);
       final AssertionError stop =
-          assertThrows(AssertionError.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy, 0));
+          assertThrows(AssertionError.class, () -> PageKind.serializeHOTLeaf(configValue, sink, copy));
       assertTrue(stop.getMessage().contains("HOT leaf " + PAGE_KEY), stop::getMessage);
       assertEquals(0, sink.position(), "nothing of the leaf is written before the serializer stops");
     }
@@ -86,7 +87,8 @@ final class HOTLeafUnchangedImageTest {
     assumeTrue(PageKind.class.desiredAssertionStatus(), "the check is a Java assertion");
     try (HOTLeafPage copy = stored.copyForRevision(2); BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
       assertNull(copy.removePageReference(8));
-      assertThrows(AssertionError.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy, 0));
+      final var configValue = config(versioning);
+      assertThrows(AssertionError.class, () -> PageKind.serializeHOTLeaf(configValue, sink, copy));
     }
   }
 

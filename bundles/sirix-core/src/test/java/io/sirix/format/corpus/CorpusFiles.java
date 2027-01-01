@@ -1,10 +1,10 @@
 package io.sirix.format.corpus;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
+import io.sirix.io.TextFileChecksum;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -63,14 +63,17 @@ final class CorpusFiles {
         content = sha256(String.join("\n",
             Files.readAllLines(file).stream().filter(line -> !line.startsWith("revision ")).toList()));
       } else if (name.endsWith(".obj") || name.contains("/update-operations/")) {
-        final JsonObject document = withoutIdentity(json(file));
+        final JsonObject document = withoutIdentity(name.endsWith(".obj")
+            ? settings(file)
+            : json(file));
         if (name.contains(DerivedIndexMaintainer.SUFFIX)) {
           document.remove("resourceUuid"); // drawn by the engine when it creates the hidden resource
         }
         content = sha256(document.toString());
       } else if (name.contains("/indexes/")) {
-        // The paths of a definition are a set and are written in no fixed order.
-        content = sha256(String.join("\n", Files.readAllLines(file).stream().sorted().toList()));
+        // The paths of a definition are a set and are written in no fixed order, on which the checksum
+        // depends.
+        content = sha256(String.join("\n", catalogue(file).lines().sorted().toList()));
       } else {
         content = sha256(Files.readAllBytes(file));
       }
@@ -80,52 +83,26 @@ final class CorpusFiles {
   }
 
   /**
-   * The settings and change files name the place of the store and the identity drawn at its creation.
+   * The settings and change files name the identity drawn at the creation of the store. None names
+   * its place.
    */
   private static JsonObject withoutIdentity(final JsonObject document) {
-    document.remove("file");
     document.remove("incarnationId");
     document.remove("incarnation-id");
-    place(document, "");
     return document;
   }
 
-  // -------------------------------------------------------------------------------------- place
-
   /**
-   * Writes the place of a member into its settings. A database only notes where it was created, but
-   * an encrypted resource looks for its key there.
-   *
-   * @param directory the directory of the member
-   * @param place the directory its settings have to name
+   * A settings file without its checksum, which covers the drawn identity and has to be right
+   * (CONF-114).
    */
-  static void relocate(final Path directory, final String place) throws IOException {
-    final Path store = directory.resolve(CorpusHistory.STORE);
-    final Path database = store.resolve("dbsetting.obj");
-    final JsonObject settings = json(database);
-    settings.addProperty("file", place + '/' + CorpusHistory.STORE);
-    Files.writeString(database, settings.toString());
-    final Path resource = store.resolve("resources").resolve(CorpusHistory.RESOURCE).resolve("ressetting.obj");
-    final JsonObject configuration = json(resource);
-    if (place(configuration, place + '/' + CorpusHistory.STORE + "/resources/" + CorpusHistory.RESOURCE)) {
-      Files.writeString(resource, configuration.toString());
-    }
+  private static JsonObject settings(final Path file) throws IOException {
+    return JsonParser.parseString(TextFileChecksum.openJson(Files.readAllBytes(file), file)).getAsJsonObject();
   }
 
-  private static boolean place(final JsonObject configuration, final String resource) {
-    boolean placed = false;
-    if (configuration.has("byteHandlerClasses")) {
-      for (final JsonElement handler : configuration.getAsJsonArray("byteHandlerClasses")) {
-        final JsonObject named = handler.getAsJsonObject();
-        for (final String name : List.copyOf(named.keySet())) {
-          if (name.endsWith(".Encryptor")) {
-            named.addProperty(name, resource);
-            placed = true;
-          }
-        }
-      }
-    }
-    return placed;
+  /** An index catalogue without its checksum, which has to be right (CONF-114). */
+  private static String catalogue(final Path file) throws IOException {
+    return new String(TextFileChecksum.openXml(Files.readAllBytes(file), file), StandardCharsets.UTF_8);
   }
 
   private static JsonObject json(final Path file) throws IOException {

@@ -30,7 +30,10 @@ package io.sirix.node;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.math.BigInteger;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -41,6 +44,8 @@ import java.util.Arrays;
  * @author Johannes Lichtenberger
  */
 public final class ByteArrayBytesIn implements BytesIn<byte[]> {
+
+  private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   private final byte[] data;
   private int position;
@@ -116,6 +121,16 @@ public final class ByteArrayBytesIn implements BytesIn<byte[]> {
   }
 
   @Override
+  public long readUnsignedLong(final int width) {
+    if (data.length - position >= Long.BYTES) {
+      final long value = (long) LONG_LE.get(data, position);
+      position += width;
+      return value & (-1L >>> ((Long.BYTES - width) * Byte.SIZE));
+    }
+    return BytesIn.super.readUnsignedLong(width);
+  }
+
+  @Override
   public float readFloat() {
     return Float.intBitsToFloat(readInt());
   }
@@ -163,6 +178,9 @@ public final class ByteArrayBytesIn implements BytesIn<byte[]> {
     if (length < 0) {
       return null;
     }
+    if (length > remaining()) {
+      throw new IllegalStateException("Invalid string length: " + length);
+    }
     byte[] bytes = new byte[length];
     read(bytes);
     return new String(bytes, StandardCharsets.UTF_8);
@@ -171,6 +189,9 @@ public final class ByteArrayBytesIn implements BytesIn<byte[]> {
   @Override
   public BigInteger readBigInteger() {
     int length = readInt();
+    if (length <= 0 || length > remaining()) {
+      throw new IllegalStateException("Invalid BigInteger length: " + length);
+    }
     byte[] bytes = new byte[length];
     read(bytes);
     return new BigInteger(bytes);

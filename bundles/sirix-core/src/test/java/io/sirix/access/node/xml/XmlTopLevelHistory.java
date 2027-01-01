@@ -658,6 +658,10 @@ public final class XmlTopLevelHistory {
           wtx.insertSubtreeAsRightSibling(XmlShredder.createStringReader(text), XmlNodeTrx.Commit.No);
       }
     };
+    if (parentOf(step.place(), anchor) == null) {
+      // No content fits beside the document node, so the call ends before it reads any.
+      refuse(anchor, call, when);
+    }
     assertTrue(wtx.moveTo(anchor.key));
     if (broken || isRefused(parentOf(step.place(), anchor), NodeKind.ELEMENT, null)) {
       breakOff(call, when);

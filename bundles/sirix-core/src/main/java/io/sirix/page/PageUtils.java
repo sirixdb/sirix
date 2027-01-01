@@ -1,5 +1,6 @@
 package io.sirix.page;
 
+import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.access.DatabaseType;
 import io.sirix.access.ResourceConfiguration;
@@ -7,7 +8,9 @@ import io.sirix.cache.Allocators;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
+import io.sirix.node.DeletedNode;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.delegates.NodeDelegate;
 import io.sirix.page.delegates.BitmapReferencesPage;
 import io.sirix.node.BytesIn;
 import io.sirix.api.StorageEngineReader;
@@ -93,8 +96,15 @@ public final class PageUtils {
         ? SirixDeweyID.newRootID()
         : null;
 
-    // Create a {@link DocumentRootNode}.
-    recordPage.setRecord(databaseType.getDocumentNode(id));
+    if (indexType == IndexType.RECORD_TO_REVISIONS) {
+      // The document root has no history. The page says so, because a page that says something of all
+      // of its nodes is read without older fragments (FMT-241).
+      recordPage.setRecord(new DeletedNode(new NodeDelegate(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), -1, null, -1,
+          storageEngineReader.getRevisionNumber(), (SirixDeweyID) null)));
+    } else {
+      // Create a {@link DocumentRootNode}.
+      recordPage.setRecord(databaseType.getDocumentNode(id));
+    }
 
     log.put(reference, PageContainer.getInstance(recordPage, recordPage));
   }
@@ -140,6 +150,9 @@ public final class PageUtils {
    * @param databaseId the database ID to set
    * @param resourceId the resource ID to set
    */
+  // Sonar S3776: runs for every page that is loaded and is kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public static void fixupPageReferenceIds(Page page, long databaseId, long resourceId) {
     if (page == null) {
       return;
@@ -153,6 +166,19 @@ public final class PageUtils {
     if (page instanceof FullReferencesPage frp) {
       for (int i = 0, n = frp.getReferencesCount(); i < n; i++) {
         final PageReference ref = frp.referenceAt(i);
+        if (ref != null) {
+          ref.setDatabaseId(databaseId);
+          ref.setResourceId(resourceId);
+        }
+      }
+      return;
+    }
+
+    // Every step down an index that misses the cache reads one of these, and getReferences() makes a
+    // list of its children.
+    if (page instanceof HOTIndirectPage parent) {
+      for (int i = 0, n = parent.getNumChildren(); i < n; i++) {
+        final PageReference ref = parent.getChildReference(i);
         if (ref != null) {
           ref.setDatabaseId(databaseId);
           ref.setResourceId(resourceId);

@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Properties of the reservations and of the feature words (FMT-204, FMT-225, FMT-403), over every
  * value of each field: an unknown feature bit is always refused in its class, every reserved bit
- * that is set is named, every hash form but 0 and 1 is refused, and every extension tag is refused
+ * that is set is named, every hash form but 0 and 3 is refused, and every extension tag is refused
  * or skipped by its class.
  */
 class FormatReservationsPropertyTest {
@@ -147,23 +147,30 @@ class FormatReservationsPropertyTest {
     assertArrayEquals(image, encode(page));
   }
 
-  /** An indirect page with one reference whose hash form byte and hash bytes are given. */
+  /**
+   * An indirect page with one reference whose reference block (FMT-228) has the given hash form, and
+   * whose child is followed by {@code hashBytes} bytes of hash.
+   */
   private static byte[] indirectImageWithHashForm(final int hashForm, final int hashBytes) throws IOException {
     final IndirectPage page = new IndirectPage();
     page.getOrCreateReference(0).setKey(4096L);
     final byte[] plain = encode(page);
-    // The page's only reference is followed by its two-byte slot offset alone:
-    // [fragment count u8 = 0][key i64][hash form u8 = 0][slot offset i16 = 0].
-    final int formAt = plain.length - 1 - Short.BYTES;
+    // The block of the page's only reference is followed by its two-byte slot offset alone:
+    // [base = 4096 / 8 as a varint: 80 04][hash form u8 = 0][child u8 = 0][slot offset i16 = 0].
+    final int formAt = plain.length - 2 - Short.BYTES;
     assertEquals(0, plain[formAt]);
-    assertEquals(4096L,
-        ByteBuffer.wrap(plain, formAt - Long.BYTES, Long.BYTES).order(ByteOrder.LITTLE_ENDIAN).getLong(),
-        "the key sits directly before the form byte");
+    assertEquals(0, plain[formAt + 1], "the child stands at the base and has no hash");
+    assertEquals((byte) 0x80, plain[formAt - 2], "the base sits directly before the form byte");
+    assertEquals(0x04, plain[formAt - 1], "the base sits directly before the form byte");
     final byte[] image = new byte[plain.length + hashBytes];
     System.arraycopy(plain, 0, image, 0, formAt);
     image[formAt] = (byte) hashForm;
-    Arrays.fill(image, formAt + 1, formAt + 1 + hashBytes, (byte) 0x33);
-    System.arraycopy(plain, formAt + 1, image, formAt + 1 + hashBytes, Short.BYTES);
+    // Bit 1 of the child says that a hash follows it.
+    image[formAt + 1] = (byte) (hashBytes == 0
+        ? 0
+        : 2);
+    Arrays.fill(image, formAt + 2, formAt + 2 + hashBytes, (byte) 0x33);
+    System.arraycopy(plain, formAt + 2, image, formAt + 2 + hashBytes, Short.BYTES);
     return image;
   }
 
@@ -174,8 +181,8 @@ class FormatReservationsPropertyTest {
       assertEquals(4096L, ((IndirectPage) decode(indirectImageWithHashForm(0, 0))).getReferences().get(0).getKey());
       return;
     }
-    if (hashForm == 1) {
-      final IndirectPage page = (IndirectPage) decode(indirectImageWithHashForm(1, Long.BYTES));
+    if (hashForm == 3) {
+      final IndirectPage page = (IndirectPage) decode(indirectImageWithHashForm(3, Long.BYTES));
       assertEquals(0x3333333333333333L, page.getReferences().get(0).getHashAsLong());
       return;
     }
@@ -183,7 +190,7 @@ class FormatReservationsPropertyTest {
     for (final int hashBytes : new int[] {0, Long.BYTES, 32}) {
       final byte[] image = indirectImageWithHashForm(hashForm, hashBytes);
       final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> decode(image));
-      assertTrue(refusal.getMessage().contains("Unknown page reference hash form " + hashForm), refusal.getMessage());
+      assertTrue(refusal.getMessage().contains("hash form " + hashForm), refusal.getMessage());
       assertEquals(hashForm == 2, refusal.getMessage().contains("reserved for a 32-byte digest"), refusal.getMessage());
     }
   }

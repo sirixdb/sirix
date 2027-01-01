@@ -120,6 +120,18 @@ internal class RestOpenApiConformance {
         }
     }
 
+    /** The description of `ServerError` names `PUT` of a JSON resource among those that answer 400. */
+    @ParameterizedTest
+    @ValueSource(strings = ["/db/new", RESOURCE])
+    @Verifies("REST-101")
+    fun aJsonResourceThatIsNotWellFormedIsAClientError(path: String) = runBlocking {
+        serve(JsonObject()) {
+            createHistory()
+            val response = send("PUT", path, TRUNCATED)
+            assertEquals(400, response.statusCode(), response.bodyAsString())
+        }
+    }
+
     @Test
     @Verifies("REST-101")
     fun theServedRoutesAreTheDocumentedOperations() = runBlocking {
@@ -364,7 +376,7 @@ internal class RestOpenApiConformance {
                 404 to scenario { send("PUT", "/db/new", "[1]", "text/csv") },
                 412 to scenario { send("PUT", RESOURCE, "[1]", JSON, "If-None-Match" to "*") },
                 428 to scenario { requirePreconditions(); send("PUT", RESOURCE, "[1]") },
-                500 to scenario { send("PUT", "/db/new", TRUNCATED) },
+                500 to scenario { damageDatabase(); send("PUT", "/db/new", "[1]") },
             ),
             "updateOrQueryResource" to mapOf(
                 200 to scenario { send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", """{"b":1}""") },

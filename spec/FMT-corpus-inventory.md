@@ -125,9 +125,9 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 
 | Form | Status |
 |---|---|
-| `ByteHandlerKind.DEFLATE_COMPRESSOR` | `json-deflate` |
+| `ByteHandlerKind.DEFLATE` | `json-deflate` |
 | `ByteHandlerKind.ENCRYPTOR` | `json-encrypted` |
-| `ByteHandlerKind.FFI_LZ4_COMPRESSOR` | `json-lz4` |
+| `ByteHandlerKind.LZ4` | `json-lz4` |
 | `HashAlgorithm.XXH3` | `json-temporal-aggregate`, `xml-incremental` |
 | `HashType.NONE` | `json-temporal-aggregate`, `xml-incremental` |
 | `HashType.ROLLING` | `json-counts-with-hashes` |
@@ -144,7 +144,8 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `setting:aggregateKernel=false` | `json-temporal-aggregate`, `xml-incremental` |
 | `setting:aggregateKernel=true` | `json-temporal-aggregate` |
 | `setting:binaryEncoding` | `json-temporal-aggregate`, `xml-incremental` |
-| `setting:byteHandlerClasses` | `json-temporal-aggregate`, `xml-incremental` |
+| `setting:byteHandlers` | `json-temporal-aggregate`, `xml-incremental` |
+| `setting:checksum` | `json-temporal-aggregate`, `xml-incremental` |
 | `setting:compression` | `json-temporal-aggregate`, `xml-incremental` |
 | `setting:compression=false` | `json-temporal-aggregate`, `xml-incremental` |
 | `setting:compression=true` | `json-with-extras`, `xml-without-hashes` |
@@ -206,6 +207,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | Form | Status |
 |---|---|
 | `BinaryEncodingVersion.V0` | `json-temporal-aggregate`, `xml-incremental` |
+| `OlderFragmentChecksums.FLAG` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageExtensions.FLAG_EXTENSION_BLOCK` | `json-reverted`, `xml-reverted` |
 | `PageExtensions.REVISION_ROOT_LAST_REVERT` | `json-reverted`, `xml-reverted` |
 | `PageKind.CASPAGE` | `json-temporal-aggregate`, `xml-incremental` |
@@ -213,11 +215,12 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `PageKind.DEWEYIDPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.FLAG_OVERFLOW_PAYLOAD_COMPRESSED` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.FLAG_OVERFLOW_PROJECTION_PAYLOAD` | `json-temporal-aggregate` |
-| `PageKind.HOT_INDIRECT_PAGE` | `json-temporal-aggregate` |
+| `PageKind.HOT_INDIRECT_PAGE` | `json-projection` |
 | `PageKind.HOT_LEAF_PAGE` | `json-temporal-aggregate`, `xml-indexes` |
 | `PageKind.INDIRECTPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.KEYVALUELEAFPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.NAMEPAGE` | `json-temporal-aggregate`, `xml-incremental` |
+| `PageKind.NODE_HISTORY_PAGE` | `json-node-histories`, `xml-incremental` |
 | `PageKind.OVERFLOWPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.PATHPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.PATHSUMMARYPAGE` | `json-temporal-aggregate`, `xml-incremental` |
@@ -226,9 +229,13 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `PageKind.TEMPORAL_AGGREGATEPAGE` | `json-temporal-aggregate` |
 | `PageKind.UBERPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.VALIDTIMEPAGE` | `json-valid-time-index` |
+| `PageKind.VALUE_PAGE` | `json-fsst`, `json-segment-dictionary` |
 | `PageKind.VECTORPAGE` | `json-vector-index` |
-| `SerializationType.HASH_FORM_NONE` | `json-temporal-aggregate`, `xml-incremental` |
-| `SerializationType.HASH_FORM_XXH3_64` | `json-temporal-aggregate`, `xml-incremental` |
+| `ReferenceBlock.FLAG_FRAGMENTS` | part of `reference:fragments`: the bit of such a reference in its block |
+| `ReferenceBlock.FLAG_HASH` | part of `SerializationType.HASH_FORM_XXH3_64_OF_HEAD`: the bit of a reference with a checksum in its block |
+| `ReferenceBlock.FLAG_SPECIAL` | `json-temporal-aggregate`, `xml-incremental` |
+| `SerializationType.HASH_FORM_CRC32C` | `json-values`, `xml-incremental` |
+| `SerializationType.HASH_FORM_XXH3_64_OF_HEAD` | `json-temporal-aggregate`, `xml-incremental` |
 | `StoreFeatures.CONDITIONAL_WRITE_METADATA` | `json-reverted`, `xml-reverted` |
 | `Superblock.LAYOUT_VERSION` | part of `PageKind.UBERPAGE`: every file starts with it |
 | `overflow-codec:0` | `json-temporal-aggregate` |
@@ -238,6 +245,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `reference-delegate:1` | `json-temporal-aggregate` |
 | `reference-delegate:2` | `json-wide` |
 | `reference:fragments` | `json-temporal-aggregate`, `xml-incremental` |
+| `reference:side-page` | `json-valid-time-index` |
 | `reference:whole-page` | `json-temporal-aggregate`, `xml-incremental` |
 
 ## Record pages
@@ -359,7 +367,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `NodeKind.OBJECT_NAMED_STRING` | `json-temporal-aggregate` |
 | `NodeKind.PATH` | `json-temporal-aggregate`, `xml-incremental` |
 | `NodeKind.PROCESSING_INSTRUCTION` | `xml-sliding-snapshot` |
-| `NodeKind.REVISION_REFERENCES_NODE` | `json-temporal-aggregate` |
+| `NodeKind.REVISION_REFERENCES_NODE` | left out: a history is such a record only on a page of its own, see `NodeHistoryFrame.FLAG_OVERFLOW` |
 | `NodeKind.SEGMENT_DICTIONARY_DIRECTORY` | `json-segment-dictionary` |
 | `NodeKind.STRING_VALUE` | `json-temporal-aggregate` |
 | `NodeKind.TEXT` | `xml-sliding-snapshot` |
@@ -381,6 +389,25 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `ObjectNamedStringNode.PAYLOAD_FLAG_RAW` | part of `NodeKind.OBJECT_NAMED_STRING`: the text as it is |
 | `ValueDictionaryHeaderNode.VERSION` | part of `NodeKind.VALUE_DICTIONARY_HEADER`: its only version |
 
+## Node histories
+
+The lists of a node-history page (FMT-241, FMT-244). A `packed-history` is a kind of block inside a
+long list.
+
+| Form | Status |
+|---|---|
+| `NodeHistoryFrame.FLAG_JOINED_LISTS` | `json-node-histories` |
+| `NodeHistoryFrame.FLAG_LONG_LISTS` | `json-node-histories` |
+| `NodeHistoryFrame.FLAG_OVERFLOW` | left out: needs a node that changed several thousand times at irregular intervals; the store would be larger than FMT-408 allows for the whole corpus |
+| `NodeHistoryFrame.FLAG_REMOVED` | `json-node-histories`, `xml-incremental` |
+| `node-history:list-of-starts` | `json-node-histories`, `xml-incremental` |
+| `node-history:map-of-starts` | `json-node-histories` |
+| `node-history:short-lists` | `json-node-histories` |
+| `packed-history:one-width` | `json-node-histories` |
+| `packed-history:outliers` | `json-node-histories` |
+| `packed-history:repetition` | `json-node-histories` |
+| `packed-history:repetition-behind-the-first-gap` | `json-node-histories` |
+
 ## Indexes
 
 | Form | Status |
@@ -395,16 +422,18 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `CASKeySerializer.TYPE_OTHER` | `json-value-index` |
 | `CASKeySerializer.TYPE_STRING` | `json-value-index`, `xml-indexes` |
 | `CASKeySerializer.TYPE_TIME` | `json-value-index` |
-| `HOTIndirectPage.LayoutType.MULTI_MASK` | `json-temporal-aggregate` |
-| `HOTIndirectPage.LayoutType.SINGLE_MASK` | `json-temporal-aggregate` |
-| `HOTIndirectPage.NodeType.MULTI_NODE` | `json-temporal-aggregate` |
-| `HOTIndirectPage.NodeType.SPAN_NODE` | `json-temporal-aggregate` |
-| `HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS` | `json-temporal-aggregate`, `xml-indexes` |
+| `HOTIndirectPage.LayoutType.MULTI_MASK` | `json-wide-index-keys` |
+| `HOTIndirectPage.LayoutType.SINGLE_MASK` | `json-projection` |
+| `HOTIndirectPage.NodeType.MULTI_NODE` | `json-wide` |
+| `HOTIndirectPage.NodeType.SPAN_NODE` | `json-projection` |
+| `HOTLeafBody.KEY_BITS` | `json-path-and-name-index` |
+| `HOTLeafBody.KEY_BYTES` | `json-path-and-name-index`, `xml-indexes` |
+| `HOTLeafBody.VALUE_OPAQUE` | `json-temporal-aggregate` |
+| `HOTLeafBody.VALUE_POSTINGS` | `json-path-and-name-index`, `xml-indexes` |
 | `HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS` | `json-temporal-aggregate` |
 | `IndexDef.DbType.JSON` | part of `operation:load`: named in the index definitions |
 | `IndexDef.DbType.XML` | part of `operation:load`: named in the index definitions |
 | `IndexType.CAS` | `json-value-index`, `xml-indexes` |
-| `IndexType.CHANGED_NODES` | `json-temporal-aggregate`, `xml-incremental` |
 | `IndexType.CHANGE_LOG` | `json-temporal-aggregate` |
 | `IndexType.DEWEYID_TO_RECORDID` | `json-temporal-aggregate`, `xml-incremental` |
 | `IndexType.DOCUMENT` | `json-temporal-aggregate`, `xml-incremental` |
@@ -415,6 +444,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `IndexType.RECORD_TO_REVISIONS` | `json-temporal-aggregate`, `xml-incremental` |
 | `IndexType.TEMPORAL_AGGREGATE` | `json-temporal-aggregate` |
 | `IndexType.VALIDTIME` | `json-valid-time-index` |
+| `IndexType.VALUE` | `json-fsst`, `json-segment-dictionary` |
 | `IndexType.VECTOR` | `json-vector-index` |
 | `NameKeySerializer.TRUNCATION_MARKER` | `json-overlong-names` |
 | `NodeReferencesSerializer.PACKED_FORMAT` | `json-valid-time-index`, `xml-indexes` |
@@ -426,7 +456,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `VectorDistanceType.INNER_PRODUCT` | part of `IndexType.VECTOR`: named in the index definition; `json-vector-index` has an index for each |
 | `VectorDistanceType.L2` | part of `IndexType.VECTOR`: named in the index definition; `json-vector-index` has an index for each |
 | `hot-leaf:empty-value` | `json-temporal-aggregate` |
-| `hot-leaf:plain-body` | `json-temporal-aggregate`, `xml-indexes` |
+| `hot-leaf:no-entry` | `json-indexes-of-nothing` |
 
 ## Projections
 
@@ -476,6 +506,8 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT` | `json-segment-dictionary` |
 | `ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SET` | `json-temporal-aggregate` |
 | `ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP` | `json-temporal-aggregate` |
+| `ProjectionIntegerForms.SELECTOR_DICTIONARY` | `json-projection-of-few-numbers` |
+| `ProjectionIntegerForms.SELECTOR_DIVISOR` | `json-temporal-aggregate` |
 | `ProjectionNumericProofs.MAGIC` | `json-temporal-aggregate` |
 | `ProjectionOpenRowGroupTail.FLAG_NON_DOUBLE_SOURCE` | part of `ProjectionOpenRowGroupTail.ROWS_MAGIC`: a bit of a row; `json-projection` appends rows with and without it |
 | `ProjectionOpenRowGroupTail.FLAG_NON_INTEGRAL` | part of `ProjectionOpenRowGroupTail.ROWS_MAGIC`: a bit of a row; `json-projection` appends rows with and without it |
@@ -501,6 +533,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `RowGroupDescriptor.MAGIC` | `json-temporal-aggregate` |
 | `RowGroupDescriptor.VERSION` | `json-temporal-aggregate` |
 | `RowGroupDescriptor.VERSION_TAILED` | `json-temporal-aggregate` |
+| `integer-lane:plain` | `json-temporal-aggregate` |
 | `order-labels:plain` | `json-profile-plain-columns` |
 | `projection-blob:referenced` | `json-temporal-aggregate` |
 | `projection-slot-layout:0` | `json-temporal-aggregate` |
@@ -512,11 +545,13 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 |---|---|
 | `ChangeLogSlab.FORMAT` | `json-temporal-aggregate` |
 | `ChangeLogSlab.MAGIC` | `json-temporal-aggregate` |
+| `ChangeLogStorage.FLAG_BLOCKS` | `json-temporal-aggregate` |
 | `JsonDiffIntegrity.FORMAT_VERSION` | part of `setting:storeDiffs=true`: the version of the change files beside the pages |
 | `TemporalAggregateIndexes.FORMAT` | part of `PageKind.TEMPORAL_AGGREGATEPAGE`: its only version |
-| `TemporalAggregateParts.DELTA_MAGIC` | `json-temporal-aggregate` |
-| `TemporalAggregateParts.MAGIC` | `json-temporal-aggregate` |
 | `TemporalAggregateSummaryLog.MAGIC` | `json-temporal-aggregate` |
+| `aggregate-part:1` | `json-temporal-aggregate` |
+| `aggregate-part:2` | `json-temporal-aggregate` |
+| `change-log-flags:rows-outside-the-directory` | `json-sparse-aggregate` |
 
 ## Identifiers that no store holds
 
@@ -526,9 +561,11 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | Form | Status |
 |---|---|
 | `AbstractHOTIndexWriter.*` | not stored: states of the index writer in memory |
-| `ByteHandlerKind.LZ4_COMPRESSOR` | not stored: another name for the LZ4 compressor; the settings hold the class of the handler |
-| `ByteHandlerKind.SNAPPY_COMPRESSOR` | not stored: another name for the LZ4 compressor; the settings hold the class of the handler |
 | `CASKeySerializer.BURNED_TYPE_ID` | not stored: retired, no writer emits it |
+| `ChangeLogFlagBlock.FLAG_BITS` | not stored: a size, an offset, a bound or a mask |
+| `ChangeLogStorage.FLAG_BUFFER` | not stored: a size, an offset, a bound or a mask |
+| `ChangeLogStorage.FLAG_BUFFER_BYTES` | not stored: a size, an offset, a bound or a mask |
+| `ChangeLogStorage.FLAG_KEY_BYTES` | not stored: a size, an offset, a bound or a mask |
 | `CharsForSerializing.*` | not stored: characters of the XML serializer |
 | `DoubleRegion.BYTES_PER_TAG` | not stored: a size |
 | `ElisionDeriver.NK_FLAG_WIDTH_EXCEPTIONS` | not stored: the engine writes every such field in its shortest form, so the list of exceptions stays empty |
@@ -539,15 +576,31 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | `FsstAwareSlotCopier.*` | not stored: results of a copy in memory |
 | `GlobalValueDictionaryWriter.*` | not stored: a policy of the writer |
 | `GroupDebugRecords.*` | not stored: a diagnostic |
-| `HOTLeafBody.FLAG_BODY_MODE` | not stored: readers accept a body mode, the 1.0 writer emits none (FMT-217) |
-| `HOTLeafBody.KEY_U8` | not stored: a body mode; the 1.0 writer emits none (FMT-217) |
-| `HOTLeafBody.KNOWN_MODES` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.BYTE_MASK` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.GROUP_FROM_SHIFT` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.GROUP_WIDTH_SHIFT` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.HIGH_SHIFT` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.LOW_SHIFT` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.MAX_BIT_KEY_LENGTH` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.MAX_ORDINAL` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.MAX_ORDINAL_WIDTH` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.MAX_POSTING_COUNT` | not stored: a size, an offset, a bound or a mask |
 | `HOTLeafBody.MAX_SIDE_REFERENCES` | not stored: a size, an offset, a bound or a mask |
-| `HOTLeafBody.POSTING_FRAMES` | not stored: a body mode; the 1.0 writer emits none (FMT-217) |
-| `HOTLeafBody.VALUE_U8` | not stored: a body mode; the 1.0 writer emits none (FMT-217) |
-| `HOTPostingFrame.TAG` | not stored: the 1.0 writer emits no posting frames (FMT-217) |
+| `HOTLeafBody.ONE_LOAD_BITS` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.POSTING_HEADER_BYTES` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.POSTING_REF` | not stored: a mark of a reference in memory |
+| `HOTLeafBody.POSTING_SECTION_HEADER` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.POSTING_TAG` | not stored: the first byte of an ordinary posting, see `NodeReferencesSerializer.PACKED_FORMAT`; the section leaves it out (FMT-235) |
+| `HOTLeafBody.REF_START_MASK` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.TOMBSTONE` | not stored: the ordinary tombstone, see `NodeReferencesSerializer.TOMBSTONE_FORMAT`; the section leaves it out (FMT-235) |
+| `HOTLeafBody.VALUE_FORM_SHIFT` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.WIDTH_BITS` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.WIDTH_MASK` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.WORD_BITS` | not stored: a size, an offset, a bound or a mask |
+| `HOTLeafBody.WORD_LONGS` | not stored: a size, an offset, a bound or a mask |
 | `HOTReadIntent.*` | not stored: a hint to the reader of an index |
 | `IOStorage.PRUNED_REVISION_TAG` | not stored: readers accept a pruned revision, no writer emits one |
+| `IndexCatalogueForm.*` | not stored: how the reader of the index definitions checks a value |
 | `IndexType.REVISIONS` | not stored: no tree of a revision has this type |
 | `KeyValueLeafPage.*` | not stored: the page in memory |
 | `NodeFieldLayout.KIND_TABLE_SIZE` | not stored: a size, an offset, a bound or a mask |
@@ -597,19 +650,24 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | `ProjectionIndexRowGroupPage.PRESENCE_TAIL_MAGIC` | not stored: the row group in memory; a store holds its segments |
 | `ProjectionIndexRowGroupPage.PRESENCE_TAIL_VERSION` | not stored: the row group in memory; a store holds its segments |
 | `ProjectionIndexScan.*` | not stored: the operators of a scan |
+| `ProjectionIntegerForms.Bound.*` | not stored: how a literal of a query is rounded |
 | `ProjectionSchemePool.*` | not stored: numbers of schemes no writer uses |
 | `ProjectionSlotLayout.MAX_SLOT_KIND` | not stored: a size, an offset, a bound or a mask |
 | `ProjectionSortedGroupScan.*` | not stored: an order of results |
 | `ProjectionStructuralOrderDirectory.FORMAT_HEADER_BYTES` | not stored: a size, an offset, a bound or a mask |
+| `ReferenceBlock.FLAG_MASK` | not stored: a size, an offset, a bound or a mask |
 | `RegionTable.KIND_COUNT` | not stored: a size, an offset, a bound or a mask |
 | `RegionTable.KIND_DEWEYID` | not stored: reserved, no writer emits the region |
 | `RegionTable.KIND_HASH` | not stored: reserved, no writer emits the region |
 | `RegionTable.KIND_STRUCT` | not stored: reserved, no writer emits the region |
 | `RegionTable.KIND_STRUCT_POINTERS` | not stored: reserved, no writer emits the region |
 | `ResourceConfiguration.ResourcePaths.*` | not stored: the files of a resource (FMT-101); the reader opens all of them |
+| `RevisionReferencesNode.JOINED_FORM` | not stored: a joined list in a slot of a page under modification (FMT-244) |
 | `SearchMode.*` | not stored: a parameter of an index lookup |
 | `SegmentScopedDictionaries.*` | not stored: a view in memory |
 | `SerializationType.DATA` | not stored: the only way pages are serialized, named nowhere in the store |
+| `SerializationType.HASH_FORM_NONE` | not stored: readers accept a reference without a checksum, the 1.0 writer gives each one its checksum (FMT-249) |
+| `SerializationType.HASH_FORM_XXH3_64` | not stored: retired, readers refuse form 1 (FMT-249) |
 | `SharedArenas.*` | not stored: how memory is released |
 | `StorageType.FILE` | not stored: removed; a store that names it is refused |
 | `StorageType.IN_MEMORY` | not stored: writes no files |
@@ -621,4 +679,5 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | `StructuralKeyColumnCodec.FORMAT_MASK` | not stored: a size, an offset, a bound or a mask |
 | `TemporalTextCodec.FORM_REFUSED` | not stored: a result of the encoder |
 | `WindowsDirectoryBarriers.*` | not stored: a flag of the operating system |
+| `reference:no-checksum` | not stored: as `SerializationType.HASH_FORM_NONE` |
 | `setting:requirePreconditions=false` | not stored: the member is written only when it is true |

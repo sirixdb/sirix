@@ -22,16 +22,14 @@ public final class PageConstants {
   public static final int MAX_RECORD_SIZE = Constants.MAX_RECORD_SIZE;
 
   /**
-   * First physical {@link NamePage} slot available to a secondary NAME index in a JSON resource.
-   * Slots 0, 1 and 2 belong to the object-key dictionary, FSST symbol tables and the global
-   * projection-value dictionary respectively.
+   * First physical {@link NamePage} slot available to a secondary NAME index in a JSON resource. Slot
+   * 0 belongs to the dictionary of object keys. No other dictionary can come (FMT-227).
    */
-  public static final int JSON_NAME_INDEX_OFFSET = 3;
+  public static final int JSON_NAME_INDEX_OFFSET = 1;
 
   /**
    * First physical {@link NamePage} slot available to a secondary NAME index in an XML resource.
-   * Slots 0 through 3 belong to the XML name dictionaries, slot 4 to FSST symbol tables and slot 5 to
-   * the global projection-value dictionary.
+   * Slots 0 through 3 belong to the XML name dictionaries. No other dictionary can come (FMT-227).
    */
-  public static final int XML_NAME_INDEX_OFFSET = 6;
+  public static final int XML_NAME_INDEX_OFFSET = 4;
 }

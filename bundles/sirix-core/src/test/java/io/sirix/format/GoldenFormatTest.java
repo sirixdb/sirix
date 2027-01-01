@@ -126,12 +126,14 @@ public final class GoldenFormatTest {
   private static final String GOLDEN_PAGE_KIND_IDS =
       "KEYVALUELEAFPAGE=1,NAMEPAGE=2,UBERPAGE=3,INDIRECTPAGE=4,REVISIONROOTPAGE=5,PATHSUMMARYPAGE=6,"
           + "CASPAGE=8,OVERFLOWPAGE=9,PATHPAGE=10,DEWEYIDPAGE=11,HOT_LEAF_PAGE=12,HOT_INDIRECT_PAGE=13,"
-          // IDs 7 and 14 are retired (FMT-224) and ID 20 is reserved (FMT-225).
-          + "VECTORPAGE=15,PROJECTIONPAGE=16,VALIDTIMEPAGE=17,TEMPORAL_AGGREGATEPAGE=18,CHANGE_LOGPAGE=19";
+          // IDs 7 and 14 are retired (FMT-224), ID 20 is reserved (FMT-225), 22 and 23 belong to a row form.
+          + "VECTORPAGE=15,PROJECTIONPAGE=16,VALIDTIMEPAGE=17,TEMPORAL_AGGREGATEPAGE=18,CHANGE_LOGPAGE=19,"
+          + "NODE_HISTORY_PAGE=21,VALUE_PAGE=24";
 
+  // ID 2 is retired (FMT-224) and ID 14 is reserved (FMT-225).
   private static final String GOLDEN_INDEX_TYPE_IDS =
-      "REVISIONS=0,DOCUMENT=1,CHANGED_NODES=2,RECORD_TO_REVISIONS=3,PATH_SUMMARY=4,PATH=5,CAS=6,"
-          + "NAME=7,DEWEYID_TO_RECORDID=8,VECTOR=9,PROJECTION=10,VALIDTIME=11,TEMPORAL_AGGREGATE=12,CHANGE_LOG=13";
+      "REVISIONS=0,DOCUMENT=1,RECORD_TO_REVISIONS=3,PATH_SUMMARY=4,PATH=5,CAS=6,"
+          + "NAME=7,DEWEYID_TO_RECORDID=8,VECTOR=9,PROJECTION=10,VALIDTIME=11,TEMPORAL_AGGREGATE=12,CHANGE_LOG=13,VALUE=15";
 
   // ==================== cases ====================
 
@@ -288,6 +290,8 @@ public final class GoldenFormatTest {
     assertEquals(19, FormatReservations.RETIRED_NODE_KIND_ID_19);
     assertEquals(26, FormatReservations.RETIRED_NODE_KIND_ID_26);
     assertEquals(55, FormatReservations.RETIRED_NODE_KIND_ID_55);
+    assertEquals(2, FormatReservations.RETIRED_INDEX_TYPE_ID_2);
+    assertEquals(1, FormatReservations.RETIRED_REVISION_ROOT_SLOT_1);
 
     assertEquals(20, FormatReservations.RESERVED_PAGE_KIND_ID_REDIRECT);
     assertEquals(46, FormatReservations.RESERVED_NODE_KIND_ID_TOMBSTONE);
@@ -306,17 +310,20 @@ public final class GoldenFormatTest {
     assertEquals(0x04, FormatReservations.RESERVED_PAGE_EXTENSION_PAGE_DIGEST);
 
     // The values the reservations sit beside: the hash forms 1.0 reads, the one feature bit it
-    // knows and the slot count the reserved slot follows.
+    // knows and the slot count.
     assertEquals(0, SerializationType.HASH_FORM_NONE);
-    assertEquals(1, SerializationType.HASH_FORM_XXH3_64);
+    assertEquals(1, SerializationType.HASH_FORM_XXH3_64); // retired
+    assertEquals(3, SerializationType.HASH_FORM_XXH3_64_OF_HEAD);
+    assertEquals(4, SerializationType.HASH_FORM_CRC32C);
     assertEquals(0x00000001, StoreFeatures.CONDITIONAL_WRITE_METADATA);
-    assertEquals(13, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
+    assertEquals(14, FormatReservations.TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE);
+    assertEquals(16, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
   }
 
   /** The retired and reserved IDs of each registry, written out from FMT-224 and FMT-225. */
   private static final int[] RESERVED_PAGE_KIND_IDS = {7, 14, 20};
   private static final int[] RESERVED_NODE_KIND_IDS = {17, 18, 19, 26, 46, 47, 55};
-  private static final int[] RESERVED_INDEX_TYPE_IDS = {14};
+  private static final int[] RESERVED_INDEX_TYPE_IDS = {2, 14};
 
   /**
    * FMT-224 and FMT-225: reusing a retired or reserved ID for a new page kind, record kind or index
@@ -336,7 +343,7 @@ public final class GoldenFormatTest {
     }
     for (final IndexType type : IndexType.values()) {
       final int id = type.getID();
-      assertTrue(type + " uses the reserved index-type ID " + id,
+      assertTrue(type + " uses the retired or reserved index-type ID " + id,
           Arrays.stream(RESERVED_INDEX_TYPE_IDS).noneMatch(reserved -> reserved == id));
     }
     for (final int id : RESERVED_PAGE_KIND_IDS) {
@@ -348,10 +355,7 @@ public final class GoldenFormatTest {
     for (final int id : RESERVED_INDEX_TYPE_IDS) {
       assertThrows(IllegalStateException.class, () -> IndexType.getType((byte) id));
     }
-    // The reserved reference slot is the first one a 1.0 revision root does not have, and no
-    // feature bit the core knows or reserves lies in the range that belongs to extensions.
-    assertEquals(RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT,
-        FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG);
+    // No feature bit the core knows or reserves lies in the range that belongs to extensions.
     final int coreBits = 0x01 | 0x02 | 0x04 | 0x08 | 0x10;
     assertEquals(0, coreBits & StoreFeatures.EXTENSION_FEATURE_BITS);
   }
