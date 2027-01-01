@@ -1151,6 +1151,23 @@ target ends in such a step, the optimizer MUST NOT replace the target as a whole
 sequence. It MAY look up the record or the array. The target of `insert` and `append` is a value, and a lookup MAY
 give it.
 
+## Requirements — updates of JSON documents
+
+### QRY-950 — The updates of a query make one change
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`writerOn`; [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBItem.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`applyUpdates`
+- **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+
+A query that updates a resource adds one revision to it. That revision is the one the updated items were read from,
+changed by every update of the query, each applied once.
+
+1. If an update of the query removes or replaces an object or array, another update of the same query of what was in it
+   MUST have no effect. It MUST NOT change anything else.
+2. A query that fails MUST change nothing: no revision is added, and the newest one has its content.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -1213,6 +1230,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
 | QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexFormsTest`; `IndexKeysTest`; `IndexRouteWorkBudgetTest` | partial |
 | QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
+| QRY-950 | `JsonUpdatesTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

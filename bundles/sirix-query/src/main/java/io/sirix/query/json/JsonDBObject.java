@@ -17,13 +17,13 @@ import io.sirix.axis.temporal.LastAxis;
 import io.sirix.axis.temporal.NextAxis;
 import io.sirix.axis.temporal.PrefetchedPastAxis;
 import io.sirix.axis.temporal.PreviousAxis;
-import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.NodeKind;
 import io.sirix.query.StructuredDBItem;
 import io.sirix.settings.Fixed;
 import io.sirix.query.stream.json.SirixJsonStream;
 import io.sirix.query.stream.json.TemporalSirixJsonObjectStream;
 import io.sirix.service.json.JsonNumber;
+import org.jspecify.annotations.Nullable;
 import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
@@ -47,7 +47,6 @@ import io.brackit.query.util.ExprUtil;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.BitSet;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -55,8 +54,6 @@ import static java.util.Objects.requireNonNull;
 
 public final class JsonDBObject extends AbstractItem
     implements TemporalJsonDBItem<JsonDBObject>, Object, JsonDBItem, StructuredDBItem<JsonNodeReadOnlyTrx> {
-
-  private static final long CHILD_THRESHOLD = 1;
 
   /**
    * Sirix transaction.
@@ -85,19 +82,6 @@ public final class JsonDBObject extends AbstractItem
    * record.
    */
   private Map<QNm, Sequence> fields;
-
-  /**
-   * Path-summary match results, keyed by path-class record AND field name.
-   *
-   * <p>
-   * The field name is part of the key because the cached {@link BitSet} comes from
-   * {@code PathSummaryReader.match(field, level)}, which depends on BOTH. Keying by PCR alone let the
-   * FIRST field looked up on an object decide the answer for every later field on it: look up a
-   * missing field first and its empty match was cached, after which every existing field was reported
-   * missing too — {@code ($d.nope, $d.title)} returned the empty sequence while
-   * {@code ($d.title, $d.nope)} was correct.
-   */
-  private Map<Long, Map<QNm, BitSet>> filterMap;
 
   /** {@link #firstChildKey} value meaning "re-read it from the cursor". */
   private static final long FIRST_CHILD_UNKNOWN = -2L;
@@ -193,20 +177,6 @@ public final class JsonDBObject extends AbstractItem
       fields = memo;
     }
     return memo;
-  }
-
-  /**
-   * The path-summary match cache, created on first use.
-   *
-   * @return the map, never {@code null}
-   */
-  private Map<Long, Map<QNm, BitSet>> filterMap() {
-    Map<Long, Map<QNm, BitSet>> map = filterMap;
-    if (map == null) {
-      map = new HashMap<>(2);
-      filterMap = map;
-    }
-    return map;
   }
 
   @Override
@@ -399,33 +369,11 @@ public final class JsonDBObject extends AbstractItem
     throw new QueryException(ErrorCode.ERR_ITEM_HAS_NO_TYPED_VALUE, "The boolean value of record items is undefined");
   }
 
-  private JsonNodeTrx getReadWriteTrx() {
-    final JsonResourceSession resourceSession = rtx.getResourceSession();
-    final var trx = resourceSession.getNodeTrx().orElseGet(resourceSession::beginNodeTrx);
-
-    final var store = collection.getJsonDBStore();
-    if (store != null) {
-      store.registerWriteSession(resourceSession);
-    }
-
-    // If the read transaction is from an older revision than the write transaction,
-    // revert the write transaction to match the source revision.
-    // This enables editing historical versions and creating new branches.
-    final int sourceRevision = rtx.getRevisionNumber();
-    final int mostRecentRevision = resourceSession.getMostRecentRevisionNumber();
-    if (sourceRevision < mostRecentRevision) {
-      trx.revertTo(sourceRevision);
-    }
-
-    trx.moveTo(nodeKey);
-    return trx;
-  }
-
   @Override
   public Object replace(QNm field, Sequence value) {
-    moveRtx();
-    if (rtx.hasChildren()) {
-      modify(field, value);
+    final JsonNodeTrx writer = writerOnField(field);
+    if (writer != null) {
+      replaceValue(writer, value);
       clearMemo();
       if (firstChildKey != MUTABLE_FIRST_CHILD) {
         fields().put(field, value);
@@ -434,16 +382,19 @@ public final class JsonDBObject extends AbstractItem
     return this;
   }
 
-  private void modify(QNm field, Sequence value) {
-    final var trx = getReadWriteTrx();
+  /**
+   * The writer on a field of this object, or {@code null} if the object or the field is not there
+   * (any more).
+   */
+  private @Nullable JsonNodeTrx writerOnField(final QNm field) {
+    final JsonNodeTrx writer = StoredItems.writerOn(rtx, nodeKey, collection);
+    return writer != null && moveToField(field, writer)
+        ? writer
+        : null;
+  }
 
-    final var foundNode = findField(field, trx);
-
-    if (!foundNode) {
-      return;
-    }
-
-    // iter#32 Phase 4: legacy OBJECT_KEY has been deleted; after findField() the cursor sits
+  private static void replaceValue(final JsonNodeTrx trx, final Sequence value) {
+    // iter#32 Phase 4: legacy OBJECT_KEY has been deleted; after moveToField() the cursor sits
     // on a fused OBJECT_NAMED_* record that IS the field. For LEAF kinds (BOOLEAN/NUMBER/
     // STRING/NULL) the inline primitive can be updated in-place via the setters. For the
     // STRUCTURAL kinds (OBJECT_NAMED_OBJECT / OBJECT_NAMED_ARRAY) the existing value is a
@@ -481,7 +432,7 @@ public final class JsonDBObject extends AbstractItem
     }
   }
 
-  private void insertContent(Sequence value, JsonNodeTrx trx) {
+  private static void insertContent(Sequence value, JsonNodeTrx trx) {
     final Item item = ExprUtil.asItem(value);
     // Use Commit.NO to prevent auto-commit after insertion.
     // Auto-commit would cause subsequent getReadWriteTrx() calls to see
@@ -491,46 +442,31 @@ public final class JsonDBObject extends AbstractItem
         JsonNodeTrx.SkipRootToken.YES);
   }
 
-  private boolean findField(QNm field, JsonNodeTrx trx) {
-    moveRtx();
-    if (rtx.getResourceSession().getResourceConfig().withPathSummary && rtx.getChildCount() > CHILD_THRESHOLD
-        && hasNoMatchingPathNode(field)) {
-      return false;
+  /**
+   * Moves the writer from an object to one of its fields. It looks at the state of the writer, in
+   * which an update before this one may have added, renamed or removed the field.
+   */
+  private static boolean moveToField(final QNm field, final JsonNodeTrx writer) {
+    final byte[] wantedName = field.getLocalName().getBytes(StandardCharsets.UTF_8);
+    if (writer.moveToFirstChild()) {
+      do {
+        if (writer.isObjectKey() && Arrays.equals(writer.getNameBytes(), wantedName)) {
+          return true;
+        }
+      } while (writer.moveToRightSibling());
     }
-
-    trx.moveToFirstChild();
-
-    boolean isFound = false;
-
-    do {
-      if (trx.getName().equals(field)) {
-        isFound = true;
-        break;
-      }
-    } while (trx.moveToRightSibling());
-
-    return isFound;
+    return false;
   }
 
   @Override
   public Object rename(QNm field, QNm newFieldName) {
-    moveRtx();
-    if (rtx.hasChildren()) {
-      final var trx = getReadWriteTrx();
-
-      final var foundField = findField(field, trx);
-
-      if (foundField) {
-        trx.setObjectKeyName(newFieldName.getLocalName());
-        clearMemo();
-        // iter#32 Phase 4: legacy OBJECT_KEY has been deleted; the cursor sits on the fused
-        // OBJECT_NAMED_* record itself, which IS the value (inline primitive for leaf kinds
-        // or the OBJECT/ARRAY pair for the structural kinds). JsonItemFactory dispatches on
-        // the fused kind — descending into the first child here would collapse a structural
-        // value to its first inner field.
-        if (firstChildKey != MUTABLE_FIRST_CHILD) {
-          fields().put(newFieldName, jsonItemFactory.getSequence(trx, collection));
-        }
+    final JsonNodeTrx trx = writerOnField(field);
+    if (trx != null) {
+      trx.setObjectKeyName(newFieldName.getLocalName());
+      clearMemo();
+      // The cursor is on the field, which is its value, too.
+      if (firstChildKey != MUTABLE_FIRST_CHILD) {
+        fields().put(newFieldName, jsonItemFactory.getSequence(trx, collection));
       }
     }
     return this;
@@ -538,11 +474,11 @@ public final class JsonDBObject extends AbstractItem
 
   @Override
   public Object insert(QNm field, Sequence value) {
-    moveRtx();
-    if (get(field) != null) {
+    final JsonNodeTrx trx = StoredItems.writerOn(rtx, nodeKey, collection);
+    if (trx == null || moveToField(field, trx)) {
       return this;
     }
-    final var trx = getReadWriteTrx();
+    trx.moveTo(nodeKey);
 
     insert(field, value, trx);
 
@@ -556,10 +492,10 @@ public final class JsonDBObject extends AbstractItem
 
   private void insert(QNm field, Sequence value, JsonNodeTrx trx) {
     final var fieldName = field.getLocalName();
-    if (value instanceof Atomic atomic) {
-      trx.insertObjectRecordAsLastChild(fieldName, AtomicValues.of(atomic));
+    final Item item = ExprUtil.asItem(value);
+    if (!(item instanceof Array) && !(item instanceof Object)) {
+      trx.insertObjectRecordAsLastChild(fieldName, AtomicValues.of(item));
     } else {
-      final Item item = ExprUtil.asItem(value);
 
       if (item.itemType() == ArrayType.ARRAY) {
         trx.insertObjectRecordAsLastChild(fieldName, new ArrayValue());
@@ -575,18 +511,10 @@ public final class JsonDBObject extends AbstractItem
 
   @Override
   public Object remove(QNm field) {
-    moveRtx();
-    if (rtx.hasChildren()) {
-      final var trx = getReadWriteTrx();
-
-      final var isFound = findField(field, trx);
-
-      if (isFound) {
-        trx.remove();
-        // Drop the memo: without this a get() for the field just deleted keeps answering with
-        // its old value. Pre-existing — the map was never invalidated here either.
-        clearMemo();
-      }
+    final JsonNodeTrx trx = writerOnField(field);
+    if (trx != null) {
+      trx.remove();
+      clearMemo();
     }
     return this;
   }
@@ -678,7 +606,7 @@ public final class JsonDBObject extends AbstractItem
     //
     // That summary defect is FIXED (a node per name now), so the guard would be correct again. It
     // is still not worth reinstating: it costs a moveRtx and a path-class lookup on EVERY field
-    // access to save a sibling walk only on a MISS against an object wider than CHILD_THRESHOLD,
+    // access to save a sibling walk only on a MISS against an object with several fields,
     // and the walk below is far cheaper than when the guard was introduced -- no axis objects, no
     // QNm materialization, and entry straight at the first child.
 
@@ -750,40 +678,6 @@ public final class JsonDBObject extends AbstractItem
     firstChildKey = FIRST_CHILD_UNKNOWN;
     moveRtx();
     return rtx.moveToFirstChild();
-  }
-
-  private boolean hasNoMatchingPathNode(QNm field) {
-    // iter#32 P2: under fusion the cursor may sit on OBJECT_NAMED_OBJECT (kind 52) — that fused
-    // record carries the OBJECT_KEY-level pathNodeKey ON ITSELF (the legacy two-level pattern
-    // had a pathless inner OBJECT whose parent was OBJECT_KEY). Use OUR pathNodeKey directly so
-    // pathSummary.match runs at the right pivot. For legacy bare OBJECT, the original behaviour
-    // (move to parent OBJECT_KEY for its pathNodeKey) still applies.
-    final long pcr;
-    final NodeKind kind = rtx.getKind();
-    if (kind == NodeKind.OBJECT_NAMED_OBJECT) {
-      pcr = rtx.getPathNodeKey();
-    } else {
-      rtx.moveToParent();
-      pcr = rtx.isDocumentRoot()
-          ? 0
-          : rtx.getPathNodeKey();
-      rtx.moveTo(nodeKey);
-    }
-    // computeIfAbsent's lambda captures nothing, so it is a constant and costs no allocation.
-    final Map<QNm, BitSet> matchesByField = filterMap().computeIfAbsent(pcr, unused -> new HashMap<>());
-    BitSet matches = matchesByField.get(field);
-    if (matches == null) {
-      try (final PathSummaryReader reader = rtx.getResourceSession().openPathSummary(rtx.getRevisionNumber())) {
-        if (pcr != 0) {
-          reader.moveTo(pcr);
-        }
-        final int level = reader.getLevel() + 1;
-        matches = reader.match(field, level);
-        matchesByField.put(field, matches);
-      }
-    }
-    // No matches.
-    return matches.cardinality() == 0;
   }
 
   @Override

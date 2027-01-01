@@ -297,7 +297,10 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   @Override
   public Array append(Sequence value) {
-    final JsonNodeTrx trx = getReadWriteTrx();
+    final JsonNodeTrx trx = StoredItems.writerOn(rtx, nodeKey, collection);
+    if (trx == null) {
+      return this;
+    }
 
     if (trx.hasChildren()) {
       trx.moveToLastChild();
@@ -311,7 +314,10 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
   }
 
   private void modify(final int index, final Sequence value, final Op op) {
-    final JsonNodeTrx trx = getReadWriteTrx();
+    final JsonNodeTrx trx = StoredItems.writerOn(rtx, nodeKey, collection);
+    if (trx == null) {
+      return;
+    }
     final long childCount = ChildCounts.get(trx);
     // The session may return a shared writer with pending edits. Reject invalid insertion and
     // replacement indexes before mutation without closing that writer or losing other updates.
@@ -351,28 +357,6 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     }
   }
 
-  private JsonNodeTrx getReadWriteTrx() {
-    final JsonResourceSession resourceSession = rtx.getResourceSession();
-    final var trx = resourceSession.getNodeTrx().orElseGet(resourceSession::beginNodeTrx);
-
-    final var store = collection.getJsonDBStore();
-    if (store != null) {
-      store.registerWriteSession(resourceSession);
-    }
-
-    // If the read transaction is from an older revision than the write transaction,
-    // revert the write transaction to match the source revision.
-    // This enables editing historical versions and creating new branches.
-    final int sourceRevision = rtx.getRevisionNumber();
-    final int mostRecentRevision = resourceSession.getMostRecentRevisionNumber();
-    if (sourceRevision < mostRecentRevision) {
-      trx.revertTo(sourceRevision);
-    }
-
-    trx.moveTo(nodeKey);
-    return trx;
-  }
-
   @Override
   public Array replaceAt(IntNumeric index, Sequence value) {
     return replaceAt(index.intValue(), value);
@@ -397,7 +381,10 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   @Override
   public Array remove(int index) {
-    final JsonNodeTrx trx = getReadWriteTrx();
+    final JsonNodeTrx trx = StoredItems.writerOn(rtx, nodeKey, collection);
+    if (trx == null) {
+      return this;
+    }
 
     final long count = ChildCounts.get(trx);
     if (index < 0 || index >= count) {

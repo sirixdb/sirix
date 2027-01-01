@@ -32,6 +32,8 @@
 - Add [TXN-710](TXN-transactions-durability.md#txn-710--a-removal-needs-bounded-memory). Removing a subtree needs a
   memory pool that does not grow with the subtree, also when the document has indexes, and a crash in the middle
   leaves the revision before whole. TXN-709 no longer names the removal as open.
+- Add [QRY-950](QRY-query-execution.md#qry-950--the-updates-of-a-query-make-one-change). An
+  update of what the same query removes has no effect.
 - Add [QRY-941](QRY-query-execution.md#qry-941--an-index-does-not-change-an-update). An update of a JSON document has
   the same effect, or is refused with the same error, whether the document has an index or not.
 - Add [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A CAS, PATH or NAME index
