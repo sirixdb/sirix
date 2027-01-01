@@ -12,7 +12,7 @@ section: Changed
   | two inserts of one name into one object in one query | both stored | error `jerr:JNUP0005` | the same |
   | `{"a":xs:double('NaN')}`, `[xs:double('INF')]`, `jn:parse('{"a":1e400}')` as output | `NaN`, `INF` | error `err:SERE0020` | JSON has no such number |
   | `xs:double('-0') eq 0` and `xs:double('-0') lt 0` | `false` and `true` | `true` and `false` | `op:numeric-equal` |
-  | `fn:false() < fn:true()`, also in a condition and in a CAS index over booleans | `false` | `true` | `op:boolean-less-than` |
+  | `fn:false() < fn:true()`, also in a condition; a scan of a CAS index was right before | `false` | `true` | `op:boolean-less-than` |
   | `xs:date('2024-01-01') eq xs:date('2024-01-01Z')` | `false` | `true` | the implicit timezone is UTC |
   | `xs:dateTime('2024-01-01T00:00:00') lt xs:dateTime('2024-01-01T00:00:00Z')` | `true` | `false` | the same |
   | `"a&amp;b"` between double quotes | `a&amp;b` | `a&b` | a reference stands for its character |

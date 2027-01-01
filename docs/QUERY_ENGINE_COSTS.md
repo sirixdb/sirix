@@ -7,7 +7,8 @@ with it, and the two places where a query got dearer.
 ## How it was counted
 
 Instructions, counted with callgrind for each query after its warm-up, with the first compiler of the JVM (C1) and one
-processor. "Released" is this code with Brackit 1.0-alpha10, "repaired" the same code with the repaired engine. "Whole" counts
+processor. "Released" is the integration branch at 1ad85a60b with Brackit 1.0-alpha10, "repaired" this line at f3d7418c7 with the
+repaired engine. "Whole" counts
 everything between start and end of a query, "compiled" only the compiled Java methods. Allocation is in bytes. The
 document of the path queries has 100 elements `i` with an attribute, an element `n` and an element `m` with two `c`.
 
