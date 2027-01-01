@@ -1,4 +1,4 @@
-**Answer: not as built until now; yes with one more build option, which this branch adds.** With the GraalVM the workflows pin (Oracle GraalVM 25.6.5.1) the native image runs `java.util.zip.CRC32C` in software, because the default x64 target `x86-64-v3` leaves out CLMUL. With `-H:CPUFeatures=CLMUL` it runs on the processor's own `crc32` instruction and needs 16 times fewer instructions for a 32 KB page, 33 times fewer than the project's XXH3 over `byte[]`. No other GraalVM is needed.
+**Answer: not as built until now; yes with one more build option, which this branch adds.** With the GraalVM the workflows pin (Oracle GraalVM 25.6.5.1) the native image runs `java.util.zip.CRC32C` in software, because the default x64 target `x86-64-v3` leaves out CLMUL. With `-H:CPUFeatures=CLMUL` it runs on the processor's own `crc32` instruction and needs 16 times fewer instructions for a 32 KB page, 33 times fewer than the project's XXH3 over `byte[]`. No other GraalVM is needed. This branch also repairs XXH3 over direct memory, which was ten times slower in the image than it had to be.
 
 # CRC32C in the native image
 
@@ -12,7 +12,7 @@ Measured on 1 January 2027 on a 4-core x64 virtual machine (Intel Xeon 2.30 GHz 
 | The 25.0 line runs CRC32C in software | **True**, with every target, `-march=native` included. |
 | 25.1.3 and later hold a routine that needs CLMUL and SSE4.2 | **True**, but it is built in only when the *build* target has both. |
 | So a current GraalVM makes CRC32C fast | **False by default.** GraalVM's `x86-64-v3` has SSE4.2 but not CLMUL, in every release from 25.0 to 25.6. |
-| Software CRC32C costs 2.7 times the instructions of XXH3 | **False in a real image.** For 32 KB it costs about half the instructions of the project's XXH3 over `byte[]` and 4 % over direct memory ([why](#a-second-finding-xxh3-over-direct-memory)). In time it is a quarter slower over `byte[]`. |
+| Software CRC32C costs 2.7 times the instructions of XXH3 | **False in a real image.** For 32 KB it costs about half the instructions of the project's XXH3 over `byte[]` over direct memory about a third, now that [XXH3 is repaired there](#xxh3-over-direct-memory-and-other-memory-layouts) (4 % before). In time it is a quarter slower over `byte[]`. |
 
 ## Which image holds the instruction
 
@@ -31,7 +31,7 @@ All images and the HotSpot JVM return the same checksums.
 
 ## Instructions per call
 
-Oracle GraalVM 25.6.5.1, the pinned one. "New" is `x86-64-v3` with CLMUL. XXH3 is the project's own path (`HashAlgorithm.XXH3`).
+Oracle GraalVM 25.6.5.1, the pinned one. "New" is `x86-64-v3` with CLMUL. XXH3 is the project's own path (`HashAlgorithm.XXH3`), here **before** its repair: over direct memory it now takes 1,341, 7,347, 31,287 and 495,476 instructions for 64 B, 414 B, 2 KB and 32 KB.
 
 | Block | CRC32C direct, until now | CRC32C direct, new | XXH3 direct | CRC32C `byte[]`, until now | CRC32C `byte[]`, new | XXH3 `byte[]` |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -65,7 +65,7 @@ Empty cells were not counted.
 
 ## Time per call
 
-Nanoseconds, medians of alternating blocks on the otherwise idle machine, pinned Oracle GraalVM 25.6.5.1.
+Nanoseconds, medians of alternating blocks on the otherwise idle machine, pinned Oracle GraalVM 25.6.5.1. XXH3 over direct memory is shown before its repair; 32 KB now take 20,000.
 
 | Block, memory | CRC32C, until now | CRC32C, new | XXH3 | CRC32C, `native` | HotSpot CRC32C | HotSpot XXH3 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -138,11 +138,23 @@ The default also depends on the build machine: if that lacks `x86-64-v3`, the bu
 
 ## A routine of our own
 
-Not needed, and not worth writing. A table of 16 slices over `MemorySegment` costs 274,488 instructions for 32 KB, even with its memory layouts prepared at build time. That is more than the JDK's own software loop (159,829) and 1.3 times the best XXH3 (218,371). In time it gains little: 13.2 microseconds against 16.5 for the JDK's loop and 1.1 for the instruction. A table of 8 slices is what the JDK's loop already is.
+Not needed, and not worth writing. A table of 16 slices over `MemorySegment` costs 274,488 instructions for 32 KB, even with its memory layouts prepared at build time. That is more than the JDK's own software loop (159,829) and 1.3 times the best XXH3 I saw (218,371, with whole packages initialised at build time, which is not safe here). In time it gains little: 13.2 microseconds against 16.5 for the JDK's loop and 1.1 for the instruction. A table of 8 slices is what the JDK's loop already is.
 
-## A second finding: XXH3 over direct memory
+## XXH3 over direct memory, and other memory layouts
 
-The project's XXH3 costs 12 times more over direct memory than over `byte[]` in the image (4.06 against 0.33 million instructions for 32 KB). `HashAccesses` is initialised at run time, so its layouts are not constants to the compiler. Initialising `io.sirix.io` and `net.openhft.hashing` at build time lowers it to 0.22 million on the pinned release; on the 25.0 line it does not help. I tried this only in the small program. In time that is 9 instead of 208 microseconds. It matters today, wherever the project hashes direct memory, and is left for a change of its own. Even then CRC32C with the processor's instruction needs 22 times fewer instructions.
+**Repaired on this branch.** XXH3 cost 12 times more over direct memory than over `byte[]`. My first explanation, that `HashAccesses` is initialised at run time, was wrong. The builder does evaluate that class, by simulation, but the result comes too late: a memory access becomes a plain load only if its layout is a constant while the method is parsed. Only the JDK's layouts and those of classes listed for build-time initialisation are. `HashAccesses` had layouts of its own; it now names those of `io.sirix.node.LE`, which was on the list already. Nothing was added to the list.
+
+| XXH3, 32 KB | Before | After |
+|---|---:|---:|
+| Direct memory, instructions | 4,064,426 | 495,476 |
+| Direct memory, time | 199 µs | 20 µs |
+| `byte[]`, instructions | 328,301 | 328,309 |
+
+Direct memory still costs 1.5 times as much as `byte[]`. CRC32C on the processor's instruction needs 51 times fewer instructions.
+
+Nine more classes had the same fault, about 800 instructions or more for each access, and are repaired the same way: varints, LZ77 and LZ4 decoding in Java, index keys, postings, index leaves, the memory-mapped reader and the LZ4 frame header. The native `sirix-cli` now writes out a store of 5,000 records with 15 % fewer instructions, in 51.9 instead of 59.5 ms, and creates it with 7 % fewer. Hash values, stored bytes and the speed of HotSpot are unchanged. A test reads every class of the module and fails on a layout outside the list.
+
+The [write-up](docs/postmortems/2027-01-native-checksum-layout-constants.md) has the list with the cost of each class, the reason why `LE` is safe at build time, and the evidence for HotSpot.
 
 ## aarch64, by reading only
 
@@ -161,16 +173,15 @@ The project already is on the innovation line, so the change costs nothing new. 
 
 **Licence.** Oracle GraalVM comes under the GraalVM Free Terms and Conditions in both lines (the licence files of 25.0.4, 25.0.5.1 and 25.6.5.1 are identical). Use is free, in production too. Passing on is allowed only without a fee, and this covers the images it builds: nobody may sell the published binaries as such without a licence from Oracle. This is so today and does not change. The community edition is GPL 2 with the Classpath Exception and has no such limit. It builds the shared library, but not the command line program and the server as they are: it has neither the G1 collector (`--gc=G1`) nor profile-guided builds.
 
-## Seen on the way
+## Also repaired
 
-`nativeSharedLibrary` does not name the GraalVM installation as an input of the Gradle task. After a switch to another GraalVM, Gradle takes the library for up to date and keeps the one from the old compiler. The fresh checkouts of the workflows are not affected. Not changed here.
+`nativeSharedLibrary` did not name the GraalVM installation as an input of the Gradle task. After a switch to another GraalVM, Gradle took the library for up to date and kept the one from the old compiler. It now rebuilds ([write-up](docs/postmortems/2027-01-native-library-kept-from-another-graalvm.md)).
 
 ## To decide before a merge
 
-1. **The higher floor.** CLMUL as a requirement is a new default, which `AGENTS.md` leaves to the maintainer.
-2. **The specifications.** OPS-101 and NATIVE-503 name the CPU target `x86-64-v3`. They should add CLMUL. `tests/native/check_library.py` checks `-march` only, so nothing would notice if the option were lost; a test for it belongs to the same change. I left these files alone, as the task asked.
-3. **Sign-off.** The commits carry no `Signed-off-by` line, because the task wanted no names in them. The DCO check of a pull request needs one (`git rebase --signoff`).
-4. **If CLMUL may not be required**, CRC32C stays software in the image: 16.6 microseconds for 32 KB against 13.2 for XXH3 over `byte[]`. Then the move to CRC32C costs the native programs time until GraalVM 25.7, whose default includes CLMUL.
+1. **The higher floor.** CLMUL as a requirement is a new default, which `AGENTS.md` leaves to the maintainer. The specifications (OPS-101, NATIVE-503), the check on the built files and the installation documents on this branch are written as if the answer were yes. They are commits of their own and can be left out together with the three build commits.
+2. **Sign-off.** The commits carry no `Signed-off-by` line, because the task wanted no names in them. The DCO check of a pull request needs one (`git rebase --signoff`).
+3. **If CLMUL may not be required**, CRC32C stays software in the image: 16.6 microseconds for 32 KB against 13.2 for XXH3 over `byte[]` and 20 over direct memory. Over `byte[]` the move to CRC32C then costs the native programs time until GraalVM 25.7, whose default includes CLMUL. The repair of the layouts does not depend on this answer.
 
 ## How it was measured
 
