@@ -42,6 +42,9 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | `07f671be9` | `7cfea91f3` | A step that leads nowhere (QRY-809) |
 | `3b81e1126`, `f8bf1377d` | the same, `7ccf84a1f` | Tests of these |
 
+`main` at `aa29328a93` is merged behind them. It had taken the first part of the XML branch as one squashed commit (#1744), and the rights of a query at the place where the engine writes
+(#1749). The merge was made against the original commits of #1744, whose last tree is that of the squash, so that only what one side changed afterwards met: 13 files instead of 71.
+
 ## Where two branches met
 
 | Place | What stays | What went, and why |
@@ -57,16 +60,19 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | Flush that its writer waits for (TXN-708 clauses 4 and 5), repaired on both sides at once | The rule of the writer branch: a flush is taken over if no thread is going to write it at two looks, 50 milliseconds apart. Added here: each step of the pool starts the stall time of a flush in its queue again, and behind threads that stand still the writer writes it | The repair made here, which looked once and could take a flush from a thread that was only slow to begin. On the writer branch a flush failed if its turn took longer than the stall time, or if the threads in front stood still; its pages were whole |
 | Author and message of a commit (VER-209, FMT-703) | A rollback clears them, as the writer branch has it, unless the credentials were taken over from the source of a copied history, as the release branch has it | Nothing; the XML branch touched the same lines |
 | Load of an XML document (TXN-506, TXN-309) | One change under one lock for the whole load | The locks of the single insertions in it |
-| Changes over REST (REST-226, TXN-307) | The turns of the writers, and the one owner that closes a committed writer | The close in each route |
+| Changes over REST (REST-228, TXN-307) | The turns of the writers, and the one owner that closes a committed writer | The close in each route |
 | An update of an unreadable resource with a body that is refused | 500 for the page before 400 for the body: the damage is the news | The other order |
 | Cases of the fault sweep with a derived resource | The pause of the maintenance before the store opens, of the XML branch | The wait for the maintenance added here: the worker could still begin in between |
 | Cursor after `truncateTo` (TXN-401, TXN-404) | The transaction refuses every change until its rollback; that one puts the cursor in place | The rollback inside `truncateTo`; see [choices](#choices-a-maintainer-may-decide-otherwise) |
 | `sdb:path` (QRY-931, QRY-809) | For JSON the walk of the query branch, for XML the check for the document node | The older walk for JSON, which gave wrong positions |
+| Replacement of a resource (TXN-613, REST-226) | The question for the rights of a replacement, of `main`, then the refusal while a backup holds the resource | The question for a plain write in front of the backup |
+| `bit:parse` of a document with a document type declaration in a REST query (REST-226, JAPI-320) | The refusal of `main`. The reader of the XML branch opens nothing that a declaration names, so it is a second guard now | The test that a call without a policy reads the file: JAPI-320 refuses it by name |
+| Counts of descendants after an insertion to the left (TXN-901) | The count of `main`, from the left neighbour or the parent | The walk to the left from the anchor |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
-(#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used twice: the turns of the writers
-keep it, and the content of an XML document over REST, of the XML branch, is REST-227.
+(#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used three
+times: on `main` it is the rights of a query and stays so. The content of an XML document over REST is REST-227, as on `main`, and the turns of the writers are REST-228.
 
 ## Found while they met
 
@@ -264,6 +270,7 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | A second `truncateTo` needs no rollback in between | Refusing it as well is one rule more to explain, and `TransactionImpl` takes back several commits |
 | A close that discards changes does not make the transaction ready again; a move beside it may fail | Every move takes the lock of the transaction: two atomic operations for each step of a scan by a writer |
 | The key of a page list is the incarnation of the resource, not the commit time (QRY-209) | The time saves a field in the executor and gives a wrong answer where a caller chooses the times |
+| A REST query may not parse a document with a document type declaration, as on `main` | `PUT` and `POST` accept its internal subset, and the reader opens no file, so a query could be allowed the same: one rule of REST-226 less, but a right is loosened |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
 ## Two changes of stored bytes
@@ -273,11 +280,13 @@ because there is one format and no reader for an older one.
 
 | Repair | What it changes | Price of leaving it out |
 |---|---|---|
-| FMT-504, names of a path class (`5bab23e2a`, `aa0a669c5`) | The record of a path class stores −1 for a part that its name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Wrong answers stay where names collide. After a reopen `<p:a xmlns:p="f5a5a608" y="1"><b/></p:a>` has the path `{f5a5a608}b`: `count(//b)`, the path index and the value index find nothing. The same for `<Aa:BB xmlns:Aa="u"/>`, whose two parts have one hash. Of 32 tests of that branch 12 fail here with such answers |
-| FMT-505, the name `xs:untyped` (`5c9e1093f`) | It is entered once when a resource is made, not counted again by each commit | Each commit of an XML resource writes five or six pages for nothing: 9 instead of 4 pages and 2,211 instead of 826 bytes for the change of one text (counted there, sliding snapshot, 5 names) |
+| Names of a path class (requirement 504 of its format chapter; `5bab23e2a`, `aa0a669c5`) | The record of a path class stores −1 for a part that its name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Wrong answers stay where names collide. After a reopen `<p:a xmlns:p="f5a5a608" y="1"><b/></p:a>` has the path `{f5a5a608}b`: `count(//b)`, the path index and the value index find nothing. The same for `<Aa:BB xmlns:Aa="u"/>`, whose two parts have one hash. Of 35 tests of that branch 15 fail here with such answers, three of them queries |
+| The name `xs:untyped` (requirement 505 there; `5c9e1093f`) | It is entered once when a resource is made, not counted again by each commit | Each commit of an XML resource writes five or six pages for nothing: 9 instead of 4 pages and 2,211 instead of 826 bytes for the change of one text (counted there, sliding snapshot, 5 names) |
 
 Recommended: take both before 1.0. A trial merge of them with this line, kept apart and not pushed, compiles; where both sides let a
-renamed name go after its path class had changed, one of the two calls stays. On it the loss proof of that branch and its tests for colliding names ran; the results stand in the last section of [tests](#tests).
+renamed name go after its path class had changed, one of the two calls stays. On it these ran without a failure: the loss proof
+(68 histories, each step stopped at every write, opened again and compared in each revision, over reverts, truncations and all four versioning types), and 169 tests of colliding names,
+renames, copied histories, imports and the value page.
 
 ## Open
 

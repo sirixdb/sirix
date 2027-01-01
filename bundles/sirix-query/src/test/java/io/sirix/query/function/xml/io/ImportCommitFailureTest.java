@@ -189,7 +189,7 @@ final class ImportCommitFailureTest {
   private static void assertNoStagedDatabase(final Path location) throws IOException {
     try (Stream<Path> files = Files.walk(location)) {
       assertEquals(List.of(),
-          files.filter(file -> file.getFileName().toString().startsWith(".sirix-xml-import-")).toList());
+          files.filter(file -> file.getFileName().toString().startsWith(".sirix-import-")).toList());
     }
   }
 }

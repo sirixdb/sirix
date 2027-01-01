@@ -89,23 +89,18 @@ public final class JsonFMSEImport {
     });
   }
 
-  private static int importNewVersion(final JsonResourceSession target, final Consumer<Path> stage)
+  private static int importNewVersion(final JsonResourceSession target, final Consumer<Path> shredding)
       throws IOException {
     final ResourceConfiguration resource = target.getResourceConfig();
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
     try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
       ResourceAccessScope.checkWrite(target);
-      // Within the scope the staged database needs no right of its own; the target and every other one does.
-      final var staging = new PrivateStagingDatabase(databasePath);
-      try {
+      try (final var staging = new PrivateStagingDatabase(databasePath)) {
         return staging.scope().call(() -> {
-          final Path staged = staging.database();
-          stage.accept(staged);
-          return importStaged(target, staged);
+          shredding.accept(staging.database());
+          return importStaged(target, staging.database());
         });
-      } finally {
-        StagedDatabase.release(staging::close);
       }
     }
   }

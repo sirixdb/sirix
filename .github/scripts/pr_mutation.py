@@ -37,7 +37,8 @@ BUNDLE_DIRECTORY = re.compile(r'\bbundles[/:]\w')
 # candidates so coverage collection cannot fall back to the whole module suite (CONV-205).
 TEST_SUFFIXES = ('Test', 'Tests', 'IT')
 PACKAGE_TEST_LIMIT = 25
-SOURCE_TEST_LIMIT = 60
+# A source above it loses all of its mapped tests; the specification alone names 37 for XmlNodeTrxImpl.
+SOURCE_TEST_LIMIT = 80
 UNRESOLVED_KINDS = ('unmapped', 'over-limit')
 # Reviewed repository files (spec/CONV-conventions.md, CONV-201 to CONV-204). Fixed paths: no flag,
 # environment variable or other input may add, ignore or relax a disposition (CONV-203).

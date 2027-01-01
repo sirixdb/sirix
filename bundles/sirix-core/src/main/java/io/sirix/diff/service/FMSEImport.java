@@ -136,9 +136,9 @@ public final class FMSEImport {
 
   /**
    * Compares an XML document with the newest revision of {@code target} and commits the edits that
-   * turn one into the other as exactly one revision. If that fails, nothing is committed and no write
-   * transaction stays open. The call fails only if the revision is not stored or its commit has an
-   * unknown outcome (JAPI-310, rule 6).
+   * turn one into the other as exactly one revision. No write transaction stays open after a failure.
+   * The call fails only if the revision is not stored or its commit has an unknown outcome (JAPI-310,
+   * rule 6); an unknown outcome does not prove that nothing was committed.
    *
    * @param target the session of the resource; stays open
    * @param document the new document; stays open
@@ -183,23 +183,18 @@ public final class FMSEImport {
     return importNewVersion(target, staged -> shredder(document, staged, options), idName);
   }
 
-  private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> stage,
+  private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> shredding,
       final @Nullable QNm idName) throws IOException {
     final ResourceConfiguration resource = requireNonNull(target, "target").getResourceConfig();
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
     try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
       ResourceAccessScope.checkWrite(target);
-      // Within the scope the staged database needs no right of its own; the target and every other one does.
-      final var staging = new PrivateStagingDatabase(databasePath);
-      try {
+      try (final var staging = new PrivateStagingDatabase(databasePath)) {
         return staging.scope().call(() -> {
-          final Path staged = staging.database();
-          stage.accept(staged);
-          return importStaged(target, staged, idName);
+          shredding.accept(staging.database());
+          return importStaged(target, staging.database(), idName);
         });
-      } finally {
-        StagedDatabase.release(staging::close);
       }
     }
   }

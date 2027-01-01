@@ -13,6 +13,15 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.counts.CountModel;
+import io.sirix.counts.CountOracle;
+import io.sirix.access.Databases;
+import net.jqwik.api.Arbitraries;
+import net.jqwik.api.Arbitrary;
+import net.jqwik.api.Combinators;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+import net.jqwik.api.Provide;
+import net.jqwik.api.statistics.Statistics;
 import io.sirix.counts.CountSeam;
 import io.sirix.node.NodeKind;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -431,6 +440,220 @@ final class SubtreeImportPositionCountTest {
     }
     CountModel.XML.assertEveryRevisionExactAfterColdReopen(database, context);
     return hash;
+  }
+
+  @ParameterizedTest(name = "{0} {1} maxNodes={2} comment={3}")
+  @MethodSource("boundaryCases")
+  @Verifies("TXN-901")
+  void aJoinedBoundaryTextIsCountedOnce(final CountModel.Settings settings, final Position position, final int maxNodes,
+      final boolean comment) throws Exception {
+    final CountModel model = CountModel.XML;
+    final Path database = model.create(Files.createDirectories(temporary.resolve("boundary")), settings);
+    try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
+      try (final NodeTrx writer = session.beginNodeTrx()) {
+        model.importAsFirstChild(writer, "<r><p><a/>right</p></r>");
+        writer.commit();
+      }
+      try (final NodeTrx writer = maxNodes == 0
+          ? session.beginNodeTrx()
+          : session.beginNodeTrx(maxNodes)) {
+        final XmlNodeTrx xml = (XmlNodeTrx) writer;
+        xml.moveToDocumentRoot();
+        xml.moveToFirstChild();
+        xml.moveToFirstChild();
+        if (position == Position.RIGHT_SIBLING) {
+          xml.moveToFirstChild();
+        } else {
+          xml.moveToFirstChild();
+          xml.remove();
+          xml.moveToDocumentRoot();
+          xml.moveToFirstChild();
+          xml.moveToFirstChild();
+        }
+        if (position == Position.LEFT_SIBLING) {
+          xml.moveToFirstChild();
+        }
+        final Queue<XMLEvent> events = new ArrayDeque<>();
+        final XMLEventFactory factory = XMLEventFactory.newInstance();
+        if (comment) {
+          events.add(factory.createComment("lead"));
+        }
+        events.add(factory.createCharacters(" "));
+        insert(xml, position, XmlShredder.createQueueReader(events));
+        xml.moveToDocumentRoot();
+        final long expected = (position == Position.RIGHT_SIBLING
+            ? 4
+            : 3)
+            + (comment
+                ? 1
+                : 0);
+        assertEquals(expected, xml.getDescendantCount());
+        model.assertExact(writer, "joined boundary, writer");
+        assertChildCounts(xml);
+        writer.commit();
+        try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+          ((NodeCursor) reader).moveToDocumentRoot();
+          assertEquals(expected, reader.getDescendantCount());
+          model.assertExact(reader, "joined boundary, reader");
+          assertChildCounts((XmlNodeReadOnlyTrx) reader);
+        }
+      }
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, "joined boundary");
+  }
+
+  static Stream<Arguments> boundaryCases() {
+    return Arrays.stream(CountModel.Settings.withCounts())
+                 .flatMap(
+                     settings -> Stream.of(Position.values())
+                                       .flatMap(
+                                           position -> Stream.of(0, 2)
+                                                             .flatMap(maxNodes -> Stream.of(false, true)
+                                                                                        .map(comment -> Arguments.of(
+                                                                                            settings, position,
+                                                                                            maxNodes, comment)))));
+  }
+
+  private enum Item {
+    TEXT, COMMENT, PI
+  }
+
+  private record Fragment(Position position, int neighbours, Item first, Item last, boolean element) {
+  }
+
+  @Provide
+  Arbitrary<List<Fragment>> fragments() {
+    return Combinators.combine(Arbitraries.of(Position.values()), Arbitraries.integers().between(0, 3),
+        Arbitraries.of(Item.values()), Arbitraries.of(Item.values()), Arbitraries.of(false, true))
+                      .as(Fragment::new)
+                      .list()
+                      .ofSize(2);
+  }
+
+  @Property(tries = 12)
+  @Verifies("TXN-901")
+  void fragmentHistoriesKeepCountsExact(@ForAll("fragments") final List<Fragment> fragments) throws Exception {
+    final List<Fragment> history = new ArrayList<>(fragments.size() + 2);
+    history.add(new Fragment(Position.FIRST_CHILD, 2, Item.TEXT, Item.TEXT, false));
+    history.add(new Fragment(Position.RIGHT_SIBLING, 2, Item.COMMENT, Item.TEXT, false));
+    history.addAll(fragments);
+    for (final boolean rolling : new boolean[] {false, true}) {
+      for (final boolean automatic : new boolean[] {false, true}) {
+        checkFragmentHistory(history, rolling, automatic);
+      }
+    }
+  }
+
+  private static void checkFragmentHistory(final List<Fragment> fragments, final boolean rolling,
+      final boolean automatic) throws Exception {
+    final Path directory = Files.createTempDirectory("boundary-counts-");
+    final CountModel model = CountModel.XML;
+    final Path database = model.create(directory, rolling
+        ? CountModel.Settings.COUNTS_ROLLING
+        : CountModel.Settings.COUNTS_NONE);
+    try {
+      try (final Database<?> db = model.open(database);
+          final ResourceSession<?, ?> session = model.session(db);
+          final NodeTrx writer = automatic
+              ? session.beginNodeTrx(2)
+              : session.beginNodeTrx()) {
+        final XmlNodeTrx xml = (XmlNodeTrx) writer;
+        xml.insertElementAsFirstChild(new QNm("r"));
+        final long root = xml.getNodeKey();
+        for (final Fragment fragment : fragments) {
+          xml.moveTo(root);
+          xml.insertElementAsFirstChild(new QNm("p"));
+          final long parent = xml.getNodeKey();
+          final boolean before = (fragment.neighbours() & 1) != 0;
+          final boolean behind = (fragment.neighbours() & 2) != 0;
+          if (fragment.position() == Position.FIRST_CHILD) {
+            if (behind)
+              xml.insertTextAsFirstChild("right");
+            else
+              xml.insertElementAsFirstChild(new QNm("a"));
+            xml.moveTo(parent);
+          } else {
+            if (before)
+              xml.insertTextAsFirstChild("left");
+            else
+              xml.insertElementAsFirstChild(new QNm("a"));
+            final long left = xml.getNodeKey();
+            if (behind)
+              xml.insertTextAsRightSibling("right");
+            else
+              xml.insertElementAsRightSibling(new QNm("b"));
+            if (fragment.position() == Position.RIGHT_SIBLING)
+              xml.moveTo(left);
+          }
+          final long anchor = xml.getNodeKey();
+          final boolean hasBoundary = switch (fragment.position()) {
+            case FIRST_CHILD -> xml.moveToFirstChild();
+            case LEFT_SIBLING -> true;
+            case RIGHT_SIBLING -> xml.moveToRightSibling();
+          };
+          final long boundary = hasBoundary && xml.getKind() == NodeKind.TEXT
+              ? xml.getNodeKey()
+              : -1;
+          xml.moveTo(anchor);
+          final XMLEventFactory factory = XMLEventFactory.newInstance();
+          final Queue<XMLEvent> events = new ArrayDeque<>();
+          events.add(event(factory, fragment.first()));
+          if (fragment.element()) {
+            events.add(factory.createStartElement("", "", "i"));
+            events.add(factory.createEndElement("", "", "i"));
+          }
+          events.add(event(factory, fragment.last()));
+          insert(xml, fragment.position(), XmlShredder.createQueueReader(events));
+          final boolean joined = boundary >= 0 && !xml.moveTo(boundary);
+          Statistics.label("joined following text").collect(joined);
+          Statistics.label("join configuration").collect(rolling, automatic, joined);
+          Statistics.label("position").collect(fragment.position());
+          Statistics.label("neighbours").collect(fragment.neighbours());
+          model.assertExact(writer, fragment.toString());
+          assertChildCounts(xml);
+          writer.commit();
+        }
+        for (int revision = 1; revision <= session.getMostRecentRevisionNumber(); revision++) {
+          try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+            model.assertExact(reader, "history revision " + revision);
+            assertChildCounts((XmlNodeReadOnlyTrx) reader);
+          }
+        }
+      }
+    } finally {
+      Databases.removeDatabase(database);
+      Files.delete(directory);
+    }
+  }
+
+  private static XMLEvent event(final XMLEventFactory factory, final Item item) {
+    return switch (item) {
+      case TEXT -> factory.createCharacters(" ");
+      case COMMENT -> factory.createComment("comment");
+      case PI -> factory.createProcessingInstruction("pi", "data");
+    };
+  }
+
+  private static void insert(final XmlNodeTrx xml, final Position position, final XMLEventReader reader) {
+    switch (position) {
+      case FIRST_CHILD -> xml.insertSubtreeAsFirstChild(reader, XmlNodeTrx.Commit.No);
+      case LEFT_SIBLING -> xml.insertSubtreeAsLeftSibling(reader, XmlNodeTrx.Commit.No);
+      case RIGHT_SIBLING -> xml.insertSubtreeAsRightSibling(reader, XmlNodeTrx.Commit.No);
+    }
+  }
+
+  private static void assertChildCounts(final XmlNodeReadOnlyTrx xml) {
+    for (final long key : CountOracle.expectedCounts(xml).keySet()) {
+      xml.moveTo(key);
+      final long stored = xml.getChildCount();
+      long children = 0;
+      if (xml.moveToFirstChild()) {
+        do {
+          children++;
+        } while (xml.moveToRightSibling());
+      }
+      assertEquals(children, stored, "child count of " + key);
+    }
   }
 
   private static void assertCounts(final NodeReadOnlyTrx trx, final long top, final long anchor, final long baseRecords,

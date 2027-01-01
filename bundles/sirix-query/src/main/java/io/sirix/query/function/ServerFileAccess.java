@@ -21,10 +21,11 @@ import java.util.Map;
  * The engine decides every change of a database where it takes the change, but a file these
  * functions open never reaches the engine, and the data files of a database are files too. The
  * whole namespace {@code io} exists to open files; {@code bit:load} and Brackit's own
- * {@code jn:load} open the files or URLs they are given; {@code bit:parse} gets a document whose
- * type declaration can name some; {@code bit:eval} runs a query of its own ({@link EvalQuery}). Each of
- * them asks {@link ResourceAccessScope#checkServerFile()} before it opens anything. A caller that
- * binds no policy, an embedded one or the command line, is not asked and sees no difference.
+ * {@code jn:load} open the files or URLs they are given; {@code bit:parse} is given documents whose
+ * type declaration can name files; {@code bit:eval} runs a query of its own ({@link EvalQuery}).
+ * Each of them asks {@link ResourceAccessScope#checkServerFile()} before it opens anything. A
+ * caller that binds no policy, an embedded one or the command line, is not asked and sees no
+ * difference.
  * </p>
  *
  * <p>
@@ -97,9 +98,9 @@ public final class ServerFileAccess {
   }
 
   /**
-   * A document type declaration can name files and URLs. The parser opens none of them (JAPI-320); that
-   * is a second guard, so a document that carries one is still taken for one that opens a file. Text that only quotes a
-   * declaration, in a comment for example, is treated alike.
+   * A document that carries a document type declaration is taken for one that opens a file. The
+   * parser opens nothing a declaration names (JAPI-320); this guard does not rely on it. Text that
+   * only quotes a declaration, in a comment for example, is treated alike.
    */
   private static final class GuardedParse extends Guarded {
     private GuardedParse(final Function function) {

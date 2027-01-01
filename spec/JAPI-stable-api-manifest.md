@@ -49,6 +49,8 @@ required for 1.0**; module visibility is not the compatibility classification.
 
 - `io.sirix.access.ResourceConfiguration#getCacheIdentity()`
 - `io.sirix.access.ResourceConfiguration#startCacheIdentity()`
+- `io.sirix.query.SirixQueryContext#areEvaluationUpdatesDeferred()`
+- `io.sirix.query.SirixQueryContext#deferEvaluationUpdates()`
 - `io.sirix.query.SirixQueryContext#jsonItemPaths()`
 - `io.sirix.query.StructuredDBItem#getTrxUnpositioned()`
 - `io.sirix.query.node.XmlStoreOptions#loadOptions()`
@@ -2323,6 +2325,7 @@ import org.jspecify.annotations.Nullable;
 [stable] public final class SirixQueryContext implements QueryContext, AutoCloseable
 [internal] public void addPendingUpdate(UpdateOp);
 [stable] public void applyUpdates();
+[undecided] public boolean areEvaluationUpdatesDeferred();
 [stable] public void bind(QNm, Sequence);
 [internal] public @Nullable DerivedAggregateCatchUp borrowDerivedAggregateCatchUp(StorageEngineReader);
 [internal] public @Nullable StorageEngineReader borrowDerivedAggregateReader(StorageEngineReader);
@@ -2334,6 +2337,7 @@ import org.jspecify.annotations.Nullable;
 [stable] public static SirixQueryContext createWithJsonStoreAndNodeStoreAndCommitStrategy(XmlDBStore, JsonDBStore, CommitStrategy, String, Instant);
 [stable] public static SirixQueryContext createWithNodeStore(XmlDBStore);
 [stable] public static SirixQueryContext createWithNodeStoreAndCommitStrategy(XmlDBStore, CommitStrategy);
+[undecided] public void deferEvaluationUpdates();
 [internal] public void forgetDateTime(); // proposed, for the maintainer to confirm
 [stable] public AnyURI getBaseUri();
 [stable] public String getCommitMessage();
@@ -3198,6 +3202,7 @@ Import package: holds a listed type.
 - `io.sirix.access.MutationGate`
 - `io.sirix.access.MutationGate.Handle`
 - `io.sirix.access.PathBasedPool`
+- `io.sirix.access.PrivateStagingDatabase`
 - `io.sirix.access.ReadTransactionScope`
 - `io.sirix.access.ReadTransactionScope.Participant`
 - `io.sirix.access.ReplacementNames`

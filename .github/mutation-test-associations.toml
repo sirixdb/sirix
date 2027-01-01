@@ -2322,7 +2322,7 @@ tests = ["io.sirix.service.xml.content.XmlDocumentReadersTest", "io.sirix.servic
 
 [[association]]
 class = "io.sirix.diff.service.FMSEImport"
-tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.diff.importing.ImportConformanceTest", "io.sirix.diff.importing.ImportCommitFailureTest"]
+tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.diff.importing.ImportConformanceTest", "io.sirix.diff.importing.ImportCommitFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.diff.importing.ImportStagingRemovalTest"]
 
 [[association]]
 class = "io.sirix.service.xml.shredder.WikipediaImport"
@@ -2366,11 +2366,11 @@ tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
 
 [[association]]
 class = "io.sirix.access.PrivateStagingDatabase"
-tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.diff.importing.ImportStagingRemovalTest"]
 
 [[association]]
 class = "io.sirix.diff.service.JsonFMSEImport"
-tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.diff.importing.ImportStagingRemovalTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.io.Import"

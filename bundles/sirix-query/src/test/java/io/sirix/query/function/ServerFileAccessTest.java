@@ -200,7 +200,10 @@ final class ServerFileAccessTest {
     assertEquals("42", run("bit:eval(\"%s\")".formatted(importing(module))));
   }
 
-  /** A document type declaration can name files, so the declaration is what decides. */
+  /**
+   * A declaration can name a file, so it is what decides; without a policy the parser refuses the
+   * file by name.
+   */
   @Test
   void aParsedDocumentThatDeclaresItsTypeAsksThePolicy() throws IOException {
     final Path subset = Files.writeString(directory.resolve("subset.dtd"), "<!ATTLIST a from CDATA 'subset'>");
@@ -213,12 +216,9 @@ final class ServerFileAccessTest {
       assertEquals("", run("bit:parse(())"));
     });
 
-    // Without a policy the parser still opens nothing that the document names (JAPI-320); what the document
-    // declares itself is applied.
-    final Throwable unread = assertThrows(QueryException.class, () -> run(declaring));
-    assertFalse(refused(unread));
-    assertTrue(unread.getMessage().contains("has an external subset"), unread.getMessage());
     assertEquals("<a from=\"own\"/>", run("bit:parse('<!DOCTYPE a [<!ATTLIST a from CDATA \"own\">]><a/>')"));
+    final QueryException refused = assertThrows(QueryException.class, () -> run(declaring));
+    assertTrue(refused.getMessage().contains(subset.toUri().toString()), refused.getMessage());
   }
 
   /** An evaluated query reads the stores of the query that evaluates it, and nothing else by name. */
