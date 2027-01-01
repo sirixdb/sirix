@@ -45,6 +45,9 @@ final class StoredXmlPathPropertyTest {
   private static final List<String> TESTS =
       List.of("node()", "node()", "node()", "node()", "*", "*", "*", "e", "e", "f", "text()", "comment()");
 
+  private static final List<String> PREDICATES =
+      List.of("[1]", "[2]", "[last()]", "[position() lt 3]", "[position() = last() - 1]", "[@k]", "[node()][1]");
+
   /** The number of a node in document order; the document node has none. */
   private static final String NUMBER =
       "(if ($x instance of element()) then $x/@id/string() else if ($x instance of document-node()) then '0' "
@@ -57,6 +60,7 @@ final class StoredXmlPathPropertyTest {
 
   @Property(tries = 20, shrinking = ShrinkingMode.OFF)
   @Verifies("QRY-953")
+  @Verifies("QRY-954")
   @Label("a path gives each node once and in document order, stored or not, with and without Dewey IDs")
   void aPathOverAStoredDocument(@ForAll("seeds") final long seed) throws IOException {
     final Random random = new Random(seed);
@@ -117,11 +121,12 @@ final class StoredXmlPathPropertyTest {
   }
 
   private static String query(final Random random) {
-    final String start = switch (random.nextInt(3)) {
-      case 0 -> "let $d := DOC return ";
-      case 1 -> "let $d := DOC//e return ";
-      default -> "let $d := DOC/*/node() return ";
-    };
+    // The steps of XQuery take predicates.
+    final String start = "xquery version \"1.0\"; let $d := DOC" + switch (random.nextInt(3)) {
+      case 0 -> "";
+      case 1 -> "//e";
+      default -> "/*/node()";
+    } + " return ";
     final String path = path(random, 1 + random.nextInt(3));
     if (random.nextInt(4) == 0) {
       return start + "for $x in " + path + ", $y in " + path(random, 1 + random.nextInt(2)) + " return " + NUMBER
@@ -141,7 +146,10 @@ final class StoredXmlPathPropertyTest {
         case 1 -> i + 1 == steps || random.nextBoolean()
             ? "@k"
             : "@*";
-        default -> AXES.get(random.nextInt(AXES.size())) + "::" + TESTS.get(random.nextInt(TESTS.size()));
+        default -> AXES.get(random.nextInt(AXES.size())) + "::" + TESTS.get(random.nextInt(TESTS.size()))
+            + (random.nextInt(4) == 0
+                ? PREDICATES.get(random.nextInt(PREDICATES.size()))
+                : "");
       });
     }
     return path.toString();
