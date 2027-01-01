@@ -21,12 +21,12 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.compiler.optimizer.PlanCache;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBNode;
 
 import java.util.HashSet;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -36,6 +36,10 @@ import java.util.Set;
  * </p>
  * <p>
  * Registered signatures are defined in {@link XMLFun}.
+ * </p>
+ * <p>
+ * The index becomes part of the write transaction of the resource and is saved by its commit. A
+ * query that changes nothing else has to call {@code sdb:commit($doc)} afterwards to keep it.
  * </p>
  *
  * @author Johannes Lichtenberger
@@ -63,12 +67,7 @@ public final class CreateCASIndex extends AbstractFunction {
     final XmlResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, doc);
 
-    final Optional<XmlNodeTrx> optionalWriteTrx = resourceSession.getNodeTrx();
-    final XmlNodeTrx wtx = optionalWriteTrx.orElseGet(() -> resourceSession.beginNodeTrx());
-
-    if (rtx.getRevisionNumber() < resourceSession.getMostRecentRevisionNumber()) {
-      wtx.revertTo(rtx.getRevisionNumber());
-    }
+    final XmlNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     final XmlIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
 

@@ -1032,6 +1032,95 @@ This MUST hold for every serializer of SirixDB, that is for the shell, `xn:seria
 both query routes of the server, with and without pretty printing; for a node that is the whole result, one
 item of several, or a member at any depth of an object, array or sequence that the query constructed.
 
+## Requirements — updates and revisions
+
+### QRY-812 — The automatic commit saves every resource a query changed
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `commitJsonTrx`, `commitXmlTrx` of [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java)
+- **Verified by:** [AutomaticCommitTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/AutomaticCommitTest.java); over the server by the property of REST-231
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The commit told the writers of two JSON resources apart by a number that is unique within one resource only. When the numbers were equal it left the second writer open: an embedded caller's change was lost when its session was closed, and a store that was closed published it without the message and the timestamp of the query ([write-up](../docs/postmortems/2027-01-lost-update.md)).
+
+When an updating query has ended without an error under the automatic commit strategy, every resource it
+changed MUST have exactly one new revision with its changes, and each of these revisions MUST carry the
+commit message and timestamp of the query context. No writer the updates used stays open.
+
+The resources are committed one after the other. There is no transaction over several resources.
+
+### QRY-813 — An updating query is evaluated once
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [EvaluatedOnceModule.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/EvaluatedOnceModule.java); `compile` of [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java); [EvalQuery.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/EvalQuery.java); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt)
+- **Verified by:** [UpdatingQueryEvaluationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UpdatingQueryEvaluationTest.java); [HeldWriterUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HeldWriterUpdateTest.java) (the explicit commit strategy); over the server [UpdatingQueryAnswerHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryAnswerHttpTest.kt)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The query library reads the lazy result of an updating query once to collect its updates and returns the same lazy result, so whoever wrote it out evaluated the query again, after the commit. That repeated every side effect, could raise an error for a change that was already saved, and created an index a second time: the server saved it in a revision of its own, and an embedded caller was left with an open writer it had not asked for. Under the explicit commit strategy the applied updates stayed in the list of the context, so the next query of the context, or the end of a query that had evaluated one with `bit:eval`, applied them again ([write-up](../docs/postmortems/2027-01-updating-query-evaluated-twice.md)). A query compiled with the chain of the library itself is not covered.
+
+Running a query that a `SirixCompileChain` compiled and whose body is an updating expression, or evaluating
+such a query with `bit:eval`, MUST evaluate the body exactly once, whether its result is executed,
+serialized or read several times. Every side effect of a function happens once, and the updates are
+applied after the evaluation has ended. An index created in such a query together with an update of the
+same resource is part of the one revision the query saves. A variable the query declares has one value in
+one run.
+
+Updates are applied once under either commit strategy. What the writers hold after a query, or after a
+nested evaluation, MUST NOT be applied to them again when the same context applies updates later.
+
+A query that is not updating stays lazy, and MUST NOT pay for this.
+
+### QRY-814 — An update never drops a revision it has not seen
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [RevisionConflictException.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionConflictException.java); `isRevisionRequested` of [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java); `basisFor` of [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java); [ChangeBasis.java](../bundles/sirix-core/src/main/java/io/sirix/api/ChangeBasis.java); [RevisionOrigin.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionOrigin.java); [HistoryWalk.java](../bundles/sirix-core/src/main/java/io/sirix/axis/temporal/HistoryWalk.java)
+- **Verified by:** [StaleUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StaleUpdateTest.java); [HeldWriterUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HeldWriterUpdateTest.java) (a writer that stays open); [RevisionOriginTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/RevisionOriginTest.java) (the origin of an item); [ChangeBasisTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ChangeBasisTest.java) (what a writer answers); [HistoryWalkOriginTest.java](../bundles/sirix-core/src/test/java/io/sirix/axis/temporal/HistoryWalkOriginTest.java) (the origin of the readers of a walk)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Before this requirement an update whose item came from a revision that was no longer the newest returned the resource to that revision first, so a change committed in between was missing from the newest revision although its writer had been told that it was saved ([write-up](../docs/postmortems/2027-01-lost-update.md)). The fault was in the query engine and reached embedded callers and the command line as well as the server.
+
+An item a query updates, or a document whose indexes or revision it changes, was read from one revision.
+What the query asked for decides what that revision means:
+
+- The query *named* it: a revision number, a point in time, a range of revisions, or a navigation through
+  the history to a revision that was not the newest. A caller that binds an item to a query names its
+  revision by marking the reader (`markRevisionRequested`). The change then starts from that revision,
+  and the commit publishes its content with the change as the newest revision (TXN-403).
+- The query named none. The change then belongs to the newest revision.
+
+The decision MUST follow what was asked for and MUST NOT be derived afterwards from revision numbers. A
+reader whose origin is not known counts as one for which no revision was named. An item reached from
+another item, and a reader opened to compute one, have the origin of the item they started from.
+
+A change for which no revision was named MUST be applied only if the revision it was evaluated on is
+still the newest one when the writer is taken. Commits of that same writer, while it is held, do not
+count as foreign. Otherwise nothing of it is written, a writer opened for it is released, and the engine
+MUST raise `sdb:SIRIXDBF0008` (`RevisionConflictException`) with the database, the resource, the revision
+the change was evaluated on and the newest revision. The engine MUST NOT return the resource to an older
+revision that the query did not name.
+
+What a change is computed from counts like what it is applied to. When an evaluation has read the changed
+resource at an older revision without naming one, by a second selection, through the context item or
+through a bound variable, and another writer has committed in between, a change for which no revision was
+named MUST be refused with the same error, with the older revision as the one it was evaluated on. A
+commit of the query itself does not count as foreign. What the query reads from *other* resources is not
+protected, because the engine has no transaction over two resources.
+
+All changes one writer carries start from one revision. Several changes of a query that name the same
+revision are all applied to it. A change that would need another starting point than the uncommitted
+changes its writer already holds MUST be refused with `sdb:SIRIXDBF0009`, because either answer would
+drop one of them.
+
+Uncommitted changes that a caller's own writer held before the query are treated as the caller's. A
+pending XML update is applied to what such a writer holds. A JSON update, a function that creates or
+drops an index and `sdb:commit` return the writer to a revision the query *names* and discard them, as
+`revertTo` does. They are never discarded for a change that names no revision.
+
+The rule holds for every updating expression on JSON and XML, for the functions that create or drop an
+index, and for `sdb:commit`, which raises the same error instead of publishing an older revision again.
+Operations of the Java API that open a writer and change nodes through it always work on the newest
+revision and are not affected.
+
+A query that only reads waits for nobody: it keeps the revision of each resource it opens, in its own
+context. A change pays for a comparison of revision numbers.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -1343,6 +1432,9 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-809 | `DocumentNodeStepsTest` | partial |
 | QRY-810 | `StepsFromAnAttributeTest`; `XPathAxisTest`; jqwik `XmlDocumentOrderAxesPropertyTest` | partial |
 | QRY-811 | `JsonDocumentNodeOutputTest`; `ShellCommandLineTest`; `JsonDocumentNodeQueryTest` | partial |
+| QRY-812 | `AutomaticCommitTest`; over the server jqwik `OverlappingUpdateProperty` | partial |
+| QRY-813 | `UpdatingQueryEvaluationTest`; over the server `UpdatingQueryAnswerHttpTest` | partial |
+| QRY-814 | `StaleUpdateTest`; `HeldWriterUpdateTest`; `RevisionOriginTest`; `ForwardedRevisionOriginTest`; `ChangeBasisTest`; `HistoryWalkOriginTest`; over the server `OverlappingUpdateHttpTest` and jqwik `OverlappingUpdateProperty` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |

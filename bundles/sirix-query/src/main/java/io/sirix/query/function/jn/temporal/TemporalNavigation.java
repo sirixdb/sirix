@@ -13,6 +13,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.AbstractTemporalAxis;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.temporal.FirstAxis;
+import io.sirix.axis.temporal.HistoryWalk;
 import io.sirix.axis.temporal.LastAxis;
 import io.sirix.axis.temporal.NextAxis;
 import io.sirix.axis.temporal.PrefetchedAllTimeAxis;
@@ -126,8 +127,8 @@ final class TemporalNavigation {
    * <p>
    * The resolved revision is the ceiling, so the most recent revision is never read: reading it to
    * decide whether the ceiling binds would let a commit between that read and the axis' own read of
-   * it escape the pin. When the resolver answers the most recent revision this is what
-   * {@link LastAxis} does, the revision it opens included.
+   * it escape the pin. No revision was asked for (QRY-814). When the resolver answers the most recent
+   * revision this is what {@link LastAxis} does, the revision it opens included.
    * </p>
    *
    * @param function the function name, for the error message
@@ -187,9 +188,13 @@ final class TemporalNavigation {
   /**
    * The node of {@code item} as {@code revision} stores it, over a reader the answer hands out
    * (QRY-804), or {@code null} (empty) when the node does not exist there.
+   *
+   * @param newestRevision the newest revision the query can see
    */
-  static @Nullable JsonItem itemIn(final JsonDBItem item, final int revision) {
-    final JsonNodeReadOnlyTrx rtx = item.getTrxUnpositioned().getResourceSession().beginNodeReadOnlyTrx(revision);
+  static @Nullable JsonItem itemIn(final JsonDBItem item, final int revision, final int newestRevision) {
+    final JsonNodeReadOnlyTrx source = item.getTrxUnpositioned();
+    final JsonNodeReadOnlyTrx rtx =
+        new HistoryWalk(source, newestRevision).reached(source.getResourceSession().beginNodeReadOnlyTrx(revision));
     return AbstractTemporalAxis.movedToOrClosed(rtx, item.getNodeKey())
         ? JsonItemFactory.INSTANCE.getSequence(rtx, item.getCollection())
         : null;

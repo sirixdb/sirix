@@ -20,6 +20,9 @@ public final class NextAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   /** Sirix {@link ResourceSession}. */
   private final ResourceSession<R, W> resourceSession;
 
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
+
   /** Determines if it's the first call. */
   private boolean first;
 
@@ -38,6 +41,7 @@ public final class NextAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     this.resourceSession = requireNonNull(resourceSession);
     revision = 0;
     nodeKey = rtx.getNodeKey();
+    walk = new HistoryWalk(rtx, resourceSession.getMostRecentRevisionNumber());
     revision = rtx.getRevisionNumber() + 1;
     first = true;
   }
@@ -47,7 +51,7 @@ public final class NextAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     if (revision <= resourceSession.getMostRecentRevisionNumber() && first) {
       first = false;
 
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
+      final R rtx = walk.reached(resourceSession.beginNodeReadOnlyTrx(revision));
       revision++;
       return movedToOrClosed(rtx, nodeKey)
           ? rtx

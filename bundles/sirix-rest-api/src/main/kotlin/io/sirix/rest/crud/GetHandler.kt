@@ -93,10 +93,12 @@ class GetHandler(
         // REST-212 binds a precondition on a query to the resource the request path names, and the
         // database-wide route names none.
         requireNoPreconditionHeader(ctx.request(), "the database-wide query route")
-        val body = get.xquery(
-            null, null, null, null, query, ctx, ctx.get<User>("user")!!, jsonBody,
-            snapshotOf(ctx, jsonBody)
-        )
+        val snapshot = snapshotOf(ctx, jsonBody)
+        val body = evaluateUntilApplied { attempt ->
+            get.xquery(
+                null, null, null, null, query, ctx, ctx.get<User>("user")!!, jsonBody, snapshot, attempt
+            )
+        }
 
         if (body != null) {
             ctx.response().end(body)

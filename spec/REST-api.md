@@ -500,7 +500,7 @@ Emit the stored fields without further history reads or per-node temporary objec
 - **Code:** [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`requestedCommitTimestamp`; [AbstractUpdateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractUpdateHandler.kt):`getCommitTimestamp`; [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`applyUpdates`; [XmlUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlUpdate.kt):`XmlInsertionMode`; [JsonUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonUpdate.kt):`JsonInsertionMode`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`updateOrQueryResource`
 - **Verified by:** [QueryTimestampAdmissionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryTimestampAdmissionTest.kt) (timestamp admission before store functions, pending updates and reads on every query route); [RestMethodParityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestMethodParityTest.kt) (one table over every insertion mode, the omitted mode, `PUT` and `DELETE`, JSON and XML, read back through `/history`; the refusals; a subtree that would span several automatic commits) and [UpdateCommitMetadataProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdateCommitMetadataProperty.kt) (random messages and instants on random modes, both formats); [QueryCommitTimestampTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/QueryCommitTimestampTest.java) (the automatic commit of an updating query); [XmlRootElementUpdateTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlRootElementUpdateTest.kt) (the node an XML update without `nodeId` acts on)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** The XML insert modes read both parameters and committed without them, while `replace` and every JSON mode recorded them ([write-up](../docs/postmortems/xml-rest-insert-commit-metadata.md)). `DELETE /{database}/{resource}?nodeId=N` declares neither parameter and ignores both in either format; whether it should take them is open. A commit without a message keeps the message of the revision before it, because the new revision root is copied from it; no requirement says so, and it is not changed here. `PUT` answered 500 for a `commitTimestamp` in the future and left the database it had created behind; an updating query answered 500 and yet published its changes ([write-up](../docs/postmortems/refused-commit-timestamp-side-effects.md)). An automatic commit of a JSON query that fails for another reason is still completed when its store closes; that is not covered here.
+- **Gap/note:** The XML insert modes read both parameters and committed without them, while `replace` and every JSON mode recorded them ([write-up](../docs/postmortems/xml-rest-insert-commit-metadata.md)). `DELETE /{database}/{resource}?nodeId=N` declares neither parameter and ignores both in either format; whether it should take them is open. A commit without a message keeps the message of the revision before it, because the new revision root is copied from it; no requirement says so, and it is not changed here. `PUT` answered 500 for a `commitTimestamp` in the future and left the database it had created behind; an updating query answered 500 and yet published its changes ([write-up](../docs/postmortems/refused-commit-timestamp-side-effects.md)). An automatic commit that fails for another reason is no longer completed when the stores of the request close (REST-230); an embedded store still completes it.
 
 An update of `POST /{database}/{resource}`, in every insertion mode of either format and when XML omits the mode, MUST publish exactly one revision, however large the inserted subtree is. When the request carries `commitMessage`, that revision MUST record it. When the request carries `commitTimestamp`, that revision MUST record it as its commit timestamp under [TXN-310](TXN-transactions-durability.md#txn-310--strictly-increasing-commit-timestamps) and [VER-201](VER-versioning-bitemporal.md#ver-201--timestamp-precision-and-persistence): the instant given, in whole microseconds, or one microsecond after its predecessor when that is later.
 
@@ -557,10 +557,10 @@ REST-221 requires for name indexes. The OpenAPI description MUST stop calling th
 - **Since:** 1.0
 - **Code:** [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [QueryRights.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryRights.kt); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt); [ResourceAccessScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceAccessScope.java):`Policy`; [ServerFileAccess.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ServerFileAccess.java); [EvalQuery.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/EvalQuery.java); [ServerFileModuleResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ServerFileModuleResolver.java); [StoreDatabasePaths.java](../bundles/sirix-query/src/main/java/io/sirix/query/StoreDatabasePaths.java):`directoryOf`
 - **Verified by:** [QueryRightsHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRightsHttpTest.kt); [QueryRightsAllocationBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/QueryRightsAllocationBudgetTest.kt); [QueryRightsZeroAllocationBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/QueryRightsZeroAllocationBudgetTest.kt); [ResourceAccessScopeWriteBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceAccessScopeWriteBoundaryTest.java); [ServerFileAccessTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ServerFileAccessTest.java); [QueryLibraryFileAccessTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/QueryLibraryFileAccessTest.java)
-- **Evidence class:** code+test (partial: two recorded residuals, see the note)
-- **Gap/note:** Before this requirement a query's rights were checked by the functions and store calls that knew they write, each by a call of its own, and an updating query needed the server-wide `modify` role whatever it wrote. **Residual, shared with REST-212:** what a function of the same query committed before a later step is refused stays committed. If a function of the query opens a writer on a resource and leaves it open, for example by creating an index, the same query then changes that resource, and a later change of the same query is refused, the earlier change is saved when the request ends, with and without `bit:eval`, and no caller gains a right by it. **Choices a maintainer could take differently.** (1) A caller with a right on one database only may run an updating query, and is refused where it writes elsewhere; asking for the server-wide role instead would refuse a query that `POST /{database}/{resource}` accepts from the same caller. (2) No role permits a server file, so an administrator is refused too: roles name databases, and `jn:load` and `xn:load` already refuse a path. A role for server files would restore the file functions for administrators at the price of a right that covers the data files of every database. (3) Reading a server file is refused with writing one, because a data file of a database the caller may not view is a server file; permitting reads would need a rule about which paths are harmless.
+- **Evidence class:** code+test (partial: one recorded residual, see the note)
+- **Gap/note:** Before this requirement a query's rights were checked by the functions and store calls that knew they write, each by a call of its own, and an updating query needed the server-wide `modify` role whatever it wrote. **Residual, shared with REST-212:** what a function of the same query committed before a later step is refused stays committed. What the query has not committed is rolled back (REST-230). **Choices a maintainer could take differently.** (1) A caller with a right on one database only may run an updating query, and is refused where it writes elsewhere; asking for the server-wide role instead would refuse a query that `POST /{database}/{resource}` accepts from the same caller. (2) No role permits a server file, so an administrator is refused too: roles name databases, and `jn:load` and `xn:load` already refuse a path. A role for server files would restore the file functions for administrators at the price of a right that covers the data files of every database. (3) Reading a server file is refused with writing one, because a data file of a database the caller may not view is a server file; permitting reads would need a rule about which paths are harmless.
 
-Pending JSON and XML updates from `bit:eval`, including nested calls, MUST join the enclosing REST request and apply only after successful evaluation, with its commit strategy, message and timestamp; a refusal MUST leave those updates uncommitted, except for the residual recorded above. Embedded callers apply evaluated updates through their calling context immediately, retaining that context’s commit strategy and metadata.
+Pending JSON and XML updates from `bit:eval`, including nested calls, MUST join the enclosing REST request and apply only after successful evaluation, with its commit strategy, message and timestamp; a refusal MUST leave those updates uncommitted (REST-230). Embedded callers apply evaluated updates through their calling context immediately, retaining that context’s commit strategy and metadata.
 
 The REST server MUST decide what a query may change where the engine takes the change: before a
 write transaction, an index writer or a storage writer is admitted, and before a database or a
@@ -707,6 +707,100 @@ the place, it also names the mode, the node and the node's kind. The answer MUST
 MUST change nothing: it publishes no revision, and the next writer is let in. The order of checks is that of
 [REST-204](#rest-204--conditional-write-token-preconditions): an unknown mode, then the precondition (412),
 then the node (404), then the position.
+
+### REST-230 — A query request that fails saves nothing
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`; [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java):`rollbackWriters`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`rollbackWriters`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`close`; [WriterRelease.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterRelease.java)
+- **Verified by:** [FailedQueryRequestHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/FailedQueryRequestHttpTest.kt); [FailedQueryRequestProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/FailedQueryRequestProperty.kt); [StoreWriterRollbackTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StoreWriterRollbackTest.java)
+- **Evidence class:** code+test (partial: three recorded residuals, see the note)
+- **Gap/note:** Before this requirement the close of the JSON store committed every writer that an update of the request had used, also when the request had failed ([write-up](../docs/postmortems/2027-01-failed-query-request-saved-a-change.md)). XML stores discard at their close and never had this fault. The query tool of the MCP server evaluates in the same manner and has nothing to roll back: the engine refuses it every writer ([QueryAccessPolicy.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/QueryAccessPolicy.java)). **Residuals:** (1) What a function of the query committed by itself before the failure stays committed (REST-212, REST-226). (2) The engine has no transaction over two resources, so a request that changes several commits them one after the other: when a later commit fails, the earlier ones stay, and the later ones are rolled back. (3) `jn:store` of malformed content under a new name in a database that existed before leaves an empty resource of that name, on the server and for an embedded caller. A new database, and `xn:store`, leave nothing. **Choices a maintainer could take differently.** An index function alone in a request still saves nothing without `sdb:commit`, as its documentation says, and the answer does not say so; committing it at the end of a successful request would be a new default.
+
+A request on any route that evaluates a query, `GET` or `POST`, database-wide or resource-scoped, with
+either output format, MUST save nothing that it has not committed yet when evaluation, the application
+of its updates, their commit or the serialization of the result ends with an error. That covers a query
+error, a refusal (REST-212, REST-219, REST-226), an expired wait for a writer and a failure of the
+storage. Every writer the request still holds MUST be rolled back and closed before its
+stores are closed and before the request is answered, whoever opened it: an updating expression, a
+function that leaves its writer open, or a query evaluated by `bit:eval`. Afterwards every resource the
+request did not commit has the revisions, the content and the index definitions it had before, and the
+next request can write to it.
+
+The failure reported MUST be the one that ended the evaluation; a failure to roll back is attached to it
+and MUST NOT lead to a commit.
+
+A client that goes away does not end the evaluation. Whether the changes are saved is decided by the
+evaluation alone: a request that fails afterwards saves nothing, and one that succeeds is saved although
+nobody reads the answer.
+
+A successful request MUST save what it saved before this requirement, and MUST NOT pay for it: no lock,
+no lookup and no allocation is added to it. Embedded callers and the command line are not affected:
+closing a store commits what its queries left open, because there the writer can belong to the caller.
+
+### REST-231 — A successful change is in the newest revision
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [QueryAttempts.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryAttempts.kt); [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt)
+- **Verified by:** [OverlappingUpdateHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/OverlappingUpdateHttpTest.kt); [OverlappingUpdateProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/OverlappingUpdateProperty.kt) (queries, updates, reverts, index creation, moves and imports of a new version at once, against a model); [FailedLoadDuringOverlapTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/FailedLoadDuringOverlapTest.kt) (with TXN-315); the write tools of the MCP server [OverlappingWriteToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/OverlappingWriteToolTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The engine rule is QRY-814. **Choices a maintainer could take differently:** three attempts, and the writers taken before the third. Holding them during the evaluation makes other writers of these resources wait for it, with the same bounded wait as for any other writer. A request that gives up that wait saves nothing and fails as before. A request whose attempts each change a resource no earlier attempt has named can use up all three: one that names another resource each time, or one whose functions change several resources while it is evaluated, which become known one by one. Only such a request conflicts without having committed.
+
+A change that a request was told is saved MUST be part of the newest revision when no later request
+changed the same content: overlapping requests have the effect of some order in which each one ran
+alone. That holds for the query routes, for creating a resource, for inserting below or beside a node,
+for deleting a node and for a revert. The routes that do not evaluate a query take the writer first and
+read everything they decide on through it.
+
+When a query request fails with `sdb:SIRIXDBF0008` (QRY-814) and has committed nothing itself, the server
+MUST roll back what it holds and evaluate the request again from the start on the newest revision. The
+client is not told. The third attempt is the last. It MUST take the writers of the resources the earlier
+attempts wrote to, in one order for all requests, before it evaluates, so that no other request can
+commit to them in between and the request cannot starve. An attempt whose updates were refused wrote to
+every resource these updates name, not only to the one the conflict was raised for.
+
+A request that has committed something itself, or created, replaced or removed a resource or a database,
+MUST NOT be evaluated again. It, and a request whose last attempt conflicts, is answered 409 with the
+members `code` (`"sdb:SIRIXDBF0008"`), `database`, `resource`, `revision`, the revision the change was
+evaluated on, and `newestRevision`. Nothing that was not committed before is saved (REST-230).
+
+Every attempt evaluates the preconditions of the request anew. A conditional request whose resource has
+changed is therefore answered 412 and not repeated (REST-211, REST-212). An update that names an older
+revision starts from it and never conflicts.
+
+A request that changes several resources commits them one after the other: the engine has no transaction
+over two resources, so a failure between two of these commits leaves the earlier ones saved.
+
+### REST-232 — A failed request that has saved something says so
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`routerFailureHandler`; [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt):`hasSavedSomething`; `saved` and `removed` of [ResourceAccessScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceAccessScope.java)
+- **Verified by:** [UpdatingQueryAnswerHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryAnswerHttpTest.kt); [ResourceAccessScopeWriteBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceAccessScopeWriteBoundaryTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** **What HTTP allows.** The status line is sent first and cannot be taken back. A server that streams an answer can only cut it off afterwards, or name the failure in a trailer, which most clients do not read. This server writes the whole answer into memory before it sends the status, so status and body can still tell. HTTP has no status for "done, but I cannot show you the result". A 2xx would claim a complete answer. **Choice a maintainer could take differently:** the status stays the one of the error, 400 when the query asked for something that cannot be written, and the member tells the rest. A 500 for every such case would invite clients and proxies that repeat a request after a 5xx to repeat the change.
+
+An updating expression answers nothing, and the query is evaluated once (QRY-813), so writing its answer
+cannot fail on the result. A query that commits by a function, such as `sdb:commit` or `jn:store`, goes on
+afterwards and can fail later: in its evaluation, or because an item of its result cannot be written.
+
+When a query request fails after it has committed something, or has created, replaced or removed a
+resource or a database, the failure answer MUST carry the member `commitOutcome` with the value
+`"committed"`, and its message MUST say that what was committed before is saved, that only the answer is
+incomplete, and that the request is not to be sent again as it is. Status and the other members are those
+of the error. A creation that fails and is undone by the function that made it is not claimed; whatever
+stays of it is, such as the empty resource a failed `jn:store` leaves in a database that existed before.
+The answer MUST NOT contain a part of the result. What was not committed is not saved
+(REST-230). An answer without that member claims nothing of the kind; when the outcome of a commit is
+unknown or refused, `commitOutcome` says that instead (TXN-705).
+
+The server sends the status 200 only after every commit of the request. A client that has received it and
+loses the connection before the end of the body therefore knows that the changes are saved. One that
+receives no status cannot know, and reads the history of the resource.
 
 ### REST-301 — Diff-annotated read: request and envelope
 

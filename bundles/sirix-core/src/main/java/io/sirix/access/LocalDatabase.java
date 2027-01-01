@@ -717,7 +717,12 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(canonicalName));
     try (var gate = MutationGate.acquireResource(dbConfig.getDatabaseFile(), canonicalName);
         var retirement = notifications.retire()) {
-      return removeResourceInternal(canonicalName);
+      final boolean present = Files.exists(resourceDirectory(canonicalName));
+      final Database<T> database = removeResourceInternal(canonicalName);
+      if (present) {
+        ResourceAccessScope.removed(dbConfig.getDatabaseFile(), canonicalName);
+      }
+      return database;
     }
   }
 

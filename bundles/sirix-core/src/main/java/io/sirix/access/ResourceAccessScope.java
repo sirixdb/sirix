@@ -2,6 +2,8 @@ package io.sirix.access;
 
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import org.jspecify.annotations.Nullable;
+
 import java.nio.file.Path;
 import java.util.Objects;
 
@@ -138,6 +140,24 @@ public final class ResourceAccessScope {
     default boolean checksRemoval(final Path database, final String resource) {
       return false;
     }
+
+    /**
+     * A writer begins to commit on the calling thread, whether or not the commit succeeds. Lets a
+     * policy tell a request that has saved nothing yet from one that may have.
+     */
+    default void commitBegins() {}
+
+    /**
+     * The commit of {@code writer} on the calling thread is durable and no longer depends on how the
+     * caller ends. Not called for a commit in the background, and not for the content a replacement
+     * stages: that is a created resource, and {@link #removed} tells when it is given up.
+     */
+    default void saved(NodeTrx writer) {}
+
+    /**
+     * {@code resource}, or the whole {@code database} when it is {@code null}, was there and is gone.
+     */
+    default void removed(Path database, @Nullable String resource) {}
   }
 
   public static ScopedValue.Carrier where(final Policy policy) {
@@ -217,6 +237,30 @@ public final class ResourceAccessScope {
   public static void writerAdmitted(final NodeTrx writer) {
     if (POLICY.isBound() && !PrivateStagingDatabase.owns(writer)) {
       POLICY.get().writerAdmitted(writer);
+    }
+  }
+
+  /** Tells the bound policy that a writer begins to commit; see {@link Policy#commitBegins}. */
+  public static void commitBegins() {
+    if (POLICY.isBound()) {
+      POLICY.get().commitBegins();
+    }
+  }
+
+  /**
+   * Tells the bound policy that the commit of {@code writer} is durable; see {@link Policy#saved}.
+   */
+  public static void saved(final NodeTrx writer) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(writer)
+        && !ReplacementNames.isReplacementName(writer.getResourceSession().getResourceConfig().getName())) {
+      POLICY.get().saved(writer);
+    }
+  }
+
+  /** Tells the bound policy what is gone; see {@link Policy#removed}. */
+  static void removed(final Path database, final @Nullable String resource) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
+      POLICY.get().removed(database, resource);
     }
   }
 

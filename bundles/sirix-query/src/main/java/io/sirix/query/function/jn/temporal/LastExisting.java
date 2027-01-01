@@ -54,7 +54,7 @@ public final class LastExisting extends AbstractFunction {
     }
 
     // VER-207: a node the resolved revision holds needs no history, however many reverts there are.
-    final JsonItem newest = TemporalNavigation.itemIn(item, mostRecent);
+    final JsonItem newest = TemporalNavigation.itemIn(item, mostRecent, mostRecent);
     if (newest != null) {
       return newest;
     }
@@ -68,13 +68,13 @@ public final class LastExisting extends AbstractFunction {
 
     if (revisions != null) {
       // The last change of a node that is gone took it away; the revision before still holds it.
-      return TemporalNavigation.itemIn(item, revisions[revisions.length - 1] - 1);
+      return TemporalNavigation.itemIn(item, revisions[revisions.length - 1] - 1, mostRecent);
     }
 
     // Revision 1 is the first revision a resource can hold a record in; revision 0 is the empty
     // bootstrap revision, which the guard above already answers for.
     for (int revisionNumber = mostRecent - 1; revisionNumber >= 1; revisionNumber--) {
-      final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber);
+      final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber, mostRecent);
       if (found != null) {
         return found;
       }

@@ -14,6 +14,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.index.projection.GroupBuffer;
 
+import io.sirix.query.RevisionOrigin;
 import io.sirix.utils.ChildCounts;
 import static io.sirix.utils.StringComparisons.compareCodePoints;
 
@@ -1536,7 +1537,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   @Override
   public boolean canExecute(QueryContext ctx) {
-    return session != null;
+    RevisionOrigin.scanned(ctx, session, revision);
+    return true;
   }
 
   /**
@@ -1815,7 +1817,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     final SourceRef.Kind kind = source.kind();
     if (kind != SourceRef.Kind.VARIABLE && kind != SourceRef.Kind.CONTEXT_ITEM) {
-      return acceptsSource(source);
+      final boolean accepted = acceptsSource(source);
+      if (accepted && source.opensLatestRevision()) {
+        // The scan reads the resource in the place of jn:doc (QRY-814).
+        RevisionOrigin.read(ctx, session, revision);
+      }
+      return accepted;
     }
     try {
       final Sequence bound = kind == SourceRef.Kind.VARIABLE
