@@ -18,6 +18,7 @@ import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongStack;
 import io.brackit.query.atomic.Atomic;
+import io.brackit.query.atomic.Null;
 import io.brackit.query.atomic.Numeric;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Sequence;
@@ -241,7 +242,11 @@ public final class JsonItemShredder implements Callable<Long> {
           }
         }
         for (int i = 0; i < object.len(); i++) {
-          final var value = object.value(i);
+          final Sequence member = object.value(i);
+          // An object shows a member without a value as null.
+          final Sequence value = member == null
+              ? Null.INSTANCE
+              : member;
           json(object, value, object.name(i).stringValue(),
               i + 1 == object.len() || !(value instanceof Array) && !(value instanceof Object));
         }

@@ -168,4 +168,14 @@ final class JsonUpdatesTest {
 
     assertEquals(DOCUMENT.substring(0, DOCUMENT.length() - 1) + ",\"x\":1}", revision(3));
   }
+
+  @Test
+  @DisplayName("a member without a value is stored as null, as it is printed")
+  void aMemberWithoutAValueIsNull() {
+    assertEquals("{\"x\":null}", text("{\"x\":()}"));
+    run("let $d := jn:doc('d','r') return (insert json {\"x\":()} into $d, replace json value of $d.o with {\"y\":()}, "
+        + "replace json value of $d.l with [{\"z\":(),\"u\":1}])");
+
+    assertEquals("{\"p\":1,\"l\":[{\"z\":null,\"u\":1}],\"o\":{\"y\":null},\"x\":null}", revision(2));
+  }
 }

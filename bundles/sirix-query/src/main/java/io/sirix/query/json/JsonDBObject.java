@@ -492,7 +492,10 @@ public final class JsonDBObject extends AbstractItem
 
   private void insert(QNm field, Sequence value, JsonNodeTrx trx) {
     final var fieldName = field.getLocalName();
-    final Item item = ExprUtil.asItem(value);
+    // An object shows a member without a value as null.
+    final Item item = value == null
+        ? Null.INSTANCE
+        : ExprUtil.asItem(value);
     if (!(item instanceof Array) && !(item instanceof Object)) {
       trx.insertObjectRecordAsLastChild(fieldName, AtomicValues.of(item));
     } else {

@@ -1173,7 +1173,8 @@ changed by every update of the query, each applied once.
    changes is taken to the revision of the item instead.
 4. If an update of the query removes or replaces an object or array, another update of the same query of what was in it
    MUST have no effect. It MUST NOT change anything else.
-5. A query that fails MUST change nothing: no revision is added, and the newest one has its content.
+5. An inserted member whose value is the empty sequence is stored as null, which is what the same object prints.
+6. A query that fails MUST change nothing: no revision is added, and the newest one has its content.
 
 ## Decisions (maintainer, 2026-11-28)
 
