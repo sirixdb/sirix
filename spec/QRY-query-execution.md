@@ -1510,8 +1510,8 @@ and without stored Dewey IDs.
 ### QRY-954 — The axes that go back give their nodes in document order
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java):`AncestorOrSelf`, `Preceding`; [ReversedNodeStream.java](../bundles/sirix-query/src/main/java/io/sirix/query/stream/node/ReversedNodeStream.java)
-- **Verified by:** [PositionOnAReverseAxisTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/PositionOnAReverseAxisTest.java)
+- **Code:** [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java):`AncestorOrSelf`, `Preceding`; [PrecedingInDocumentOrderAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/PrecedingInDocumentOrderAxis.java); [ReversedNodeStream.java](../bundles/sirix-query/src/main/java/io/sirix/query/stream/node/ReversedNodeStream.java)
+- **Verified by:** [PositionOnAReverseAxisTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/PositionOnAReverseAxisTest.java); [XmlDocumentOrderAxesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlDocumentOrderAxesPropertyTest.java) (`preceding` from every node of random documents); [PrecedingInDocumentOrderAxisTest.java](../bundles/sirix-core/src/test/java/io/sirix/axis/PrecedingInDocumentOrderAxisTest.java) (clause 3)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
 
@@ -1522,6 +1522,7 @@ and without stored Dewey IDs.
    the root element.
 2. The result of the step MUST be in document order, each node once. The stream that SirixDB gives the query engine for one
    context node MUST therefore be in document order already; the engine turns it round to count, and need not sort it.
+3. `preceding` MUST read each node before the context node at most once, and MUST NOT hold the nodes that it has given.
 
 ## Decisions (maintainer, 2026-11-28)
 
@@ -1597,7 +1598,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-950 | `JsonUpdatesTest`; `JsonUpdatesModelTest`; `ObjectMemberPositionWorkBudgetTest`; `SirixQueryContextFailedApplyTest` | partial |
 | QRY-951 | `StoredItemIdentityTest`; `StoredItemComparisonAllocationBudgetTest`; `JsonUpdatesTest` | partial |
 | QRY-953 | `ConstructedNodeStepsTest` | partial |
-| QRY-954 | `PositionOnAReverseAxisTest` | partial |
+| QRY-954 | `PositionOnAReverseAxisTest`; `PrecedingInDocumentOrderAxisTest`; jqwik `XmlDocumentOrderAxesPropertyTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

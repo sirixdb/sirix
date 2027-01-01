@@ -10,8 +10,9 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.utils.ToStringHelper;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
 
 import static java.util.Objects.requireNonNull;
 
@@ -27,7 +28,7 @@ public final class ReversedNodeStream implements Stream<XmlDBNode> {
   private final XmlDBCollection collection;
 
   /** The nodes that are not returned yet; the last one is the next. */
-  private @Nullable LongArrayList nodeKeys;
+  private @Nullable ArrayList<XmlDBNode> nodes;
 
   /**
    * Constructor.
@@ -42,20 +43,19 @@ public final class ReversedNodeStream implements Stream<XmlDBNode> {
 
   @Override
   public @Nullable XmlDBNode next() throws DocumentException {
-    LongArrayList keys = nodeKeys;
-    if (keys == null) {
-      keys = new LongArrayList();
+    ArrayList<XmlDBNode> held = nodes;
+    if (held == null) {
+      held = new ArrayList<>();
+      final XmlNodeReadOnlyTrx rtx = axis.asXmlNodeReadTrx();
       while (axis.hasNext()) {
-        keys.add(axis.nextLong());
+        axis.nextLong();
+        held.add(new XmlDBNode(rtx, collection));
       }
-      nodeKeys = keys;
+      nodes = held;
     }
-    if (keys.isEmpty()) {
-      return null;
-    }
-    final XmlNodeReadOnlyTrx rtx = axis.asXmlNodeReadTrx();
-    rtx.moveTo(keys.popLong());
-    return new XmlDBNode(rtx, collection);
+    return held.isEmpty()
+        ? null
+        : held.removeLast();
   }
 
   @Override

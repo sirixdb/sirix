@@ -14,7 +14,7 @@ import io.sirix.axis.FollowingSiblingAxis;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.NestedAxis;
 import io.sirix.axis.ParentAxis;
-import io.sirix.axis.PrecedingAxis;
+import io.sirix.axis.PrecedingInDocumentOrderAxis;
 import io.sirix.axis.PrecedingSiblingAxis;
 import io.sirix.axis.SelfAxis;
 import io.sirix.axis.filter.FilterAxis;
@@ -487,7 +487,8 @@ public class SirixTranslator extends TopDownTranslator {
         return super.performStep(node, test);
       }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
-      return new ReversedNodeStream(SirixTranslator.getAxis(test, rtx, new PrecedingAxis(rtx)), dbNode.getCollection());
+      return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new PrecedingInDocumentOrderAxis(rtx)),
+          dbNode.getCollection());
     }
 
     @Override
@@ -496,7 +497,7 @@ public class SirixTranslator extends TopDownTranslator {
         return Accessor.PRECEDING.performStep(node);
       }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
-      return new ReversedNodeStream(new PrecedingAxis(rtx), dbNode.getCollection());
+      return new SirixNodeStream(new PrecedingInDocumentOrderAxis(rtx), dbNode.getCollection());
     }
   }
 

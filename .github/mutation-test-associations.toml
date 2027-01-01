@@ -2589,3 +2589,7 @@ tests = ["io.sirix.query.json.JsonUpdatesTest", "io.sirix.query.json.StoredItemI
 [[association]]
 class = "io.sirix.query.stream.node.ReversedNodeStream"
 tests = ["io.sirix.query.node.PositionOnAReverseAxisTest"]
+
+[[association]]
+class = "io.sirix.axis.PrecedingInDocumentOrderAxis"
+tests = ["io.sirix.axis.PrecedingInDocumentOrderAxisTest", "io.sirix.property.XmlDocumentOrderAxesPropertyTest"]

@@ -13,6 +13,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.axis.FollowingAxis;
 import io.sirix.axis.PrecedingAxis;
+import io.sirix.axis.PrecedingInDocumentOrderAxis;
 import io.sirix.node.NodeKind;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the namespaces and attributes of an element stand before its children.
  */
 @Verifies("QRY-810")
+@Verifies("QRY-954")
 final class XmlDocumentOrderAxesPropertyTest {
 
   /** A node in document order; {@code end} is the place behind its last descendant. */
@@ -105,7 +107,12 @@ final class XmlDocumentOrderAxesPropertyTest {
       final PrecedingAxis precedingAxis = new PrecedingAxis(rtx);
       assertEquals(preceding, nodes(precedingAxis), "preceding " + from);
       assertEquals(context.key(), rtx.getNodeKey(), "the cursor after preceding " + from);
+      final PrecedingInDocumentOrderAxis forwardAxis = new PrecedingInDocumentOrderAxis(rtx);
+      assertEquals(preceding.reversed(), nodes(forwardAxis), "preceding in document order " + from);
+      assertEquals(context.key(), rtx.getNodeKey(), "the cursor after preceding in document order " + from);
       // An axis that is used again starts anew.
+      forwardAxis.reset(context.key());
+      assertEquals(preceding.reversed(), nodes(forwardAxis), "preceding in document order, again, " + from);
       followingAxis.reset(context.key());
       assertEquals(following, nodes(followingAxis), "following, again, " + from);
       precedingAxis.reset(context.key());

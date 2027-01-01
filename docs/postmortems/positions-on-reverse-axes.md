@@ -10,6 +10,7 @@
   document order.
 - Why tests missed it: without a predicate the engine sorted the result of such a step. Tests asked for the nodes of the
   axes and not for positions.
-- Repair: `ReversedNodeStream` holds the node keys of the walk and gives the nodes in document order.
+- Repair: `PrecedingInDocumentOrderAxis` goes forward from the root to the context node, and `ReversedNodeStream` turns the
+  ancestors round.
 - Regression test: `PositionOnAReverseAxisTest` (19 of 31 cases failed before).
 - Lesson: test a stream by what reads it first ([lesson](../lessons.d/positions-on-reverse-axes.md)).
