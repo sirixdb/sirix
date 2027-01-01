@@ -4,6 +4,7 @@
 package io.sirix.io.filechannel;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
+import io.sirix.ClosingExtension;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTIndirectPage;
@@ -17,6 +18,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.Page;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -40,6 +42,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  */
 @Verifies("TXN-404")
 final class IndexPageCacheIdentityTest {
+
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
 
   private static final long DATABASE = 41;
 
@@ -97,7 +102,7 @@ final class IndexPageCacheIdentityTest {
   }
 
   private static Page leaf() {
-    final HOTLeafPage leaf = new HOTLeafPage(5, 1, IndexType.PROJECTION);
+    final HOTLeafPage leaf = OWNED.own(new HOTLeafPage(5, 1, IndexType.PROJECTION));
     leaf.put(KEY, new byte[] {13, 17});
     leaf.setPageReference(SIDE_PAGE, new PageReference().setKey(777));
     return leaf;

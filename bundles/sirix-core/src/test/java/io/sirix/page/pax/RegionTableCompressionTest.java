@@ -6,10 +6,12 @@
 
 package io.sirix.page.pax;
 
+import io.sirix.ClosingExtension;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Random;
@@ -22,22 +24,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Region payload compression is a per-payload, self-describing wire choice — and a per-resource
  * dial on the write side.
  *
- * <p>Two properties carry the feature. First, byte fidelity: whatever a payload's codec, the
- * reader must reconstruct the exact bytes, because scans and value-elision injection read them
- * verbatim from the cached arrays. Second, setting-independence on read: the codec byte lives on
- * each payload, so a database written with compression on stays readable by a resource configured
- * off and vice versa — the dial only chooses what future commits write. Losing that would turn a
+ * <p>
+ * Two properties carry the feature. First, byte fidelity: whatever a payload's codec, the reader
+ * must reconstruct the exact bytes, because scans and value-elision injection read them verbatim
+ * from the cached arrays. Second, setting-independence on read: the codec byte lives on each
+ * payload, so a database written with compression on stays readable by a resource configured off
+ * and vice versa — the dial only chooses what future commits write. Losing that would turn a
  * speed/size preference into a format migration.
  */
 @DisplayName("Region payload compression")
 public final class RegionTableCompressionTest {
 
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
+
   /** Compressible text — long shared prefixes, the shape the string region actually holds. */
   private static byte[] compressibleText() {
     final StringBuilder sb = new StringBuilder(16 * 1024);
     for (int i = 0; i < 200; i++) {
-      sb.append("https://example.org/catalog/products/item-").append(i)
-          .append("/details?locale=en-US&currency=EUR&campaign=summer-sale\n");
+      sb.append("https://example.org/catalog/products/item-")
+        .append(i)
+        .append("/details?locale=en-US&currency=EUR&campaign=summer-sale\n");
     }
     return sb.toString().getBytes(StandardCharsets.UTF_8);
   }
@@ -52,7 +59,7 @@ public final class RegionTableCompressionTest {
   private static RegionTable roundTrip(final RegionTable table, final boolean compress) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
     table.write(sink, compress);
-    return RegionTable.read(sink.bytesForRead());
+    return OWNED.own(RegionTable.read(sink.bytesForRead()));
   }
 
   @Test
@@ -60,15 +67,14 @@ public final class RegionTableCompressionTest {
   void compressedPayloadsRoundTrip() {
     final byte[] text = compressibleText();
     final byte[] noise = randomBytes(4096);
-    final RegionTable table = new RegionTable();
+    final RegionTable table = OWNED.own(new RegionTable());
     table.set(RegionTable.KIND_STRING, text);
     table.set(RegionTable.KIND_NUMBER, noise);
 
     final RegionTable read = roundTrip(table, true);
 
     assertArrayEquals(text, PaxTestSegments.bytes(read.payload(RegionTable.KIND_STRING)),
-        "a compressed payload did not reconstruct exactly — scans and value injection would "
-            + "read corrupt bytes");
+        "a compressed payload did not reconstruct exactly — scans and value injection would " + "read corrupt bytes");
     assertArrayEquals(noise, PaxTestSegments.bytes(read.payload(RegionTable.KIND_NUMBER)),
         "an incompressible payload was distorted; it should simply have stayed raw");
     assertNull(PaxTestSegments.bytes(read.payload(RegionTable.KIND_BOOLEAN)), "an absent region materialised");
@@ -78,7 +84,7 @@ public final class RegionTableCompressionTest {
   @DisplayName("the dial only affects what is written, never what can be read")
   void settingsReadEachOthersDatabases() {
     final byte[] text = compressibleText();
-    final RegionTable table = new RegionTable();
+    final RegionTable table = OWNED.own(new RegionTable());
     table.set(RegionTable.KIND_STRING, text);
 
     // Written compressed, read back — the reader has no setting to consult.
@@ -91,7 +97,7 @@ public final class RegionTableCompressionTest {
   @DisplayName("compression actually pays on region-shaped text")
   void compressionPaysOnText() {
     final byte[] text = compressibleText();
-    final RegionTable table = new RegionTable();
+    final RegionTable table = OWNED.own(new RegionTable());
     table.set(RegionTable.KIND_STRING, text);
 
     final BytesOut<?> compressed = Bytes.elasticOffHeapByteBuffer();
@@ -100,10 +106,9 @@ public final class RegionTableCompressionTest {
     table.write(raw, false);
 
     assertTrue(compressed.writePosition() < raw.writePosition() / 2,
-        "region-shaped text should compress at least 2x, got " + compressed.writePosition()
-            + " vs raw " + raw.writePosition() + " — the election may be silently choosing raw");
+        "region-shaped text should compress at least 2x, got " + compressed.writePosition() + " vs raw "
+            + raw.writePosition() + " — the election may be silently choosing raw");
   }
-
 
 
 
