@@ -11,6 +11,7 @@ import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 import java.nio.file.Path;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -195,6 +197,19 @@ final class MemberInsertWorkBudgetTest {
   }
 
   @Test
+  void theOnlyMemberOfAClassIsMovedWithoutARead() throws Exception {
+    store();
+    trx.commit();
+    moveToElement(2);
+    trx.moveToFirstChild();
+    final long moved = trx.getNodeKey();
+    assertReads(0, () -> {
+      moveToElement(1);
+      trx.moveSubtreeToFirstChild(moved);
+    }, "no other member has the name, as the count of the class says");
+  }
+
+  @Test
   void aRenameToANewNameReadsNoMember() throws Exception {
     store();
     trx.commit();
@@ -265,6 +280,28 @@ final class MemberInsertWorkBudgetTest {
                  ? 3
                  : 4, name + ": one for the 64 records, and one for each member");
     }
+  }
+
+  /** A full page keeps the members that do not fit beside it. Each of them takes two steps, not more. */
+  @Test
+  void aMemberBesideAFullPageTakesTwoSteps() throws Exception {
+    final StringBuilder json = new StringBuilder("[{");
+    for (int i = 0; i < 900; i++) {
+      json.append("\"m").append(i).append("\":\"").append("0123456789".repeat(40)).append("\",");
+    }
+    trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json + "\"last\":1},{\"x\":1}]"));
+    trx.commit();
+    final WorkReport work = CAPTURE.run(() -> {
+      moveToElement(0);
+      trx.insertObjectRecordAsLastChild("x", new NumberValue(1));
+    });
+    work.assertExactly(READS, 901, "the control");
+    final KeyValueLeafPage page =
+        (KeyValueLeafPage) requireNonNull(trx.getStorageEngineWriter().getChangedDocumentPage(0)).getComplete();
+    final int beside = page.getSideSlotCount();
+    assertTrue(beside > 100, "the control: " + beside);
+    work.assertAtLeast(LONG_STEPS, 2L * beside, "a full page")
+           .assertAtMost(LONG_STEPS, 2L * beside + 15 + 3, "15 times 64 records, and the members at the end of the page");
   }
 
   @Test

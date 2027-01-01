@@ -145,9 +145,7 @@ public final class RepeatedNames {
     final long highest = highestObject.get(pathKey);
     final boolean repeated = path.getReferences() > 1 && lookup != MemberLookup.ABSENT_NOW
         && isRepeated(pathKey, objectKey, memberKey, highest, lookup == MemberLookup.ABSENT_BEFORE);
-    if (highest < objectKey) {
-      highestObject.put(pathKey, objectKey);
-    }
+    highestObject.put(pathKey, Math.max(highest, objectKey));
     if (takenClass == pathKey && takenFrom == objectKey) {
       takenClass = NULL_KEY;
     }

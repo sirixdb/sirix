@@ -529,7 +529,7 @@ public final class DeltaVarIntCodec {
         zigzag |= bytes >>> 1 & 0x3F80L;
         if ((bytes & 0x8000L) != 0) {
           zigzag |= bytes >>> 2 & 0x1F_C000L;
-          if ((bytes & 0x80_0000L) != 0) {
+          if ((bytes & 0x80_0000L) == 0x80_0000L) {
             return decodeDeltaFromSegment(segment, offset, baseKey);
           }
         }
