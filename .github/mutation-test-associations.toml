@@ -1854,7 +1854,7 @@ tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractUpdateHandlerKt"
-tests = ["io.sirix.rest.crud.UpdateInsertPositionTest"]
+tests = ["io.sirix.rest.crud.UpdateInsertPositionTest", "io.sirix.rest.crud.ExactTextRouteTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonInsertionMode"

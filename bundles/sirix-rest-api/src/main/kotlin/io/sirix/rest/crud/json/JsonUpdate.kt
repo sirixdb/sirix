@@ -7,13 +7,6 @@ import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.CommittedWriter
-import io.sirix.access.trx.node.json.objectvalue.ArrayValue
-import io.sirix.access.trx.node.json.objectvalue.BooleanValue
-import io.sirix.access.trx.node.json.objectvalue.NullValue
-import io.sirix.access.trx.node.json.objectvalue.NumberValue
-import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue
-import io.sirix.access.trx.node.json.objectvalue.ObjectValue
-import io.sirix.access.trx.node.json.objectvalue.StringValue
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
@@ -26,7 +19,6 @@ import io.sirix.service.json.JsonNumber
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.service.json.shredder.JsonShredder
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.nio.file.Path
 import java.util.Locale
 import io.sirix.rest.crud.moveToOrNotFound
@@ -61,10 +53,6 @@ enum class JsonInsertionMode(val parameter: String) {
         override fun insertBoolean(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertBooleanValueAsFirstChild(jsonReader.nextBoolean())
         }
-
-        override fun insertObjectRecord(wtx: JsonNodeTrx, jsonReader: JsonReader) {
-            wtx.insertObjectRecordAsFirstChild(jsonReader.nextName(), getObjectRecordValue(jsonReader))
-        }
     },
     ASRIGHTSIBLING("asRightSibling") {
         override fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader) {
@@ -86,10 +74,6 @@ enum class JsonInsertionMode(val parameter: String) {
 
         override fun insertBoolean(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertBooleanValueAsRightSibling(jsonReader.nextBoolean())
-        }
-
-        override fun insertObjectRecord(wtx: JsonNodeTrx, jsonReader: JsonReader) {
-            wtx.insertObjectRecordAsRightSibling(jsonReader.nextName(), getObjectRecordValue(jsonReader))
         }
     },
     ASLEFTSIBLING("asLeftSibling") {
@@ -113,50 +97,7 @@ enum class JsonInsertionMode(val parameter: String) {
         override fun insertBoolean(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertBooleanValueAsLeftSibling(jsonReader.nextBoolean())
         }
-
-        override fun insertObjectRecord(wtx: JsonNodeTrx, jsonReader: JsonReader) {
-            wtx.insertObjectRecordAsLeftSibling(jsonReader.nextName(), getObjectRecordValue(jsonReader))
-        }
     };
-
-    @Throws(IOException::class)
-    fun getObjectRecordValue(jsonReader: JsonReader): ObjectRecordValue<*> {
-        val value: ObjectRecordValue<*> = when (jsonReader.peek()) {
-            JsonToken.BEGIN_OBJECT -> {
-                jsonReader.beginObject()
-                ObjectValue()
-            }
-
-            JsonToken.BEGIN_ARRAY -> {
-                jsonReader.beginArray()
-                ArrayValue()
-            }
-
-            JsonToken.BOOLEAN -> {
-                val booleanVal: Boolean = jsonReader.nextBoolean()
-                BooleanValue(booleanVal)
-            }
-
-            JsonToken.STRING -> {
-                val stringVal: String = jsonReader.nextString()
-                StringValue(stringVal)
-            }
-
-            JsonToken.NULL -> {
-                jsonReader.nextNull()
-                NullValue()
-            }
-
-            JsonToken.NUMBER -> {
-                val numberVal: Number = JsonNumber.stringToNumber(jsonReader.nextString())
-                NumberValue(numberVal)
-            }
-
-            JsonToken.END_ARRAY, JsonToken.END_DOCUMENT, JsonToken.END_OBJECT, JsonToken.NAME -> throw AssertionError()
-            else -> throw AssertionError()
-        }
-        return value
-    }
 
     abstract fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
@@ -167,8 +108,6 @@ enum class JsonInsertionMode(val parameter: String) {
     abstract fun insertNull(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
     abstract fun insertBoolean(wtx: JsonNodeTrx, jsonReader: JsonReader)
-
-    abstract fun insertObjectRecord(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
     companion object {
         fun getInsertionModeByName(name: String) = valueOf(name.uppercase(Locale.getDefault()))
@@ -220,14 +159,8 @@ class JsonUpdate(location: Path) :
                             wtx.moveToFirstChild()
                         }
 
-                        val jsonReader = JsonShredder.createStringReader(json)
-
                         stageAt(wtx, insertionModeByName.parameter) {
-                            if (jsonReader.peek() != JsonToken.BEGIN_ARRAY && jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
-                                insertScalar(insertionModeByName, wtx, jsonReader)
-                            } else {
-                                insertionModeByName.insertSubtree(wtx, jsonReader)
-                            }
+                            stage(insertionModeByName, wtx, JsonShredder.createStringReader(json))
                         }
                         wtx.commit(commitMessage, commitTimestamp)
 
@@ -262,15 +195,15 @@ class JsonUpdate(location: Path) :
         }.coAwait()
     }
 
-    /** Inserts a single scalar payload (string/number/boolean/null/object record) at the cursor. */
-    private fun insertScalar(insertionMode: JsonInsertionMode, wtx: JsonNodeTrx, jsonReader: JsonReader) {
+    /** Inserts the one value the body holds at the cursor and commits nothing. */
+    private fun stage(insertionMode: JsonInsertionMode, wtx: JsonNodeTrx, jsonReader: JsonReader) {
         when (jsonReader.peek()) {
+            JsonToken.BEGIN_ARRAY, JsonToken.BEGIN_OBJECT -> insertionMode.insertSubtree(wtx, jsonReader)
             JsonToken.STRING -> insertionMode.insertString(wtx, jsonReader)
             JsonToken.NULL -> insertionMode.insertNull(wtx, jsonReader)
             JsonToken.NUMBER -> insertionMode.insertNumber(wtx, jsonReader)
             JsonToken.BOOLEAN -> insertionMode.insertBoolean(wtx, jsonReader)
-            JsonToken.NAME -> insertionMode.insertObjectRecord(wtx, jsonReader)
-            else -> throw IllegalStateException("Unsupported JSON token for scalar insertion: ${jsonReader.peek()}")
+            else -> throw IllegalStateException("A JSON text does not begin with ${jsonReader.peek()}")
         }
     }
 }
