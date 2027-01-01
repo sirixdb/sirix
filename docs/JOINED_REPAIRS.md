@@ -30,6 +30,7 @@ Two of the branches went on after their merge. These heads are in:
 | `ab29bcc3e` | `claude/sirixdb-1-0-faults-ssyveq`, `60f11a7799` | An equality over array elements asks for the minimum document size (QRY-940) |
 | `ad8a9d050` | `claude/sirixdb-writer-faults-xetkco`, `d5add40da` | No file: that branch took over the rule of this one for a waiting flush (TXN-708) |
 | `6b0995c1e` | `claude/sirixdb-1-0-faults-ssyveq`, `6e4e0d771c` | Metadata of a store that another process truncated, members repeated in one object, and a comparison of warm caches with a fresh process ([what a process remembers](TRUNCATION_CACHES.md)) |
+| `8bb81037a` | `claude/sirixdb-writer-flush-threads-lu6qud`, `e3c9e5e27c`; it contains the writer branch | A writer that finds no place for its flush writes it itself (TXN-708, clause 4) |
 
 The sixth branch is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
@@ -155,7 +156,7 @@ records differs by up to 1.3 % in both directions from one process to the next, 
 
 The first count found 488 bytes more in each commit. Every commit makes a new writer, and since TXN-709 and TXN-710 it came with a buffer for the
 open containers of a subtree and a set of parked index leaves. Both are made with the first subtree and the first parked leaf now, and
-`WriterStateAllocationBudgetTest` holds that. A new transaction log takes 7,120 bytes and new hash maintenance 1,904, on the base 7,104 and 1,904; the merge had 7,168 and 2,328.
+`WriterStateAllocationBudgetTest` holds that, in the allocation task: in a process where another test mocks the log, Mockito adds 24 bytes to its constructor. A new transaction log takes 7,120 bytes and new hash maintenance 1,904, on the base 7,104 and 1,904; the merge had 7,168 and 2,328.
 
 The second round of the query branch brought 88 bytes more for a scan with empty caches, eight for each page read: the regions of every page had room for the
 kinds of the values, which only a condition on a text asks for (QRY-208). They hang on a reference now that fits into the padding of the object, and take
@@ -239,7 +240,7 @@ The three failures:
 
 The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native image and `durabilityTest`.
 
-Models on the joined code: the traces of the [commit](model-checking/harness/trace-coverage.md) models, 51 executions, and of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
+Models on the joined code: the traces of the [commit](model-checking/harness/trace-coverage.md) models, 53 executions, and of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
 their models. All configurations of the flush end as [listed](model-checking/README.md), with the same number of states.
 
 Mutants of the lines written for the join: of 152 that PIT made, 132 were killed, 13 ended in a timeout and five had no test, for the reason in the next

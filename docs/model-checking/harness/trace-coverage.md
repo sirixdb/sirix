@@ -13,14 +13,14 @@ that takes the same steps with the same states, and [coverage.py](coverage.py) c
 | `pipeline` | `PipelineModelTraceTest` | 7 | 22 of 25 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
 | `truncate` | `TruncateModelTraceTest` | 5 | 16 of 17 | the root of every revision past all caches, the same root in the cache, the head, the answers of the readers |
 | `publication` | `PublicationModelTraceTest` | 3 | 17 of 17 | the newest beacon, the head, the revision a reader got; a second real process |
-| `flush` | `FlushModelTraceTest` | 6 | 17 of 20 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
+| `flush` | `FlushModelTraceTest` | 8 | 18 of 20 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
 
 Not taken: `SecondSubmit` and `SecondWait` of the pipeline, a second writer that commits in the
 background over a pool with a lost thread. `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`
 runs that case on the real code. `WriteEarly`, a long value of an import that is written before the commit:
 `SuccessorOfHardeningCommitTest` runs it. Of `truncate`, `SessionCloses`: a session that closes under a reader. Of the flush, `GivePermitBack`: the writer learns the failure of the last flush at
-one of three places, and the recorded executions took the other two. `CoordinatorDies` and `CoordinatorReplaced`, a thread that is lost before it
-starts the flush: `FlushWriterThreadLossTest` runs that case on the real code.
+one of three places, and the recorded executions took the other two. `CoordinatorReplaced`, a new thread of the pool for a lost one: nothing reports it, and the
+executions are explained without it.
 
 Left out of the count: `Finished`, the end of a finite program.
 
@@ -60,13 +60,8 @@ Left out of the count: `Finished`, the end of a finite program.
 The recorded traces are beside the models. To record them again, set `SIRIX_MODEL_TRACES` to an empty
 directory and run the five tests. With the same setting, `FlushTraceTest` checks the new executions of the flush.
 
-## Two executions of the flush that TLC has not seen
+## A second check of the flush without TLC
 
-The table above is the last run of TLC. Two executions were recorded since: `coordinator-dies`, a lost writing thread whose flush the
-waiting writer takes over, and `no-place`, a writer that finds every place of the queue taken and writes its flushes itself. `FlushTraceTest`
-checked these and the other six without TLC and explains all eight. It holds the model in Java (`FlushModel`), which has for `MC`, `MC_repaired`,
-`MC_repaired_stands` and `MC_serializer_dies_safety` the same numbers of generated and distinct states as TLC found.
-
-The eight take 18 of the 20 actions, `CoordinatorDies` among them. Missing are `GivePermitBack`, and `CoordinatorReplaced`, a new thread of the pool
-for the lost one: nothing reports it, and the executions are explained without it. `FlushTrace.tla` has both steps of a lost
-thread, but TLC has not read that change.
+`FlushTraceTest` explains the eight executions of the flush too. It holds the model in Java (`FlushModel`), which has for `MC`, `MC_repaired`,
+`MC_repaired_stands` and `MC_serializer_dies_safety` the same numbers of generated and distinct states as TLC. TLC takes the same 18 of the
+20 actions on the recorded executions.
