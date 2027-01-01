@@ -93,6 +93,7 @@ longer opened.
   `xml-sibling-key-columns` have one script with the same shapes in XML: 99 elements in each other, 2,500 empty elements in
   one, and groups of few and of 300 elements. Together they hold all seven forms; the default writer alone gives six of them, all
   but `0x01`. Both readers read them: 4 of 4 revisions each, and 13,136 records field by field.
+  All 70 members: 611 of 611 revisions.
 
 ### M2. The body of a record page is specified nowhere
 
