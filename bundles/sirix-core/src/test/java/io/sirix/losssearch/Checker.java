@@ -1483,6 +1483,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     } catch (final IOException | RuntimeException e) {
       // The file is a cache (FMT-218): who cannot use it computes the diff.
       refusedRecords++;
+      if (Boolean.getBoolean("loss.refusals")) {
+        System.out.println("refused " + file.getFileName() + ": " + e);
+      }
       diff(old, old + 1);
       return;
     }

@@ -3,6 +3,8 @@
  */
 package io.sirix.losssearch;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
@@ -10,6 +12,8 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
@@ -39,6 +43,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -383,5 +388,24 @@ final class LossSearchFindingsTest {
       }
       return rows;
     }
+  }
+
+  @Test
+  @Disabled("LOSS-SEARCH.md finding 10: a bulk import after the first commit records that nothing changed")
+  void aBulkImportIntoAnEmptyDocumentIsInTheChangesOfItsRevision() {
+    withSession(settings().hashType(HashType.NONE), session -> {
+      try (JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.commit();
+        ParallelBulkJsonImporter.assemble(writer, new StringReader("[1,2]"));
+        writer.commit();
+      }
+      final JsonArray computed = JsonParser.parseString(new BasicJsonDiff("database").generateDiff(session, 1, 2))
+                                           .getAsJsonObject()
+                                           .getAsJsonArray("diffs");
+      assertEquals(1, computed.size(), "the array is new in revision 2");
+      try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(2)) {
+        assertEquals(1, reader.getUpdateOperations().size(), "the same from the change file of the commit");
+      }
+    });
   }
 }

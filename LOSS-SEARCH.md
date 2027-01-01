@@ -22,6 +22,7 @@ another process compares every revision with the model. Product code is not chan
 | 7 | After a truncation, a pooled reader of a removed revision makes the writer unusable once its number is reached again | yes | yes |
 | 8 | A rename between two names with the same Java hash code changes neither the stored hash nor the diff | yes | yes |
 | 9 | Two writers at the same time store compressed XML texts with the content of the other resource, or cut off; readers get wrong texts | yes | yes |
+| 10 | A bulk import that is not the first commit writes a change file that says nothing changed | yes | yes |
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -172,6 +173,25 @@ another process compares every revision with the model. Product code is not chan
   `node/xml/TextNode.java:608`, `CommentNode.java:591`, `PINode.java:944`,
   `node/delegates/ValueNodeDelegate.java:94` and 118.
 - The page checksums do not help, because the wrong bytes are checksummed as they are.
+
+### 10. A bulk import after the first commit is recorded as "nothing changed"
+
+- Wrong: the change file of the commit (`update-operations/diffFromRev1toRev2.json`) is valid, carries
+  the right identity and holds no operation. `JsonNodeReadOnlyTrx.getUpdateOperations` then answers that
+  the revision changed nothing, although the whole document is new in it. The REST diff of two revisions
+  next to each other answers from the same file (read in the code, not run here). The records are right,
+  and so is the computed diff.
+- When: a JSON resource with `storeDiffs` (the default), an empty document that already has a commit,
+  for example one that only declared an index, and then `ParallelBulkJsonImporter.assemble`. An import
+  into a new resource (`createParallel`) is the first revision, for which no file is written.
+- History: `aBulkImportIntoAnEmptyDocumentIsInTheChangesOfItsRevision`.
+- Cause: the importer writes its records past the transaction's list of operations
+  (`ParallelBulkJsonImporter.java:520` and `BulkJsonTreeAssembler.java:253`; neither touches
+  `updateOperationsUnordered` or `suppressUpdateDiffs`), and
+  `JsonNodeTrxImpl.serializeUpdateDiffsWithIngestPositions` (`JsonNodeTrxImpl.java:4612`) writes a file
+  for the empty list. A commit that wrote no file would be answered by the computed diff.
+- Specification: JAPI-306, clause 4. FMT-218 protects against a file of another resource life and
+  against damage, not against one that was written incomplete.
 
 ## Seen, and not a fault by the specification
 
