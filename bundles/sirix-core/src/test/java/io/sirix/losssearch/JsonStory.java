@@ -268,6 +268,9 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
         : scalar(random, parent.kind == Model.OBJECT
             ? free(random, parent)
             : null);
+    if (barred(node, parent)) {
+      return;
+    }
     final int how = how(random, parent, at);
     trace("insert kind " + node.kind + ' ' + Model.brief(node.name) + '=' + Model.brief(node.value) + " at " + at
         + " of " + parent.key + " as " + how);
@@ -366,6 +369,12 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     }
   }
 
+  /** An array among the records of a projection, which the index does not notice. */
+  private boolean barred(final Node node, final Node parent) {
+    return Scenario.AVOID && node.kind == Model.ARRAY && parent.parent == model.document
+        && parent.kind == Model.ARRAY && model.indexes.stream().anyMatch(index -> index.type().equals("PROJECTION"));
+  }
+
   private void subtree(final Random random) {
     final Node parent = container(random);
     if (parent == null) {
@@ -379,6 +388,9 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     final Node node = tree(random, parent.kind == Model.OBJECT
         ? free(random, parent)
         : null, 2 + random.nextInt(most), 1);
+    if (barred(node, parent)) {
+      return;
+    }
     importAt(node, parent, position(random, parent));
   }
 
@@ -526,7 +538,7 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     }
     final Node parent = pick(random, at -> at.container() && !at.within(node) && (at.kind == Model.OBJECT) == (node.name
         != null) && (at == node.parent || node.name == null || !holds(at, node.name)));
-    if (parent == null) {
+    if (parent == null || parent != node.parent && barred(node, parent)) {
       return;
     }
     final int at = random.nextInt(parent.children.size() + 1);
@@ -580,6 +592,9 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
       return;
     }
     final Node node = subtree(records, chosen);
+    if (barred(node, parent)) {
+      return;
+    }
     int at = random.nextInt(parent.children.size() + 1);
     final int children = parent.children.size();
     trace("copy " + chosen.key() + " of revision " + from + " to " + at + " of " + parent.key);

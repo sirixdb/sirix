@@ -887,8 +887,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     if (exact.stripTrailingZeros().scale() > 0) {
       return null;
     }
-    // The index keeps every integer beyond 64 bits at the end of the range, on purpose.
-    return exact.max(BigDecimal.valueOf(Long.MIN_VALUE)).min(BigDecimal.valueOf(Long.MAX_VALUE)).stripTrailingZeros();
+    return exact.stripTrailingZeros();
   }
 
   /** What a cast of the query language makes of a text, or null when it refuses. */
@@ -903,6 +902,16 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     } catch (final QueryException | NumberFormatException e) {
       return null;
     }
+  }
+
+  /** An integer index keeps every integer beyond 64 bits at the end of the range, on purpose. */
+  private static String number(final Comparable<?> value) {
+    return value instanceof BigDecimal exact
+        ? exact.max(BigDecimal.valueOf(Long.MIN_VALUE))
+               .min(BigDecimal.valueOf(Long.MAX_VALUE))
+               .stripTrailingZeros()
+               .toString()
+        : value.toString();
   }
 
   /** A key holds the beginning of a long text, so long texts that begin alike may share an entry. */
@@ -950,7 +959,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       if (value != null) {
         final String path = paths.get(rec.key());
         entry(expected, index, path, value instanceof BigDecimal || value instanceof Double
-            ? String.valueOf(((Number) value).doubleValue() + "|" + value)
+            ? number(value)
             : shortened(value.toString()), rec.key());
         if (index.paths().isEmpty() || index.paths().contains(readable(path))) {
           keys.put(rec.key(), value);
@@ -966,7 +975,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       Comparable last = null;
       for (final Set<Long> set : full) {
         final Comparable value = keys.get(set.iterator().next());
-        if (last != null && last.compareTo(value) >= 0) {
+        if (last != null && last.compareTo(value) >= 0 && !number(last).equals(number(value))) {
           throw new Wrong(what + ": a full scan gives " + value + " after " + last);
         }
         last = value;
@@ -1172,9 +1181,16 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   private void validTime(final StorageEngineReader reader, final Index index, final Revision revision,
       final String what) {
     final Rec[] records = revision.records();
-    final Map<Long, Map<String, Rec>> rows = records.length > 0 && records[0].kind() == Model.ARRAY
-        ? rows(records)
-        : Map.of();
+    // The fields are those of the resource settings, so an object counts wherever it is.
+    final Map<Long, Map<String, Rec>> rows = new HashMap<>();
+    for (final Rec rec : records) {
+      if (rec.kind() == Model.OBJECT) {
+        rows.put(rec.key(), new HashMap<>());
+      }
+      if (rec.name() != null && rows.containsKey(rec.parent())) {
+        rows.get(rec.parent()).put(rec.name(), rec);
+      }
+    }
     final IntervalDomain domain = new IntervalDomain();
     for (int i = 0; i < 4; i++) {
       final Instant at = Instant.parse("2020-01-01T00:00:00Z").plusSeconds(random.nextInt(400) * 86_400L);
@@ -1189,7 +1205,14 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       final Set<Long> found = new TreeSet<>();
       ValidTimeIntervalIndexFactory.createReaderTree(reader, index.id(), domain)
                                    .stabHalfOpen(domain.toDomain(at.toEpochMilli()), found::add);
-      same(expected, found, what + " at " + at);
+      if (!expected.equals(found)) {
+        final Set<Long> odd = new TreeSet<>(found);
+        odd.removeAll(expected);
+        throw new Wrong(what + " at " + at + ": expected " + Model.brief(expected) + ", found " + Model.brief(found) + (odd
+                                                                                                                         .isEmpty()
+            ? ""
+            : ", too many: " + described(records, odd.iterator().next())));
+      }
     }
   }
 

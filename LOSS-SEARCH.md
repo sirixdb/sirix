@@ -19,6 +19,7 @@ another process compares every revision with the model. Product code is not chan
 | 4 | A text that is merged into its left neighbour keeps its entry in the value index | yes | no, repaired by `aa29328a93` |
 | 5 | After a truncation, the path summary of a removed revision answers for the next revision with its number | yes | yes, and names of the document as well |
 | 6 | An array put among the records of a projection index gets no row | yes | yes |
+| 7 | After a truncation, a pooled reader of a removed revision makes the writer unusable once its number is reached again | yes | yes |
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -102,3 +103,24 @@ another process compares every revision with the model. Product code is not chan
   `for $u in jn:doc('db','r')[] let $k := $u.id group by $k return {"k":$k,"n":count($u)}` answers
   `{"k":null,"n":1}`. Without the index it answers 2, which is right: `[1]` and `[2]` have no `id`.
   Simple counts and sums over the same records were right.
+- Effect on writing: moving such an array inside the record array throws
+  `IllegalStateException: Projection index 0 cannot locate moved record`, or later
+  `incremental maintenance found inconsistent persistent units`, and the transaction has to be rolled
+  back.
+
+### 7. After a truncation, a pooled reader of a removed revision ends the writer
+
+- Wrong: the commit that takes a freed revision number logs `Revision 3 is durably committed, but
+  post-commit cleanup failed` with `Corrupt page reference: declared data length ... is out of
+  bounds`. It returns normally, and the next operation of the writer throws `Transaction is terminal
+  after a durable commit cleanup failure`. The committed data are right; what the caller wrote after
+  that commit is lost, and the change file of the revision is missing.
+- History: `aWriterGoesOnAfterItReachesATruncatedRevisionNumber`. Three revisions, close and reopen the
+  resource, open the path summary of revision 2, truncate to revision 1, three commits.
+- Cause: a session opened on a stored resource has a pool of readers. `openPathSummary`
+  (`access/trx/node/AbstractResourceSession.java:2322`) takes a reader from it when its revision number
+  is the one asked for. A truncation does not empty the pool, so a reader made for the removed
+  revision 3 serves the new revision 3: its root page points to offsets that now hold other pages.
+  Here the bytes at the old offset happen to be no page; a page of the right kind there would be taken
+  for the path summary.
+- This is a second cause beside finding 5: clearing all caches does not help.

@@ -59,6 +59,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
   private int readLimit;
   private boolean dirty;
   private boolean reverted;
+  private Database<?> database;
   private final Map<IndexType, Integer> given = new EnumMap<>(IndexType.class);
   private final List<R> held = new ArrayList<>();
   long commits;
@@ -90,6 +91,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
   abstract void begin(Random random);
 
   void open(final Database<?> database) {
+    this.database = database;
     session = session(database);
     write();
     model.restore(model.head());
@@ -337,7 +339,9 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     }
     w.close();
     if (Scenario.AVOID) {
+      session.close();
       Databases.clearGlobalCaches();
+      session = session(database);
     }
     model.truncate(to);
     refresh();

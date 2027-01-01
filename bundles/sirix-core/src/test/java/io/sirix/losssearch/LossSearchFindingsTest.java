@@ -176,6 +176,34 @@ final class LossSearchFindingsTest {
     });
   }
 
+  @Test
+  @Disabled("LOSS-SEARCH.md finding 7: a pooled reader of a truncated revision ends the writer after a commit")
+  void aWriterGoesOnAfterItReachesATruncatedRevisionNumber() {
+    withSession(settings(), session -> {
+      try (JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertObjectAsFirstChild().commit();
+      }
+      addMember(session, "old1");
+      addMember(session, "old2");
+    });
+    // A session opened on a stored resource keeps a pool of readers.
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path.toPath());
+         JsonResourceSession session = database.beginResourceSession("resource")) {
+      session.openPathSummary(2).close();
+      try (JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.truncateTo(1);
+      }
+      Databases.clearGlobalCaches(); // keeps finding 5 out of this history
+      try (JsonNodeTrx trx = session.beginNodeTrx()) {
+        for (int member = 1; member <= 3; member++) {
+          trx.moveTo(1);
+          trx.insertObjectRecordAsFirstChild("new" + member, new StringValue("value")).commit();
+        }
+      }
+      assertEquals(4, session.getMostRecentRevisionNumber());
+    }
+  }
+
   private static void addMember(final JsonResourceSession session, final String name) {
     try (JsonNodeTrx trx = session.beginNodeTrx()) {
       trx.moveTo(1);
