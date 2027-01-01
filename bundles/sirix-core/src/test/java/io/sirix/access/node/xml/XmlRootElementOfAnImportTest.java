@@ -27,6 +27,7 @@ import java.util.List;
 
 import static io.sirix.access.node.xml.XmlSubtreeDescription.describe;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -117,6 +118,31 @@ final class XmlRootElementOfAnImportTest {
         assertThrows(SecondRootElementException.class, () -> writer.insertElementAsRightSibling(SECOND));
       }
       assertEquals(1, session.getMostRecentRevisionNumber());
+    }
+  }
+
+  /** While a script runs the old and the new root element may stand beside each other. */
+  @Test
+  void anEditScriptReplacesTheRootElement() {
+    store(STORED, "<r/>");
+    try (final XmlResourceSession session = database.beginResourceSession(STORED)) {
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        assertSame(writer, ((InternalXmlNodeTrx) writer).applyEditScript(() -> {
+          moveToRootElement(writer);
+          final long old = writer.getNodeKey();
+          writer.insertElementAsRightSibling(SECOND);
+          writer.moveTo(old);
+          writer.remove();
+        }));
+        writer.commit();
+      }
+      assertEquals(2, session.getMostRecentRevisionNumber());
+      try (final XmlNodeReadOnlyTrx after = session.beginNodeReadOnlyTrx()) {
+        after.moveToDocumentRoot();
+        assertEquals(1, after.getChildCount());
+        moveToRootElement(after);
+        assertEquals(SECOND, after.getName());
+      }
     }
   }
 

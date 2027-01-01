@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
+UNINSTRUMENTED_FILE = 'uninstrumented.tsv'  # as pr_mutation.py reads it
 PROBE = """
 import groovy.json.JsonOutput
 
@@ -55,6 +56,9 @@ class PitMemoryContractTest(unittest.TestCase):
         self.assertIn('-XX:MaxDirectMemorySize=1g', config['minion'])
         self.assertEqual(config['threads'], 2)
         self.assertIn('-XX:+ExitOnOutOfMemoryError', config['main'])
+        # CONV-205: PIT hands this agent on to its minions; the reporter reads the file it names.
+        agent, = [arg for arg in config['main'] if arg.startswith('-javaagent:')]
+        self.assertTrue(agent.endswith('.jar=' + str((directory / 'report').resolve() / UNINSTRUMENTED_FILE)), agent)
 
 
 if __name__ == '__main__':

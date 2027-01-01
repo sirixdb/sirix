@@ -40,7 +40,7 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
         val dbFile = location.resolve(databaseName)
 
         if (resPathName == null) {
-            // REST-226: the removal waits for every running create and replace in the database, which
+            // REST-228: the removal waits for every running create and replace in the database, which
             // need the event loop to read their bodies.
             withContext(RequestDispatchers.writes) {
                 if (!Files.exists(dbFile)) {

@@ -7,7 +7,7 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The turns of the updates and deletes of one resource (REST-226).
+ * The turns of the updates and deletes of one resource (REST-228).
  *
  * They run one after the other, in the order of their requests, so however many arrive for one
  * resource, each waits only for a writer that is no request of this kind, and a delete does not find

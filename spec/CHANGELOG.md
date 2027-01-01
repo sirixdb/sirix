@@ -68,6 +68,13 @@
   1.0 demands of a processor that does not validate; nothing outside the document is read; what is not
   supported is refused by name; expansion is bounded. The option `ignoreExternalDefinitions` loads a
   document without the definitions it names outside itself. No stored byte changes its form.
+- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
+  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
+  expressions even when numeric path class keys remain stable. No stored byte changes its form.
+
+- Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
+  A rename that gives descendants new path classes also moves their PATH and CAS postings.
+  No stored byte changes its form.
 - Add [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision).
   The message, author and timestamp of a revision describe the commit that published it. A commit
   without a message has none, also after a revert, a truncate, an automatic commit or a failed
@@ -197,13 +204,6 @@
 
 - Amend [MEM-104](MEM-memory-pool.md#mem-104--release-protocol-and-reader-safety). It now says when a
   retired page may be freed: its guard count is zero after the retirement mark. No stored byte changes.
-- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
-  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
-  expressions even when numeric path class keys remain stable. No stored byte changes its form.
-
-- Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
-  A rename that gives descendants new path classes also moves their PATH and CAS postings.
-  No stored byte changes its form.
 - Add [JAPI-318](JAPI-java-api.md#japi-318--a-load-keeps-the-content-of-an-xml-document) and
   [JAPI-319](JAPI-java-api.md#japi-319--writing-out-an-xml-document-keeps-its-content), and amend
   [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). A load stores every text with
@@ -218,10 +218,18 @@
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
   route that answers in XML.
 
+- Add [REST-226](REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes). The rights
+  of a REST query are decided where the engine admits a writer or creates, replaces or removes a
+  resource or a database, per database and without naming a function. A query opens no file, directory
+  or URL of the server, and no database outside the data directory. No stored byte changes its form.
+
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
   commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
+- Extend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope). The mutation lane of
+  pull requests raises the limit at which PIT gives up on a large class. A class PIT still cannot
+  instrument is reported as not measured, by name, instead of as not covered.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). Larger
   changes keep the full test baseline, with more parts and a larger PIT controller heap. An analysis of
   `sirix-rest-api` judges at most 200 changed lines, because its mutants cost more.
@@ -435,7 +443,7 @@
   writers get their turn in the order they began to wait, a wait that times out or is interrupted
   leaves nothing behind, a writer waiting on a session that closes is told so, and asking whether a
   writer runs does not take the permit. The bounds of 5 s and 20 s stay.
-- Add [REST-226](REST-api.md#rest-226--a-request-that-waits-for-a-writer-blocks-nobody-else): a
+- Add [REST-228](REST-api.md#rest-228--a-request-that-waits-for-a-writer-blocks-nobody-else): a
   request that waits for a writer occupies neither an event loop, nor the ordered queue, nor a
   thread reads or the holder of the resource need. Updates and deletes of one resource take turns.
 - Add [TXN-620](TXN-transactions-durability.md#txn-620--derived-maintenance-yields-to-commits-in-progress):

@@ -68,7 +68,7 @@ class XmlCreate(
                         withContext(requestContext) {
                             val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
                             ctx.request().pipeTo(file).coAwait()
-                            // Not RequestDispatchers.writes, whose threads may all wait for this resource (REST-226).
+                            // Not RequestDispatchers.writes, whose threads may all wait for this resource (REST-228).
                             withContext(Dispatchers.IO) {
                                 database.beginResourceSession(target).use { manager ->
                                     val imported = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)

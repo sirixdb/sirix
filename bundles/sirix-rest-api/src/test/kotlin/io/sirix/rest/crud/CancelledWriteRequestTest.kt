@@ -36,7 +36,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 
-/** REST-226 clause 6: a write request that is cancelled before its thread begins with it changes nothing. */
+/** REST-228 clause 6: a write request that is cancelled before its thread begins with it changes nothing. */
 @Tag("offline")
 @Timeout(30)
 class CancelledWriteRequestTest {
@@ -65,7 +65,7 @@ class CancelledWriteRequestTest {
 
     @ParameterizedTest
     @EnumSource(WriteRequest::class)
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun aRequestCancelledBeforeItHasAThreadChangesNothing(write: WriteRequest) = runBlocking {
         BasicJsonDBStore.newBuilder().location(location).build().use { it.create("db", "res", "[1]").close() }
         val vertx = Vertx.vertx()

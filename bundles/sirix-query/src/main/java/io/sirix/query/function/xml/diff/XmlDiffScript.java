@@ -15,6 +15,7 @@ import io.sirix.diff.DiffTuple;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.settings.Fixed;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -156,19 +157,25 @@ final class XmlDiffScript implements DiffObserver {
     }
     final LongArrayList newNodes = documentChildren(newRtx);
     final LongArrayList oldNodes = documentChildren(oldRtx);
+    final Long2IntOpenHashMap oldPositions = new Long2IntOpenHashMap(oldNodes.size());
+    oldPositions.defaultReturnValue(-1);
+    for (int i = 0; i < oldNodes.size(); i++) {
+      oldPositions.put(oldNodes.getLong(i), i);
+    }
+    final LongOpenHashSet newNodeKeys = new LongOpenHashSet(newNodes);
     final LongOpenHashSet moving = new LongOpenHashSet(replaced.values());
     final int newPlace = newNodes.indexOf(newRoot);
-    final int oldPlace = oldNodes.indexOf(oldRoot);
+    final int oldPlace = oldPositions.get(oldRoot);
     diffs.removeIf(diff -> switch (diff.getDiff()) {
-      case INSERTED, REPLACEDNEW -> newNodes.contains(diff.getNewNodeKey());
-      case DELETED -> oldNodes.contains(diff.getOldNodeKey());
+      case INSERTED, REPLACEDNEW -> newNodeKeys.contains(diff.getNewNodeKey());
+      case DELETED -> oldPositions.containsKey(diff.getOldNodeKey());
       default -> false;
     });
 
     final LongOpenHashSet staying = new LongOpenHashSet();
     for (int i = 0; i < newNodes.size(); i++) {
       final long node = newNodes.getLong(i);
-      final int place = oldNodes.indexOf(node);
+      final int place = oldPositions.get(node);
       final boolean stays = i != newPlace && place >= 0
           && Integer.signum(i - newPlace) == Integer.signum(place - oldPlace) && !inserted.contains(node)
           && !removed.contains(node) && !replaced.containsKey(node) && !moving.contains(node);

@@ -138,6 +138,8 @@
     "io.sirix.mcp.BoundedSerializationAllocationBudgetTest"
   ],
   "sirix-rest-api": [
+    "io.sirix.budget.QueryRightsAllocationBudgetTest",
+    "io.sirix.budget.QueryRightsZeroAllocationBudgetTest",
     "io.sirix.budget.RestPathSummaryWorkBudgetTest"
   ]
 }

@@ -121,7 +121,8 @@ final class XmlWriteContentTest {
     assertEquals(expected.replace("\\n", "\n") + "\n", write(given, session -> {
       final ByteArrayOutputStream out = new ByteArrayOutputStream();
       XmlSerializer.newBuilder(session, out).prettyPrint().build().call();
-      return out.toString(StandardCharsets.UTF_8);
+      // The line ends it adds are those of the platform; a line feed of the document stays one.
+      return out.toString(StandardCharsets.UTF_8).replace(System.lineSeparator(), "\n");
     }));
   }
 
