@@ -2,18 +2,23 @@ package io.sirix.query;
 
 import io.brackit.query.jdm.DocumentException;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceCreation;
+import io.sirix.api.ResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.io.StorageType;
 
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * Adds the resources of one store or load to an existing database, all complete or none
- * ({@code spec: TXN-406}).
+ * Adds the resources of one store or load to an existing database, all complete or none, and writes
+ * into a resource that exists in one transaction ({@code spec: TXN-406}).
  */
 public final class ResourceAdditions {
 
@@ -87,5 +92,32 @@ public final class ResourceAdditions {
         return number + 1;
       }
     }
+  }
+
+  /**
+   * Whether an import can write its pages to the data file while it reads, without publishing a
+   * revision ({@code spec: TXN-701}).
+   *
+   * @param storage where the resource is stored
+   * @return {@code true} for the backends that have such epochs
+   */
+  public static boolean hasStorageEpochs(final StorageType storage) {
+    return storage == StorageType.FILE_CHANNEL || storage == StorageType.MEMORY_MAPPED;
+  }
+
+  /**
+   * Begins the one transaction that writes a content into a resource that exists. It publishes nothing
+   * before its commit, and the pages it holds in memory do not grow with the content where the storage
+   * of the resource has epochs (TXN-406, clauses 3 and 10).
+   *
+   * @param session the resource
+   * @param nodesPerEpoch the store's limit for an automatic commit, which ends an epoch here
+   * @return the transaction
+   */
+  public static <W extends NodeTrx & NodeCursor> W beginUpdate(final ResourceSession<?, W> session,
+      final int nodesPerEpoch) {
+    return hasStorageEpochs(session.getResourceConfig().getStorageType())
+        ? session.beginNodeTrx(nodesPerEpoch, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
+        : session.beginNodeTrx();
   }
 }

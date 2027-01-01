@@ -372,7 +372,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       MutationAuthorization.requireStore(getName(), resourceName, exists);
       if (exists) {
         // One transaction: a failure leaves no part of the document in somebody's resource.
-        return writeResource(parser, resourceName, options, XmlResourceSession::beginNodeTrx);
+        return writeResource(parser, resourceName, options,
+            session -> ResourceAdditions.beginUpdate(session, created.numberOfNodesBeforeAutoCommit()));
       }
       if (ReplacementNames.isReplacementName(resourceName)) {
         // The replacement that reserved the name publishes or discards it (TXN-405).

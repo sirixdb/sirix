@@ -380,7 +380,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       MutationAuthorization.requireStore(name, resourceName, exists);
       if (exists) {
         // One transaction: a failure leaves no part of the content in somebody's resource.
-        writeResource(database.beginResourceSession(resourceName), JsonResourceSession::beginNodeTrx, reader,
+        writeResource(database.beginResourceSession(resourceName),
+            session -> ResourceAdditions.beginUpdate(session, resourceOptions.numberOfNodesBeforeAutoCommit()), reader,
             resourceOptions);
       } else if (ReplacementNames.isReplacementName(resourceName)) {
         // The replacement that reserved the name publishes or discards it (TXN-405).

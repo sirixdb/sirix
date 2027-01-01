@@ -199,12 +199,12 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.RevisionOriginTest", "io.sirix.query.FailedStoreTest"]
+tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.RevisionOriginTest", "io.sirix.query.FailedStoreTest", "io.sirix.query.ImportMemoryBoundTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
 class = "io.sirix.query.node.XmlDBCollectionImpl"
-tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest", "io.sirix.query.node.XmlMoveSelectionHistoryTest", "io.sirix.query.RevisionOriginTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.FailedStoreTest"]
+tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest", "io.sirix.query.node.XmlMoveSelectionHistoryTest", "io.sirix.query.RevisionOriginTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.FailedStoreTest", "io.sirix.query.ImportMemoryBoundTest"]
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
@@ -1644,7 +1644,7 @@ tests = ["io.sirix.query.RevisionOriginTest"]
 # through the calls and queries that reach these classes.
 [[association]]
 class = "io.sirix.query.ResourceAdditions"
-tests = ["io.sirix.query.FailedStoreTest"]
+tests = ["io.sirix.query.FailedStoreTest", "io.sirix.query.ImportMemoryBoundTest"]
 
 [[association]]
 class = "io.sirix.query.PartialCommitException"

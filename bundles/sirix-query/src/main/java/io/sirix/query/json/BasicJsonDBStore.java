@@ -19,6 +19,7 @@ import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.NewDatabase;
+import io.sirix.query.ResourceAdditions;
 import io.sirix.query.WriterRelease;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
@@ -443,7 +444,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
      * Whether bulk imports use the asynchronous background pre-flush (default) or synchronous
      * intermediate auto-commits (one revision per threshold crossing). Synchronous auto-commits give
      * durable checkpoints during the import at the cost of commit barriers on the import path and
-     * parser-progress revisions in the history.
+     * parser-progress revisions in the history. An import into a resource that exists publishes one
+     * revision either way ({@code spec: TXN-406} clause 3).
      *
      * @param useAsyncFlushForImports {@code false} to restore synchronous intermediate commits
      * @return this builder instance
@@ -557,9 +559,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     if (ReplacementNames.isStagedName(resourceSession.getResourceConfig().getName())) {
       return resourceSession.beginNodeTrx();
     }
-    final StorageType resourceStorageType = resourceSession.getResourceConfig().getStorageType();
     if (useAsyncFlushForImports
-        && (resourceStorageType == StorageType.FILE_CHANNEL || resourceStorageType == StorageType.MEMORY_MAPPED)) {
+        && ResourceAdditions.hasStorageEpochs(resourceSession.getResourceConfig().getStorageType())) {
       return resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
     }
     return resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit);

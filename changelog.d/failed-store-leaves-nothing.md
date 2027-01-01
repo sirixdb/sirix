@@ -7,6 +7,7 @@ section: Fixed
   attempt. This also holds when the process ends in the middle: the next open of the database removes what was
   not finished ([TXN-406](spec/TXN-transactions-durability.md#txn-406--a-store-adds-its-resources-complete-or-not-at-all)).
   A resource becomes visible when it is complete, several of one call together. A content that is imported into
-  a resource that exists already is now one transaction, without intermediate revisions. `xn:store` and
+  a resource that exists already is now one transaction, without intermediate revisions; its memory stays
+  bounded by the configuration, as it was with them, on the `FILE_CHANNEL` and `MEMORY_MAPPED` backends. `xn:store` and
   `XmlDBCollection.addAll` with several documents now save the commit message and timestamp they are given
   ([write-up](docs/postmortems/2027-01-failed-store-left-an-empty-resource.md)).
