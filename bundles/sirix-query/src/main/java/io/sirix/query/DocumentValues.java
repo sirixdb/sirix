@@ -1,18 +1,13 @@
 package io.sirix.query;
 
-import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.IntNumeric;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Item;
-import io.brackit.query.jdm.Iter;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Array;
 import io.brackit.query.jdm.json.Object;
-import io.brackit.query.jdm.node.Node;
 import io.brackit.query.jsonitem.array.AbstractArray;
 import io.brackit.query.jsonitem.object.AbstractObject;
-import io.brackit.query.sequence.AbstractSequence;
-import io.brackit.query.sequence.BaseIter;
 import io.sirix.query.json.JsonDBDocument;
 import org.jspecify.annotations.Nullable;
 
@@ -21,9 +16,8 @@ import java.util.List;
 
 /**
  * Shows the printer of the query library the value of a JSON document in place of its document
- * node, at the top and inside constructed objects, arrays and sequences (QRY-811). The library
- * cannot print the document node, and it is no object, array or atomic value that it could be taken
- * for.
+ * node, at the top and inside constructed objects and arrays (QRY-811). The library cannot print
+ * the document node, and it is no object, array or atomic value that it could be taken for.
  *
  * <p>
  * The printer goes through a value depth first and is done with a member before it asks for the
@@ -52,14 +46,10 @@ final class DocumentValues {
   }
 
   private Sequence of(final Sequence value, final int depth) {
-    if (value instanceof Atomic) {
-      return value;
-    }
     if (value instanceof final JsonDBDocument document) {
       return document.rootValue();
     }
-    if (value instanceof StructuredDBItem<?> || value instanceof ColumnarRecordSequence.RowRecord
-        || value instanceof Node<?>) {
+    if (value instanceof StructuredDBItem<?> || value instanceof ColumnarRecordSequence.RowRecord) {
       return value;
     }
     if (value instanceof final Object object) {
@@ -68,9 +58,7 @@ final class DocumentValues {
     if (value instanceof final Array array) {
       return level(depth).array.show(array);
     }
-    return value instanceof Item
-        ? value
-        : new Members(value, depth);
+    return value;
   }
 
   private @Nullable Sequence member(final @Nullable Sequence value, final int depth) {
@@ -269,38 +257,6 @@ final class DocumentValues {
     @Override
     public Array remove(final IntNumeric index) {
       throw onlyPrinted();
-    }
-  }
-
-  /** A member that is a sequence of several items. */
-  private final class Members extends AbstractSequence {
-    private final Sequence items;
-    private final int depth;
-
-    private Members(final Sequence items, final int depth) {
-      this.items = items;
-      this.depth = depth;
-    }
-
-    @Override
-    public int getSize() {
-      return items.getSize();
-    }
-
-    @Override
-    public Iter iterate() {
-      final Iter iterator = items.iterate();
-      return new BaseIter() {
-        @Override
-        public @Nullable Item next() {
-          return (Item) member(iterator.next(), depth);
-        }
-
-        @Override
-        public void close() {
-          iterator.close();
-        }
-      };
     }
   }
 }

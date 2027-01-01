@@ -1,6 +1,13 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.atomic.Int32;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jdm.json.Array;
+import io.brackit.query.jdm.json.Object;
+import io.brackit.query.jsonitem.array.DArray;
+import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.util.serialize.Serializer;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
@@ -27,6 +34,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * QRY-811: a JSON document node is printed as the value the document holds, by every serializer of
@@ -140,6 +148,25 @@ final class JsonDocumentNodeOutputTest {
       assertEquals("{\"a\":[1,{\"b\":\"x\"}],\"c\":null}",
           print(store, Output.TEXT, "db", "xn:serialize(" + DOCUMENT + ", false(), ())"));
     }
+  }
+
+  @Test
+  void anEmptyResultPrintsNothing() {
+    try (final BasicJsonDBStore store = store()) {
+      store.create("db", "r", "{}");
+      assertEquals("", print(store, Output.TEXT, "db", "()"));
+      assertEquals("", print(store, Output.PRETTY_TEXT, "db", "()"));
+    }
+  }
+
+  /** What is shown in place of a constructed value is for the printer only. */
+  @Test
+  void aViewAnswersThePrinterOnly() {
+    final DocumentValues values = new DocumentValues();
+    final Object object = (Object) values.of(new ArrayObject(new QNm[] {new QNm("a")}, new Sequence[] {new Int32(1)}));
+    assertThrows(UnsupportedOperationException.class, object::names);
+    final Array array = (Array) values.of(new DArray(List.of(new Int32(1))));
+    assertThrows(UnsupportedOperationException.class, array::values);
   }
 
   /** REST-203: a document that holds nothing is the JSON value null. */

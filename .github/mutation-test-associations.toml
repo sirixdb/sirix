@@ -1838,7 +1838,7 @@ tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
 
 [[association]]
 class = "io.sirix.query.SirixStringSerializer"
-tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
+tests = ["io.sirix.query.JsonDocumentNodeOutputTest", "io.sirix.query.ColumnarRecordSerializationTest"]
 
 [[association]]
 class = "io.sirix.query.JsonDBSerializer"
