@@ -2479,3 +2479,7 @@ tests = ["io.sirix.rest.crud.UpdateInsertPositionTest"]
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlInsertionMode"
 tests = ["io.sirix.rest.crud.UpdateInsertPositionTest"]
+
+[[association]]
+class = "io.sirix.access.trx.page.AbstractForwardingStorageEngineReader"
+tests = ["io.sirix.budget.RootPagesReadTogetherWorkBudgetTest", "io.sirix.budget.TemporalAggregateGroupWindowWorkBudgetTest"]

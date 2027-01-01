@@ -208,7 +208,7 @@ final class TemporalAggregateGroupWindowWorkBudgetTest {
     @Override
     public int loadHOTPagesTogether(final PageReference[] references, final int count) {
       requests.add(new Request(count, groups));
-      return delegate.loadHOTPagesTogether(references, count);
+      return super.loadHOTPagesTogether(references, count);
     }
 
     @Override

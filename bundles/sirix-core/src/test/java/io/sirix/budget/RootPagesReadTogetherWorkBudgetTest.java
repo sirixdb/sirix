@@ -6,6 +6,7 @@ package io.sirix.budget;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.page.AbstractForwardingStorageEngineReader;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
@@ -168,6 +169,15 @@ final class RootPagesReadTogetherWorkBudgetTest {
     });
   }
 
+  /** A reader that stands in front of another one costs what that one costs. */
+  @Test
+  void aForwardingReaderBringsThePathSummaryWithItsNamesToo() {
+    stored(store -> {
+      addNames(store, 2);
+      read(store, 3, (reader, counts) -> assertAccesses(3, () -> openSummary(new InFrontOf(reader))));
+    });
+  }
+
   /** The second commit writes the path summary, for a path without a name, and many texts before it. */
   @Test
   void namesFarFromThePathSummaryAreLeftToTheReadThatNeedsThem() {
@@ -215,6 +225,19 @@ final class RootPagesReadTogetherWorkBudgetTest {
         assertTrue(refused.getMessage().contains("" + names), refused.getMessage());
       });
     });
+  }
+
+  private static final class InFrontOf extends AbstractForwardingStorageEngineReader {
+    private final StorageEngineReader reader;
+
+    private InFrontOf(final StorageEngineReader reader) {
+      this.reader = reader;
+    }
+
+    @Override
+    protected StorageEngineReader delegate() {
+      return reader;
+    }
   }
 
   private static void openSummary(final StorageEngineReader reader) {
