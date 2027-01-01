@@ -1116,6 +1116,7 @@ final class XmlNodeTrxImpl extends
     boolean mutationStarted = false;
     try {
       checkMutationAccess();
+      requireNodeAtCursor();
       // What the content holds is not known yet: JAPI-304 is checked where its element is inserted.
       validateStructuralInsertPosition(getKind(), insertionPosition);
       accountMutation();

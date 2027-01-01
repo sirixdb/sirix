@@ -586,6 +586,7 @@ final class JsonNodeTrxImpl extends
       boolean mutationStarted = false;
       try {
         assertRunning();
+        requireNodeAtCursor();
 
         final InputShape inputShape = inputValidator.validate();
         final SkipRootToken skipRootJsonToken =

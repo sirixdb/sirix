@@ -53,6 +53,9 @@
   [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
   answers for any number of groups, by the text of the field, and a membership test in an array selects the same
   records in front of an aggregate, a grouping and a count.
+- Amend [TXN-401](TXN-transactions-durability.md#txn-401--rollback-state): where the cursor stands after
+  each call that puts a write transaction back on a retained revision. Inserting a subtree with the
+  cursor on no node fails at once. No stored byte changes.
 - Add [JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition): one
   interpretation of a document type definition for every way in. The internal subset is applied as XML
   1.0 demands of a processor that does not validate; nothing outside the document is read; what is not

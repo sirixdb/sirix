@@ -2159,7 +2159,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       updateOperationsUnordered.clear();
 
       // Re-read the current node from the new page transaction (FlyweightNode binding is stale).
-      nodeReadOnlyTrx.moveTo(rollbackNodeKey);
+      // TXN-401: a node that the discarded revision alone had is gone, the document node never is.
+      if (!nodeReadOnlyTrx.moveTo(rollbackNodeKey)) {
+        moveToDocumentRoot();
+      }
       mutationSequence++;
       markStructuralMutation();
       afterRollback();
@@ -2184,6 +2187,20 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   protected void afterRollback() {}
+
+  /**
+   * TXN-401: asked once by every insertion of a whole subtree, before it changes anything. Such an
+   * insertion walks from the cursor; from a node that does not exist the walk would not end.
+   *
+   * @throws IllegalStateException if the cursor stands on no node
+   */
+  protected final void requireNodeAtCursor() {
+    final long nodeKey = nodeReadOnlyTrx.getNodeKey();
+    if (storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1) == null) {
+      throw new IllegalStateException("The cursor stands on no node: revision " + getRevisionNumber() + " has no node "
+          + nodeKey + ". Move it to a node before inserting a subtree.");
+    }
+  }
 
   private void removeCommitFile() {
     try {

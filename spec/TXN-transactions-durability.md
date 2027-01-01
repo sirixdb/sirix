@@ -440,12 +440,20 @@ It follows that a page which changes between every two flushes of an import stan
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`rollback`
-- **Verified by:** [RollbackStateTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RollbackStateTest.java); [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** RollbackMatrixConformance: JSON/XML, all versioning types, sync/async failure, compare serialization, indexes and diff after retry.
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`, `requireNodeAtCursor`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`rollback`
+- **Verified by:** [RollbackCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/RollbackCursorConformanceTest.java) (the cursor); [RollbackStateTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RollbackStateTest.java); [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** RollbackMatrixConformance: JSON/XML, all versioning types, sync/async failure, compare serialization, indexes and diff after retry.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
 Successful rollback MUST discard uncommitted node changes, diff tuples, pending side batches and load-time index state, and reconstruct the writer on its last committed lineage. Later commits MUST NOT include discarded work.
+
+After every call that puts a write transaction of a JSON or an XML resource back on a retained revision, its cursor MUST stand on a node of that revision, and every accessor MUST answer from it:
+
+1. `rollback()`, and the rollback of a `Transaction` over several resources, leave the cursor on the node it stood on if the restored revision has a node with that key, and on the document node otherwise. It makes no difference what came before: uncommitted changes, a commit that failed, with or without a message, an automatic commit that failed, by count or by time, or an operation that left the transaction rollback-only.
+2. `revertTo(r)` leaves the cursor on the document node.
+3. `truncateTo(r)` is no rollback: until one follows, the transaction refuses every change ([TXN-404](#txn-404--explicit-truncate)). That rollback puts it on revision r, and the cursor stands as in clause 1.
+
+Every `insertSubtreeAs…` and `insertLdjsonAs…` call MUST check once, before it changes anything, that the cursor stands on a node. Without one it MUST fail with an `IllegalStateException` that names the node key. It MUST NOT search for a place, and it MUST NOT run without end.
 
 ### TXN-402 — Rollback failure
 
