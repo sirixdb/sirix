@@ -1653,7 +1653,7 @@ class SirixVerticleJsonTest {
                 ).putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/json")
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/json")
                     .putHeader(HttpHeaders.ETAG.toString(), hashCode)
-                    .sendBuffer(Buffer.buffer("foobar")).coAwait()
+                    .sendBuffer(Buffer.buffer("\"foobar\"")).coAwait()
 
                 testContext.verify {
                     val expectUpdatedString = """
@@ -1730,7 +1730,7 @@ class SirixVerticleJsonTest {
                 ).putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/json")
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/json")
                     .putHeader(HttpHeaders.ETAG.toString(), hashCode)
-                    .sendBuffer(Buffer.buffer("test")).coAwait()
+                    .sendBuffer(Buffer.buffer("\"test\"")).coAwait()
 
                 testContext.verify {
                     val expectUpdatedString = """

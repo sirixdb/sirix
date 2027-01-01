@@ -57,3 +57,7 @@
 - Lesson: every body reader must enforce the same syntax, and equivalent operations must share the
   database and resource opening rules. Test both outcomes of a format reversal and the existing
   and absent resource names. Refusal conformance can be activated separately from a deferred response shape.
+- The Docker-backed `SirixVerticleJsonTest.testPost` still expected bare text (`foobar` and `test`)
+  to be accepted as JSON strings. REST-231 requires quoted JSON strings; the fixture now sends them,
+  retaining the insertion-point, token and stored-document assertions. `RefusalStatusHttpTest`
+  independently checks that bare text is refused without publishing a revision.
