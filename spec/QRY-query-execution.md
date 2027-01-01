@@ -8,7 +8,9 @@ requirement below remains `proposed`, except QRY-701 and QRY-702, which are `par
 descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver,
 QRY-802, which is `partial` since the failed-query release, QRY-803 and QRY-804, which are
 `partial` since the reader-ownership fix, QRY-805, which is `partial` since the kept-document fix,
-QRY-806, which is `partial` since that release is bounded, and QRY-910, which is `partial` on the
+QRY-806, which is `partial` since that release is bounded,
+QRY-807, which is `partial` since the shell loads JSON,
+and QRY-910, which is `partial` on the
 exact scan.
 The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
@@ -814,6 +816,24 @@ never committed ends with the process.
 The bound MUST cost nothing on the paths of a query that runs in no scope, and in a scope no page
 read, no reader and no allocation for each task beyond the one object that carries it.
 
+### QRY-807 — The shell loads its default document as the type the caller names
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `loadDefaultDocument` of [Main.java](../bundles/sirix-query/src/main/java/io/sirix/query/Main.java)
+- **Verified by:** [ShellCommandLineTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ShellCommandLineTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-shell-json-default-document.md). Partial until the tests have passed in a default CI lane.
+
+`sirix-shell -f <document>` loads a document and makes it the context item of every query of the
+session. `-fType` names its type: `xml`, which is the default, or `json`. The order of the two options
+MUST NOT matter. Any other type MUST be refused with an error that names the value and the two types,
+and nothing is loaded; the type is never guessed from the name or the content.
+
+`<document>` is a path of the file system or a URI, for both types alike. The document is stored in a
+database of the shell's location that is named after the last segment of the path, and nowhere else: the
+file, and the directory it lies in, MUST stay as they are. A document without such a segment MUST be
+refused.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -985,6 +1005,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
 | QRY-805 | `XmlKeptDocumentTest`; jqwik `XmlKeptDocumentPropertyTest`; `XmlMoveSelectionHistoryTest`; `XmlKeptDocumentAllocationBudgetTest` | partial |
 | QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
+| QRY-807 | `ShellCommandLineTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
