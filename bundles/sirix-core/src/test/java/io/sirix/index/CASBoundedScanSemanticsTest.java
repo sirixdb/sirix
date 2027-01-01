@@ -26,6 +26,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -289,12 +290,13 @@ final class CASBoundedScanSemanticsTest {
 
   /**
    * A part of a date without a timezone is one in UTC. The index stores these types as their text, so
-   * equal values have several keys, and an equality search must find all of them.
+   * equal values have several keys: each search finds all of them or none.
    */
   @ParameterizedTest
+  @DisplayName("a search for a part of a date compares the values and not their texts")
   @CsvSource({"GYE,2020,2020Z,2021", "GYM,2020-05,2020-05Z,2020-06", "GMON,--05,--05Z,--06", "GMD,--05-04,--05-04Z,--05-05",
       "GDAY,---04,---04Z,---05"})
-  void anEqualitySearchFindsEveryTextOfAPartOfADate(final String typeName, final String local, final String utc,
+  void aSearchForAPartOfADateComparesValues(final String typeName, final String local, final String utc,
       final String other) {
     final Map<String, Type> types = Map.of("GYE", Type.GYE, "GYM", Type.GYM, "GMON", Type.GMON, "GMD", Type.GMD, "GDAY",
         Type.GDAY);
@@ -304,11 +306,16 @@ final class CASBoundedScanSemanticsTest {
     withCASIndex(json, Set.of(T_PATH), type, (indexController, rtx, casDef) -> {
       for (final String probe : List.of(local, utc)) {
         final Atomic key = Cast.cast(null, new Str(probe), type);
-        assertEquals(List.of(local, utc),
-            valuesOf(rtx,
-                indexController.openCASIndex(rtx.getStorageEngineReader(), casDef,
-                    indexController.createCASFilter(Set.of(T_PATH), key, SearchMode.EQUAL, new JsonPCRCollector(rtx)))),
-            probe);
+        for (final Map.Entry<SearchMode, List<String>> search : Map.of(SearchMode.EQUAL, List.of(local, utc),
+            SearchMode.LOWER_OR_EQUAL, List.of(local, utc), SearchMode.LOWER, List.<String>of(), SearchMode.GREATER,
+            List.of(other), SearchMode.GREATER_OR_EQUAL, List.of(local, utc, other)).entrySet()) {
+          assertEquals(search.getValue(),
+              valuesOf(rtx,
+                  indexController.openCASIndex(rtx.getStorageEngineReader(), casDef,
+                      indexController.createCASFilter(Set.of(T_PATH), key, search.getKey(),
+                          new JsonPCRCollector(rtx)))),
+              search.getKey() + " " + probe);
+        }
       }
     });
   }

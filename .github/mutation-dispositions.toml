@@ -4859,3 +4859,30 @@ justification = """The removed call closes the serializer after its result is wr
 of Brackit's `Serializer`; neither `StringSerializer` nor the final class `SirixStringSerializer` overrides it, and
 `serialize` flushes the writer itself. The call therefore writes, releases and refuses nothing, and leaving it out
 changes neither the output nor an error nor the work beyond one empty call."""
+
+# Keys of moments: zero minutes have no sign.
+
+[[mutant]]
+class = "io.sirix.index.InstantKeyCodec"
+method = "encode"
+descriptor = "(Lio/brackit/query/atomic/Atomic;Lio/brackit/query/jdm/Type;[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [112]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8b75ff978e5ecac7ed3d765a62a05c9f25c604a9"
+justification = """The two differ for 0 minutes of the day only. The branch then adds floorDiv(0, 1440) = 0 to the day
+and sets the minutes to floorMod(0, 1440) = 0. The day stays one of its month, so neither inner branch runs and the
+ten bytes are the same, after two divisions and three comparisons more, without an allocation or a read."""
+
+[[mutant]]
+class = "io.sirix.index.InstantKeyCodec"
+method = "timezone"
+descriptor = "(I)Lio/brackit/query/atomic/DTD;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [20]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8b75ff978e5ecac7ed3d765a62a05c9f25c604a9"
+justification = """The two differ for 0 minutes only, and the method has returned the constant for UTC
+before this line in that case. So both give the same sign for each value that arrives here."""

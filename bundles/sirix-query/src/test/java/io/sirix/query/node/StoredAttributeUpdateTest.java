@@ -2,6 +2,8 @@ package io.sirix.query.node;
 
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.query.SirixCompileChain;
@@ -205,6 +207,24 @@ final class StoredAttributeUpdateTest {
         writer.commit();
       }
       assertEquals("<e b=\"2\"><h/></e>", print(chain, context, collection.getDocument()));
+    }
+  }
+
+  /** A name that a program gives to an item without a query declares its prefix, too. */
+  @Test
+  void aNameFromAProgramDeclaresItsPrefix() {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build();
+        final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+        final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+      final XmlDBCollection collection = store.create("data", new DocumentParser("<r><e/></r>"));
+      final XmlDBNode root = collection.getDocument(1).getFirstChild();
+      root.setName(new QNm("v", "p", "r"));
+      root.getFirstChild().setAttribute(new QNm("w", "q", "a"), new Str("1"));
+      try (final XmlNodeTrx writer = root.getTrx().getResourceSession().getNodeTrx().orElseThrow()) {
+        writer.commit();
+      }
+      assertEquals("<p:r xmlns:p=\"v\"><e xmlns:q=\"w\" q:a=\"1\"/></p:r>",
+          print(chain, context, collection.getDocument()));
     }
   }
 }
