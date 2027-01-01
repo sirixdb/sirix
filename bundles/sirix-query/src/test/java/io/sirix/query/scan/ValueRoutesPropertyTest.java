@@ -186,7 +186,7 @@ final class ValueRoutesPropertyTest {
     final String key = oneOf(List.of("$r.n", "$r.i", "$r.b", "$r.s", "xs:date($r.d)", "xs:dateTime($r.t)",
         "xs:dayTimeDuration($r.u)", "xs:double($r.n)"), random);
     final String number = oneOf(List.of("n", "i"), random);
-    return switch (random.nextInt(12)) {
+    return switch (random.nextInt(17)) {
       case 0 -> "for $r in SRC" + where + " return $r.id";
       case 1 -> "count(for $r in SRC" + where + " return $r)";
       case 2 -> oneOf(List.of("min", "max"), random) + "(for $r in SRC" + where + " return $r." + member + ")";
@@ -201,9 +201,26 @@ final class ValueRoutesPropertyTest {
       case 9 -> "for $a in SRC, $b in SRC where " + key.replace("$r", "$a") + " eq " + key.replace("$r", "$b")
           + " and $a.id lt 9 return {\"a\": $a.id, \"b\": $b.id}";
       case 10 -> "SRC[?" + condition(random, 1).replace("$r", "$$") + "].id";
+      // A group or a row of the outer sequence can be without a number.
+      case 11,
+          12 ->
+        "for $r in SRC" + where + " let $k := $r." + oneOf(List.of("i", "b", "s"), random)
+            + " group by $k return {\"k\": $k, \"a\": " + aggregate(random) + "($r.i), \"z\": " + aggregate(random)
+            + "($r." + oneOf(List.of("i", "none"), random) + ")}";
+      case 13 -> "for $r in SRC" + where + " let $a := " + aggregate(random) + "(for $x in SRC where $x." + member
+          + " eq $r." + member + " return $x.i) where $r.id lt 9 return {\"id\": $r.id, \"a\": $a}";
+      case 14 -> "for $r in SRC" + where + " let $a := (for $x in SRC where $x.s eq $r.s let $k := $x.b group by $k"
+          + " order by $k return " + aggregate(random) + "($x.i)) where $r.id lt 9 return {\"id\": $r.id, \"a\": [$a]}";
+      case 15 ->
+        "for $o in (1, 2) return for $r in SRC" + where + " let $k := $r.b group by $k order by $k return {\"o\": $o,"
+            + " \"k\": $k, \"a\": " + aggregate(random) + "($r.i)}";
       default -> "subsequence(for $r in SRC" + where + " order by $r." + member + direction(random)
           + ", $r.id return $r.id, 1, 3)";
     };
+  }
+
+  private static String aggregate(final Random random) {
+    return oneOf(List.of("sum", "avg", "min", "max", "count"), random);
   }
 
   private static String direction(final Random random) {
