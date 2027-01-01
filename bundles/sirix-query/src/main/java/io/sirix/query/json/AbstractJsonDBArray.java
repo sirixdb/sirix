@@ -231,7 +231,10 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     this(rtx, rtx, collection, jsonItemFactory);
   }
 
-  /** As {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}. */
+  /**
+   * As
+   * {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}.
+   */
   AbstractJsonDBArray(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx,
       final JsonDBCollection collection, final JsonItemFactory jsonItemFactory) {
     if (cursor.isDocumentRoot()) {

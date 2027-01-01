@@ -299,8 +299,9 @@ final class WhereConditionTest {
     final List<List<String>> answers = QryRows.wiredOnOneStore(fixture,
         queries.stream().map(query -> query.replace(QryFixture.SRC, fixture.srcAt(RES, 1))).toList());
 
-    assertEquals(List.of(List.of("5"), List.of(String.valueOf(MANY - 5)),
-        List.of(String.valueOf((long) MANY * (MANY - 1) / 2))), answers);
+    assertEquals(
+        List.of(List.of("5"), List.of(String.valueOf(MANY - 5)), List.of(String.valueOf((long) MANY * (MANY - 1) / 2))),
+        answers);
   }
 
   /** The scan of the first query ends at its first page; the second one needs the others too. */

@@ -480,6 +480,15 @@ public final class ResourceConfiguration {
    */
   private volatile long incarnationId;
 
+  /**
+   * What stands for this resource in the keys of the process-wide caches: the incarnation id, except
+   * between the publication of a new one by a truncation and the end of that truncation. A reader
+   * takes it once, when it opens. Not volatile, so a read costs what a read of a constant field
+   * costs: a commit publishes the revision that takes a removed number after the truncation has
+   * ended, and a reader asks for the newest published revision before it comes here (TXN-404).
+   */
+  private long cacheIdentity;
+
   // END MEMBERS FOR FIXED FIELDS
 
   /** One shared generator; {@link SecureRandom} is thread-safe and the draws are rare. */
@@ -557,6 +566,7 @@ public final class ResourceConfiguration {
     resourceUuid = builder.resourceUuid;
     // Never a sentinel (FMT-209): even a configuration that is never persisted carries a real draw.
     incarnationId = drawIncarnationId();
+    cacheIdentity = incarnationId;
   }
 
   /**
@@ -566,6 +576,26 @@ public final class ResourceConfiguration {
    */
   public long getIncarnationId() {
     return incarnationId;
+  }
+
+  /**
+   * The number that stands for this resource in the keys of the process-wide caches, next to the id
+   * of its database. No two histories share it: a revision number and a file offset below it mean one
+   * content for as long as the process runs (TXN-404).
+   *
+   * @return the identity of the resource in cache keys
+   */
+  public long getCacheIdentity() {
+    return cacheIdentity;
+  }
+
+  /**
+   * Ends the use of the identity under which the caches hold the removed revisions: every reader that
+   * opens from here on uses the incarnation id the truncation published. Runs after the files are cut
+   * and before a reader may open a revision that takes a removed number.
+   */
+  public void startCacheIdentity() {
+    cacheIdentity = incarnationId;
   }
 
   /**
@@ -589,6 +619,7 @@ public final class ResourceConfiguration {
    */
   void drawIncarnationIdForCreation() {
     incarnationId = drawIncarnationId();
+    cacheIdentity = incarnationId;
   }
 
   /**
@@ -1056,6 +1087,7 @@ public final class ResourceConfiguration {
       throw new SirixIOException(e);
     }
     config.incarnationId = incarnationId;
+    config.cacheIdentity = incarnationId;
     final StringWriter text = new StringWriter(1024);
     try (final JsonWriter jsonWriter = new JsonWriter(text)) {
       jsonWriter.beginObject();
@@ -1425,6 +1457,7 @@ public final class ResourceConfiguration {
       // Deserialized instance.
       final ResourceConfiguration config = new ResourceConfiguration(builder);
       config.incarnationId = incarnationId;
+      config.cacheIdentity = incarnationId;
       config.setDatabaseConfiguration(dbConfig);
       return config.setID(ID);
     } catch (IOException | IllegalArgumentException e) {

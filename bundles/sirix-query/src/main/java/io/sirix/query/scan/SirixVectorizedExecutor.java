@@ -10,6 +10,7 @@ import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
 import io.sirix.access.ReadTransactionScope;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.index.projection.GroupBuffer;
 
@@ -497,6 +498,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       private final ConsumerThreadReference owner;
       private volatile JsonResourceSession cursorSession;
       private volatile int cursorRevision = Integer.MIN_VALUE;
+      /** Written before {@link #cursor}; {@link #serves} reads them after it. */
+      private @Nullable ResourceConfiguration cursorConfiguration;
+      private long cursorIdentity;
       private volatile JsonNodeReadOnlyTrx cursor;
 
       private RecordCursorSlot(final Thread thread, final long threadId) {
@@ -505,19 +509,31 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
       private JsonNodeReadOnlyTrx cursor(final JsonResourceSession session, final int revision) {
         final JsonNodeReadOnlyTrx current = cursor;
-        if (current != null && cursorSession == session && cursorRevision == revision) {
-          return current;
-        }
-        return rebindCursor(session, revision);
+        return serves(current, session, revision)
+            ? current
+            : rebindCursor(session, revision);
+      }
+
+      /**
+       * The owner of the session may close the cursor, for example to let a truncation proceed (TXN-404).
+       * A cursor of a removed revision does not serve the one that took its number.
+       */
+      private boolean serves(final @Nullable JsonNodeReadOnlyTrx current, final JsonResourceSession session,
+          final int revision) {
+        return current != null && cursorSession == session && cursorRevision == revision && !current.isClosed()
+            && cursorConfiguration != null && cursorConfiguration.getCacheIdentity() == cursorIdentity;
       }
 
       private synchronized JsonNodeReadOnlyTrx rebindCursor(final JsonResourceSession session, final int revision) {
         if (isClosed() && !isEnteredByCurrentThread()) {
           throw new IllegalStateException("Vectorized executor lifecycle is closed");
         }
-        if (cursor == null || cursor.isClosed() || cursorSession != session || cursorRevision != revision) {
+        if (!serves(cursor, session, revision)) {
           closeCursor();
           // Later queries on this thread reuse the cursor, whatever becomes of the one that opened it.
+          final ResourceConfiguration configuration = session.getResourceConfig();
+          cursorConfiguration = configuration;
+          cursorIdentity = configuration.getCacheIdentity();
           cursor = ReadTransactionScope.outside(() -> session.beginNodeReadOnlyTrx(revision));
           cursorSession = session;
           cursorRevision = revision;
@@ -536,6 +552,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       private void closeCursor() {
         final JsonNodeReadOnlyTrx toClose = cursor;
         cursor = null;
+        cursorConfiguration = null;
         cursorSession = null;
         cursorRevision = Integer.MIN_VALUE;
         if (toClose != null && !toClose.isClosed()) {
@@ -587,6 +604,19 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private final int revision;
 
   /**
+   * The resource's incarnation when this executor was built. A truncation ends it and lets later
+   * commits reuse {@link #revision} for other content (TXN-404). Meaningless while
+   * {@link #projectionRegistryKey} is {@code null}.
+   */
+  private final long incarnationId;
+
+  /**
+   * Whether the resource keeps a path summary. Taken when this executor was built, because a compiled
+   * query may ask after its session has closed (QRY-208).
+   */
+  private final boolean hasPathSummary;
+
+  /**
    * QRY-801: the revision a source that names none reads. Set by the store-bound cache or the compile
    * chain before the executor is published; the most recent revision otherwise.
    */
@@ -610,6 +640,18 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /** The revision this executor is pinned to; its caches are only valid for that revision. */
   public int getRevision() {
     return revision;
+  }
+
+  /**
+   * Whether this executor answers for {@code revision} of the resource {@code current} is open on.
+   * After a truncation the number may name another revision than the one this executor memoised
+   * (TXN-404). Asked of a session the caller has open: this executor's own may be closed, and a
+   * closed one no longer learns of a truncation. An executor that could not learn its resource
+   * answers for none.
+   */
+  public boolean answersFor(final JsonResourceSession current, final int revision) {
+    return this.revision == revision && projectionRegistryKey != null
+        && incarnationId == current.getResourceConfig().getIncarnationId();
   }
 
   private final int threads;
@@ -1205,7 +1247,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     this.wtx = wtx;
     this.executionLifecycle = executionLifecycle;
     this.ownsExecutionLifecycle = ownsExecutionLifecycle;
-    this.projectionRegistryKey = computeProjectionRegistryKey(session);
+    final ResourceConfiguration configuration = configurationOf(session);
+    this.projectionRegistryKey = configuration == null
+        ? null
+        : configuration.getResource().toString();
+    this.incarnationId = configuration == null
+        ? 0L
+        : configuration.getIncarnationId();
+    this.hasPathSummary = configuration != null && configuration.withPathSummary;
     workerPoolThreadIds = new LongArrayList(threads);
     final ThreadFactory tf = r -> {
       Thread t = new Thread(r, "sirix-vec-exec");
@@ -1231,10 +1280,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  private static String computeProjectionRegistryKey(final JsonResourceSession session) {
+  /**
+   * The settings that identify the session's resource, or {@code null} if the session does not give
+   * them, as a closed one, or they name no directory.
+   */
+  private static @Nullable ResourceConfiguration configurationOf(final JsonResourceSession session) {
     try {
-      return session.getResourceConfig().getResource().toString();
-    } catch (final Exception e) {
+      final ResourceConfiguration configuration = session.getResourceConfig();
+      return configuration == null || configuration.getResource() == null
+          ? null
+          : configuration;
+    } catch (final RuntimeException e) {
       return null;
     }
   }
@@ -6206,7 +6262,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * and also remember its unique anonymous child for the slot fallback.
    */
   private CountPathScope resolveCountPathScope(final String[] sourcePath, final String field) {
-    if (field == null || !session.getResourceConfig().withPathSummary) {
+    if (field == null || !hasPathSummary) {
       return CountPathScope.UNSCOPED;
     }
     final String cacheKey = pathCacheKey(sourcePath, field);
@@ -8281,19 +8337,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     private final int[] pages;
     private final RoaringBitmap[] recordBuffers;
     private final long totalPages;
-    /** Commit time of the scanned revision; read only while recording. */
-    private final long committedAtMicros;
 
     PageScanSchedule(final int[] pages, final long totalPages) {
-      this(pages, null, totalPages, 0L);
+      this(pages, null, totalPages);
     }
 
-    PageScanSchedule(final int[] pages, final RoaringBitmap[] recordBuffers, final long totalPages,
-        final long committedAtMicros) {
+    PageScanSchedule(final int[] pages, final RoaringBitmap[] recordBuffers, final long totalPages) {
       this.pages = pages;
       this.recordBuffers = recordBuffers;
       this.totalPages = totalPages;
-      this.committedAtMicros = committedAtMicros;
     }
 
     /** @return number of pages this scan should visit. */
@@ -8321,8 +8373,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     /**
      * Merge the per-worker record buffers and publish the resulting bitmap to the page-skip registry
-     * under {@code anchorNameKey}. A no-op when the schedule wasn't recording. First publisher wins
-     * (see {@link PageSkipRegistry.Handle#record}); concurrent publishes of the same
+     * under {@code anchorNameKey}. A no-op when the schedule wasn't recording. The first publisher of a
+     * revision wins (see {@link PageSkipRegistry.Handle#record}); concurrent publishes of the same
      * {@code (resource, nameKey)} are safe and harmless.
      */
     void publish(final int anchorNameKey) {
@@ -8337,7 +8389,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       for (final RoaringBitmap b : recordBuffers)
         merged.or(b);
       merged.runOptimize();
-      PageSkipRegistry.handleFor(projectionRegistryKey).record(anchorNameKey, revision, committedAtMicros, merged);
+      PageSkipRegistry.handleFor(projectionRegistryKey).record(anchorNameKey, revision, incarnationId, merged);
     }
   }
 
@@ -8379,21 +8431,20 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // Source 2 + 3: opportunistic in-memory registry. -1 is the MISSING
     // sentinel (unresolvable anchor — callers bail before scanning anyway);
     // every other value, NEGATIVE String hashes included, is a legitimate
-    // registry key. No scan gets here in an open write transaction, which has no commit time.
+    // registry key. No scan gets here in an open write transaction, whose changes belong to no
+    // revision.
     if (projectionRegistryKey == null || anchorNameKey == -1) {
       return new PageScanSchedule(null, totalPages);
     }
-    final long committedAtMicros =
-        workerTrx().getStorageEngineReader().getActualRevisionRootPage().getRevisionTimestampMicros();
     final int[] cached =
-        PageSkipRegistry.handleFor(projectionRegistryKey).pagesOf(anchorNameKey, revision, committedAtMicros);
+        PageSkipRegistry.handleFor(projectionRegistryKey).pagesOf(anchorNameKey, revision, incarnationId);
     if (cached != null) {
       return new PageScanSchedule(cached, totalPages);
     }
     final RoaringBitmap[] buffers = new RoaringBitmap[eff];
     for (int i = 0; i < eff; i++)
       buffers[i] = new RoaringBitmap();
-    return new PageScanSchedule(null, buffers, totalPages, committedAtMicros);
+    return new PageScanSchedule(null, buffers, totalPages);
   }
 
   /**
@@ -9582,7 +9633,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       System.arraycopy(parents, 0, path, sourcePath.length, parents.length);
     }
     final String name = chain.substring(last + 1);
-    if (!session.getResourceConfig().withPathSummary) {
+    if (!hasPathSummary) {
       return false; // a projection index needs the summary, so there is none to ask about
     }
     // An open write transaction has arrays that no revision knows; the caller holds its lock.

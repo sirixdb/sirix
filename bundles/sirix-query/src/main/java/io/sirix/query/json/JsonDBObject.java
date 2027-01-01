@@ -150,7 +150,10 @@ public final class JsonDBObject extends AbstractItem
     this(rtx, rtx, collection);
   }
 
-  /** As {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}. */
+  /**
+   * As
+   * {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}.
+   */
   JsonDBObject(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
     this.collection = requireNonNull(collection);
     this.rtx = requireNonNull(rtx);

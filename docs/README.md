@@ -88,6 +88,7 @@ proposals alongside the descriptions of implemented designs.
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
+| [TRUNCATION_CACHES.md](TRUNCATION_CACHES.md) | Reference | Everything a process remembers of a resource, and why none of it answers for a revision that took the number of a removed one. |
 | [COLUMNAR_RECORD_SERIALIZATION.md](COLUMNAR_RECORD_SERIALIZATION.md) | Design | Column-backed record answers: the joined row route, its sort, and what the returned columns retain. |
 | [DERIVED_QUERY_CACHES.md](DERIVED_QUERY_CACHES.md) | Design | Where decoded lanes, masked selections and packed join sides live, and the allocator slab each query image owns. |
 | [DEPENDENT_NUMERIC_GROUP_KEYS.md](DEPENDENT_NUMERIC_GROUP_KEYS.md) | Design | Count-ordered group keys whose expressions all depend on one numeric column, and how the executor reduces them. |

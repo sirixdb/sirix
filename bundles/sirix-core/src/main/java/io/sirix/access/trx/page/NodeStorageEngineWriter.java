@@ -40,16 +40,19 @@ import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.access.trx.node.xml.XmlIndexController;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.cache.Cache;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
+import io.sirix.cache.RevisionRootPageCacheKey;
 import io.sirix.cache.ScratchUse;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixThreadedException;
+import io.sirix.index.pageskip.PageSkipRegistry;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
@@ -5534,7 +5537,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // Use the retained immutable session/config directly during rollback cleanup, independent of
     // the forwarding reader's lifecycle. Failed close hands recovery to the next admission.
     final ResourceConfiguration resourceConfiguration = storageEngineReader.resourceSession.getResourceConfig();
-    Databases.clearCachesForResource(resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+    Databases.clearCachesForResource(resourceConfiguration.getDatabaseId(), storageEngineReader.getCacheIdentity());
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
     clearRecordSnapshot();
@@ -7074,6 +7077,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final var rolledBackUberPage = readUberPage().withRevisionCount(revision + 1);
     storagePageReaderWriter.writeUberPageReference(resourceSession.getResourceConfig(), new PageReference(),
         rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
+    final int newest = resourceSession.getMostRecentRevisionNumber();
     ((InternalResourceSession<?, ?>) resourceSession).setLastCommittedUberPage(rolledBackUberPage);
 
     storageEngineReader.resourceSession.invalidateIndexCataloguesAfter(revision);
@@ -7083,8 +7087,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // pages so nothing pre-truncation can be served. Resource-scoped, not database-scoped: a
     // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
     // that the "run this before opening anything that reads the file" precondition never covered.
-    Databases.clearCachesForResource(resourceSession.getResourceConfig().getDatabaseId(),
-        storageEngineReader.getResourceId());
+    final ResourceConfiguration configuration = resourceSession.getResourceConfig();
+    Databases.clearCachesForResource(configuration.getDatabaseId(), storageEngineReader.getCacheIdentity());
+    // The sweep passes a load that has not ended, and a reader of a revision that stays may ask for
+    // the root of a later one. Removing a root by its key waits for the load of that root.
+    removeRootsOfRevisions(revision + 1, newest, configuration.getDatabaseId());
+    // Whatever else is still loading ends up under the identity that nobody opens with any more.
+    configuration.startCacheIdentity();
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
     clearRecordSnapshot();
@@ -7096,12 +7105,21 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
     // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
     JsonPCRCollector.invalidateCache();
-    // Decoded projections are cached per (resource path, revision) as well.
-    ProjectionIndexCatalog.invalidateUnder(
-        resourceSession.getResourceConfig().getResource().toAbsolutePath().toString());
+    // The incarnation id in their keys already keeps the removed history's projections and skipped
+    // pages from being served; this releases the memory they hold.
+    ProjectionIndexCatalog.invalidateUnder(configuration.getResource().toAbsolutePath().toString());
+    PageSkipRegistry.uninstall(configuration.getResource().toAbsolutePath().toString());
     JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
         resourceSession.getResourceConfig().getIncarnationId());
     return this;
+  }
+
+  private void removeRootsOfRevisions(final int first, final int last, final long databaseId) {
+    final Cache<RevisionRootPageCacheKey, RevisionRootPage> roots =
+        storageEngineReader.getBufferManager().getRevisionRootPageCache();
+    for (int removed = first; removed <= last; removed++) {
+      roots.remove(new RevisionRootPageCacheKey(databaseId, storageEngineReader.getCacheIdentity(), removed));
+    }
   }
 
   @Override

@@ -30,8 +30,9 @@ import java.util.concurrent.ConcurrentMap;
  *
  * <h2>One revision</h2> A bitmap belongs to one revision (QRY-209). A commit that gives a field to
  * a record on an existing page changes no page count, so the number of pages does not tell two
- * revisions apart. The commit time is part of the key as well: after a truncation, or when a
- * resource is created again under the same name, another revision can have the same number.
+ * revisions apart. The incarnation of the resource is part of the key as well: after a truncation,
+ * or when a resource is created again under the same name, another revision can have the same
+ * number. The commit time would not tell the two apart, because a caller may choose it.
  *
  * <h2>Thread-safety</h2> Backed by a {@link ConcurrentHashMap} of resource-key → per-resource
  * handle. First writer wins; once published a bitmap is immutable.
@@ -39,7 +40,7 @@ import java.util.concurrent.ConcurrentMap;
 public final class PageSkipRegistry {
 
   /** What a scan found, by its anchor and the revision it read. */
-  private record Scan(int nameKey, int revision, long committedAtMicros) {
+  private record Scan(int nameKey, int revision, long incarnationId) {
   }
 
   /** Per-resource handle. One instance per {@code resourceKey}. */
@@ -53,13 +54,13 @@ public final class PageSkipRegistry {
     /**
      * @param nameKey the anchor nameKey to look up
      * @param revision the revision the caller is about to scan
-     * @param committedAtMicros the commit time of that revision
+     * @param incarnationId the resource's incarnation id, read before that revision was opened
      * @return sorted page keys that contain at least one slot with {@code nameKey}, or {@code null} if
      *         no scan of this revision has found them yet (the caller must visit every page and should
      *         call {@link #record} at the end)
      */
-    public int @Nullable [] pagesOf(final int nameKey, final int revision, final long committedAtMicros) {
-      final RoaringBitmap pages = pagesOfScan.get(new Scan(nameKey, revision, committedAtMicros));
+    public int @Nullable [] pagesOf(final int nameKey, final int revision, final long incarnationId) {
+      final RoaringBitmap pages = pagesOfScan.get(new Scan(nameKey, revision, incarnationId));
       return pages == null
           ? null
           : pages.toArray();
@@ -71,18 +72,18 @@ public final class PageSkipRegistry {
      *
      * @param nameKey the anchor nameKey of the completed scan
      * @param revision the revision it read
-     * @param committedAtMicros the commit time of that revision
+     * @param incarnationId the resource's incarnation id, read before that revision was opened
      * @param matchingPages the pages that hold the anchor. The registry takes ownership of the bitmap —
      *        callers must not mutate it after this call. An empty one is useful too: it tells later
      *        scans that no page is worth a visit.
      */
-    public void record(final int nameKey, final int revision, final long committedAtMicros,
+    public void record(final int nameKey, final int revision, final long incarnationId,
         final RoaringBitmap matchingPages) {
       Objects.requireNonNull(matchingPages, "matchingPages");
       if (pagesOfScan.size() >= MAX_SCANS) {
         pagesOfScan.clear();
       }
-      pagesOfScan.putIfAbsent(new Scan(nameKey, revision, committedAtMicros), matchingPages);
+      pagesOfScan.putIfAbsent(new Scan(nameKey, revision, incarnationId), matchingPages);
     }
 
     /** @return the number of scans recorded and still held */

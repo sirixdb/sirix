@@ -443,7 +443,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     // Extract database and resource IDs for use in composite cache keys
     this.databaseId = resourceConfig.getDatabaseId();
-    this.resourceId = resourceConfig.getID();
+    this.resourceId = resourceConfig.getCacheIdentity();
+    reader.bindCacheIdentity(databaseId, resourceId);
     // No initialization needed - using specific fields for most recent pages
     // (mostRecentDocumentPage, mostRecentNamePages[], etc. initialized to null)
 
@@ -546,6 +547,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   public long getDatabaseId() {
     assertNotClosed();
     return databaseId;
+  }
+
+  /** {@link #getResourceId()} of a reader that may be closed already. */
+  long getCacheIdentity() {
+    return resourceId;
   }
 
   @Override
