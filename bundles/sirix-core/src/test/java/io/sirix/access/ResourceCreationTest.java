@@ -22,6 +22,7 @@ import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.page.UberPage;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.SirixFiles;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -31,6 +32,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.mockito.stubbing.Answer;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -39,11 +41,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -383,6 +388,196 @@ final class ResourceCreationTest {
       }
     }
     assertTrue(published);
+  }
+
+  /** What an open can find of a store whose process ended, one constant for each row of the table in TXN-406. */
+  private enum Found {
+    /** Nothing of it, or only a resource on its way to deletion. */
+    NOTHING(false), TOMBSTONE(false),
+    /** Internal names without a record, or with one that is not finished. */
+    UNRECORDED(false), RECORD_BEGUN(false),
+    /** A record, and every resource, some or only a companion where they were or where they belong. */
+    RECORDED(true), COMPANION_MOVED(true), PARTLY_MOVED(true),
+    /** Every resource where it belongs, the record still in the first one or gone. */
+    RECORD_LEFT(true), FINISHED(true);
+
+    private final boolean published;
+
+    Found(final boolean published) {
+      this.published = published;
+    }
+
+    private static Found of(final Path database, final Set<String> targets) {
+      final Set<String> names = directories(database);
+      final Path resources = resourceDirectory(database);
+      final List<String> internal = names.stream().filter(ReplacementNames::isCreationName).toList();
+      if (internal.isEmpty()) {
+        if (names.containsAll(targets)) {
+          return targets.stream()
+                        .anyMatch(name -> Files.exists(
+                            resources.resolve(name).resolve(ReplacementNames.CREATION_RECORD_FILE)))
+                                ? RECORD_LEFT
+                                : FINISHED;
+        }
+        assertTrue(names.stream().noneMatch(targets::contains), names.toString());
+        return names.stream().anyMatch(InMemoryResources::isRetiredResourceName)
+            ? TOMBSTONE
+            : NOTHING;
+      }
+      if (internal.stream()
+                  .anyMatch(name -> Files.exists(
+                      resources.resolve(name).resolve(ReplacementNames.CREATION_RECORD_FILE)))) {
+        return names.stream().anyMatch(targets::contains)
+            ? PARTLY_MOVED
+            : names.stream().anyMatch(name -> targets.stream().anyMatch(name::startsWith))
+                ? COMPANION_MOVED
+                : RECORDED;
+      }
+      assertTrue(names.stream().noneMatch(name -> targets.stream().anyMatch(name::startsWith)), names.toString());
+      return internal.stream()
+                     .anyMatch(name -> Files.exists(
+                         resources.resolve(name).resolve(ReplacementNames.CREATION_RECORD_FILE + ".tmp")))
+                             ? RECORD_BEGUN
+                             : UNRECORDED;
+    }
+  }
+
+  private static void copy(final Path from, final Path to) throws IOException {
+    try (Stream<Path> tree = Files.walk(from)) {
+      for (final Path path : tree.toList()) {
+        Files.copy(path, to.resolve(from.relativize(path).toString()));
+      }
+    }
+  }
+
+  /**
+   * The files before and after every durable step of {@code action}, as a process that ends leaves them.
+   *
+   * @param refused the first rename to this name happens and is then reported as failed
+   */
+  private List<Path> images(final Path database, final @Nullable Path refused, final Runnable action) {
+    final List<Path> images = new ArrayList<>();
+    final Runnable image = () -> {
+      try {
+        final Path target = Files.createTempDirectory(directory, "image").resolve("db");
+        copy(database, target);
+        images.add(target);
+      } catch (final IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    };
+    final Answer<Object> imaged = call -> {
+      image.run();
+      final Object result = call.callRealMethod();
+      image.run();
+      return result;
+    };
+    final AtomicBoolean refuse = new AtomicBoolean(refused != null);
+    try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+      files.when(() -> DurableFiles.rename(any(Path.class), any(Path.class))).thenAnswer(call -> {
+        imaged.answer(call);
+        if (call.getArgument(1).equals(refused) && refuse.compareAndSet(true, false)) {
+          throw new IOException("injected rename failure");
+        }
+        return null;
+      });
+      files.when(() -> DurableFiles.replace(any(Path.class), any(Path.class))).thenAnswer(imaged);
+      files.when(() -> DurableFiles.forceFile(any(Path.class))).thenAnswer(imaged);
+      files.when(() -> DurableFiles.syncDirectory(any(Path.class))).thenAnswer(imaged);
+      action.run();
+    }
+    assertFalse(refuse.get(), "the injected failure never ran");
+    image.run();
+    return images;
+  }
+
+  /** The next open finds {@code state} and decides; what it leaves has nothing internal, whoever interrupts it. */
+  private void decides(final Path database, final Found state, final Set<String> targets) {
+    final Set<String> expected = new TreeSet<>(Set.of(KEPT));
+    if (state.published) {
+      expected.addAll(targets);
+    }
+    assertEquals(expected, reopened(database), state.name());
+    for (final String name : directories(database)) {
+      assertTrue(expected.contains(name.replace(DerivedIndexMaintainer.SUFFIX, "")), state + " left " + name);
+    }
+  }
+
+  /**
+   * The process ends before any durable step of a store, of its withdrawal when it fails, or of the open
+   * that has to decide. Each state is a row of the table in TXN-406, and every row is met.
+   */
+  @ParameterizedTest
+  @CsvSource({"1, false", "1, true", "3, false", "3, true"})
+  void aProcessThatEndsAtAnyStepLeavesAStateTheNextOpenDecides(final int resources, final boolean derived)
+      throws IOException {
+    final Set<String> targets = new TreeSet<>();
+    for (int i = 0; i < resources; i++) {
+      targets.add("r" + i);
+    }
+    final List<Path> images = new ArrayList<>();
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      for (final boolean fails : new boolean[] {true, false}) {
+        // The first resource gets its name last: when that fails, everything has to go back.
+        final Path refused = fails
+            ? resourceDirectory(databasePath).resolve("r0")
+            : null;
+        images.addAll(images(databasePath, refused, () -> {
+          try (ResourceCreation creation = database.beginResourceCreation()) {
+            for (final String name : targets) {
+              stage(database, creation, name, derived && !"r1".equals(name));
+            }
+            if (fails) {
+              assertThrows(SirixIOException.class, creation::publish);
+            } else {
+              creation.publish();
+            }
+          }
+        }));
+        assertEquals(fails
+            ? Found.NOTHING
+            : Found.FINISHED, Found.of(databasePath, targets));
+      }
+    }
+    final Map<Found, Integer> met = new EnumMap<>(Found.class);
+    for (final Path image : images) {
+      final Found state = Found.of(image, targets);
+      if (met.merge(state, 1, Integer::sum) == 1) {
+        // The open may end at any step as well: whatever it finds the next time, the decision is the same.
+        final Path again = directory.resolve("again-" + state).resolve("db");
+        Files.createDirectories(again.getParent());
+        copy(image, again);
+        for (final Path interrupted : images(again, null, () -> reopened(again))) {
+          final Found next = Found.of(interrupted, targets);
+          assertEquals(state.published, next.published, state + " became " + next);
+          decides(interrupted, next, targets);
+        }
+      }
+      if (state == Found.TOMBSTONE) {
+        halfRemoved(image);
+      }
+      decides(image, state, targets);
+    }
+    final Set<Found> rows = EnumSet.of(Found.NOTHING, Found.TOMBSTONE, Found.UNRECORDED, Found.FINISHED);
+    if (resources > 1 || derived) {
+      rows.addAll(EnumSet.of(Found.RECORD_BEGUN, Found.RECORDED, Found.RECORD_LEFT));
+    }
+    if (derived) {
+      rows.add(Found.COMPANION_MOVED);
+    }
+    if (resources > 1) {
+      rows.add(Found.PARTLY_MOVED);
+    }
+    assertEquals(rows, met.keySet());
+  }
+
+  /** A deletion that was interrupted has no order: the settings may be gone before the content. */
+  private static void halfRemoved(final Path database) throws IOException {
+    for (final String name : directories(database)) {
+      if (InMemoryResources.isRetiredResourceName(name)) {
+        Files.deleteIfExists(resourceDirectory(database).resolve(name).resolve("ressetting.obj"));
+      }
+    }
   }
 
   /** Renames and barriers that fail while the database is open: everything is withdrawn at once. */

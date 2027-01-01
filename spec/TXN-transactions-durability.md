@@ -489,9 +489,9 @@ resources: it publishes one new resource and retires one old one, in that order.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ResourceCreation.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceCreation.java); [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`beginResourceCreation`, `publishCreation`, `completeCreation`, `recoverInterruptedReplacements`; [ReplacementNames.java](../bundles/sirix-core/src/main/java/io/sirix/access/ReplacementNames.java):`creationName`, `writeCreationRecord`; [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java):`addAll`, `importResource`; [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java):`addAll`, `importResource`
-- **Verified by:** [ResourceCreationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceCreationTest.java) (publication, refusal, and a cold open of the files as they were at every directory barrier); [FailedStoreTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedStoreTest.java) (every store and load function and every collection call); [FailedQueryRequestHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/FailedQueryRequestHttpTest.kt) (over the REST server)
+- **Verified by:** [ResourceCreationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceCreationTest.java) (publication, refusal, and a cold open after a power loss at every directory barrier and after the end of the process at every step); [FailedStoreTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedStoreTest.java) (every store and load function and every collection call); [FailedQueryRequestHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/FailedQueryRequestHttpTest.kt) (over the REST server); [ImportMemoryBoundTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImportMemoryBoundTest.java) (clauses 3 and 10: the changed pages an import holds, its failure and its end in the middle)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** Added on 2027-01-01. Until then the resource was created under its name first and filled afterwards, and a failure left it behind empty: the store could not be repeated, because the name was taken. `Database.createResource` still makes an empty resource under its name, which is what it is asked for; a caller that fills it afterwards in a transaction of its own, as REST `PUT`, the command line and the MCP server do, removes it on a failure but leaves it empty when the process ends in between.
+- **Gap/note:** Added on 2027-01-01. Until then the resource was created under its name first and filled afterwards, and a failure left it behind empty: the store could not be repeated, because the name was taken. `Database.createResource` still makes an empty resource under its name, which is what it is asked for; a caller that fills it afterwards in a transaction of its own, as REST `PUT`, the command line and the MCP server do, removes it on a failure but leaves it empty when the process ends in between. Clause 10 covers the store calls only: a caller with a plain transaction has the bound of the storage epochs, a number of pages that does not regard the heap, and so has a replacement (TXN-405).
 
 `store`, `load` and every call that adds content to an existing database as a new resource MUST add all
 resources of the call, each complete with the indexes the call asks for, or none. This holds for
@@ -522,6 +522,45 @@ malformed content, for a failure of the storage, and for a process that ends at 
    for the call; an automatic name passes over it.
 9. Removing what a failed call wrote needs no right to delete: the caller made it, and nobody saw it. A
    request that fails so has saved nothing ([REST-229](REST-api.md#rest-229--a-failed-request-that-has-saved-something-says-so)).
+10. The memory a call needs MUST be bounded by the configuration, not by the size of its input. On the
+   `FILE_CHANNEL` and `MEMORY_MAPPED` backends a call that writes into an existing resource MUST write its
+   pages to the data file while it reads, in the epochs of
+   [TXN-701](#txn-701--async-flush-semantics): they publish no revision, so clause 3 holds as well. An
+   epoch ends after as many nodes as the store's automatic commit allows, and at the latest at the limits
+   of that mode. What a failure or a crash leaves behind the last revision is unreachable and is
+   cut off or used again by [TXN-702](#txn-702--abandoned-prewrites). The content of a new resource has an internal name until it is
+   complete, so its import MAY commit intermediate revisions instead. A backend without such epochs keeps
+   the changes of a call into an existing resource in memory until its commit: there clause 3 goes first.
+11. A process that ends during a call, or during the open that resolves one, MUST leave one of the states
+   below. The next open MUST resolve each as the table says, and MUST come to the same result when it is
+   itself interrupted and repeated. Afterwards no internal name, no companion under one and no removal
+   that was begun is left in `resources/`.
+
+| Step | On disk | What the next open does |
+|---|---|---|
+| a. the resources are created and filled | directories `$create-…`, each perhaps incomplete, perhaps with its companion `$create-…$derived` or intermediate revisions; no record | removes them: nothing was decided |
+| b. the record is written | as a., and in the first resource `.sirix-create-publish.tmp` | removes them: an unfinished record is none |
+| c. the record is there | every resource under its internal name, `.sirix-create-publish` in the first one | gives every resource its name, the first one last, and removes the record |
+| d. a companion has moved | as c., one companion under its public name and its resource under the internal one | moves the resource after it, then the rest |
+| e. some resources have their names | as c. or d. for the first resource and perhaps others | as c., for what is left |
+| f. every resource has its name | the record in the first resource, no internal name | nothing: the record is not looked at, and removing that resource or storing again is not affected |
+| g. the call is done; or the one rename of a single resource without a companion, which has no record | the resources, no record | nothing |
+| h. a failed publication moves back | as e., and while a resource moves back its companion MAY be the only one of the two under an internal name | as c.: the failure was not reported yet, and the record still decides. A companion that is alone follows its resource |
+| i. a failed publication has moved back and removed the record | as a. | as a. |
+| j. a failed or undecided call is removed | `$retired-…`, perhaps half deleted ([TXN-616](#txn-616--directory-entry-durability)) | deletes it |
+| k. a call writes into an existing resource | pages behind the last revision in `data/sirix.data` | serves the last revision; the next writer uses that space again ([TXN-702](#txn-702--abandoned-prewrites)) |
+| l. that call commits | as for any commit | [TXN-604](#txn-604--recover-from-durable-disk-frontier) |
+
+The steps a. to j. are covered by [ResourceCreationTest](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceCreationTest.java): `aProcessThatEndsAtAnyStepLeavesAStateTheNextOpenDecides` stops the
+process before and after every durable step of a store, of its withdrawal and of the open that resolves it,
+and asserts that it met each of these states; `aCrashAtAnyBarrierLeavesAllOrNothing` does the same for a
+power loss, which keeps only what a barrier made durable. f. is also covered by
+`aRecordThatStaysDoesNotUndoTheStore`, h. by `aStoreThatCannotBeWithdrawnIsDecidedByTheNextOpen`, and a. with
+content and intermediate revisions by [FailedStoreTest](../bundles/sirix-query/src/test/java/io/sirix/query/FailedStoreTest.java):`aProcessThatEndsInTheMiddleLeavesNothingBehind` and
+`aProcessThatEndsInTheMiddleOfAnXmlStoreLeavesNothingBehind`. k. is covered by
+[ImportMemoryBoundTest](../bundles/sirix-query/src/test/java/io/sirix/query/ImportMemoryBoundTest.java):`aProcessThatEndsInTheMiddleOfAnImportLeavesTheRevision`
+and l. by its `aPowerLossAtAnyBarrierOfAnImportLeavesAllOrNothing`. A record that names anything else than the
+resources of a store is no state a call leaves: the open refuses it (`aRecordOfSomethingElseRefusesTheDatabase`).
 
 ### TXN-501 — Dirty transaction close
 
@@ -1020,6 +1059,10 @@ Failed resource creation MUST retire its partial directory through the durable t
 | Resource creation, including `$derived` resources | the resource directory, its subdirectories, settings, encryption keyset | `createResource` returns | on the resource directory before bootstrap and on `resources/` after bootstrap; settings contents forced first, plus the settings and storage barriers in this table; an encryption keyset also requires a content force and a barrier on `encryption/` |
 | Storage files `data/sirix.data`, `data/sirix.revisions` | create, including missing-file rebuild | first use, including the bootstrap commit point of revision 0 | 1 on `data/` per newly created file; none for an existing file |
 | Persistent resource removal | rename to a reserved tombstone name, then delete | `removeResource` returns: the resource MUST NOT reappear after a crash; a crash during removal leaves either the intact resource or a tombstone that is never listed and is deleted at the next open | 1 on `resources/` after the rename |
+| Resources of a store under `$create-…` (TXN-406) | as resource creation; removal as persistent resource removal | the record, or the one rename that publishes | as for those rows |
+| Record of a store `.sirix-create-publish` in its first resource (TXN-406) | temporary file, rename | the first rename to a public name: it decides for all resources | 1 rename barrier on that resource's directory, after the content force |
+| Names of a store's resources and companions (TXN-406) | rename from the internal name, and back when the publication fails | the next rename; the last one before the store returns, or before the record is removed when it goes back | 1 on `resources/` per rename |
+| Removal of that record | delete | after a publication not required: in a resource with its name the record has no effect; after a withdrawal before the failure is reported | 1 on that resource's directory |
 | Deferred reserved tombstone cleanup | publish reserved names before deleting their contents | cleanup deletes any content; a rejected barrier keeps all tombstones in that pass pending | 1 on `resources/` per cleanup pass |
 | Database removal | delete `dbsetting.obj` first, then the rest | `removeDatabase` returns: the database MUST NOT open again after a crash | 1 on the database directory after deleting `dbsetting.obj` |
 | Backup target and restore (TXN-613, TXN-614) | copied files and directories | backup or restore returns | content force per copied file, barriers on copied directories and the target parent, including an existing target; settings reconciliation and resource-directory publication can add barriers |

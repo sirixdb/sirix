@@ -1142,8 +1142,13 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   private void completeCreation(final List<Creation> creations) {
     for (int i = creations.size() - 1; i >= 0; i--) {
       final Creation creation = creations.get(i);
-      if (Files.exists(resourceDirectory(creation.internal()))) {
+      final Path internal = resourceDirectory(creation.internal());
+      final Path companion = derivedCompanion(internal);
+      if (Files.exists(internal)) {
         moveResource(creation.internal(), creation.target());
+      } else if (Files.exists(companion)) {
+        // A withdrawal was interrupted between the two: it moves the companion first.
+        moveDirectory(companion, derivedCompanion(resourceDirectory(creation.target())));
       }
     }
   }

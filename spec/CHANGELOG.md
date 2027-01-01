@@ -51,6 +51,10 @@
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
   route that answers in XML.
 
+- Extend [TXN-406](TXN-transactions-durability.md#txn-406--a-store-adds-its-resources-complete-or-not-at-all):
+  the memory of an import does not grow with its input (clause 10), and a table names every state that a
+  process that ends can leave, with what the next open does (clause 11). No stored byte changes its form.
+
 - Add [QRY-815](QRY-query-execution.md#qry-815--the-updates-of-one-query-take-their-writers-in-one-order).
   A query that changes several resources takes their writers before the first update, in the order of the ids
   of database and resource; the last attempt of a request keeps the same order. No stored byte changes its
