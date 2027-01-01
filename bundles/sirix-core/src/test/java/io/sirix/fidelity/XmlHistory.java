@@ -371,8 +371,8 @@ final class XmlHistory implements AutoCloseable {
         case PI -> new XmlNode(kind, new QNm("", "", LOCALS[random.nextInt(LOCALS.length)]), content(kind));
         default -> new XmlNode(kind, null, content(kind));
       };
-      if (!storable(child.value) || kind == Kind.TEXT && (child.value.trim().isEmpty()
-          || !parent.children.isEmpty() && parent.children.getLast().kind == Kind.TEXT)) {
+      if (!storable(child.value) || kind == Kind.TEXT
+          && (child.value.isEmpty() || !parent.children.isEmpty() && parent.children.getLast().kind == Kind.TEXT)) {
         continue;
       }
       if (kind == Kind.ELEMENT && random.nextBoolean()) {
@@ -385,27 +385,7 @@ final class XmlHistory implements AutoCloseable {
     attempt("insert xml at " + path(at) + " " + show(xml), false,
         () -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(xml), XmlNodeTrx.Commit.No));
     declare(tree);
-    trim(tree);
     at.add(0, tree);
-  }
-
-  /** An import leaves out the white space around a text and empty comments, and joins neighbours. */
-  private static void trim(final XmlNode node) {
-    if (node.kind == Kind.TEXT) {
-      node.value = node.value.trim();
-    }
-    final List<XmlNode> children = new ArrayList<>();
-    for (final XmlNode child : node.children) {
-      trim(child);
-      if (child.kind == Kind.TEXT && !children.isEmpty() && children.getLast().kind == Kind.TEXT) {
-        final XmlNode last = children.getLast();
-        last.value = last.value.concat(child.value);
-      } else if (child.kind != Kind.COMMENT || !child.value.isEmpty()) {
-        children.add(child);
-      }
-    }
-    node.children.clear();
-    node.children.addAll(children);
   }
 
   /** The declarations {@link XmlText} writes. */

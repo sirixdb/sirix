@@ -4,7 +4,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 
 /**
- * The threads of requests that may wait for a writer (REST-226).
+ * The threads of requests that may wait for a writer (REST-228).
  *
  * Such a request blocks its thread: up to the bound of TXN-102 for a resource's writer permit, and for
  * a hold on a resource or database until the create, replace or delete that keeps it has finished. It

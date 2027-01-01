@@ -31,6 +31,7 @@ import io.sirix.rest.crud.RequestDispatchers
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.JsonNumber
 import io.sirix.service.json.serialize.JsonSerializer
+import io.sirix.service.xml.shredder.XmlLoadOptions
 import io.sirix.rest.JsonBodyParser
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -168,7 +169,7 @@ class JsonCreate(
      * Imports one staged upload of `POST /{database}`. The reader streams the file, so an upload is
      * never held in memory as a whole.
      */
-    override fun insertUploadedResource(manager: JsonResourceSession, file: Path) {
+    override fun insertUploadedResource(manager: JsonResourceSession, file: Path, xmlOptions: XmlLoadOptions) {
         manager.beginNodeTrx().use { wtx ->
             JsonReader(Files.newBufferedReader(file)).use { reader ->
                 reader.setStrictness(Strictness.STRICT)

@@ -8,7 +8,11 @@ requirement below remains `proposed`, except QRY-701 and QRY-702, which are `par
 descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver,
 QRY-802, which is `partial` since the failed-query release, QRY-803 and QRY-804, which are
 `partial` since the reader-ownership fix, QRY-805, which is `partial` since the kept-document fix,
-QRY-806, which is `partial` since that release is bounded, and QRY-910, which is `partial` on the
+QRY-806, which is `partial` since that release is bounded,
+QRY-807, which is `partial` since the shell loads JSON,
+QRY-808, which is `partial` since the one-argument forms work,
+QRY-809, which is `partial` since a document node answers every step,
+and QRY-910, which is `partial` on the
 exact scan.
 The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
@@ -921,15 +925,79 @@ never committed ends with the process.
 The bound MUST cost nothing on the paths of a query that runs in no scope, and in a scope no page
 read, no reader and no allocation for each task beyond the one object that carries it.
 
+### QRY-807 — The shell loads its default document as the type the caller names
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `loadDefaultDocument` of [Main.java](../bundles/sirix-query/src/main/java/io/sirix/query/Main.java)
+- **Verified by:** [ShellCommandLineTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ShellCommandLineTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-shell-json-default-document.md). Partial until the tests have passed in a default CI lane.
+
+`sirix-shell -f <document>` loads a document and makes it the context item of every query of the
+session. `-fType` names its type: `xml`, which is the default, or `json`. The order of the two options
+MUST NOT matter. Any other type MUST be refused with an error that names the value and the two types,
+and nothing is loaded; the type is never guessed from the name or the content.
+
+`<document>` is a path of the file system or a URI, for both types alike. The document is stored in a
+database of the shell's location that is named after the last segment of the path, and nowhere else: the
+file, and the directory it lies in, MUST stay as they are. A document without such a segment MUST be
+refused.
+
+### QRY-808 — Every declared form of an index-creating function works
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `execute` of `CreatePathIndex`, `CreateCASIndex` and `CreateNameIndex` in [function/xml/index/create](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/index/create/CreatePathIndex.java) and [function/jn/index/create](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/index/create/CreatePathIndex.java); [ScanNameIndex.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/index/scan/ScanNameIndex.java)
+- **Verified by:** [CreateIndexDeclaredFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/index/CreateIndexDeclaredFormsTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-create-index-one-argument.md). Partial until the tests have passed in a default CI lane.
+
+`create-path-index`, `create-cas-index` and `create-name-index` exist in `xn:` and in `jn:` with the
+document as their only mandatory argument. An argument that is left out MUST mean what the empty
+sequence means in its place:
+
+- paths left out: every path;
+- names left out: every name;
+- the type of a CAS index left out: `xs:string`.
+
+The functions that scan an index keep the same meaning for their last argument: `()` for the paths or the
+names of a scan MUST select every node the index covers.
+
+So `jn:create-path-index($doc)` MUST create the same definition, number it the same way and answer the
+same scans as `jn:create-path-index($doc, ())`.
+
+### QRY-809 — A step that leads nowhere selects nothing
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `getAttribute` and `isAttributeOf` of [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java); `execute` of [GetPath.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetPath.java) and [SelectParent.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/SelectParent.java)
+- **Verified by:** [DocumentNodeStepsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/DocumentNodeStepsTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-attribute-step-from-a-document.md). Partial until the tests have passed in a default CI lane. Not covered, because the cause lies in the query library: `..` is parsed as `parent::*`, so that it does not reach the document node; `<<` and `>>` leave out ancestors; and, when a program compiles with the library's own `CompileChain`, `preceding::` leaves out the nodes before the root element. The engine has no `fn:id`, `fn:idref`, `fn:element-with-id` or `fn:path`.
+
+A node that has nothing on an axis, above all a document node, MUST give the empty sequence for a step on
+that axis and MUST NOT raise an error (XPath 3.1, 3.3.2). A document node has no attribute, no parent, no
+sibling, and nothing precedes or follows it. This holds
+
+- for a step by a name as for a step without one: `$doc//@name` passes through the document node, through
+  text and comments and through elements without that attribute, and MUST select the attributes there are;
+- for whichever compile chain evaluates the query over SirixDB's nodes, `SirixCompileChain` or the query
+  library's own `CompileChain`;
+- with and without stored Dewey IDs;
+- for the functions that step from an item, for XML and JSON: `sdb:select-parent` of the document node is
+  empty, and so is `sdb:path` of a node that has no path, which the document node is. `sdb:path` MUST NOT
+  answer with the path of another node.
+
+In the programming interface of a node "nothing" is `null` for a single node. `isAttributeOf` is true for
+an attribute and its element, and false for every other pair.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java)
-- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java)
+- **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java); [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java):`compareMovement`
+- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java); [XmlTopLevelNodeDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlTopLevelNodeDiffTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Partial, because two cases lie in how an update is applied, not in the script. A root element that is replaced while a comment or processing instruction stands beside it at the top level cannot be replaced: the engine refuses an element beside a top-level node (#1652). An empty comment inside an inserted element is dropped (#1686).
+- **Gap/note:** Partial, because one case lies in how an update is applied, not in the script: an empty comment inside an inserted element is dropped (#1686).
 
 `xn:diff($db, $resource, $rev1, $rev2)` MUST answer an XQuery update script that names the document
 of `$rev1`. Run on the unchanged resource, the script MUST produce a revision whose document equals
@@ -940,6 +1008,9 @@ Two documents are *equal* when they have the same nodes in document order, each 
 kind, name with prefix and namespace URI, value and set of attributes, and each element with the same
 namespace bindings in scope. Node keys are not part of it, because an inserted node is a new node;
 neither is the order of attributes, nor whether a binding is declared on an element or inherited.
+A prefix-only rename of an element, attribute or namespace binding MUST be reported as a name
+change, even when its namespace URI and local name stay the same. The script MUST reproduce the
+new prefix, and equal documents MUST still produce no script.
 
 A node *stays* when both revisions hold it under the same parent and in the same order among the
 nodes that stay. From the definition above it follows that:
@@ -952,6 +1023,14 @@ nodes that stay. From the definition above it follows that:
 - an element whose own namespace declarations changed MUST be replaced as a whole, since the XQuery
   Update Facility has no expression that changes them, and no other operation may address a node
   inside it;
+- when the root element of `$rev2` is another node than that of `$rev1`, or stands on the other side
+  of a comment or processing instruction beside it, the script MUST replace the root element. It MUST
+  NOT insert the new one and delete the old one, because insertions are applied first and a document
+  has at most one root element
+  ([JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element)). The
+  neighbours keep their places around it; one that changed the side is deleted and inserted again;
+- the nodes beside the root element MUST be compared like any other nodes, also when the first
+  top-level node did not change;
 - names in a namespace MUST carry their URI, because the script declares no prefix;
 - values and names MUST be written so that the query parser reads back exactly the same characters,
   including quotes, backslashes, ampersands, braces, carriage returns and other line ends, characters
@@ -1251,6 +1330,9 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
 | QRY-805 | `XmlKeptDocumentTest`; jqwik `XmlKeptDocumentPropertyTest`; `XmlMoveSelectionHistoryTest`; `XmlKeptDocumentAllocationBudgetTest` | partial |
 | QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
+| QRY-807 | `ShellCommandLineTest` | partial |
+| QRY-808 | `CreateIndexDeclaredFormsTest` | partial |
+| QRY-809 | `DocumentNodeStepsTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |

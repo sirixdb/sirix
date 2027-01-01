@@ -57,10 +57,6 @@ public final class CreateNameIndex extends AbstractFunction {
 
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
-    if (args.length != 2 && args.length != 3) {
-      throw new QueryException(new QNm("No valid arguments specified!"));
-    }
-
     final JsonDBItem document = (JsonDBItem) args[0];
     final JsonNodeReadOnlyTrx rtx = document.getTrx();
     final JsonResourceSession resourceSession = rtx.getResourceSession();
@@ -75,12 +71,8 @@ public final class CreateNameIndex extends AbstractFunction {
 
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
 
-    if (controller == null) {
-      throw new QueryException(new QNm("Document not found: " + ((Str) args[1]).stringValue()));
-    }
-
     final Set<QNm> include = new HashSet<>();
-    if (args[1] != null) {
+    if (args.length > 1 && args[1] != null) {
       final Iter it = args[1].iterate();
       Item next = it.next();
       while (next != null) {

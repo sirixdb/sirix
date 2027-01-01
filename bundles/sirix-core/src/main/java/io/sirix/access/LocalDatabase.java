@@ -551,6 +551,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         // FMT-209: every creation, including a recreation under a former name, draws its own id.
         resourceConfig.drawIncarnationIdForCreation();
         ResourceConfiguration.serialize(resourceConfig);
+        ResourceAccessScope.resourceCreated(resourceConfig);
 
         // The settings and folder names must be durable before revision 0 commits into the resource;
         // the resource's own name becomes durable last, once it is complete (TXN-616).
@@ -708,7 +709,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   public Database<T> removeResource(final String name) {
     notifications.assertNotInCallback();
     final String canonicalName = canonicalResourceName(name);
-    ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), canonicalName, true);
+    ResourceAccessScope.checkResourceRemoval(dbConfig.getDatabaseFile(), canonicalName);
     assertNotClosed();
     // Before the open-session check, whose sessions may be the backup's own, and before any wait.
     backupPins.requireNotPinned(canonicalName);
@@ -752,7 +753,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   private synchronized Database<T> removeResourceInternal(final String name) {
-    ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), canonicalResourceName(name), true);
+    ResourceAccessScope.checkResourceRemoval(dbConfig.getDatabaseFile(), canonicalResourceName(name));
     assertAcceptingResources();
     final String canonicalName = canonicalResourceName(name);
     final Path resourceFile =
@@ -861,7 +862,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
     // A replacement writes the target: a request-scoped policy answers for it before anything is
     // staged.
-    ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), target, true);
+    ResourceAccessScope.checkResourceReplacement(dbConfig.getDatabaseFile(), target);
     if (backupPins.isPinned(target)) {
       throw new SirixUsageException(BackupPinRegistry.refusal(target), target); // without waiting for the hold
     }

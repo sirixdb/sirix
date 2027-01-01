@@ -206,7 +206,9 @@ errors are deterministic. JSON payload is one complete JSON value; XML payload i
 description (document, element, attribute, namespace, text, comment or processing instruction),
 subject to the configured input quota. XML names, namespace bindings, document structure and
 insertion position are validated; invalid input returns SYNTAX, INVALID_ARGUMENT or TYPE_MISMATCH as
-defined in §3. XML parsing rejects DTDs and external entities. Removal has no payload. No
+defined in §3. XML parsing applies a DTD as
+[JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition) says and
+reads nothing outside the payload. Removal has no payload. No
 convenience API that implicitly commits may be used. Reads through the writer see its uncommitted
 state; external readers do not. `commit` is synchronous, reports the durable revision, and ends the
 native transaction; `rollback` ends it without creating a revision. Successful commit/rollback
@@ -833,7 +835,8 @@ only value; PROCESSING_INSTRUCTION uses local as target and value as content.
 For non-container kinds, child insertion attaches to the specified element;
 attributes/namespaces cannot have siblings in the child axis. REPLACE_SUBTREE
 on a non-structural node replaces that node, with namespace consistency checks.
-XML parsing disables external entities/DTD resolution and preserves the Sirix
+XML parsing reads nothing outside the payload, applies its DTD as
+[JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition) says, and preserves the Sirix
 XML node model, not original lexical spelling, quote style or CDATA boundaries.
 
 `sirix_value_t` has a tag and explicit scalar/pointer fields, not an ABI union.

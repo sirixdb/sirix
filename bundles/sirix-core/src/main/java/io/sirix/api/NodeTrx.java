@@ -1,7 +1,6 @@
 package io.sirix.api;
 
 import io.sirix.access.User;
-import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
@@ -131,6 +130,13 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * a closed transaction is rejected before recovery handling. Lifecycle calls from this database's
    * commit hooks/listeners are rejected with IllegalStateException before locking.
    *
+   * <p>
+   * The cursor stays on the node it stands on if the last committed revision has a node with that
+   * key. Otherwise it is moved to the document node. This holds whatever came before the call:
+   * uncommitted changes, a failed {@link #commit()} or {@link #commit(String)}, a failed automatic
+   * commit, a {@link #truncateTo(int)}, or an operation that left the transaction rollback-only
+   * ({@code spec: TXN-401}).
+   *
    * @return NodeTrx return current instance
    * @throws SirixException if the changes in this revision couldn't be rollbacked
    */
@@ -146,8 +152,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   void markRollbackOnly(Throwable cause);
 
   /**
-   * Reverting all changes to the revision defined. This command has to be finalized with a commit. A
-   * revert is always bound to a {@link XmlNodeReadOnlyTrx#moveToDocumentRoot()}.
+   * Reverting all changes to the revision defined. This command has to be finalized with a commit.
+   * Afterwards the cursor stands on the document node, wherever it stood before.
    *
    * @param revision revert to the revision
    * @return NodeTrx return current instance

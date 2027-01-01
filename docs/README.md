@@ -54,6 +54,8 @@ reports help readers understand and use those contracts.
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
+| [XML_FIDELITY.md](XML_FIDELITY.md) | Reference | What a load keeps of an XML document and what comes back when it is written out, item by item, for every way in and out. |
+| [EXPORT_IMPORT_XML.md](EXPORT_IMPORT_XML.md) | Design | XML databases in the history export and import: the lines, the round trip rules, and what building them takes. Not built. |
 | [STORE_LOAD_FUNCTIONS_SPEC.md](STORE_LOAD_FUNCTIONS_SPEC.md) | Spec | The store, load, replace and drop functions for JSON and XML: behaviour, refusals and the tests that hold them. |
 | [TEMPORAL_FUNCTIONS_SPEC.md](TEMPORAL_FUNCTIONS_SPEC.md) | Spec | The temporal navigation functions (`jn:first`, `jn:last`, `jn:previous`, `jn:next`, `jn:past`, `jn:future`, `jn:all-times`). |
 | [DISK_FORMAT.md](DISK_FORMAT.md) | Reference | The V0 on-disk format: pages, superblock, binary encoding, and the byte-level contract a format version has to keep. |

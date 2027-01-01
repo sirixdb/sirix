@@ -405,8 +405,6 @@ final class RefusedMutationTest {
             (w, r) -> w.insertSubtreeAsLeftSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
         xml("stream right sibling of document", w -> {
         }, (w, r) -> w.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
-        xml("stream right sibling of root", XmlNodeTrx::moveToFirstChild,
-            (w, r) -> w.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
         xml("remove document", w -> {
         }, (w, r) -> w.remove()), xml("text as document child", w -> {
         }, (w, r) -> w.insertTextAsFirstChild("v")), xml("element child of attribute",
@@ -453,11 +451,6 @@ final class RefusedMutationTest {
           w.moveToFirstChild();
         }, (w, r) -> w.insertCommentAsFirstChild("value")), xml("replace document with stream", w -> {
         }, (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x/>"))),
-        xml("replace root with stream after a top-level PI", w -> {
-          w.moveToFirstChild();
-          w.insertPIAsLeftSibling("pre", "v");
-          w.moveToRightSibling();
-        }, (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x/>"))),
         xml("replace attribute with stream", RefusedMutationTest::xmlAttribute,
             (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x/>"))),
         xml("replace namespace with stream", RefusedMutationTest::xmlNamespace,
@@ -484,13 +477,6 @@ final class RefusedMutationTest {
           r.moveToFirstChild();
           w.replaceNode(r);
         }), xml("replace document with element", w -> {
-        }, (w, r) -> {
-          r.moveToFirstChild();
-          w.replaceNode(r);
-        }), xml("replace root with element after a top-level PI", w -> {
-          w.moveToFirstChild();
-          w.insertPIAsLeftSibling("pre", "v");
-          w.moveToRightSibling();
         }, (w, r) -> {
           r.moveToFirstChild();
           w.replaceNode(r);

@@ -4,6 +4,7 @@ import io.sirix.exception.UnstorableValueException
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.exception.CommitOutcomeUnknownException
+import io.sirix.exception.SecondRootElementException
 import io.sirix.exception.SirixCorruptionException
 import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.crud.PreconditionFailureException
@@ -18,6 +19,10 @@ import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
+import java.io.CharConversionException
+import java.io.IOException
+import java.nio.charset.CharacterCodingException
+import javax.xml.stream.XMLStreamException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -120,6 +125,12 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     // REST-211: a refused conditional write, 412 or 428, never reported as 400.
     val preconditionFailure =
         generateSequence(failure) { it.cause }.filterIsInstance<PreconditionFailureException>().firstOrNull()
+    // JAPI-304: the content of the request would be a second root element. Other illegal states are
+    // faults of the server and stay a 500.
+    val secondRootElement =
+        generateSequence(failure) { it.cause }.filterIsInstance<SecondRootElementException>().firstOrNull()
+    // REST-209: a document that is not well-formed, or that JAPI-320 refuses, is the client's fault.
+    val refusedXml = refusedXml(failure)
     // TXN-921: the request holds a value that cannot be stored exactly; the message names it.
     val unstorableValue =
         generateSequence(failure) { it.cause }.filterIsInstance<UnstorableValueException>().firstOrNull()
@@ -133,6 +144,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         preconditionFailure != null -> preconditionFailure.statusCode
         httpFailure != null -> httpFailure.statusCode
         unreadablePage != null -> HttpResponseStatus.INTERNAL_SERVER_ERROR.code()
+        secondRootElement != null || refusedXml != null -> HttpResponseStatus.BAD_REQUEST.code()
         // A query evaluation/type error (err:XPTY..., err:XQDY..., FO...) is a CLIENT
         // error: the query came from the request. Masking it as a generic 500 hid the
         // actionable message (e.g. "array() expected" for an object-rooted resource).
@@ -152,7 +164,9 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         preconditionFailure != null -> preconditionFailure.message ?: "Precondition failed"
         httpFailure != null -> httpFailure.payload ?: HttpResponseStatus.valueOf(resolvedStatus).reasonPhrase()
         unreadablePage != null -> unreadablePage.message ?: "Unreadable page"
+        secondRootElement != null -> secondRootElement.message ?: "Bad request"
         failure is QueryException -> failure.message ?: "Query error"
+        refusedXml != null -> refusedXml.message ?: "Bad request"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
         unstorableValue != null -> unstorableValue.message ?: "Bad request"
         pruned != null -> pruned.message
@@ -205,6 +219,18 @@ internal fun undecodableRequestHandler(): Handler<RoutingContext> = Handler { ct
         "The request path or query string is not valid percent-encoding"
     )
 }
+
+/**
+ * What the XML parser has against a document of the request, wherever it sits in the cause chain, or
+ * null. The parser reports a failed read of the server in the same type and nests that failure; bytes
+ * that are no characters in the encoding of the document are the document's fault.
+ */
+private fun refusedXml(failure: Throwable?): XMLStreamException? =
+    generateSequence(failure) { it.cause }.filterIsInstance<XMLStreamException>().firstOrNull()
+        ?.takeIf {
+            val cause = it.nestedException
+            cause !is IOException || cause is CharConversionException || cause is CharacterCodingException
+        }
 
 internal fun endWithErrorResponse(
     response: HttpServerResponse,

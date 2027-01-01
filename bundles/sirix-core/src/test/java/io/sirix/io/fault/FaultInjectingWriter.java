@@ -80,6 +80,7 @@ public final class FaultInjectingWriter implements Writer {
   private final Writer delegate;
   private final Consumer<Runnable> syncRunner;
   private volatile Point activePoint;
+  private volatile Point followUp;
   private final AtomicInteger countdown = new AtomicInteger();
   private Runnable beforeDiscardSpilledWrites;
   private boolean damageSpilledBytes;
@@ -112,9 +113,16 @@ public final class FaultInjectingWriter implements Writer {
     return this;
   }
 
+  /** After the pending injection fired, the next call of {@code point} fails as well. */
+  public FaultInjectingWriter thenAt(final Point point) {
+    this.followUp = Objects.requireNonNull(point, "point");
+    return this;
+  }
+
   /** Disarm any pending injection; subsequent calls delegate normally. */
   public FaultInjectingWriter clear() {
     this.activePoint = null;
+    this.followUp = null;
     this.countdown.set(0);
     return this;
   }
@@ -134,6 +142,11 @@ public final class FaultInjectingWriter implements Writer {
     return damageSpilledBytes;
   }
 
+  /** Whether an injection is pending. */
+  public boolean isArmed() {
+    return activePoint != null;
+  }
+
   /** Run a one-shot fixture action before spill cleanup (post-beacon in the commit path). */
   public void beforeDiscardSpilledWrites(final Runnable action) {
     beforeDiscardSpilledWrites = Objects.requireNonNull(action, "action");
@@ -151,7 +164,9 @@ public final class FaultInjectingWriter implements Writer {
     if (this.countdown.decrementAndGet() != 0) {
       return;
     }
-    this.activePoint = null;
+    this.activePoint = followUp;
+    this.followUp = null;
+    this.countdown.set(1);
     throw new SimulatedCrashException("FaultInjectingWriter: crash at " + point);
   }
 

@@ -21,10 +21,11 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * Function for getting a path. The result is the path of the item from the root of its document on,
  * for a JSON item with the position of every array element (QRY-931). It is empty for an item
- * without a step of its own and in a resource without a path summary. Supported signature is:
+ * without a step of its own, such as the document node, and in a resource without a path summary.
+ * Supported signature is:
  * </p>
  * <ul>
- * <li><code>sdb:path($doc as xs:structured-item) as xs:string</code></li>
+ * <li><code>sdb:path($doc as xs:structured-item) as xs:string?</code></li>
  * </ul>
  *
  * @author Johannes Lichtenberger
@@ -69,7 +70,8 @@ public final class GetPath extends AbstractFunction {
   private static @Nullable Str pathOfXmlNode(final NodeReadOnlyTrx rtx) {
     try (
         final PathSummaryReader pathSummaryReader = rtx.getResourceSession().openPathSummary(rtx.getRevisionNumber())) {
-      if (!pathSummaryReader.moveTo(rtx.getPathNodeKey())) {
+      // QRY-809: the document node has no path. The reader would answer for its first path instead.
+      if (!pathSummaryReader.moveTo(rtx.getPathNodeKey()) || pathSummaryReader.getPathNode() == null) {
         return null;
       }
       final Path<QNm> path = pathSummaryReader.getPath();

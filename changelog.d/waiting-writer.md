@@ -11,4 +11,4 @@ section: Fixed
   it waited for a writer lost the interruption. In the REST server, deleting a database waited on the
   event loop for a running import, which needs that event loop to finish, and waiting updates and
   updating queries held up reads. Requests that may wait for a writer now have threads of their own
-  (REST-226) ([#1697](https://github.com/sirixdb/sirix/issues/1697)).
+  (REST-228) ([#1697](https://github.com/sirixdb/sirix/issues/1697)).

@@ -260,7 +260,7 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
 
     // Iterate over new revision (order of operators significant -- regarding
     // the OR).
-    if (diff != DiffType.SAMEHASH) {
+    if (diff != DiffType.SAMEHASH || hasTopLevelSibling()) {
       while ((oldRtx.getKind() != documentNode() && diff == DiffType.DELETED)
           || moveCursor(newRtx, Revision.NEW, Move.FOLLOWING)) {
         if (diff != DiffType.INSERTED) {
@@ -294,6 +294,15 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       }
     }
 
+  }
+
+  /**
+   * Whether the comparison of whole documents has a node beside the first one. Equal hashes there
+   * cover that node's subtree only, so the comments and processing instructions beside a root element
+   * still have to be compared.
+   */
+  private boolean hasTopLevelSibling() {
+    return firstLevel == 1 && (newRtx.hasRightSibling() || oldRtx.hasRightSibling());
   }
 
   private void emitDeleteDiff() {

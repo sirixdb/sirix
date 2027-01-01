@@ -149,7 +149,7 @@ public final class Load extends AbstractFunction {
 
       if (store instanceof ContentOnlyStore) {
         final Sequence[] contentArgs = args.clone();
-        contentArgs[2] = ImportInput.strings(resources, false);
+        contentArgs[2] = ImportInput.jsonStrings(resources);
         new Store(Store.STORE).execute(sctx, ctx, contentArgs);
         return store.lookup(collectionName);
       }

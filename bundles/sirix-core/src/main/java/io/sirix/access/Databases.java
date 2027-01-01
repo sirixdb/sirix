@@ -418,6 +418,7 @@ public final class Databases {
         }
         try {
           createDatabaseFiles(dbConfig, canonicalPath);
+          ResourceAccessScope.databaseCreated(dbConfig);
           owned = owner.take(canonicalPath, ownership);
         } catch (final IOException | RuntimeException creationFailure) {
           failure = creationFailure;
@@ -499,7 +500,7 @@ public final class Databases {
   public static void removeDatabase(final Path dbFile) {
     DatabaseNotifications.assertMayRetireDatabase(dbFile);
     requireNonNull(dbFile);
-    ResourceAccessScope.checkDatabase(dbFile, true);
+    ResourceAccessScope.checkDatabaseRemoval(dbFile);
     synchronized (Databases.class) {
       if (!Files.exists(dbFile)) {
         return;
