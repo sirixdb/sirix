@@ -16,6 +16,7 @@ import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,12 +26,20 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -113,6 +122,62 @@ final class FlushWriterThreadLossTest {
         FlushSerializerFailureTest.assertValues(session, 0);
         commit(session);
       }
+    }
+  }
+
+  /**
+   * The only thread of the pool writes the flush of another writer for a while. The flush behind it
+   * waits for its turn and is not written by its own writer, which would be one thread more.
+   */
+  @Test
+  void aFlushBehindAnotherOneIsLeftToThePool(@TempDir final Path root) throws Exception {
+    final Path first = create(Files.createDirectory(root.resolve("first")), VersioningType.SLIDING_SNAPSHOT);
+    final Path second = create(Files.createDirectory(root.resolve("second")), VersioningType.SLIDING_SNAPSHOT);
+    executor.setCorePoolSize(1 + LOST.get());
+    executor.setMaximumPoolSize(1 + LOST.get());
+    final CountDownLatch busy = new CountDownLatch(1);
+    final CountDownLatch goOn = new CountDownLatch(1);
+    final AtomicInteger flushes = new AtomicInteger();
+    final AtomicInteger outsideThePool = new AtomicInteger();
+    NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
+      if ("write".equals(site)) {
+        if (!NodeStorageEngineWriter.isSnapshotAppendWorkerThread()) {
+          outsideThePool.incrementAndGet();
+        }
+        if (flushes.getAndIncrement() == 0) {
+          busy.countDown();
+          awaitUninterrupted(goOn);
+        }
+      }
+    };
+    try (final var databaseOfFirst = FaultedStore.open(first, Flavor.JSON);
+        final var databaseOfSecond = FaultedStore.open(second, Flavor.JSON);
+        final var sessionOfFirst = (JsonResourceSession) databaseOfFirst.beginResourceSession(FaultedStore.RESOURCE);
+        final var sessionOfSecond = (JsonResourceSession) databaseOfSecond.beginResourceSession(FaultedStore.RESOURCE);
+        final ExecutorService writers = Executors.newFixedThreadPool(2)) {
+      try {
+        final Future<?> blocked = writers.submit(() -> commit(sessionOfFirst));
+        busy.await();
+        final Future<?> queued = writers.submit(() -> commit(sessionOfSecond));
+        // Long enough for the writer to look at its flush several times.
+        assertThrows(TimeoutException.class, () -> queued.get(1, TimeUnit.SECONDS));
+        goOn.countDown();
+        blocked.get();
+        queued.get();
+      } finally {
+        goOn.countDown();
+      }
+    } finally {
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+    }
+    assertEquals(0, outsideThePool.get(), "flushes that a writer wrote itself, of " + flushes.get());
+  }
+
+  private static void awaitUninterrupted(final CountDownLatch latch) {
+    try {
+      latch.await();
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
   }
 
