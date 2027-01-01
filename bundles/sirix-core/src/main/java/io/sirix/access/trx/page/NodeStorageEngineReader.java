@@ -109,6 +109,7 @@ import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.ShapeTablePage;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.page.row.RowRecord;
@@ -145,6 +146,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -2291,7 +2293,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final boolean stored =
         reference.getLogKey() == Constants.NULL_ID_INT && reference.getKey() != Constants.NULL_ID_LONG;
     return (ValuePage) (stored && databaseId != 0
-        ? getStoredPage(reference, SAME_FOR_EVERY_REVISION)
+        ? getStoredPage(revisionRoot, reference, SAME_FOR_EVERY_REVISION)
         : getPage(reference));
   }
 
@@ -2369,19 +2371,102 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (trxIntentLog != null || reference.getKey() == Constants.NULL_ID_LONG || databaseId == 0) {
       return getPage(reference);
     }
-    return getStoredPage(reference, revisionRoot.getRevision());
+    return getStoredPage(revisionRoot, reference, revisionRoot.getRevision());
   }
 
   /** A stored container page, by a detached key with the revision that the cached page belongs to. */
-  private Page getStoredPage(final PageReference reference, final int cacheRevision) {
+  private Page getStoredPage(final RevisionRootPage revisionRoot, final PageReference reference,
+      final int cacheRevision) {
     final Page swizzled = reference.getPage();
     if (swizzled != null) {
       return swizzled;
     }
     final PageReference cacheKey = reference.revisionCacheKey(cacheRevision);
+    if (resourceBufferManager.getPageCache().get(cacheKey) == null) {
+      final Page page = readWithNeighbours(revisionRoot, reference);
+      if (page != null) {
+        return page;
+      }
+    }
     final Page page = resourceBufferManager.getPageCache().get(cacheKey, (_, _) -> readPage(reference));
     reference.setPage(page);
     return page;
+  }
+
+  /** FMT-277: pages under one revision root that lie at most so far from each other come with one read. */
+  private static final long NEIGHBOUR_BYTES = 4096;
+
+  /**
+   * Read a page under a revision root together with those of its group that its commit wrote next to it
+   * (FMT-277): path summary and names, or values and shapes, each with the uppermost inner page of the
+   * document tree.
+   *
+   * @return the page, or {@code null} if it has to be read alone
+   */
+  private @Nullable Page readWithNeighbours(final RevisionRootPage root, final PageReference wanted) {
+    final PageReference summary = root.getPathSummaryPageReference();
+    final PageReference names = root.getNamePageReference();
+    final PageReference values = root.getValuePageReference();
+    if (trxIntentLog != null || databaseId == 0 || pageReader.returnsSharedPages()
+        || wanted != summary && wanted != names && wanted != values) {
+      return null;
+    }
+    final boolean ofValues = wanted == values;
+    final PageReference shapes = ofValues
+        ? root.getShapeTableReference()
+        : null;
+    // Without inner pages this reference names a document page, which the record page caches own.
+    final PageReference documents = root.getCurrentMaxLevelOfDocumentIndexIndirectPages() == 0
+        ? null
+        : root.getIndirectDocumentIndexPageReference();
+    final PageReference[] group = {wanted, documents, ofValues
+        ? shapes
+        : wanted == names
+            ? summary
+            : names};
+    int size = 0;
+    for (final PageReference candidate : group) {
+      if (candidate == wanted || candidate != null && candidate.getKey() >= 0 && candidate.getPage() == null
+          && Math.abs(candidate.getKey() - wanted.getKey()) <= NEIGHBOUR_BYTES
+          && (candidate == shapes
+              ? !resourceShapes().has(candidate)
+              : resourceBufferManager.getPageCache().get(cacheKeyUnder(root, candidate)) == null)) {
+        group[size++] = candidate;
+      }
+    }
+    if (size < 2) {
+      return null;
+    }
+    final PageReference[] batch = Arrays.copyOf(group, size);
+    try {
+      final Page[] pages = pageReader.read(batch, resourceConfig);
+      if (pages == null) {
+        return null; // a partial implementation of the storage
+      }
+      for (int i = 0; i < size; i++) {
+        final Page page = pages[i];
+        if (batch[i] == shapes) {
+          if (page instanceof final ShapeTablePage newest) {
+            resourceShapes().read(shapes, newest, pageReader, resourceConfig);
+          }
+        } else {
+          batch[i].setPage(resourceBufferManager.getPageCache().get(cacheKeyUnder(root, batch[i]), (_, _) -> page));
+        }
+      }
+    } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {
+      return wanted.getPage();
+    }
+    return wanted.getPage();
+  }
+
+  /** The key under which the page cache has a page that a committed revision root names. */
+  private static PageReference cacheKeyUnder(final RevisionRootPage root, final PageReference reference) {
+    if (reference == root.getIndirectDocumentIndexPageReference()) {
+      return reference;
+    }
+    return reference.revisionCacheKey(reference == root.getValuePageReference()
+        ? SAME_FOR_EVERY_REVISION
+        : root.getRevision());
   }
 
   @Override
@@ -5395,6 +5480,135 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return loadHOTPage(reference, true);
   }
 
+  /** Written by the thread of this reader alone. */
+  private long hotPagesReadAlone;
+
+  @Override
+  public long hotPagesReadAlone() {
+    return hotPagesReadAlone;
+  }
+
+  @Override
+  public int loadHOTPagesTogether(final PageReference[] references, final int count) {
+    assertNotClosed();
+    Objects.checkFromIndexSize(0, count, references.length);
+    if (trxIntentLog != null || pageReader.returnsSharedPages()) {
+      return 0; // pages of a transaction come from its log, and a backend in memory reads nothing
+    }
+    final PageReference[] candidates = new PageReference[count];
+    int missing = 0;
+    for (int i = 0; i < count; i++) {
+      final PageReference reference = references[i];
+      if (reference != null && reference.getKey() >= 0 && isHOTPageMissing(reference)) {
+        candidates[missing++] = reference;
+      }
+    }
+    Arrays.sort(candidates, 0, missing, Comparator.comparingLong(PageReference::getKey));
+    int distinct = 0;
+    for (int i = 0; i < missing; i++) {
+      if (distinct == 0 || candidates[distinct - 1].getKey() != candidates[i].getKey()) {
+        candidates[distinct++] = candidates[i];
+      }
+    }
+    if (distinct < 2) {
+      return 0;
+    }
+    final Page[] loaded = readNamedBatch(Arrays.copyOf(candidates, distinct), false);
+    int owned = 0; // the pages before this one have another owner
+    try {
+      readOlderHOTFragmentsTogether(candidates, loaded);
+      while (owned < distinct) {
+        final int next = owned++;
+        adoptHOTPage(candidates[next], loaded[next]);
+      }
+    } catch (final RuntimeException | Error failure) {
+      retireUnadoptedPages(loaded, owned, failure);
+      throw failure;
+    }
+    return distinct;
+  }
+
+  /**
+   * Put the older fragments of freshly read leaves into the fragment cache, all with one request, so
+   * that the combination of each leaf finds them there.
+   */
+  private void readOlderHOTFragmentsTogether(final PageReference[] references, final Page[] newest) {
+    final Cache<PageReference, HOTLeafPage> cache = resourceBufferManager.getHOTLeafFragmentCache();
+    if (resourceConfig.versioningType == VersioningType.FULL || cache instanceof EmptyCache<?, ?>) {
+      return;
+    }
+    final List<PageReference> missing = new ArrayList<>();
+    for (int i = 0; i < newest.length; i++) {
+      final List<PageFragmentKey> older = references[i].getPageFragments();
+      if (older.isEmpty() || !(newest[i] instanceof final HOTLeafPage leaf)) {
+        continue;
+      }
+      final long[] checksums = leaf.getOlderFragmentChecksums();
+      requireChecksumList(references[i], checksums);
+      for (int at = 0; at < older.size(); at++) {
+        final HOTLeafPage cached = probeGuardedFragment(cache,
+            LOOKUP_REF.get().setKey(older.get(at).key()).setDatabaseId(databaseId).setResourceId(resourceId));
+        if (cached != null) {
+          cached.releaseGuard();
+        } else {
+          missing.add(new PageReference().setToFragment(older.get(at), checksums[at])
+                                         .setDatabaseId(databaseId)
+                                         .setResourceId(resourceId));
+        }
+      }
+    }
+    if (missing.size() < 2) {
+      return; // the combination reads a single one as cheaply
+    }
+    final PageReference[] batch = missing.toArray(new PageReference[0]);
+    final Page[] fragments = readNamedBatch(batch, true);
+    int owned = 0;
+    try {
+      while (owned < batch.length) {
+        final int next = owned++;
+        final HOTLeafPage fragment = adoptChainFragment(cache, batch[next], fragments[next]);
+        if (fragment != null) {
+          fragment.releaseGuard();
+        }
+      }
+    } catch (final RuntimeException | Error failure) {
+      retireUnadoptedPages(fragments, owned, failure);
+      throw failure;
+    }
+  }
+
+  /** Whether the page of a reference is neither on it nor in a cache; a complete leaf is put on it. */
+  private boolean isHOTPageMissing(final PageReference reference) {
+    final Page swizzled = reference.getPage();
+    if (swizzled != null && !swizzled.isClosed()) {
+      return false;
+    }
+    final PageReference lookup =
+        LOOKUP_REF.get().setKey(reference.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
+    if (handoffCachedHOTLeaf(resourceBufferManager.getHOTLeafPageCache(), lookup, reference) != null) {
+      return false;
+    }
+    final HOTLeafPage raw = probeGuardedFragment(resourceBufferManager.getHOTLeafFragmentCache(), lookup);
+    if (raw == null) {
+      return true;
+    }
+    raw.releaseGuard();
+    return false;
+  }
+
+  /** What {@link #loadHOTPage} does with a page that it has read. */
+  private void adoptHOTPage(final PageReference reference, final @Nullable Page page) {
+    if (page instanceof HOTIndirectPage) {
+      reference.setPage(page);
+    } else if (page instanceof final HOTLeafPage leaf) {
+      final PageReference canonicalKey =
+          new PageReference().setKey(reference.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
+      loadHOTLeafPageWithVersioning(reference, canonicalKey, reference, leaf);
+    } else {
+      throw wrongKind(reference, page, "a HOT page");
+    }
+  }
+
   @Override
   public @Nullable HOTLeafEntry readHOTProjectionEntry(final PageReference reference, final byte[] key,
       final long sideReferenceKey) {
@@ -5730,6 +5944,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
       if (loadedPage == null) {
         loadedPage = readPage(reference);
+        hotPagesReadAlone++;
       }
 
       if (loadedPage instanceof HOTIndirectPage) {

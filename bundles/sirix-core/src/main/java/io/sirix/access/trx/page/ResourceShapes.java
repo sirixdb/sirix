@@ -116,7 +116,21 @@ public final class ResourceShapes {
     return (int) ((head.getKey() * 0x9E37_79B9_7F4A_7C15L) >>> (Long.SIZE - Integer.numberOfTrailingZeros(KEPT)));
   }
 
-  private synchronized ShapeTable read(final PageReference head, final Reader reader,
+  /** Whether a table is in memory, so that {@link #table} reads nothing for it. */
+  boolean has(final PageReference head) {
+    return kept(head) != null;
+  }
+
+  private ShapeTable read(final PageReference head, final Reader reader, final ResourceConfiguration config) {
+    return read(head, null, reader, config);
+  }
+
+  /**
+   * As {@link #table} for a table that is not in memory.
+   *
+   * @param newestPage the page at {@code head} if it is read already
+   */
+  synchronized ShapeTable read(final PageReference head, final @Nullable ShapeTablePage newestPage, final Reader reader,
       final ResourceConfiguration config) {
     final ShapeTable kept = kept(head);
     if (kept != null) {
@@ -130,7 +144,10 @@ public final class ResourceShapes {
     try {
       table = ShapeTable.of(last == null
           ? ShapeTable.EMPTY
-          : last, page(head, reader, config), head, pages);
+          : last, newestPage == null
+              ? page(head, reader, config)
+              : newestPage,
+          head, pages);
     } catch (final RuntimeException unreadable) {
       throw pages.unreadable(unreadable);
     }

@@ -3236,8 +3236,8 @@ it fails with an error of the reader, that it does so on the next try too, and t
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getValuePage`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`namePageForLookup`
-- **Verified by:** [ValuePageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValuePageWorkBudgetTest.java); [ValuePageAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePageAllocationBudgetTest.java); [VALUE_PAGE.md](../docs/VALUE_PAGE.md) has the counts against the name page
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getValuePage`, `readWithNeighbours`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`namePageForLookup`
+- **Verified by:** [ValuePageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValuePageWorkBudgetTest.java); [ValuePageAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePageAllocationBudgetTest.java); [RootPagesReadTogetherWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RootPagesReadTogetherWorkBudgetTest.java); [VALUE_PAGE.md](../docs/VALUE_PAGE.md) has the counts against the name page
 - **Evidence class:** code+test
 - **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
 
@@ -3246,14 +3246,25 @@ pages and write the pages that it would without FMT-274, for its creation, for o
 commit and for every read. The numbers of its NAME indexes are not bytes that it did not have before.
 
 A resource with a value page pays for it one reference in every revision root, at most 18 bytes, and one
-page read for each stored value page, at the first document page, table or value that is read through it. The
-name page, which was read for these before, is read for the first name. A commit that changes names and adds a
+page read for each stored value page, at the first document page, table or value that is read through it, unless it
+comes with another page as follows. The name page, which was read for these before, is read for the first name. A commit that changes names and adds a
 table or a value writes two small pages where one would hold both; a commit that does only one of the two
 writes one, and the smaller for it. No other read and no other commit may cost more pages. A look at the
 value page MUST NOT allocate.
 
+**Pages of one revision root that lie together.** A commit writes the small pages under its root one after the
+other. They form two groups: the path summary page and the name page, and the value page and the newest page of the
+shape table (FMT-266). The uppermost inner page of the document tree belongs to both. A reader of a committed
+revision that has to fetch the path summary page, the name page or the value page from the file MUST fetch with the
+same read the pages of its group that its revision root names, that are not in memory, and that lie at most 4 KiB
+away. It MUST NOT fetch one that lies farther away or one of the other group: the first text of a document needs no
+names. If a page of the group cannot be read, the page that was asked for is read alone, and the error of another one
+is left to the read that asks for it. A writer's reader reads each page alone, as before.
+
 **Acceptance criteria.** Count bytes, page reads, page writes and allocations of commits and reads of
-resources of each sort. Require the counts as bounds in a work-budget test.
+resources of each sort. Require the counts as bounds in a work-budget test. Count the cold reads of a revision whose
+commit wrote all these pages, of one that took some of them over from an older one, and of one with a damaged page
+in the group: the last reads what the damaged page does not concern.
 
 ### FMT-278 — Packed text columns
 
@@ -4574,7 +4585,7 @@ preserve that shape and every stored slot.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java):`PointReader`; [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java)
-- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`, `anAnswerForSomeLanesIsThePartOfTheWholeAnswer`, `aPointReadReadsNoNumberItWasNotAskedFor`, `aLentChunkThatChangedHandsIsReadAgain`; [TemporalAggregatePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePackingTest.java):`aLentChunkGivesTheWordsOctetsAndNumbersOfItsBytes`, `aFieldOfALentChunkIsTheFieldOfItsBytes`, `theFieldsOfALentChunkAreCountedAsInItsBytes`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`; [TemporalAggregateLentReadAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateLentReadAllocationTest.java):`totalsOfALentChunkAreReadInPlace`, `aPartWithoutContentIsReadInPlace`; [TemporalAggregateSingleFunctionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TemporalAggregateSingleFunctionTest.java):`oneFunctionOfOneField`; [TemporalAggregateLentChunkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateLentChunkTest.java)
+- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`, `anAnswerForSomeLanesIsThePartOfTheWholeAnswer`, `aPointReadReadsNoNumberItWasNotAskedFor`, `aLentChunkThatChangedHandsIsReadAgain`; [TemporalAggregatePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePackingTest.java):`aLentChunkGivesTheWordsOctetsAndNumbersOfItsBytes`, `aFieldOfALentChunkIsTheFieldOfItsBytes`, `theFieldsOfALentChunkAreCountedAsInItsBytes`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`; [TemporalAggregateLentReadAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateLentReadAllocationTest.java):`totalsOfALentChunkAreReadInPlace`, `aPartWithoutContentIsReadInPlace`; [TemporalAggregateSingleFunctionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TemporalAggregateSingleFunctionTest.java):`oneFunctionOfOneField`; [TemporalAggregateLentChunkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateLentChunkTest.java); [TemporalAggregateGroupScanWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregateGroupScanWorkBudgetTest.java):`aColdReadOfAllGroupsFetchesItsLeavesTogether`
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come. [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main) lists what is known to cost more.
 
@@ -4609,8 +4620,24 @@ checks of FMT-604 and give the answer of the same bytes in an array. A part of s
 read that asks for extrema take a copy of each chunk, as before; a first chunk of 2,048 bytes belongs
 to a part of several chunks and is not read where it is stored.
 
+**Leaves read together.** A read of all groups takes the first chunk of every part of each group that
+has records. As soon as one of these reads had to fetch a page from the file, the read MUST fetch the
+pages for the groups that follow together: for up to 1,024 groups at a time, and no further group once
+they have 4,096 parts, it goes down the tree with all keys level by level and asks the file once for the
+missing pages of a level, in the order in which they lie there, and once for the older fragments of
+these pages. Pages at most 64 KiB apart then come with one read. It MUST NOT fetch a page that none of
+these parts lies under, and MUST NOT go down the tree a second time for a group while no page is
+missing. The leaves of the group heads come with their siblings: two at first, then twice as many each
+time, up to 16, so that no more leaves are fetched behind the last head than were needed before it.
+Fetching together is work done ahead and no answer: a page that cannot be read this way is left to the
+read that needs it, which refuses it as before.
+
 **Acceptance criteria.** Compare every answer with a plain list of records over random histories. Count
-chunk reads and allocated bytes of point reads over the same parts in both forms.
+chunk reads and allocated bytes of point reads over the same parts in both forms. Count the reads of a
+cold read of all groups under every versioning strategy, with parts that several commits wrote: they
+stay far below the number of leaves, the answers are those of a read of one leaf at a time, a second
+read of all groups fetches nothing and asks for nothing together, and a failure of the common read
+changes no answer.
 
 ## Exported form of a history (FMT-701 to FMT-705)
 

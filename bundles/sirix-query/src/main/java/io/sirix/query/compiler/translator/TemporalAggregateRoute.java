@@ -239,7 +239,7 @@ public final class TemporalAggregateRoute {
     final TemporalAggregateParts parts = new TemporalAggregateParts(spec, DomainHolder.DOMAIN.height());
     final PointReader points = parts.reader(storage.parts());
     final Asked asked = Asked.of(request, lanes);
-    final boolean admitted = storage.groups(sourceRows, (key, group) -> {
+    final boolean admitted = storage.groupsWithParts(sourceRows, (key, group) -> {
       if (group.rows() == 0) {
         return;
       }
@@ -304,7 +304,7 @@ public final class TemporalAggregateRoute {
     final boolean[] present = new boolean[groups.length];
     final boolean[] supported = {true};
     final Asked asked = Asked.of(request, lanes);
-    final boolean admitted = storage.groups(sourceRows, (key, group) -> {
+    final boolean admitted = storage.groupsWithParts(sourceRows, (key, group) -> {
       if (!supported[0] || group.rows() == 0) {
         return;
       }
@@ -402,7 +402,7 @@ public final class TemporalAggregateRoute {
           ? array.getChildCount()
           : ((JsonDBArray) point.document()).length().longValue();
       final Asked asked = Asked.of(request, lanes);
-      final boolean admitted = storage.groups(sourceRows, (key, group) -> {
+      final boolean admitted = storage.groupsWithParts(sourceRows, (key, group) -> {
         if (group.rows() == 0 && !tail.contains(key)) {
           return;
         }

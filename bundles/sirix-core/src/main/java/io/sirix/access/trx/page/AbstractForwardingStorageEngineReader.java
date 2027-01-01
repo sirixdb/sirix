@@ -281,6 +281,16 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   }
 
   @Override
+  public int loadHOTPagesTogether(final PageReference[] references, final int count) {
+    return delegate().loadHOTPagesTogether(references, count);
+  }
+
+  @Override
+  public long hotPagesReadAlone() {
+    return delegate().hotPagesReadAlone();
+  }
+
+  @Override
   public @Nullable HOTLeafEntry readHOTProjectionEntry(final PageReference reference, final byte[] key,
       final long sideReferenceKey) {
     return delegate().readHOTProjectionEntry(reference, key, sideReferenceKey);

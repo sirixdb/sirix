@@ -416,6 +416,22 @@ public final class HOTTrieReader implements AutoCloseable {
   }
 
   /**
+   * From now on a range scan of this reader reads the siblings that it will visit with one request
+   * instead of hinting at them and reading each alone. For a scan that is known to go over many leaves:
+   * the first request takes two siblings and each later one twice as many, up to the window, so at most
+   * as many leaves are read behind the end of the range as were read within it.
+   *
+   * @return this reader
+   */
+  public HOTTrieReader readingSiblingsTogether() {
+    siblingsTogether = Math.min(2, PREFETCH_WINDOW);
+    return this;
+  }
+
+  /** How many siblings the next common read takes, 0 if siblings are hinted at only. */
+  private int siblingsTogether;
+
+  /**
    * Result of a lower-bound or upper-bound seek. The leaf is positioned via the reader's internal
    * path-stack; subsequent {@link #advanceToNextLeaf()} calls continue iteration in lex order (HOT
    * children are sorted by first-key, so leftmost-first sibling traversal is lex-monotonic). When the
@@ -1357,6 +1373,13 @@ public final class HOTTrieReader implements AutoCloseable {
       final int depth) {
     // Hint each sibling once per visit of its parent: start past the watermark, and advance it.
     final TraversalPath path = traversalPath();
+    if (siblingsTogether > 0) {
+      // The scan goes to the child before the window next, so that one comes with its siblings.
+      if (startIdx > path.prefetchedUntil[depth]) {
+        path.prefetchedUntil[depth] = loadSiblingsTogether(parent, startIdx - 1, numChildren);
+      }
+      return;
+    }
     final int from = Math.max(startIdx, path.prefetchedUntil[depth]);
     final int end = Math.min(startIdx + PREFETCH_WINDOW, numChildren);
     if (from >= end) {
@@ -1384,6 +1407,29 @@ public final class HOTTrieReader implements AutoCloseable {
         prefetchPage(ref);
       }
     }
+  }
+
+  /** Returns the index behind the last sibling of the common read. */
+  private int loadSiblingsTogether(final HOTIndirectPage parent, final int from, final int numChildren) {
+    final int end = Math.min(from + siblingsTogether, numChildren);
+    siblingsTogether = Math.min(2 * siblingsTogether, PREFETCH_WINDOW);
+    final PageReference[] references = spanScratch();
+    int missing = 0;
+    for (int i = from; i < end; i++) {
+      final PageReference reference = parent.getChildReference(i);
+      if (reference != null && (reference.getPage() == null || reference.getPage().isClosed())) {
+        references[missing++] = reference;
+      }
+    }
+    if (missing < 2) {
+      return end;
+    }
+    try {
+      storageEngineReader.loadHOTPagesTogether(references, missing);
+    } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {
+      return end;
+    }
+    return end;
   }
 
   /**
@@ -1473,6 +1519,56 @@ public final class HOTTrieReader implements AutoCloseable {
       // Advisory only: whatever failed here fails identically, with its own diagnostics, on the
       // key's own descent — which is where a corrupt route has always been reported.
     }
+  }
+
+  /**
+   * Bring the pages on the ways to several keys into memory with one request to the storage backend for
+   * each level of the tree: all keys go down together, and the pages that a level lacks are read before
+   * any of them is used. Only pages on these ways are read.
+   *
+   * <p>
+   * Work done ahead: a caller reads its keys afterwards as it would have without this call. A page that
+   * cannot be read, or a damaged node, ends this call and is reported by the read that needs it.
+   * </p>
+   *
+   * @param rootRef the root of the tree
+   * @param keys the keys
+   * @param count the number of leading elements of {@code keys} to go down with
+   * @return the number of pages that were read together
+   */
+  public int loadPathsTogether(final PageReference rootRef, final byte[][] keys, final int count) {
+    Objects.requireNonNull(rootRef, "rootRef");
+    Objects.checkFromIndexSize(0, count, keys.length);
+    final PageReference[] frontier = new PageReference[count];
+    Arrays.fill(frontier, rootRef);
+    int read = 0;
+    try {
+      boolean below = count > 0;
+      for (int depth = 0; depth < MAX_TREE_HEIGHT && below; depth++) {
+        read += storageEngineReader.loadHOTPagesTogether(frontier, count);
+        below = false;
+        for (int i = 0; i < count; i++) {
+          if (frontier[i] != null) {
+            frontier[i] = childOnTheWay(frontier[i], keys[i]);
+            below |= frontier[i] != null;
+          }
+        }
+      }
+    } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {
+      return read;
+    }
+    return read;
+  }
+
+  /** The child of an inner page on the way to a key, or {@code null} if the reference names a leaf. */
+  private @Nullable PageReference childOnTheWay(final PageReference reference, final byte[] key) {
+    if (!(loadPage(reference) instanceof final HOTIndirectPage node)) {
+      return null;
+    }
+    final int child = node.findChildIndex(key, key.length);
+    return child < 0
+        ? null
+        : node.getChildReference(child);
   }
 
   /**

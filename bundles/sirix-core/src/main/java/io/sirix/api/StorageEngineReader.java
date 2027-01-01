@@ -595,6 +595,29 @@ public interface StorageEngineReader extends AutoCloseable {
   Page loadHOTPageAndGuard(PageReference reference);
 
   /**
+   * Load the HOT pages of several references ahead of the {@link #loadHOTPage} calls that need them,
+   * with one request to the storage backend, which joins pages that lie near each other into one read.
+   * A reference whose page is in memory costs no access to the file. Nothing is guarded: a page can be
+   * evicted again before it is used, and is then loaded as any other.
+   *
+   * @param references the references, each at most once if possible; {@code null} elements are left out
+   * @param count the number of leading elements to look at
+   * @return the number of pages that were read; 0 if this reader has no such request, or if fewer than
+   *         two pages are missing
+   */
+  default int loadHOTPagesTogether(final PageReference[] references, final int count) {
+    return 0;
+  }
+
+  /**
+   * How many HOT pages {@link #loadHOTPage} and {@link #loadHOTPageAndGuard} have read from the storage
+   * backend so far. A caller that compares two values sees whether its pages were in memory.
+   */
+  default long hotPagesReadAlone() {
+    return 0;
+  }
+
+  /**
    * Copy one projection slot from a leaf reference, preserving a zero-length tombstone. The side
    * reference belongs to the newest leaf image, even when an older fragment supplies the value.
    * Implementations may resolve just this slot instead of reconstructing the complete leaf. They must
