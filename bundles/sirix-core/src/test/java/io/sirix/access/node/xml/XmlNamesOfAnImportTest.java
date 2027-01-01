@@ -11,8 +11,10 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.diff.algorithm.fmse.FMSE;
+import io.sirix.diff.service.FMSEImport;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.XmlNameConflictException;
+import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,7 +22,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Consumer;
@@ -199,6 +203,27 @@ final class XmlNamesOfAnImportTest {
       assertEquals(1, writer.getNamespaceCount());
       writer.moveToAttribute(0);
       assertEquals(ATTRIBUTE_TWO, writer.getName());
+    }
+  }
+
+  /**
+   * What a parser accepts, an import takes: {@code xmlns=""} agrees with a name without a namespace.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"<r><a xmlns=''/></r>", "<r xmlns=''/>", "<r xmlns='urn:1'><a xmlns='' x='1'><b/></a></r>",
+      "<r xmlns:m='urn:1'><m:a xmlns='' m:x='1' x='2'/></r>", "<r xmlns:m='urn:1'><m:a xmlns:m='urn:2'/></r>",
+      "<m:r xmlns:m='urn:1' xmlns='urn:1' x='1' m:y='2'/>"})
+  void anImportTakesEveryNameOfADocument(final String document) throws IOException {
+    store(STORED, XmlNamesOfAnImportTest::writeBoundElement);
+    store(GIVEN,
+        writer -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No));
+    try (final XmlResourceSession session = database.beginResourceSession(STORED);
+        final XmlResourceSession given = database.beginResourceSession(GIVEN);
+        final XmlNodeReadOnlyTrx expected = given.beginNodeReadOnlyTrx()) {
+      assertEquals(2, new FMSEImport().importNewVersion(session, XmlShredder.createStringReader(document), null));
+      try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        assertEquals(describe(expected, 0L), describe(reader, 0L));
+      }
     }
   }
 
