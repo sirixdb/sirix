@@ -68,13 +68,15 @@ removed later. To take out part 5, revert the three first.
 | Node histories of more than ten revisions in the packed form | 2026-12-26 | [NODE_HISTORY_LAYOUT_STUDY](NODE_HISTORY_LAYOUT_STUDY.md#choices-a-maintainer-could-take-differently) |
 | Joined lists (FMT-244), if a lookup is no slower than on main | 2026-12-26 | [below](#nodes-that-change-together) |
 | A page that cannot be read is reported as an error (FMT-248) | 2026-12-26 | [FMT-248](../spec/FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read) |
+| M1, the checksum in every reference (FMT-249) as an XXH3-64 in eight bytes, and the compact parent pages (part 7, FMT-228 to FMT-232): merged as they are | 2027-01-01 | [FORMAT_PULL_REQUEST](FORMAT_PULL_REQUEST.md#decisions-of-the-project-owner) |
+| Every page checksum becomes a CRC32C in four bytes, in a pull request of its own before 2027-01-10 | 2027-01-01 | the same |
 
 All of them hold on one condition: nothing gets measurably slower, for reads and for commits.
 
-**Still open**, both decided after the timing, both removable until then:
-
-* **M1**, the checksum in every reference (FMT-249). [How to take it out](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs).
-* **The compact parent pages** (part 7, FMT-228 to FMT-232). [How to take them out](#taking-a-part-out).
+Two things are slower than on main and were accepted on 2027-01-01 until the step to CRC32C: the first 40 to 100
+commits of a process, and a cold read in a process that has just started
+([figures and cause](FORMAT_PULL_REQUEST.md#decisions-of-the-project-owner)). Both parts can still be taken out:
+[M1](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs), [the compact parent pages](#taking-a-part-out).
 
 ## Decisions where the parts met
 
@@ -529,6 +531,11 @@ bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> [stage
 It builds main and this branch once and runs the kits of the parts on these two builds: `build`, `count`, `warm`,
 `cold`, `write`, or a phase and a kit such as `write-hot-leaf`. Its header lists the stages, how long each took,
 and the variables. Start with `count`, which needs no quiet machine.
+
+The timed processes of the change-log kit touch their heap before the first operation (`-XX:+AlwaysPreTouch`, both
+builds). Without it a read that allocates into heap memory which no collection has freed yet takes one page fault
+for every 4 KB it allocates and a third more time, until the first large young collection of the process, and where
+that collection falls among the measured reads differs from build to build.
 
 The checksums of [FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) have a stage of
 their own, `checksums`. Its arms are the commit that added them and its parent, so nothing else differs: the commits

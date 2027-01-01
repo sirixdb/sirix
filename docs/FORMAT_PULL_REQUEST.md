@@ -53,8 +53,9 @@ Every part is of contract class **new-default**: it changes persisted bytes that
 ## What costs more than on main
 
 Instructions per operation, counted on 2026-12-30 with processor counters against main `d2b4de4c8`, in the thread
-that calls (commits also over all threads of the program). No elapsed time is measured yet: the paired timing of
-`format-integration-timing.sh` follows, and it decides M1 and part 7.
+that calls (commits also over all threads of the program). The elapsed times of the paired timing of
+`format-integration-timing.sh` are in the pull request; the two that are above main are named
+[below](#decisions-of-the-project-owner).
 
 | Operation on 100,000 orders | First revision | Last revision |
 | --- | ---: | ---: |
@@ -109,28 +110,48 @@ cuts the power at every write and sync of a commit. `FormatDamageFuzz` flips one
 
 Contract class: **new-default**.
 
-## Needs the maintainer's decision
+## Decisions of the project owner
 
-Decided already, with their dates, on the condition that nothing gets measurably slower: the choices of the index
+Decided with their dates, on the condition that nothing gets measurably slower: the choices of the index
 leaves (2026-12-26 and 2026-12-27), packed node histories and joined lists (2026-12-26), the error for a page that
-cannot be read (2026-12-26); see [Decisions of the maintainer](FORMAT_INTEGRATION.md#decisions-of-the-maintainer). Open:
+cannot be read (2026-12-26); see [Decisions of the maintainer](FORMAT_INTEGRATION.md#decisions-of-the-maintainer).
 
-1. **M1, the checksum in every reference** (FMT-249), after the timing. With it none of 900 damaged index leaves,
-   overflow pages and older fragments gave a wrong answer, without it 88 did
-   ([the runs](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs)). It costs 8 bytes for each reference and the hash of every
-   page that is read from the file.
-2. **The compact parent pages** (part 7), after the timing.
-3. **Two changes of the aggregates after the 12 choices accepted on 2026-12-25**, both made for the requirement of
+**Decided on 2027-01-01:** this pull request is merged as it is, with the checksum in every reference as an
+XXH3-64 in eight bytes (M1, FMT-249) and with the compact parent pages (part 7), once the warm reads have passed and
+GitHub is green. Two things are slower than on main and are accepted until the next step:
+
+1. **The first 40 to 100 commits of a process.** A commit of one record takes 12.6 % more in commits 1 to 40 and is
+   level from commit 41 on (−1.1 % in commits 41 to 100, +0.8 % in commits 601 to 800). The first 100 commits of the
+   aggregate kit take 4.2 to 5.8 % more, commits 1,001 to 2,000 take 1.9 % less. A commit of one record of the
+   index-leaf kit takes 8.0 % more in commits 21 to 40. It is about a tenth of a second, once in the life of a process.
+2. **A cold read in a process that has just started.** One aggregate value over many deltas, read with an evicted
+   page cache in reads 11 to 30 of a new process, takes 1.73 ms where main takes 1.47 ms (+15.9 %, and +12.5 % in a
+   second run of 20 pairs); the twelve other cold reads of that kit are level within their noise or up to 58 % faster.
+
+Both have one cause, which was counted and not guessed: the checksum of a page is computed by a loop in Java, which
+is fast only after the last compiler tier has seen it. In reads 11 to 30 of a new process the checksums of the 17
+pages of that read take 255,710 instructions of 2.64 million; once compiled they take 40,727.
+
+**The next step, decided on the same day, before 10 January:** every page checksum becomes a CRC32C in four bytes
+(hash form 4): HOT children, older fragments and the heads of record pages, one form in a block. The JVM computes it
+with the instructions of the processor from the first call (21,484 instructions for the same read, counted with an
+experiment), and a reference takes four bytes fewer. It is a change of stored bytes and comes as a pull request of its
+own on top of the storage base, where the remaining cold parts are timed once. No other cold part was timed on this
+pull request.
+
+Still open:
+
+1. **Two changes of the aggregates after the 12 choices accepted on 2026-12-25**, both made for the requirement of
    2026-12-30 that the compact form be as fast as it can be. A part now states its widths as octets and the lengths of
    its numbers as half bytes at fixed places (FMT-601), which took 5 to 11 % of the instructions off four reads. And a
-   leaf of the aggregate tree splits at 10,320 bytes, five full chunks (FMT-604), a rule of the writer and no change
-   of the format: the publication of one record took 40 % more instructions than on main without a limit, and with
-   the first limit of 4,128 bytes 5 % more after 2,000 publications, because the trees then hold many leaves of one
-   or two slots ([numbers](FORMAT_INTEGRATION.md#small-aggregate-trees)).
-4. **VER-104, VER-207 and TXN-406**, the three requirements of pull request #1673 that are still `proposed`: node keys
+   leaf of the aggregate tree splits at 10,320 bytes of slots, five full chunks (FMT-604), a rule of the writer and no
+   change of the format: with no limit a publication of one record took up to 37 % more instructions than on main, with
+   five chunks it takes 1.6 to 15.0 % fewer
+   ([numbers](FORMAT_INTEGRATION.md#small-aggregate-trees)).
+2. **VER-104, VER-207 and TXN-406**, the three requirements of pull request #1673 that are still `proposed`: node keys
    are allocated once, the history of a node across reverts, and a history copy that carries the last-revert revision.
    VER-208 was decided on 2026-12-24. The code depends on all three.
-5. **Two faults of main that the random histories found** and that no part touches: half a surrogate pair in JSON text
+3. **Two faults of main that the random histories found** and that no part touches: half a surrogate pair in JSON text
    is stored as `?`, and two siblings can get the same Dewey ID
    ([examples](FORMAT_INTEGRATION.md#found-on-main-as-well)). They are not repaired here.
 
