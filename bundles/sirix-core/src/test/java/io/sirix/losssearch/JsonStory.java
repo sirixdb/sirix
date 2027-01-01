@@ -217,8 +217,9 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
 
   /** The bulk import takes neither hashes nor Dewey ids nor these two kinds of indexes. */
   private boolean bulk(final Random random) {
-    return BULK && random.nextInt(3) > 0 && (plan.autoCommit == 0 || plan.after != AfterCommitState.KEEP_OPEN) && plan.hashes == HashType.NONE && !plan.dewey && model.indexes.stream()
-        .noneMatch(index -> index.type().equals("PROJECTION") || index.type().equals("VALIDTIME"));
+    // An auto-commit in the middle of it ends with an exception.
+    return BULK && random.nextInt(3) > 0 && (plan.autoCommit == 0 || plan.after != AfterCommitState.KEEP_OPEN)
+        && plan.hashes == HashType.NONE && !plan.dewey && model.indexes.stream().noneMatch(index -> index.type().equals("PROJECTION") || index.type().equals("VALIDTIME"));
   }
 
   private int size() {

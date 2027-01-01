@@ -1471,6 +1471,10 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     if (SKIP.contains("recorded") || !Files.exists(file)) {
       return;
     }
+    if (Scenario.AVOID && settings.hashType == HashType.NONE && !settings.areDeweyIDsStored
+        && model.revisions.get(old).records().length == 0) {
+      return; // finding 10: this may have been a bulk import
+    }
     final JsonArray operations;
     try {
       final JsonArray log = JsonDiffSidecar.read(file, settings.getName(), settings.getIncarnationId(), old, old + 1,

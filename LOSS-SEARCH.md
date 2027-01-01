@@ -206,3 +206,8 @@ another process compares every revision with the model. Product code is not chan
   It needs a document that is an object at the top. main fails in the same way.
 - A truncation while the derived index has not yet been told of every commit is refused with
   `retry after delivery`.
+- A script of `xn:diff` cannot be run when it writes an element, attribute or processing instruction
+  whose name holds a dot (`<k.l/>`): the query parser of Brackit refuses it with `XPST0003` or
+  `XQDY0041`. QRY-901 is not kept there, but nothing is changed without notice.
+- The change file of a commit can be missing or damaged after a power loss. It is then refused and the
+  diff is computed, as FMT-218 says.
