@@ -166,6 +166,55 @@ final class FailedLoadTest {
     }
   }
 
+  /** The calls of a content handler, each with a value that the writer refuses. */
+  private enum Call {
+    COMMENT(handler -> handler.processComment("a--b")), INSTRUCTION(handler -> handler.processPI("x", "no name")), TEXT(
+        handler -> handler.processText("\u0001")), ELEMENT(
+            handler -> handler.processStartTag(new QNm("no name"))), EMPTY_ELEMENT(
+                handler -> handler.processEmptyElement(new QNm("no name")));
+
+    private final Consumer<AbstractShredder> refused;
+
+    Call(final Consumer<AbstractShredder> refused) {
+      this.refused = refused;
+    }
+  }
+
+  /** Clause 1 for a handler that is driven by its caller, with no import around it. */
+  @ParameterizedTest
+  @EnumSource(Call.class)
+  void aContentHandlerWhoseNodeIsRefusedCommitsNoPart(final Call call) {
+    nothingIsLeft(FailedLoadTest::moveToRootElement, RuntimeException.class, writer -> {
+      final AbstractShredder handler = handler(writer);
+      handler.processComment("part");
+      call.refused.accept(handler);
+    });
+    nothingIsLeft(FailedLoadTest::moveToRootElement, RuntimeException.class, writer -> {
+      final AbstractShredder handler = handler(writer);
+      handler.processStartTag(new QNm("s"));
+      call.refused.accept(handler);
+    });
+  }
+
+  /** Clause 2 for a handler: its first node is refused. */
+  @ParameterizedTest
+  @EnumSource(Call.class)
+  void aContentHandlerWhoseFirstNodeIsRefusedCostsNothing(final Call call) {
+    try (final XmlResourceSession session = xmlResource("target", DOCUMENT);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      moveToRootElement(writer);
+      writer.insertCommentAsFirstChild("mine");
+      moveToRootElement(writer);
+      assertThrows(RuntimeException.class, () -> call.refused.accept(handler(writer)));
+      writer.commit();
+      assertEquals(describe(xmlResource("expected", "<!--c--><r><!--mine--><a/></r>")), describe(session));
+    }
+  }
+
+  private static AbstractShredder handler(final XmlNodeTrx writer) {
+    return new AbstractShredder(writer, InsertPosition.AS_FIRST_CHILD) {};
+  }
+
   /** Clause 1 for an update that compares the document with a file and breaks off. */
   @Test
   void anXmlUpdateThatBreaksOffCommitsNothing() {
