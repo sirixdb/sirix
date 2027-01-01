@@ -1806,7 +1806,7 @@ each page tries all. In theory another codec could tip a page for which both for
   build gives them. They pass in Gradle.
 - `XmlPathSummaryParallelQueryTest` (3) waits for a second thread of the common pool, which a process with two processors does not have. It passes with four.
 
-With the repair, at `ea76f864a`, all classes of the indexes and of the work budgets ran once more, 559 and 32 of those with an allocation or a stress of their own: 6,589 tests passed, none failed.
+With the repair, at `ea76f864a`, all classes of the indexes and of the work budgets ran once more, 559 and 23 with an allocation or a stress of their own: 6,589 tests passed, none failed.
 
 The counts of reads, axes, commits and loads and the sizes of whole stores in this state stand in [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md).
 

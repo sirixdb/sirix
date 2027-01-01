@@ -135,6 +135,53 @@ final class RowReadAllocationBudgetTest {
     slotted.close();
   }
 
+  /** The string itself, 24 bytes at most, is all that an empty text costs: the buffer of the cursor stays as it is. */
+  @Test
+  void anEmptyTextBetweenLongOnesTakesNoBuffer() {
+    final long[] links = {0, -1, -1, -1, -1};
+    final String longText = "long ".repeat(20);
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 9,
+        List.of(new RowRecordFixture(0, 24, new long[] {5_000, -1, -1, 1, 2}, 2, 2, 0, 0, -1, 0, null),
+            new RowRecordFixture(1, 50, links, 0, 0, 2, 2, -1, 0, RowRecordFixture.text("")),
+            new RowRecordFixture(2, 50, links, 0, 0, 3, 3, -1, 0, RowRecordFixture.text(longText))));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage page =
+        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+    final RowPage rows = page.rows();
+    assertNotNull(rows);
+    final RowRecord rowRecord = new RowRecord();
+    assertTrue(rowRecord.moveTo(rows, 2) > 0);
+    assertEquals(longText, rowRecord.textAsString(StandardCharsets.UTF_8));
+    assertTrue(rowRecord.moveTo(rows, 1) > 0);
+    assertEquals("", rowRecord.textAsString(StandardCharsets.UTF_8));
+    final ThreadMXBean counter = ZeroAllocationBudget.counter();
+    texts(rows, rowRecord, counter, true); // what the first round allocates once is not the text's
+    final long longOnes = texts(rows, rowRecord, counter, false);
+    final long withEmptyOnes = texts(rows, rowRecord, counter, true);
+    assertTrue(withEmptyOnes - longOnes <= 24L * COPIES,
+        () -> COPIES + " empty texts took " + (withEmptyOnes - longOnes) + " bytes");
+    page.close();
+    slotted.close();
+  }
+
+  /** The bytes that reading the long text takes, {@link #COPIES} times, each behind an empty one or not. */
+  private static long texts(final RowPage rows, final RowRecord rowRecord, final ThreadMXBean counter,
+      final boolean empty) {
+    final long before = counter.getCurrentThreadAllocatedBytes();
+    int length = 0;
+    for (int i = 0; i < COPIES; i++) {
+      if (empty && rowRecord.moveTo(rows, 1) > 0) {
+        length += rowRecord.textAsString(StandardCharsets.UTF_8).length();
+      }
+      if (rowRecord.moveTo(rows, 2) > 0) {
+        length += rowRecord.textAsString(StandardCharsets.UTF_8).length();
+      }
+    }
+    final long bytes = counter.getCurrentThreadAllocatedBytes() - before;
+    assertEquals(100 * COPIES, length);
+    return bytes;
+  }
+
   private static long walk(final JsonNodeReadOnlyTrx cursor, final long from) {
     long sum = 0;
     cursor.moveTo(from);
