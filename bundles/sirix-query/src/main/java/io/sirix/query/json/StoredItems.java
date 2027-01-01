@@ -40,8 +40,8 @@ final class StoredItems {
   }
 
   /**
-   * The writer for an update of an item, standing on the item (QRY-950). It holds the content that the
-   * update starts from: all updates of a query that start from one revision go into it.
+   * The writer for an update of an item, standing on the item (QRY-950). It holds the content that
+   * the update starts from: all updates of a query that start from one revision go into it.
    *
    * @param reader the transaction the item was read with
    * @param nodeKey the node of the item
