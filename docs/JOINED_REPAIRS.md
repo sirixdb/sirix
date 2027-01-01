@@ -189,6 +189,10 @@ The first count found 488 bytes more in each commit. Every commit makes a new wr
 open containers of a subtree and a set of parked index leaves. Both are made with the first subtree and the first parked leaf now, and
 `WriterStateAllocationBudgetTest` holds that, in the allocation task: in a process where another test mocks the log, Mockito adds 24 bytes to its constructor. A new transaction log takes 7,120 bytes and new hash maintenance 1,904, on the base 7,104 and 1,904; the merge had 7,168 and 2,328.
 
+The branch for overtaken changes gave a reader one flag more, whether its revision was asked for. It was the fifth boolean of the object, which grew from 136 to 144 bytes. The mark
+of a close that has begun was a number with two values; it is a boolean now, and the object has its size back. `ReaderStateAllocationBudgetTest` holds the opening and closing of a
+reader at 2,728 bytes; the base takes 2,736 in the same test.
+
 The second round of the query branch brought 88 bytes more for a scan with empty caches, eight for each page read: the regions of every page had room for the
 kinds of the values, which only a condition on a text asks for (QRY-208). They hang on a reference now that fits into the padding of the object, and take
 24 bytes for a page that is asked. `ValueKindsAllocationBudgetTest` holds the size: 160 bytes before, 152 here and on the base.

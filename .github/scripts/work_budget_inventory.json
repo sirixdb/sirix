@@ -1,6 +1,7 @@
 {
   "sirix-core": [
     "io.sirix.access.trx.node.ReaderAdmissionAllocationBudgetTest",
+    "io.sirix.access.trx.node.ReaderStateAllocationBudgetTest",
     "io.sirix.access.trx.node.WriterCatalogueHandoffTest",
     "io.sirix.access.trx.node.json.WriterStateAllocationBudgetTest",
     "io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest",

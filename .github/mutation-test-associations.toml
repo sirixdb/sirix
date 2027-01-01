@@ -715,7 +715,7 @@ tests = ["io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.si
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractNodeReadOnlyTrx"
-tests = ["io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.WriteCursorOnFullPageTest", "io.sirix.access.trx.node.SessionCloseDuringReadTest", "io.sirix.access.trx.page.RecordPageGuardOwnershipTest", "io.sirix.page.OverflowDescriptorsOfAPageTest", "io.sirix.axis.temporal.HistoryWalkOriginTest"]
+tests = ["io.sirix.access.trx.node.ReaderStateAllocationBudgetTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.WriteCursorOnFullPageTest", "io.sirix.access.trx.node.SessionCloseDuringReadTest", "io.sirix.access.trx.page.RecordPageGuardOwnershipTest", "io.sirix.page.OverflowDescriptorsOfAPageTest", "io.sirix.axis.temporal.HistoryWalkOriginTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.DescendantCountDiagnostics"
