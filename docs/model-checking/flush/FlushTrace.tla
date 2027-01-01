@@ -18,6 +18,7 @@ E(event, B) == l <= Len(Log) /\ Log[l].event.name = event /\ l' = l + 1 /\ B /\ 
 Observed ==
   \/ E("AcquireStart", Is("AcquireStart", AcquireStart))
   \/ E("CoordinatorFails", Is("Submit", Submit /\ f' = "cancel"))
+  \/ E("CoordinatorDies", CoordinatorDies /\ act' = "CoordinatorDies")
   \/ E("Claim", Is("Claim", Claim))
   \/ E("Join", Is("Join", Join /\ ~failed'))
   \/ E("JoinFails", Is("Join", Join /\ failed'))
@@ -34,6 +35,7 @@ Silent ==
   /\ \/ Is("Submit", Submit /\ f' = "insert") \/ Is("Finish", Finish) \/ Is("SubmitWindow", SubmitWindow)
      \/ Is("TakeWindow", TakeWindow) \/ Is("DoWindow", DoWindow) \/ Is("FinishTask", FinishTask)
      \/ Is("TimeOut", TimeOut) \/ Is("GiveUp", GiveUp)
+     \/ (CoordinatorReplaced /\ act' = "CoordinatorReplaced")
      \/ (failed /\ Is("AcquireStart", AcquireStart))
 TSpec == Init /\ l = 1 /\ act = "-" /\ TLCSet(1, 1) /\ [][Observed \/ Silent]_tvars
 

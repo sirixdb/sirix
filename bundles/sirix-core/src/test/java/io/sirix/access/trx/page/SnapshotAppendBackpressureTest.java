@@ -1,9 +1,15 @@
 package io.sirix.access.trx.page;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -23,6 +29,9 @@ final class SnapshotAppendBackpressureTest {
    * ignored the progress would return that much sooner than the assertion allows.
    */
   private static final long PROGRESS_DELAY_MILLIS = 150L;
+
+  /** More than any writer waits here. */
+  private static final long WAIT_NANOS = TimeUnit.SECONDS.toNanos(30);
 
   @Test
   void aSaturatedAppendExecutorBackpressuresWithoutCallerExecution() throws Exception {
@@ -142,6 +151,91 @@ final class SnapshotAppendBackpressureTest {
       executor.shutdownNow();
       assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
     }
+  }
+
+  /**
+   * Every place is taken and no thread of the pool works: as many writers as the pool has threads go
+   * on without a place.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void writersWithoutAPlaceGoOnInTheNumberOfThreadsOfThePool(final int parallelism) throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(parallelism, 1);
+    final long stallTimeoutNanos = TimeUnit.SECONDS.toNanos(60);
+    try (final ExecutorService next = Executors.newSingleThreadExecutor()) {
+      while (executor.availableAdmissions() > 0) {
+        assertTrue(executor.acquireAdmissionUntilProgressStalls(stallTimeoutNanos));
+      }
+      for (int writer = 0; writer < parallelism; writer++) {
+        assertFalse(executor.acquireAdmissionUntilProgressStalls(stallTimeoutNanos));
+      }
+      final Future<Boolean> waiting =
+          next.submit(() -> executor.acquireAdmissionUntilProgressStalls(stallTimeoutNanos));
+      try {
+        assertThrows(TimeoutException.class, () -> waiting.get(1, TimeUnit.SECONDS), "one writer more than threads");
+      } finally {
+        executor.releaseTurnWithoutPlace();
+      }
+      assertFalse(waiting.get(10, TimeUnit.SECONDS));
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  /**
+   * A place that is free goes to the writer that asks, also when another one goes on without a place.
+   */
+  @Test
+  void aFreePlaceIsTakenBeforeAWriterGoesOnWithout() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
+      assertFalse(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
+      executor.releaseUnassignedAdmission();
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  /**
+   * Behind a thread that works, the places go to the writers in the order in which they came. Each
+   * round frees a place 200 milliseconds after the first writer came and 100 after the second. The
+   * machine may stop a writer at a bad moment, so a few rounds may end otherwise.
+   */
+  @Test
+  void placesGoToTheWritersInTheirOrder() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    final CountDownLatch release = new CountDownLatch(1);
+    int inOrder = 0;
+    try (final ExecutorService writers = Executors.newFixedThreadPool(2)) {
+      submit(executor, task(() -> await(release)));
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
+      for (int round = 0; round < 20; round++) {
+        final Future<Boolean> first = writers.submit(() -> executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
+        Thread.sleep(100L);
+        final Future<Boolean> second = writers.submit(() -> executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
+        Thread.sleep(100L);
+        executor.releaseUnassignedAdmission();
+        while (!first.isDone() && !second.isDone()) {
+          Thread.onSpinWait();
+        }
+        if (first.isDone()) {
+          inOrder++;
+        }
+        executor.releaseUnassignedAdmission();
+        assertTrue(first.get(10, TimeUnit.SECONDS));
+        assertTrue(second.get(10, TimeUnit.SECONDS));
+      }
+    } finally {
+      release.countDown();
+      executor.shutdownNow();
+    }
+    assertTrue(inOrder >= 16, "rounds in which the first writer got the place, of 20: " + inOrder);
   }
 
   @Test

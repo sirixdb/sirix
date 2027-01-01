@@ -58,8 +58,8 @@ public final class ModelTrace {
    */
   public static void write(final String model, final String name, final List<Map<String, Object>> events)
       throws IOException {
-    final Path directory =
-        Files.createDirectories(Path.of(System.getenv("SIRIX_MODEL_TRACES")).resolve(model).resolve("traces"));
+    final Path file = file(model, name);
+    Files.createDirectories(file.getParent());
     final List<String> lines = new ArrayList<>(events.size());
     int number = 0;
     for (final Map<String, Object> event : events) {
@@ -67,7 +67,18 @@ public final class ModelTrace {
       append(line, event);
       lines.add(line.append('}').toString());
     }
-    Files.write(directory.resolve(name + ".ndjson"), lines);
+    Files.write(file, lines);
+  }
+
+  /**
+   * Where {@link #write(String, String, List)} writes a trace.
+   *
+   * @param model the model the trace belongs to
+   * @param name the name of the trace
+   * @return the file
+   */
+  public static Path file(final String model, final String name) {
+    return Path.of(System.getenv("SIRIX_MODEL_TRACES")).resolve(model).resolve("traces").resolve(name + ".ndjson");
   }
 
   /**
