@@ -11,7 +11,7 @@ that, what the repair costs, and why it is a flag in the path summary.
 | Route | Before | Now |
 |---|---|---|
 | Scan (interpreter) | right | right, unchanged |
-| CAS index | right, by a check for each result | right; leaves a repeated name to the scan before it reads the index |
+| CAS index | right, by a check for each result | right; leaves a repeated name to the scan before it reads the index. A lookup that only chooses elements for a loop needs no flag, because the loop still tests its condition |
 | PATH and NAME index | wrong below a repeated name | the same |
 | Vectorized executor: sum, avg, min, max, filter, group, sort | wrong | leaves the query to the scan if one of its names is repeated anywhere in the document |
 | Projection index | wrong | the same |
@@ -94,6 +94,27 @@ members ([TXN-914](../spec/TXN-transactions-durability.md#txn-914--who-sets-the-
 left is the first insert of a transaction into an object that was stored before, in a path class that other objects have.
 It reads the names of the members once, straight from the page that the insert has changed, without a cursor and without an
 object for each. A second insert into the same object reads them once more and keeps the classes; after that none is read.
+
+Instructions, counted with cachegrind, before the flag and with it. C1 is the first compiler of the JVM, which gives the same
+count in each run.
+
+| Write | Members of the object | Before | With the flag | |
+|---|---:|---:|---:|---:|
+| `insert json` by a query, for each object | 10 | 1,952,663 | 1,955,260 | +0.13 % |
+| | 200 | 38,744,807 | 36,849,685 | −4.9 %, whole run +0.16 % |
+| | 10,000 | 4,139,708,678 | 4,035,573,187 | −2.5 % |
+| a new object filled member by member, for each member | 30,000 | 100,926 | 101,870 | +0.9 % |
+| import, for each record | 10 | 747,427 | 752,318 | +0.65 % |
+| parallel import, for each record | 10 | 418,411 | 428,627 | whole run +0.26 % |
+
+An insert by a query has looked the name up already, so it reads no member.
+
+Allocation: 66 bytes for each new path class of a transaction. An insert, an import and a commit allocate as much as before.
+
+### The price of the look
+
+The optimising compiler (C2), steady state, for each member that is read: 202 instructions in an object of 200 members, 270
+in one of 10. No page is read.
 
 ### An object that spreads over more pages than the insert changes
 
