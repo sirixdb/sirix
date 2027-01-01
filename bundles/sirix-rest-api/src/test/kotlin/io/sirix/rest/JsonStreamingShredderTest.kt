@@ -21,6 +21,7 @@ import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.json.JsonNodeTrx
+import io.sirix.spec.Verifies
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.service.json.serialize.JsonRecordSerializer
@@ -29,8 +30,8 @@ import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import java.util.concurrent.ExecutionException
@@ -566,25 +567,21 @@ class JsonStreamingShredderTest {
     inner class RobustnessTests {
         
         @Test
-        @DisplayName("Empty input should not throw")
-        fun testEmptyInputDoesNotThrow() {
-            // Empty input will result in no nodes, but shouldn't crash
-            assertDoesNotThrow {
-                Databases.createJsonDatabase(DatabaseConfiguration(databaseDirectory))
-                val database = Databases.openJsonDatabase(databaseDirectory)
-                database.use {
-                    database.createResource(ResourceConfiguration.Builder("empty").build())
-                    val manager = database.beginResourceSession("empty")
-                    manager.use {
-                        val wtx = manager.beginNodeTrx()
-                        wtx.use {
-                            val parser = JsonBodyParser()
-                            val shredder = KotlinJsonStreamingShredder(wtx, parser)
-                            shredder.call().result() // Sync mode returns already-completed Future
-                            // Don't send any data, just end
-                            parser.end()
-                        }
+        @DisplayName("TXN-922: a body without a value is refused, and nothing of it can be committed")
+        @Verifies("TXN-922")
+        fun aBodyWithoutAValueIsRefused() {
+            Databases.createJsonDatabase(DatabaseConfiguration(databaseDirectory))
+            Databases.openJsonDatabase(databaseDirectory).use { database ->
+                database.createResource(ResourceConfiguration.Builder("empty").build())
+                database.beginResourceSession("empty").use { session ->
+                    session.beginNodeTrx().use { wtx ->
+                        val parser = JsonBodyParser()
+                        KotlinJsonStreamingShredder(wtx, parser).call()
+                        assertThrows(IllegalArgumentException::class.java) { parser.end() }
+                        assertTrue(wtx.moveToDocumentRoot())
+                        assertFalse(wtx.hasFirstChild())
                     }
+                    assertEquals(0, session.mostRecentRevisionNumber)
                 }
             }
         }
