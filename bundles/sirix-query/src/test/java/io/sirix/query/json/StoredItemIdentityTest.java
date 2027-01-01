@@ -190,6 +190,37 @@ final class StoredItemIdentityTest {
   }
 
   @Test
+  @DisplayName("the members of an object by position, in any order, and past the last one")
+  void membersByPosition() {
+    final JsonDBObject item = (JsonDBObject) collection.getDocument("r");
+    final List<String> names = List.of("a", "b", "n");
+    for (final int index : new int[] {1, 2, 0, 2, 2, 1, 0}) {
+      assertEquals(new QNm(names.get(index)), item.name(index));
+      assertEquals(item.get(new QNm(names.get(index))), item.value(index));
+      assertNull(item.name(3));
+      assertNull(item.value(7));
+    }
+    item.remove(new QNm("a"));
+    assertEquals(new QNm("a"), item.name(0));
+    assertEquals(new QNm("b"), item.name(1));
+  }
+
+  @Test
+  @DisplayName("the members of an object of the writer by position follow its changes")
+  void membersOfTheWriterByPosition() {
+    final var session = ((JsonDBObject) collection.getDocument("r")).getResourceSession();
+    try (JsonNodeTrx writer = session.beginNodeTrx()) {
+      final JsonDBObject item = object(writer, collection);
+      assertEquals(new QNm("b"), item.name(1));
+      object(writer, collection).remove(new QNm("a"));
+      assertEquals(new QNm("n"), item.name(1));
+      assertEquals("1", item.value(1).toString());
+      assertNull(item.name(2));
+      writer.rollback();
+    }
+  }
+
+  @Test
   @DisplayName("comparing and hashing move no cursor")
   void comparingMovesNoCursor() {
     final var session = ((JsonDBObject) collection.getDocument("r")).getResourceSession();

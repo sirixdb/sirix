@@ -20,7 +20,6 @@ import io.sirix.axis.temporal.PreviousAxis;
 import io.sirix.node.NodeKind;
 import io.sirix.query.StructuredDBItem;
 import io.sirix.settings.Fixed;
-import io.sirix.query.stream.json.SirixJsonStream;
 import io.sirix.query.stream.json.TemporalSirixJsonObjectStream;
 import io.sirix.service.json.JsonNumber;
 import org.jspecify.annotations.Nullable;
@@ -71,9 +70,14 @@ public final class JsonDBObject extends AbstractItem
   private final JsonDBCollection collection;
 
   /**
-   * The factory to create new JSON items.
+   * Where the last member asked for by position is, so that the next position is one move away. Like
+   * {@link #fields} only kept for an item of a reader, and made when it is needed: most objects are
+   * never asked by position. Immutable, so that a position and a key always belong together.
    */
-  private final JsonItemFactory jsonItemFactory;
+  private @Nullable Member lastMember;
+
+  private record Member(int index, long nodeKey) {
+  }
 
   /**
    * Read-only field values memoized on first successful lookup. Writers bypass this map; see
@@ -143,7 +147,6 @@ public final class JsonDBObject extends AbstractItem
     firstChildKey = this.rtx instanceof JsonNodeTrx
         ? MUTABLE_FIRST_CHILD
         : this.rtx.getFirstChildKey();
-    jsonItemFactory = JsonItemFactory.INSTANCE;
   }
 
   @Override
@@ -554,6 +557,7 @@ public final class JsonDBObject extends AbstractItem
    */
   public void clearMemo() {
     childCount = -1L;
+    lastMember = null;
     if (fields != null) {
       fields.clear();
     }
@@ -636,7 +640,7 @@ public final class JsonDBObject extends AbstractItem
           // leaves, JsonDBObject/JsonDBArray for the structural pair). Do NOT descend into the
           // first child here — that would unwrap a structural value to its first inner field
           // (the historical "nested object collapses to its first primitive" bug).
-          return jsonItemFactory.getSequence(rtx, collection);
+          return JsonItemFactory.INSTANCE.getSequence(rtx, collection);
         }
       } while (rtx.moveToRightSibling());
     }
@@ -674,34 +678,43 @@ public final class JsonDBObject extends AbstractItem
     return rtx.moveToFirstChild();
   }
 
-  @Override
-  public Sequence value(final IntNumeric intNumericIndex) {
-    moveRtx();
-
-    final int index = intNumericIndex.intValue();
-
-    return getValueSequenceAtIndex(rtx, index);
+  /**
+   * Moves the cursor to a member by its position. Positions that are asked for in ascending order
+   * take two moves each and not a walk from the first member.
+   *
+   * @return {@code false} if the object has no such member, with the cursor on the object
+   */
+  private boolean moveToMember(final int index) {
+    final Member last = lastMember;
+    int current = 0;
+    if (last != null && last.index <= index && rtx.moveTo(last.nodeKey)) {
+      current = last.index;
+    } else if (!enterFirstChild()) {
+      return false;
+    }
+    for (; current < index; current++) {
+      if (!rtx.moveToRightSibling()) {
+        moveRtx();
+        return false;
+      }
+    }
+    // The first member is found as fast without it; the members of a writer can change.
+    if (current > 0 && firstChildKey != MUTABLE_FIRST_CHILD) {
+      lastMember = new Member(current, rtx.getNodeKey());
+    }
+    return true;
   }
 
-  private Sequence getValueSequenceAtIndex(final JsonNodeReadOnlyTrx rtx, final int index) {
-    final var axis = new ChildAxis(rtx);
+  @Override
+  public Sequence value(final IntNumeric intNumericIndex) {
+    return valueAt(intNumericIndex.intValue());
+  }
 
-    for (int i = 0; i < index && axis.hasNext(); i++) {
-      axis.nextLong();
-    }
-
-    if (axis.hasNext()) {
-      axis.nextLong();
-
-      // iter#32 Phase 4 — same rule as {@link #get(QNm)} above: legacy OBJECT_KEY has been
-      // deleted, the cursor sits on a fused OBJECT_NAMED_* record that IS the value (inline
-      // primitive for leaf kinds or the OBJECT/ARRAY pair itself for the structural kinds).
-      // JsonItemFactory handles the dispatch — descending into the first child here would
-      // collapse a structural value to its first inner field.
-      return jsonItemFactory.getSequence(rtx, collection);
-    }
-
-    return null;
+  private @Nullable Sequence valueAt(final int index) {
+    // The cursor sits on a fused OBJECT_NAMED_* record that IS the value, see lookupField.
+    return moveToMember(index)
+        ? JsonItemFactory.INSTANCE.getSequence(rtx, collection)
+        : null;
   }
 
   @Override
@@ -709,10 +722,7 @@ public final class JsonDBObject extends AbstractItem
     if (index < 0) {
       throw new IllegalArgumentException();
     }
-
-    moveRtx();
-
-    return getValueSequenceAtIndex(rtx, index);
+    return valueAt(index);
   }
 
   @Override
@@ -731,13 +741,7 @@ public final class JsonDBObject extends AbstractItem
 
   @Override
   public QNm name(IntNumeric numericIndex) {
-    if (numericIndex.intValue() < 0) {
-      throw new IllegalArgumentException();
-    }
-
-    moveRtx();
-
-    return getNameAtIndex(rtx, numericIndex.intValue());
+    return name(numericIndex.intValue());
   }
 
   @Override
@@ -745,28 +749,9 @@ public final class JsonDBObject extends AbstractItem
     if (index < 0) {
       throw new IllegalArgumentException();
     }
-
-    moveRtx();
-
-    return getNameAtIndex(rtx, index);
-  }
-
-  private QNm getNameAtIndex(final JsonNodeReadOnlyTrx rtx, final int index) {
-    final var axis = new ChildAxis(rtx);
-
-    try (final var stream = new SirixJsonStream(axis, collection)) {
-      int i = 0;
-      while (i < index && stream.next() != null) {
-        i++;
-      }
-      final var jsonItem = (JsonDBItem) stream.next();
-
-      if (jsonItem != null) {
-        return jsonItem.getTrx().getName();
-      }
-
-      return null;
-    }
+    return moveToMember(index)
+        ? rtx.getName()
+        : null;
   }
 
   private long childCount() {

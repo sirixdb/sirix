@@ -1289,7 +1289,7 @@ Which one of 0 and `-0.0` is the minimum or maximum is open, as the specificatio
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`writerOn`; [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBItem.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`applyUpdates`
-- **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java); [JsonUpdatesModelTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesModelTest.java) (random updates against a model); [SirixQueryContextFailedApplyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/SirixQueryContextFailedApplyTest.java)
+- **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java); [JsonUpdatesModelTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesModelTest.java) (random updates against a model); [ObjectMemberPositionWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/ObjectMemberPositionWorkBudgetTest.java) (clause 7); [SirixQueryContextFailedApplyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/SirixQueryContextFailedApplyTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. Clause 3 awaits the maintainer's review. The other way would be to let one of the two revisions win, which is what happened before and lost the updates of the other one without a word.
 
@@ -1308,6 +1308,9 @@ object without members is no update, and a query without an update adds no revis
    MUST have no effect. It MUST NOT change anything else.
 5. An inserted member whose value is the empty sequence is stored as null, which is what the same object prints.
 6. A query that fails MUST change nothing: no revision is added, and the newest one has its content.
+7. The work of an update of one member of an object of a committed revision MUST grow at most in proportion to the
+   number of its members. The names and the values of such an object can therefore be read by position, one after the
+   other, with a constant number of moves of the cursor for each.
 
 ### QRY-951 — A stored array or object is one item, whoever reads it
 
@@ -1417,7 +1420,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexFormsTest`; `IndexKeysTest`; `IndexRouteWorkBudgetTest` | partial |
 | QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
 | QRY-942 | `CASMomentDifferentialTest`; `CASKeySerializerEdgeCaseTest.keysAgreeWithTheValues` | partial |
-| QRY-950 | `JsonUpdatesTest`; `JsonUpdatesModelTest`; `SirixQueryContextFailedApplyTest` | partial |
+| QRY-950 | `JsonUpdatesTest`; `JsonUpdatesModelTest`; `ObjectMemberPositionWorkBudgetTest`; `SirixQueryContextFailedApplyTest` | partial |
 | QRY-951 | `StoredItemIdentityTest`; `StoredItemComparisonAllocationBudgetTest`; `JsonUpdatesTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
