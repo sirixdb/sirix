@@ -273,11 +273,13 @@ because there is one format and no reader for an older one.
 
 | Repair | What it changes | Price of leaving it out |
 |---|---|---|
-| Names of a path class (requirement 504 of its format chapter; `5bab23e2a`, `aa0a669c5`) | The record of a path class stores −1 for a part that its name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Wrong answers stay where names collide. After a reopen `<p:a xmlns:p="f5a5a608" y="1"><b/></p:a>` has the path `{f5a5a608}b`: `count(//b)`, the path index and the value index find nothing. The same for `<Aa:BB xmlns:Aa="u"/>`, whose two parts have one hash. Of 32 tests of that branch 12 fail here with such answers |
+| Names of a path class (requirement 504 of its format chapter; `5bab23e2a`, `aa0a669c5`) | The record of a path class stores −1 for a part that its name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Wrong answers stay where names collide. After a reopen `<p:a xmlns:p="f5a5a608" y="1"><b/></p:a>` has the path `{f5a5a608}b`: `count(//b)`, the path index and the value index find nothing. The same for `<Aa:BB xmlns:Aa="u"/>`, whose two parts have one hash. Of 35 tests of that branch 15 fail here with such answers, three of them queries |
 | The name `xs:untyped` (requirement 505 there; `5c9e1093f`) | It is entered once when a resource is made, not counted again by each commit | Each commit of an XML resource writes five or six pages for nothing: 9 instead of 4 pages and 2,211 instead of 826 bytes for the change of one text (counted there, sliding snapshot, 5 names) |
 
 Recommended: take both before 1.0. A trial merge of them with this line, kept apart and not pushed, compiles; where both sides let a
-renamed name go after its path class had changed, one of the two calls stays. On it the loss proof of that branch and its tests for colliding names ran; the results stand in the last section of [tests](#tests).
+renamed name go after its path class had changed, one of the two calls stays. On it these ran without a failure: the loss proof
+(68 histories, each step stopped at every write, opened again and compared in each revision, over reverts, truncations and all four versioning types), and 169 tests of colliding names,
+renames, copied histories, imports and the value page.
 
 ## Open
 
