@@ -31,6 +31,7 @@ Two of the branches went on after their merge. These heads are in:
 | `ad8a9d050` | `claude/sirixdb-writer-faults-xetkco`, `d5add40da` | No file: that branch took over the rule of this one for a waiting flush (TXN-708) |
 | `6b0995c1e` | `claude/sirixdb-1-0-faults-ssyveq`, `6e4e0d771c` | Metadata of a store that another process truncated, members repeated in one object, and a comparison of warm caches with a fresh process ([what a process remembers](TRUNCATION_CACHES.md)) |
 | `8bb81037a` | `claude/sirixdb-writer-flush-threads-lu6qud`, `e3c9e5e27c`; it contains the writer branch | A writer that finds no place for its flush writes it itself (TXN-708, clause 4) |
+| `da8ebbc89` | `claude/sirixdb-1-0-faults-ssyveq`, `fc570cad77` | A truncation forgets the revision list of its own resource only; a lookup sorts parents only if they do not ascend |
 
 The sixth branch is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
@@ -51,8 +52,10 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | `b9cfabfa3` | the test of `6d2b19647` | A path summary of a revision number that was given again; the repair was here already, see below |
 | `d95551b47` | `fc8145ac5` | `following` and `preceding` from an attribute (QRY-810) |
 | `1c4a1f614` | `147a1f050` | A JSON document node is printed as its value (QRY-811) |
+| `6f3d8ea14`, `d9a923cb9`, `408ecef4a` | `ebb840a31`, `d94bfc629`, `a5fdfcbe6` | Less code and more tests for it |
+| `5c4816dec`, `cebc92d1b` | `f4b944e89`, `bed81d334` | An insert position that an update over REST cannot have is answered 400 (REST-229) |
 
-With them the branch is in up to `147a1f050`, but for the [two changes of stored bytes](#two-changes-of-stored-bytes), and #1679 is covered.
+With them the branch is in up to `a5fdfcbe6`, but for the [two changes of stored bytes](#two-changes-of-stored-bytes), and #1679 is covered.
 
 `main` at `aa29328a93` is merged behind them. It had taken the first part of the XML branch as one squashed commit (#1744), and the rights of a query at the place where the engine writes
 (#1749). The merge was made against the original commits of #1744, whose last tree is that of the squash, so that only what one side changed afterwards met: 13 files instead of 71.
@@ -88,7 +91,7 @@ With them the branch is in up to `147a1f050`, but for the [two changes of stored
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
 (#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used three
-times: on `main` it is the rights of a query and stays so. The content of an XML document over REST is REST-227, as on `main`, and the turns of the writers are REST-228.
+times: on `main` it is the rights of a query and stays so. The content of an XML document over REST is REST-227, as on `main`, the turns of the writers are REST-228, and the insert positions of an update REST-229.
 
 ## Found while they met
 
