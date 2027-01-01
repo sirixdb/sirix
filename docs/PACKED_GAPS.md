@@ -180,7 +180,7 @@ What is allocated belongs to the pages that the writer changes; the change of th
 | remove from 1,000, gaps to 1,000 | 35.78 M → 35.28 M | 1,203,456 → 1,018,460 | 37,169 → 34,391 | 199,743 → 193,118 |
 | remove from 650, gaps to 1,000 | 27.00 M → 27.10 M | 909,528 → 722,434 | 23,102 → 22,302 | 169,571 → 171,027 |
 
-The mean of 288 commits after as many others, each with one key for every list; the keys come back in turn, so that the lists keep their length. Two runs of the same case differ by up to
+The mean of 288 commits after 240 others, each with one key for every list; the keys come back in turn, so that the lists keep their length. Two runs of the same case differ by up to
 2 %, because the compiler does not inline the same calls each time. So the last row, 0.4 % more instructions, is no more than equal; an earlier run of it gave 0.7 % less.
 
 Writing the keys of 20, 200 and 2,000 live names takes 2,638, 36,568 and 603,890 instructions instead of 8,733, 103,463 and 1,338,385, and 200, 1,640 and 16,072
