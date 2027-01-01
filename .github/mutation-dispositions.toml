@@ -4211,3 +4211,17 @@ justification = """Same result; differs only at a single boundary input by at mo
 position that is exactly the end of the shortened block: the mutant shifts one more word, which lies behind
 that end. There the array has free bytes only (splice asks for sixteen of them), and the next block or the
 move of all blocks writes over them before anything reads them."""
+
+[[mutant]]
+class = "io.sirix.index.hot.PackedGaps"
+method = "cut"
+descriptor = "([BIIIIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [98]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "75d9e062be437a8643d1837dbae8413c2715f5d1"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a loop
+position that is exactly the end of the longer block: the mutant shifts one more word, which lies behind
+that end. There the array has free bytes only (splice asks for sixteen of them), and the next block or the
+move of all blocks writes over them before anything reads them."""
