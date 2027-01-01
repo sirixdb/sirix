@@ -347,7 +347,8 @@ public final class LossSearch {
         + checker.comparedIndexes + " diffs=" + checker.comparedDiffs + " recorded=" + checker.comparedRecordedDiffs + " recordedRefused="
         + checker.refusedRecords + " travels=" + checker.comparedTravels + " columnsStored="
         + checker.columns.stored + " columns=" + checker.columns.built + " columnValues=" + checker.columns.values
-        + " projections=" + checker.servedProjections
+        + " xmlTexts="
+        + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " projections=" + checker.servedProjections
         + " stale=" + checker.staleProjections;
   }
 

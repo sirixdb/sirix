@@ -31,6 +31,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.axis.AbstractTemporalAxis;
 import io.sirix.axis.AncestorAxis;
 import io.sirix.axis.BatchDescendantAxis;
@@ -141,6 +142,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   long comparedTravels;
   /** The values that pages hold as columns too. */
   final Columns columns = new Columns();
+  final XmlText xmlText = new XmlText();
   long comparedRecordedDiffs;
   long refusedRecords;
 
@@ -207,6 +209,11 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     if (head > 0) {
       nodeHistories();
       travels();
+      for (int i = 0; !json && i < 8 && !SKIP.contains("xmltext"); i++) {
+        xmlText.check((XmlResourceSession) session, i == 0
+            ? head
+            : 1 + random.nextInt(head));
+      }
       for (int i = 0; json && i < 10; i++) {
         columns.check((JsonResourceSession) session, i == 0
             ? head
