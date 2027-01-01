@@ -1058,6 +1058,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `HOTNodeLookupAllocationTest` (CONV-310) | the routing of a key through an indirect HOT page, for one, two and four bytes per partial key, with and without a gather of key bytes | drained top tier: the search's vectors exist only in top-tier code |
 | `sirix-core` `HOTLeafCodecAllocationTest` | the leaf writer and the cached leaf lookup | drained top tier: the class's other bounds are those of the former slot form, counted in top-tier code |
 | `sirix-query` `StoredDateTimeAllocationBudgetTest` | the fixed-layout primitive parse, a repeated stored field cast | no top tier |
+| `sirix-query` `RootArrayGateAllocationBudgetTest` | the repeated shape checks of compared fields and of a live writer's root | no top tier |
 | `sirix-query` `BitemporalLoaderBudgetTest` | canonical event parsing, the interval replacement/read/write cycle | no top tier |
 
 ### CONV-307 — Evidence manifest and its freshness check
@@ -1609,7 +1610,9 @@ first two divide the index tree. Outside it, `storage` includes the package tree
 all four MUST supply test results and execution data. The other platforms keep the two complementary
 filters `index` and `non-index`, with the heavy tests excluded. The `index` filter includes the
 `io.sirix.index`, `io.sirix.axis`, `io.sirix.diff` and `io.sirix.settings` package trees;
-`non-index` takes the complement. All four trees run on every eligible pull request on Linux x86,
+`non-index` takes the complement. The compiled-class check MUST independently verify this ownership
+for every class, including nested classes and descendant packages, and reject a wrong owner even
+when the partition remains disjoint and complete. All four trees run on every eligible pull request on Linux x86,
 Linux arm64 and Windows, and on macOS for `main`, release branches and nightly.
 
 The isolated test tasks of `sirix-core`, which the partition by `coreTestLane` does not cover, MUST

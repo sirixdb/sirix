@@ -67,9 +67,9 @@ column 0:    /[]/id     as numeric long
 column 1:    /[]/price  as numeric long
 ```
 
-These are the actual Sirix projection paths, not JSONPath shorthand. `/[]`
-selects each top-level array item as a record root, and each column path is
-absolute from the document root.
+These are the actual Sirix projection paths, not JSONPath shorthand. In this example `/[]`
+selects the records under the [array membership rules](PROJECTION_INDEXES.md#array-record-membership),
+and each column path is absolute from the document root.
 
 The following node keys are illustrative, but they show the important
 relationships:

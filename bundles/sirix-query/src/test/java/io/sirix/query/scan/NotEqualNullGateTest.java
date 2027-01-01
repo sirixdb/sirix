@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -106,5 +107,20 @@ public final class NotEqualNullGateTest {
     // And that it discriminates by COLUMN: "dense" never holds a null, so `!=` over it is safe.
     withExecutor(executor -> assertTrue(executor.acceptsPredicate(SOURCE, new PredicateNode.NumCmp("dense", "ne", 7L)),
         "`dense != 7` has no null rows to disagree about and must be served"));
+  }
+
+  @Test
+  void aComparisonThatFollowsAnotherIsAskedAsWell() {
+    final PredicateNode dense = new PredicateNode.NumCmp("dense", "eq", 7L);
+    final PredicateNode nullable = new PredicateNode.NumCmp("nullable", "ne", 7L);
+    withExecutor(executor -> {
+      assertFalse(executor.acceptsPredicate(SOURCE, new PredicateNode.And(List.of(dense, nullable))),
+          "a conjunction must be left to the document if any of its comparisons disagrees about null");
+      assertFalse(
+          executor.acceptsPredicate(SOURCE,
+              new PredicateNode.Or(List.of(new PredicateNode.NumCmp("nullable", "eq", 8L), nullable))),
+          "a disjunction over one field must be left to the document if any of its comparisons disagrees about null");
+      assertTrue(executor.acceptsPredicate(SOURCE, new PredicateNode.And(List.of(dense, dense))));
+    });
   }
 }

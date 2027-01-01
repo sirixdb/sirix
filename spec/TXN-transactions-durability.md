@@ -2021,6 +2021,57 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
    rename. Restricted definitions incur a document subtree walk only if their matching class membership
    changes. The implementation MUST NOT retain a list of the document records.
 
+### TXN-914 — JSON array projection membership and maintenance
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
+- **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`; [RootArrayGateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateWorkBudgetTest.java); [RootArrayGateAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateAllocationBudgetTest.java); [LiveWriterArrayFieldRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldRegressionTest.java); [LiveWriterArrayFieldPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldPropertyTest.java); [PathSummaryArrayChildPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/PathSummaryArrayChildPropertyTest.java); [TimedCommitRootCheckTest.java](../bundles/sirix-query/src/test/java/io/sirix/access/trx/node/TimedCommitRootCheckTest.java)
+- **Evidence class:** code+test (source inspection and focused execution)
+- **Gap/note:** The explicit abandonment route for an unsupported maintenance operation is not exercised by these histories.
+
+A JSON projection whose root path selects array elements MUST contain precisely one row for each
+direct element of each matching array, in document order. Scalar, null and nested array
+elements contribute rows with no declared fields present. Descendants of those elements and
+the matching array container itself do not contribute additional rows. A missing or differently
+typed field of an object follows the existing column presence and representability rules. If no array matches, the projection is empty or unavailable.
+
+Every committed revision MUST satisfy this rule independently of the mutation route or versioning
+type. In particular, replacing a matching array or its elements, moving a subtree and renaming an
+ancestor MUST preserve the membership rule. Arrays containing both objects and other kinds of
+elements MUST remain maintainable. A query whose source semantics cannot be answered completely
+from the maintained rows, including the document route’s error semantics, MUST use the document.
+In particular, applying `[]` to a non-array document selects no rows: an aggregate MUST NOT
+read a same-named field on that document's object root. Comparing an array-valued field as a
+scalar MUST preserve the document engine's atomization error, even when no scalar row matches.
+Mixed element kinds alone MUST NOT invalidate the projection. Field path classes outside the
+selected array cannot supply values to its rows. Each live field path class links to a live
+parent path class or to the synthetic document root (key 0). A missing or negative parent
+of a live path class is inconsistent persistent state. An array path class uses the canonical
+synthetic array name and is unique under its parent. Exact array-child lookup preserves the
+path-summary cursor.
+
+If the writer cannot establish correct maintenance for a supported document, the projection MUST
+be marked unavailable from that revision onward, with a diagnostic and an explicit rebuild route.
+The document edit and commit MUST succeed. Genuine inconsistent persistent state remains an error.
+Previously committed revisions retain their own projection state.
+
+Whether the source is an array, and whether a compared field holds arrays, is decided once for each
+committed revision. A repeated query over the same source and fields MUST NOT allocate or read a record
+for these checks. The first query with comparisons reads what they ask of the revision, the shapes and
+names of all compared fields and the kind of the root, with one read transaction. A live writer decides the kind of its root again after a change, a rollback or a
+revert, and not between two queries without one.
+
+A query over the uncommitted state of a live writer MUST give the document's answer or the document's
+error. The projection answers it only without a comparison, and only when its columns represent every
+value: which fields hold arrays or nulls is known for committed revisions alone. Everything else MUST
+reach the document over the same transaction; it MUST NOT fail, and MUST NOT ask for the path summary
+of a revision that does not exist yet. The writer's cursor moves for the kind of the root only under
+the transaction's lock, and returns before the lock is released. The kind is kept only when the
+mutation sequence is the same before and after it was read, so that a timed commit on another thread
+neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
+
 ## Conditional write preconditions (TXN-311)
 
 `R` is the token revision, `head` the head revision the writer is based on, and
@@ -2217,3 +2268,4 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
 | TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
+| TXN-914 | See [TXN-914 verification](#txn-914--json-array-projection-membership-and-maintenance). | partial |

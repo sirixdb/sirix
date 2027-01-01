@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class JsonIdentityIndexOracle {
   private JsonIdentityIndexOracle() {}
 
-  private static IndexDef projection() {
+  static IndexDef projection() {
     return IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
         List.of(parse("/[]/Aa", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
   }
@@ -167,7 +167,7 @@ final class JsonIdentityIndexOracle {
     memberships.computeIfAbsent(path.toString(), ignored -> new LongOpenHashSet()).add(nodeKey);
   }
 
-  private static void assertProjection(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
+  static void assertProjection(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
     final LongArrayList expected = new LongArrayList();
     original.moveToDocumentRoot();
     if (original.moveToFirstChild() && original.getKind() == NodeKind.ARRAY && original.moveToFirstChild()) {
