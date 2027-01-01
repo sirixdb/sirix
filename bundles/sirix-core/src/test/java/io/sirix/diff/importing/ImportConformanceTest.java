@@ -79,6 +79,32 @@ final class ImportConformanceTest {
     }
   }
 
+  /** Each pair holds one element with the same id whose names are bound to other namespaces. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      textBlock = """
+          # the default namespace: another one, none any more, one where none was
+          <l><p xmlns="urn:1" id="1">a</p></l> | <l><p xmlns="urn:2" id="1">a</p></l>
+          <l><p xmlns="urn:1" id="1">a</p></l> | <l><p id="1">a</p></l>
+          <l><p id="1">a</p></l> | <l><p xmlns="urn:1" id="1">a</p></l>
+          # none, said by a declaration: on an element that is kept and on a new one
+          <l><p xmlns="urn:1" id="1">a</p></l> | <l><p xmlns="" id="1">a</p></l>
+          <l id="1"/> | <l id="1"><p xmlns="">a</p></l>
+          <l xmlns="urn:1" id="1"/> | <l xmlns="urn:1" id="1"><p xmlns="">a</p></l>
+          # a prefix of the element, without and with an attribute that uses it
+          <l><m:p xmlns:m="urn:1" id="1">a</m:p></l> | <l><m:p xmlns:m="urn:2" id="1">a</m:p></l>
+          <l><m:p xmlns:m="urn:1" id="1" m:b="x">a</m:p></l> | <l><m:p xmlns:m="urn:2" id="1" m:b="x">a</m:p></l>
+          # the element leaves the prefix to an attribute, and takes it from one
+          <l><m:p xmlns:m="urn:1" id="1">a</m:p></l> | <l><p xmlns:m="urn:2" id="1" m:b="x">a</p></l>
+          <l><p xmlns:m="urn:1" id="1" m:b="x">a</p></l> | <l><m:p xmlns:m="urn:2" id="1">a</m:p></l>
+          # element and attribute exchange their prefixes, and two attributes do
+          <l><m:p xmlns:m="urn:1" xmlns:n="urn:2" id="1" n:b="x">a</m:p></l> | <l><n:p xmlns:n="urn:1" xmlns:m="urn:2" id="1" m:b="x">a</n:p></l>
+          <l><p xmlns:m="urn:1" xmlns:n="urn:2" id="1" m:b="x" n:b="y">a</p></l> | <l><p xmlns:n="urn:1" xmlns:m="urn:2" id="1" n:b="x" m:b="y">a</p></l>
+          """)
+  void anImportStoresNamesThatAreBoundAnew(final String stored, final String imported) throws IOException {
+    anImportThatMatchesByAnIdAttributeEnds(stored, imported);
+  }
+
   /** JAPI-310: both input forms name the durable revision and keep prior revisions readable. */
   @Test
   void aFileImportAnswersWithItsStoredRevision() throws IOException {
