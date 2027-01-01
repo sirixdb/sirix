@@ -138,7 +138,7 @@ SUMMARY_MUTANT_LIMIT = 100
 # parts at most. The measurements behind both numbers are in the requirement.
 PART_LINES = 400
 # Modules whose mutants cost more: every test of the REST module sends HTTP requests.
-MODULE_PART_LINES = {'sirix-rest-api': 200}
+MODULE_PART_LINES = {'sirix-rest-api': 100}
 PART_LIMIT = 64
 PART_FILE = 'part.json'
 # The mutation jobs, by artifact name, and the modules each analyses (CONV-204).

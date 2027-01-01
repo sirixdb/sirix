@@ -1,0 +1,9 @@
+# Bug: REST mutation parts can concentrate test execution work
+
+- Fix / issue: CONV-207's REST part bound, reduced from 200 to 100 changed lines.
+- Symptom: the pre-freeze REST branch's first local part needed 73 minutes 46 seconds for PIT, exceeding the CI mutation deadline of 40 minutes. A successful GitHub [run 52899037040](https://github.com/sirixdb/sirix/actions/runs/52899037040) used 11 minutes 57 seconds on its first part. Machine and selection differ, so this is not a measurement of the branch on GitHub.
+- Trigger: 179 changed lines in the pre-freeze REST part, including streaming JSON and request-wide validation. PIT generated 69 mutants and ran 1,994 mutation tests, 932 of them for the shredder; the earlier GitHub first part generated 55 mutants and ran 298 mutation tests.
+- Root cause: a line bound controls the number of mutants only indirectly. Request-wide code can be covered by many HTTP tests that must execute until one detects a mutant. Test executions per mutant rose from 5.42 to 28.9. The original 200-line bound, calibrated on a different selection, offered too little headroom for this variation.
+- Why tests missed it: the division invariants do not assess the cost of a selected test corpus; small code changes can have a large test-execution cost.
+- Regression test: `DivisionTest.test_the_rest_module_has_parts_of_at_most_100` and `PartRunTest.test_the_matrix_lists_the_parts_of_the_divided_jobs_only` in `test_pr_mutation_parts.py`. The old bound fails the specification's new boundary and matrix cases. The property test still establishes a deterministic partition that includes every changed line exactly once. Every part retains the complete test union and its existing deadline.
+- Lesson: compare test executions per mutant as well as mutants per part when calibrating the mutation lane. See [LESSONS](../LESSONS.md).
