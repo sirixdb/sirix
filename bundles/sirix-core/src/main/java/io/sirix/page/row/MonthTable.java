@@ -16,10 +16,15 @@ package io.sirix.page.row;
 final class MonthTable {
 
   private static final int MONTHS = 120_000;
+  /**
+   * The table has room for every number of these bits and for the one behind it, so that the compiler sees that a month that
+   * is taken with the mask, and the next one, are in the table, and checks neither. The mask changes no month.
+   */
+  private static final int MONTH_MASK = (1 << 17) - 1;
   private static final int LONGEST_MONTH = 31;
 
   /** The digits {@code YYYYMM} in the low six bytes and the low 16 bits of the first day above them. */
-  private static final long[] MONTH = new long[MONTHS];
+  private static final long[] MONTH = new long[MONTH_MASK + 2];
 
   /** The day of the month, counted from 0, as two digits in the highest two bytes. */
   private static final long[] DAY = new long[LONGEST_MONTH + 1];
@@ -75,7 +80,7 @@ final class MonthTable {
    * @param day days since 0000-03-01, from 306 (0001-01-01) to 3,652,364 (9999-12-31)
    */
   static long digitsOfDay(final long day) {
-    final int month = (int) ((day - LATE) * MONTHS_PER_DAY >>> 32);
+    final int month = (int) ((day - LATE) * MONTHS_PER_DAY >>> 32) & MONTH_MASK;
     final long early = MONTH[month];
     final long late = MONTH[month + 1];
     // Of the days only 16 bits are compared: the day is less than 100 days from both months.

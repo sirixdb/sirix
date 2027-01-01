@@ -33,9 +33,13 @@ import org.junit.jupiter.api.parallel.Isolated;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.function.IntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -54,6 +58,9 @@ final class RowReadAllocationBudgetTest {
   private static final int SECOND_FRAME = 200;
   private static final int COPIES = 1_000;
   private static final byte[] TIME = RowRecordFixture.text("2024-02-29T10:11:12Z");
+
+  private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT);
+  private static final DateTimeFormatter MILLIS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT);
 
   @TempDir
   private Path directory;
@@ -151,9 +158,9 @@ final class RowReadAllocationBudgetTest {
     assertNotNull(rows);
     final RowRecord rowRecord = new RowRecord();
     assertTrue(rowRecord.moveTo(rows, 2) > 0);
-    assertEquals(longText, rowRecord.textAsString(StandardCharsets.UTF_8));
+    assertEquals(longText, rowRecord.textAsString());
     assertTrue(rowRecord.moveTo(rows, 1) > 0);
-    assertEquals("", rowRecord.textAsString(StandardCharsets.UTF_8));
+    assertEquals("", rowRecord.textAsString());
     final ThreadMXBean counter = ZeroAllocationBudget.counter();
     texts(rows, rowRecord, counter, true); // what the first round allocates once is not the text's
     final long longOnes = texts(rows, rowRecord, counter, false);
@@ -171,10 +178,10 @@ final class RowReadAllocationBudgetTest {
     int length = 0;
     for (int i = 0; i < COPIES; i++) {
       if (empty && rowRecord.moveTo(rows, 1) > 0) {
-        length += rowRecord.textAsString(StandardCharsets.UTF_8).length();
+        length += rowRecord.textAsString().length();
       }
       if (rowRecord.moveTo(rows, 2) > 0) {
-        length += rowRecord.textAsString(StandardCharsets.UTF_8).length();
+        length += rowRecord.textAsString().length();
       }
     }
     final long bytes = counter.getCurrentThreadAllocatedBytes() - before;
@@ -228,9 +235,19 @@ final class RowReadAllocationBudgetTest {
   /** The texts of an array are compared where they are. */
   @Test
   void aCursorThatComparesTextsOnAPageOfRowsAllocatesNothing() throws Exception {
+    comparesWithoutAllocation(RowReadAllocationBudgetTest::text);
+  }
+
+  /** And so are times, which are stored as numbers: no array is made for the characters. */
+  @Test
+  void aCursorThatComparesTimesOnAPageOfRowsAllocatesNothing() throws Exception {
+    comparesWithoutAllocation(RowReadAllocationBudgetTest::time);
+  }
+
+  private void comparesWithoutAllocation(final IntFunction<String> text) throws Exception {
     final StringBuilder document = new StringBuilder("[");
     for (int i = 0; i < 2_000; i++) {
-      document.append('"').append(text(i)).append("\",");
+      document.append('"').append(text.apply(i)).append("\",");
     }
     final Path file = storeOfRows(document.append("\"last\"]").toString());
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
@@ -244,7 +261,7 @@ final class RowReadAllocationBudgetTest {
       final byte[][] texts = new byte[800][];
       for (int i = 0; i < texts.length; i++) {
         // Every fourth is another text of the same length.
-        texts[i] = text(skipped + i + (i % 4 == 0
+        texts[i] = text.apply(skipped + i + (i % 4 == 0
             ? 1
             : 0)).getBytes(StandardCharsets.UTF_8);
       }
@@ -268,6 +285,19 @@ final class RowReadAllocationBudgetTest {
 
   private static String text(final int number) {
     return "text " + (10_000 + number * 7);
+  }
+
+  /** All five forms on one page. Neighbours have the same form, so that another one of the same length is near. */
+  private static String time(final int number) {
+    final LocalDateTime time = LocalDateTime.of(2024, 2, 28, 22, 50, 59, 998_000_000).plusSeconds(61L * number)
+                                            .plusNanos(number % 1_000 * 1_000_000L);
+    return switch (number / 160 % 5) {
+      case 0 -> time.toLocalDate().plusDays(number).toString();
+      case 1 -> SECONDS.format(time);
+      case 2 -> SECONDS.format(time).replace('T', ' ');
+      case 3 -> SECONDS.format(time) + 'Z';
+      default -> MILLIS.format(time);
+    };
   }
 
   @Test

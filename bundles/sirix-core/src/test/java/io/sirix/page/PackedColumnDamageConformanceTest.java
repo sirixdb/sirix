@@ -18,9 +18,11 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -240,6 +242,75 @@ final class PackedColumnDamageConformanceTest {
     assertTrue(refused > 1_000, "refused " + refused);
   }
 
+  /**
+   * Opening a page does not read its values. So each way to read a time checks the number itself, and says the same as the
+   * others, whatever byte of the body is another one.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"2024-02-29", "2024-02-29T10:11:12", "2024-02-29 10:11:12", "2024-02-29T10:11:12Z",
+      "2024-02-29T10:11:12.345Z"})
+  void everyWayToReadATimeRefusesTheSameNumbers(final String form) {
+    final String[] times = {form.replace("2024-02-29", "0001-01-01"), form, form.replace("2024-02-29", "9999-12-31")};
+    final List<RowRecordFixture> records =
+        PackedColumnFixture.rows(PackedColumnFixture.TEXT, PackedColumnFixture.texts(times));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = PackedColumnConformanceTest.image(records, shapes);
+    final ShapeTable table = shapes.table();
+    int impossible = 0;
+    for (int at = ENVELOPE; at < image.length; at++) {
+      for (int value = 0; value < 256; value++) {
+        final byte[] changed = image.clone();
+        changed[at] = (byte) value;
+        final KeyValueLeafPage page = RowPageReaderPropertyTest.read(changed);
+        try {
+          page.openRows(table);
+          impossible += impossibleTimes(page.rows(), records, form.length());
+        } catch (final SirixIOException e) {
+          assertTrue(String.valueOf(e.getMessage()).startsWith("Damaged row page 0: "), e::getMessage);
+        } finally {
+          page.close();
+        }
+      }
+    }
+    assertTrue(impossible > 100, "impossible numbers: " + impossible);
+  }
+
+  /** The times of a page that are refused, after every way to read them gave the same answer. */
+  private static int impossibleTimes(final RowPage rows, final List<RowRecordFixture> records, final int length) {
+    final RowRecord reader = new RowRecord();
+    int impossible = 0;
+    for (final RowRecordFixture fixture : records) {
+      if (fixture.value() == null || !rows.covers(fixture.slot())
+          || reader.moveTo(rows, fixture.slot()) != fixture.kind()) {
+        continue;
+      }
+      final long reference = reader.valueReference();
+      final byte[] target = new byte[length];
+      final String answer = answer(() -> new String(rows.text(reference), StandardCharsets.UTF_8));
+      assertEquals(answer, answer(reader::textAsString));
+      assertEquals(answer, answer(() -> new String(target, 0, rows.copyText(reference, target), StandardCharsets.UTF_8)));
+      if (answer.startsWith("Damaged")) {
+        assertEquals(answer, answer(() -> String.valueOf(rows.isText(reference, target))));
+        assertArrayEquals(new byte[length], target, "a part of a time was written");
+        if (answer.contains("is not one of class")) {
+          impossible++;
+        }
+      } else {
+        assertTrue(rows.isText(reference, target), answer);
+        assertEquals(-1 - length, rows.copyText(reference, new byte[length - 1]));
+      }
+    }
+    return impossible;
+  }
+
+  private static String answer(final Supplier<String> way) {
+    try {
+      return String.valueOf(way.get());
+    } catch (final SirixIOException e) {
+      return String.valueOf(e.getMessage());
+    }
+  }
+
   /** Open a page and read every value of its rows in every way. */
   private static void readAll(final byte[] image, final ShapeTable table, final List<RowRecordFixture> records) {
     final KeyValueLeafPage page = RowPageReaderPropertyTest.read(image);
@@ -261,6 +332,7 @@ final class PackedColumnDamageConformanceTest {
           assertEquals(text.length, rows.copyText(reference, target));
           assertArrayEquals(text, Arrays.copyOf(target, text.length));
           assertTrue(rows.isText(reference, text));
+          assertEquals(new String(text, StandardCharsets.UTF_8), reader.textAsString());
         }
       }
     } finally {

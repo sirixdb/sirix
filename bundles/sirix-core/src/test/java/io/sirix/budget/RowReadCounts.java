@@ -366,11 +366,11 @@ public final class RowReadCounts {
         + " " + bytes);
   }
 
-  private static long allocated() {
+  static long allocated() {
     return ((ThreadMXBean) ManagementFactory.getThreadMXBean()).getCurrentThreadAllocatedBytes();
   }
 
-  private static long collections() {
+  static long collections() {
     long collections = 0;
     for (final GarbageCollectorMXBean collector : ManagementFactory.getGarbageCollectorMXBeans()) {
       collections += collector.getCollectionCount();
@@ -378,7 +378,7 @@ public final class RowReadCounts {
     return collections;
   }
 
-  private static void control(final String command) throws IOException, InterruptedException {
+  static void control(final String command) throws IOException, InterruptedException {
     final Process process =
         new ProcessBuilder("callgrind_control", command, Long.toString(ProcessHandle.current().pid())).inheritIO()
                                                                                                       .start();

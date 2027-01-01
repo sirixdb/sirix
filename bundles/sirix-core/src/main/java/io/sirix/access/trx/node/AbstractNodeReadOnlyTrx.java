@@ -776,6 +776,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return true;
     }
 
+    // Asked here and not behind one more call, which would cost a move on a page of rows a tenth of what it takes.
+    if (currentPageKey == ROWS) {
+      return moveFromRows(nodeKey);
+    }
+
     final NodeStorageEngineReader reader = cachedNodeReader;
     if (SINGLETON_ENABLED && reader != null) {
       return moveToSingleton(nodeKey, reader);
@@ -847,9 +852,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // No page is held when the key of the held page is -1, and no node key belongs to page -1. A page of rows is held
     // under no key of a page either, so a move on slots does not ask for it.
     if (currentPageKey != nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT) {
-      return currentPageKey == ROWS
-          ? moveFromRows(nodeKey)
-          : moveToOtherPage(nodeKey, reader);
+      return moveToOtherPage(nodeKey, reader);
     }
     // Not asked on each move: a page that is held refuses to be closed, and only closing frees it.
     assert !page.isClosed() : "page " + currentPageKey + " was closed under the cursor that holds it";

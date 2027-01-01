@@ -1101,20 +1101,7 @@ public final class RowPage {
 
   /** The number of a value whose place is known, one that its class has. */
   long number(final int valueClass, final long at, final long body, final int rank) {
-    final MemorySegment here = frame; // the checks of the segment are made once then
-    final long where = load(here, at + Long.BYTES);
-    final int width = (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS;
-    final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
-    // A value of 64 bits starts at a whole byte, every other has at most 56.
-    long code = load(here, body + (bit >>> 3)) >>> (bit & 7) & ((1L << width) - 1 | -(long) (width >>> 6));
-    final long divisor = where >>> VALUE_DIVISOR_SHIFT;
-    if (divisor != 0) {
-      if (Long.compareUnsigned(code, Long.MAX_VALUE / divisor) > 0) {
-        throw damage("a number is larger than a number can be");
-      }
-      code *= divisor;
-    }
-    final long number = load(here, at) + code;
+    final long number = anyNumber(at, body, rank);
     final boolean possible = switch (valueClass) {
       case ValueClass.INTEGER -> number == (int) number;
       case ValueClass.BOOLEAN -> number >>> 1 == 0;
@@ -1122,9 +1109,50 @@ public final class RowPage {
       default -> TimestampText.isTime(number, valueClass);
     };
     if (!possible) {
-      throw damage("the number " + number + " is not one of class " + valueClass);
+      throw impossible(number, valueClass);
     }
     return number;
+  }
+
+  /**
+   * Write the text of a time.
+   *
+   * @param target with room for it
+   * @return its length
+   */
+  int writeTime(final int timeClass, final long at, final long body, final int rank, final byte[] target) {
+    final long time = anyNumber(at, body, rank);
+    final int length = TimestampText.writeIfTime(time, timeClass, target, 0);
+    if (length == 0) {
+      throw impossible(time, timeClass);
+    }
+    return length;
+  }
+
+  private SirixIOException impossible(final long number, final int valueClass) {
+    return damage("the number " + number + " is not one of class " + valueClass);
+  }
+
+  /** What a number column has for a row. Whether its class has such a number is for the caller to ask. */
+  private long anyNumber(final long at, final long body, final int rank) {
+    final MemorySegment here = frame; // the checks of the segment are made once then
+    final long where = load(here, at + Long.BYTES);
+    final int width = (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS;
+    final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
+    // A value of 64 bits starts at a whole byte, every other has at most 56. The highest bit of the width, which only 64 has,
+    // becomes the whole mask.
+    long code = load(here, body + (bit >>> 3)) >>> (bit & 7)
+        & ((1L << width) - 1 | where << Long.SIZE - 7 - VALUE_WIDTH_SHIFT >> Long.SIZE - 1);
+    final long divisor = where >>> VALUE_DIVISOR_SHIFT;
+    if (divisor != 0) {
+      // The product of 128 bits instead of a division, which is the slowest instruction there is.
+      final long above = Math.unsignedMultiplyHigh(code, divisor);
+      code *= divisor;
+      if ((above | code >>> Long.SIZE - 1) != 0) {
+        throw damage("a number is larger than a number can be");
+      }
+    }
+    return load(here, at) + code;
   }
 
   /** The bytes of a body and of the texts that the page has behind it. */
@@ -1204,7 +1232,7 @@ public final class RowPage {
   byte[] text(final int valueClass, final long at, final long body, final int rank) {
     if (valueClass != ValueClass.TEXT) {
       final byte[] text = new byte[TimestampText.length(valueClass)];
-      TimestampText.writeChecked(number(valueClass, at, body, rank), valueClass, text, 0);
+      writeTime(valueClass, at, body, rank, text);
       return text;
     }
     return textOfPlace(findText(at, body, rank));
@@ -1243,10 +1271,10 @@ public final class RowPage {
 
   int copyText(final int valueClass, final long at, final long body, final int rank, final byte[] target) {
     if (valueClass != ValueClass.TEXT) {
-      final int length = TimestampText.length(valueClass);
-      return length > target.length
-          ? -1 - length
-          : TimestampText.writeChecked(number(valueClass, at, body, rank), valueClass, target, 0);
+      // Most arrays have room for every time, and for those the class need not say how long it is.
+      return target.length < TimestampText.MAX_LENGTH && target.length < TimestampText.length(valueClass)
+          ? -1 - TimestampText.length(valueClass)
+          : writeTime(valueClass, at, body, rank, target);
     }
     return copyTextOfPlace(findText(at, body, rank), target);
   }
@@ -1260,7 +1288,7 @@ public final class RowPage {
     return length;
   }
 
-  /** Whether the text of a record is this one. Nothing is allocated unless it is a time of this length. */
+  /** Whether the text of a record is this one. Nothing is allocated. */
   public boolean isText(final long reference, final byte[] expected) {
     return isText(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference), expected);
   }
@@ -1268,7 +1296,7 @@ public final class RowPage {
   boolean isText(final int valueClass, final long at, final long body, final int rank, final byte[] expected) {
     if (valueClass != ValueClass.TEXT) {
       return TimestampText.length(valueClass) == expected.length
-          && Arrays.equals(text(valueClass, at, body, rank), expected);
+          && TimestampText.isText(number(valueClass, at, body, rank), valueClass, expected);
     }
     return isTextOfPlace(findText(at, body, rank), expected);
   }

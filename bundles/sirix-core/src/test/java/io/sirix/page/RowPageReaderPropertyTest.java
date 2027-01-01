@@ -24,6 +24,7 @@ import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -280,12 +281,16 @@ final class RowPageReaderPropertyTest {
     final byte[] stored = expected.value();
     final long reference = reader.valueReference();
     switch (expected.kind()) {
-      case 27, 48 -> assertEquals(stored[0] != 0, reader.booleanValue());
+      case 27, 48 -> {
+        assertEquals(stored[0] != 0, reader.booleanValue());
+        assertNull(reader.textAsString());
+      }
       case 30, 50 -> {
         final byte[] text = RowRecordFixture.textOf(stored);
         assertArrayEquals(text, rows.text(reference));
         // The reader has a shorter way to the texts of some columns.
         assertArrayEquals(text, reader.text());
+        assertEquals(new String(text, StandardCharsets.UTF_8), reader.textAsString());
         final byte[] target = new byte[text.length + 1];
         target[text.length] = 77;
         assertEquals(text.length, rows.copyText(reference, target));
@@ -302,7 +307,10 @@ final class RowPageReaderPropertyTest {
         assertFalse(rows.isText(reference, target));
         assertEquals(text.length, reader.copyText(target));
       }
-      default -> requireNumber(rows, reference, stored);
+      default -> {
+        requireNumber(rows, reference, stored);
+        assertNull(reader.textAsString());
+      }
     }
   }
 

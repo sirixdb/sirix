@@ -2485,6 +2485,12 @@ two spellings of one number stay two values. A negative zero, an infinity and ea
 the months of all years, one per process, and not work it out by division. Such a table MUST be part of
 a native image and not be built by its first read. It takes no byte in the store.
 
+*Reading a time.* The characters of a time are made when somebody reads it. A reader SHOULD ask once which class
+the value has, and divide by nothing but by multiplications with a constant. A comparison of a time with a text MUST make no
+array: the bytes are compared as they are made, and a text of another length is not compared at all. Each way to
+read a time, as a string, as bytes, into a buffer and by a comparison, SHOULD take no more instructions than
+a copy of its characters from a slotted page that is held takes.
+
 A reader MUST refuse a number that no text of its class gives: a date or time outside the years 1 to
 9999, a millisecond of the day of 86,400,000 or more, a boolean other than 0 and 1.
 
@@ -2492,7 +2498,9 @@ A reader MUST refuse a number that no text of its class gives: a date or time ou
 `java.time` and the text written back with the text read. The same for every second of a day and every
 millisecond of a second. For every form replace each byte of a valid text by each of the 256 values, and
 cut and lengthen it: the text is refused, or it is another valid one and comes back. Take each number
-outside the range at both ends and require a refusal. Reading and writing a text allocate nothing.
+outside the range at both ends and require a refusal. Reading and writing a text allocate nothing, and
+neither does a comparison of a stored time, whether the texts are the same or differ in one byte. For the first and the
+last second of every day compare the text with `java.time` and with itself changed in each byte.
 
 ### FMT-264 — Words of rows and values
 

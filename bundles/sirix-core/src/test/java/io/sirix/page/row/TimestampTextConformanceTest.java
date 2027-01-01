@@ -72,6 +72,21 @@ final class TimestampTextConformanceTest {
   }
 
   @Test
+  @DisplayName("the first and the last moment of every day come back, and no other text is taken for them")
+  void bothEndsOfEveryDay() {
+    final byte[] written = new byte[TimestampText.MAX_LENGTH];
+    for (LocalDate date = FIRST; !date.isAfter(LAST); date = date.plusDays(1)) {
+      final long epochDay = date.toEpochDay();
+      final String day = date.toString();
+      assertNumber(day + "T00:00:00", ValueClass.TIME_T, epochDay * 86_400, written);
+      assertNumber(day + " 23:59:59", ValueClass.TIME_SPACE, epochDay * 86_400 + 86_399, written);
+      assertNumber(day + "T23:59:59Z", ValueClass.TIME_Z, epochDay * 86_400 + 86_399, written);
+      assertNumber(day + "T23:59:59.999Z", ValueClass.TIME_MILLIS,
+          (epochDay - FIRST_OF_MARCH.toEpochDay()) << 27 | 86_399_999, written);
+    }
+  }
+
+  @Test
   @DisplayName("the five classes of times are the only ones whose numbers are texts of times")
   void theClassesOfTimes() {
     for (int valueClass = 0; valueClass < Integer.SIZE; valueClass++) {
@@ -267,12 +282,24 @@ final class TimestampTextConformanceTest {
     if (TimestampText.classOf(source, 0, bytes.length) != timeClass
         || TimestampText.parse(source, 0, timeClass) != number || !TimestampText.isTime(number, timeClass)
         || TimestampText.write(number, timeClass, written, 0) != bytes.length
+        || !TimestampText.isText(number, timeClass, bytes) || isAnyOther(number, timeClass, bytes)
         || !Arrays.equals(bytes, 0, bytes.length, written, 0, bytes.length)) {
       assertEquals(timeClass, TimestampText.classOf(source, 0, bytes.length), text);
       assertEquals(number, TimestampText.parse(source, 0, timeClass), text);
       assertEquals(text, new String(written, 0, bytes.length, StandardCharsets.ISO_8859_1));
-      throw new AssertionError(text + " is refused as a number or has another length");
+      throw new AssertionError(text + " is refused as a number, has another length or is compared wrongly");
     }
+  }
+
+  /** Whether the number is taken for the text with one byte changed. The text is as before afterwards. */
+  private static boolean isAnyOther(final long number, final int timeClass, final byte[] text) {
+    boolean any = false;
+    for (int at = 0; at < text.length; at++) {
+      text[at] ^= 1;
+      any |= TimestampText.isText(number, timeClass, text);
+      text[at] ^= 1;
+    }
+    return any;
   }
 
   private static boolean isStoredAsNumber(final byte[] bytes) {

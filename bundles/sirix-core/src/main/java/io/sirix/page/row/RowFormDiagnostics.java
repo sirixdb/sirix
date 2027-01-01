@@ -58,9 +58,16 @@ public final class RowFormDiagnostics {
     }
   }
 
-  static void rowLookup() {
+  /**
+   * A row was looked up, which reads a long of its shape.
+   *
+   * @param longs how many it reads from the page
+   */
+  static void rowLookup(final int longs) {
     if (ENABLED) {
       ROW_LOOKUPS.increment();
+      SHAPE_LONGS.increment();
+      pageRead(longs);
     }
   }
 

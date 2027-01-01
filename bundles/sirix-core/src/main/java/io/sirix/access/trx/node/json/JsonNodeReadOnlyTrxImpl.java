@@ -278,11 +278,11 @@ public final class JsonNodeReadOnlyTrxImpl extends
   }
 
   private String valueOf(final RowRecord row) {
-    if (row.hasBytesOfText()) {
-      return row.textAsString(StandardCharsets.UTF_8);
+    final String text = row.textAsString();
+    if (text != null) {
+      return text;
     }
     return switch (getKind()) {
-      case STRING_VALUE, OBJECT_NAMED_STRING -> row.textAsString(StandardCharsets.ISO_8859_1); // which has nothing to check
       case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> String.valueOf(row.booleanValue());
       case NULL_VALUE, OBJECT_NAMED_NULL -> "null";
       case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> String.valueOf(row.numberValue());

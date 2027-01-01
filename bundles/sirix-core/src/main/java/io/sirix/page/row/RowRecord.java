@@ -4,7 +4,7 @@ import io.sirix.node.LE;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Where a reader stands in a {@link RowPage}: one record of one row, and everything that can be asked
@@ -152,6 +152,8 @@ public final class RowRecord {
    * @return the kind of the record, or {@link #NO_ROW}, {@link #GONE}, {@link #OVERFLOW} or {@link #OTHER_PAGE}, and
    *         then the reader stands where it stood
    */
+  // The compiler puts a method where it is called only up to 325 bytes of bytecode, and a call of this one is dear: the
+  // searched row is looked up by most moves that leave a row. So what only a new page needs is a method of its own.
   // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
   // block, far below the range of an int, so the int result is exact.
   @SuppressWarnings("java:S2184")
@@ -161,9 +163,7 @@ public final class RowRecord {
     if (Long.compareUnsigned(inPage, RowRecords.SLOTS) >= 0) {
       return OTHER_PAGE;
     }
-    RowFormDiagnostics.rowLookup();
-    RowFormDiagnostics.shapeLong();
-    RowFormDiagnostics.pageLongs(LONGS_OF_LOOKUP);
+    RowFormDiagnostics.rowLookup(LONGS_OF_LOOKUP);
     final int slot = (int) inPage;
     final MemorySegment frame = target.frame;
     final long block = target.blocksAt + (long) (slot >>> target.blockShift) * RowPage.BLOCK_BYTES;
@@ -172,26 +172,21 @@ public final class RowRecord {
         ? block + RowPage.BLOCK_RUNS
         : frame.get(LE.LONG, block + RowPage.BLOCK_ELSEWHERE);
     final long found = frame.get(LE.LONG, runs + (long) Long.bitCount(starts << ~slot) * Long.BYTES);
-    final int last = (int) (found >>> RowPage.RUN_LAST_SHIFT) & RowPage.TEN_BITS;
+    final int last = RowPage.last(found);
     if (slot > last || found == 0) {
       return NO_ROW;
     }
-    final int shape = (int) (found >>> RowPage.RUN_SHAPE_SHIFT) & RowPage.TEN_BITS;
-    final int to = (int) frame.get(LE.LONG, target.shapesAt + (long) shape * RowPage.SHAPE_BYTES)
-        + (slot - ((int) found & RowPage.TEN_BITS)) * ShapeEntry.LONGS;
+    final int to = (int) frame.get(LE.LONG, target.shapesAt + (long) RowPage.shape(found) * RowPage.SHAPE_BYTES)
+        + (slot - RowPage.rowSlot(found)) * ShapeEntry.LONGS;
     final long[] ofTable = target.entries;
     final long headFound = ofTable[to];
     if ((headFound & ShapeEntry.BESIDE) != 0) {
       return beside(headFound);
     }
     if (target != page) { // a look is cheaper than to store two references for each row
-      target.requireValues();
-      page = target;
-      entries = ofTable;
-      shapeOfPlaces = NOT_READ;
-      revisionLanes = NOT_READ;
+      enter(target, ofTable);
     }
-    final int first = (int) (found >>> RowPage.RUN_FIRST_SHIFT) & RowPage.TEN_BITS;
+    final int first = RowPage.first(found);
     firstKey = keyOfPage + first;
     keys = last - first + 1;
     run = found;
@@ -199,6 +194,14 @@ public final class RowRecord {
     nodeKey = key;
     head = headFound;
     return ShapeEntry.kind(headFound);
+  }
+
+  private void enter(final RowPage target, final long[] ofTable) {
+    target.requireValues();
+    page = target;
+    entries = ofTable;
+    shapeOfPlaces = NOT_READ;
+    revisionLanes = NOT_READ;
   }
 
   private static int beside(final long head) {
@@ -464,15 +467,42 @@ public final class RowRecord {
         : current.copyText(valueClass, valueAt(), body, RowPage.rank(run), target);
   }
 
-  /** The text of the record, whose bytes are read as characters of {@code charset}. */
-  public String textAsString(final Charset charset) {
-    int length = copyText(textBytes);
+  /**
+   * The text of the record as a string. The class of the value is asked once for the whole way, which a read of a time
+   * needs to cost no more than a copy of its characters.
+   *
+   * @return the text, or {@code null} if the record has none
+   */
+  public @Nullable String textAsString() {
+    final int valueClass = ShapeEntry.valueClass(head);
+    return valueClass == ValueClass.TEXT
+        ? bytesAsString()
+        : ValueClass.isTime(valueClass)
+            ? timeAsString(valueClass)
+            : null;
+  }
+
+  private String timeAsString(final int timeClass) {
+    final RowPage current = pageWithPlaces();
+    byte[] characters = textBytes;
+    if (characters.length < TimestampText.MAX_LENGTH) {
+      characters = new byte[SHORT_TEXT];
+      textBytes = characters;
+    }
+    final int length = current.writeTime(timeClass, valueAt(), body, RowPage.rank(run), characters);
+    return new String(characters, 0, length, StandardCharsets.ISO_8859_1); // which has nothing to check
+  }
+
+  private String bytesAsString() {
+    final RowPage current = pageWithPlaces();
+    final long found = findText(current);
+    int length = current.copyTextOfPlace(found, textBytes);
     if (length < 0) {
       // The next power of two, so that texts that become longer one by one do not need an array each.
       textBytes = new byte[Math.max(SHORT_TEXT, Integer.highestOneBit(-2 - length) << 1)];
-      length = copyText(textBytes);
+      length = current.copyTextOfPlace(found, textBytes);
     }
-    return new String(textBytes, 0, length, charset);
+    return new String(textBytes, 0, length, StandardCharsets.UTF_8);
   }
 
   /** Whether the text of the record is this one, as {@link RowPage#isText}. */
@@ -482,10 +512,5 @@ public final class RowRecord {
     return valueClass == ValueClass.TEXT
         ? current.isTextOfPlace(findText(current), expected)
         : current.isText(valueClass, valueAt(), body, RowPage.rank(run), expected);
-  }
-
-  /** Whether the record has a text that is stored as its bytes. A text that is stored as a time has ASCII characters only. */
-  public boolean hasBytesOfText() {
-    return ShapeEntry.valueClass(head) == ValueClass.TEXT;
   }
 }
