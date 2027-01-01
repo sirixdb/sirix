@@ -374,7 +374,9 @@ final class OpaqueConjunctTest {
     });
   }
 
-  /** Constructed rows only: a stored one keeps showing what was read, whoever updates it (QRY-951). */
+  /**
+   * Constructed rows only: a stored one keeps showing what was read, whoever updates it (QRY-951).
+   */
   static Stream<Arguments> escapedRows() {
     return Stream.of("return", "selected-return", "inner", "join")
                  .flatMap(shape -> Stream.of(false, true).map(cheap -> Arguments.of(shape, cheap)));
@@ -412,7 +414,9 @@ final class OpaqueConjunctTest {
     });
   }
 
-  /** The stored object of a caller's own collection, whose field gives another value at each reading. */
+  /**
+   * The stored object of a caller's own collection, whose field gives another value at each reading.
+   */
   private static JsonDBObject changing(final JsonDBCollection collection, final Reads reads) {
     final JsonDBObject object = (JsonDBObject) collection.getDocument("rows");
     final Sequence value = increasing(reads);

@@ -1,5 +1,7 @@
 package io.sirix.query;
 
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.Objects;
 
@@ -31,6 +33,7 @@ import io.brackit.query.compiler.translator.BlockPipelineStrategy;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.compiler.translator.Translator;
 import io.brackit.query.function.json.JSONFun;
+import io.brackit.query.jdm.Function;
 import io.brackit.query.module.Functions;
 import io.brackit.query.module.Module;
 import io.brackit.query.util.Cfg;
@@ -70,10 +73,19 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     SDBFun.register();
     XMLFun.register();
     JNFun.register();
-    // Brackit registers these on first use of the class. Registered here, behind Sirix's functions of
-    // the same names, they are in the table before it is guarded.
+    // Brackit registers these on first use of the class, which may have been before this one
+    // (JAPI-321).
     JSONFun.register();
-    ServerFileAccess.guard(new Functions().getPredefinedFunctions());
+    final Map<QNm, Function[]> functions = new Functions().getPredefinedFunctions();
+    for (final Function[] overloads : functions.values()) {
+      Arrays.sort(overloads, Comparator.comparing(overload -> !isOfSirix(overload)));
+    }
+    ServerFileAccess.guard(functions);
+  }
+
+  /** The engine calls the first function of a name that takes the number of arguments. */
+  private static boolean isOfSirix(final Function function) {
+    return function.getClass().getPackageName().startsWith("io.sirix.");
   }
 
   /** The XML node store. */

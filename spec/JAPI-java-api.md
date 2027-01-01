@@ -833,6 +833,19 @@ XML 1.0 (5.1) tells a processor to stop applying declarations at the first param
 
 **Work.** The option costs a document that names no external definition nothing. The load looks at the characters before the root element once to see whether there is a declaration. A document without one MUST be read as if this requirement did not exist: no further pass, no work and no allocation for each element, attribute or text. The load keeps no more of a document than the characters before its root element, whatever kind of source gives them: memory MUST follow the number of those characters, and MUST NOT be reserved for the longest there could be. A source that a caller has read ahead from is read from where it stands.
 
+### JAPI-321 — The functions of Sirix come before those of the engine
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java)
+- **Verified by:** [EngineUsedFirstTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/EngineUsedFirstTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its test has passed in a default CI lane for an assessed baseline.
+
+Sirix and its query engine have functions of one name, such as `jn:load`. A query that is compiled by a
+`SirixCompileChain` MUST call the function of Sirix, also if the program has used the engine alone before.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -893,3 +906,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-318 | See [JAPI-318 verification](#japi-318--a-load-keeps-the-content-of-an-xml-document). | partial |
 | JAPI-319 | See [JAPI-319 verification](#japi-319--writing-out-an-xml-document-keeps-its-content). | partial |
 | JAPI-320 | See [JAPI-320 verification](#japi-320--one-interpretation-of-a-document-type-definition). | enforced |
+| JAPI-321 | [EngineUsedFirstTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/EngineUsedFirstTest.java) | partial |

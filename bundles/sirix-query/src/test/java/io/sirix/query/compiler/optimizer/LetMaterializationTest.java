@@ -143,7 +143,9 @@ final class LetMaterializationTest {
         "let $c := (for $n in 1 to 2 return $n div 0)" + " let $f := function($c) {($c,$c)} return $f(1)", 0, "1 1");
   }
 
-  /** Constructed items only: a stored one keeps showing what was read, whoever updates it (QRY-951). */
+  /**
+   * Constructed items only: a stored one keeps showing what was read, whoever updates it (QRY-951).
+   */
   static Stream<Arguments> capturedPaths() {
     return Stream.of("let", "for", "let-alias", "for-alias", "global", "global-alias", "global-field")
                  .flatMap(scope -> Stream.of(false, true).map(array -> Arguments.of(scope, array)));
@@ -956,7 +958,9 @@ final class LetMaterializationTest {
     }
   }
 
-  /** A stored object of a caller's own collection, whose field gives another value at each reading. */
+  /**
+   * A stored object of a caller's own collection, whose field gives another value at each reading.
+   */
   private static JsonDBObject countedObject(final JsonDBObject object, final Sequence field, final AtomicInteger fields,
       final AtomicInteger inspections) {
     return mock(JsonDBObject.class, withSettings().stubOnly().defaultAnswer(invocation -> {
