@@ -7321,6 +7321,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static final byte FK_COMPLEX = WhereRules.COMPLEX;
 
   /**
+   * A double that integers are compared with, or {@code NaN} if an interval of integers cannot stand
+   * for the comparison: from 2^53 on, several integers are equal to one double.
+   */
+  private static double thresholdOfLongs(final double literal) {
+    return Math.abs(literal) < TWO_POW_53
+        ? literal
+        : Double.NaN;
+  }
+
+  /**
    * {@code 0.0} for {@code -0.0}, every other value as it is. Both are equal in a query, and the
    * comparisons of this class are those of {@link Double#compare}, which puts one before the other.
    */
@@ -26937,7 +26947,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static double fusedFractionalThreshold(final CompiledPredicate cp, final int i) {
     final double t;
     if (cp.ops[i] == CompiledPredicate.OP_FP_CMP) {
-      t = cp.dblLit[i];
+      t = thresholdOfLongs(cp.dblLit[i]);
     } else {
       final BigDecimal dec = cp.decLit[i];
       if (dec == null) {
@@ -27295,7 +27305,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (op == CompiledPredicate.OP_FP_CMP || op == CompiledPredicate.OP_DEC_CMP) {
       final double t;
       if (op == CompiledPredicate.OP_FP_CMP) {
-        t = cp.dblLit[node];
+        t = thresholdOfLongs(cp.dblLit[node]);
       } else {
         final BigDecimal dec = cp.decLit[node];
         if (dec == null) {
@@ -27804,10 +27814,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static double foldedFractionalThreshold(final CompiledPredicate cp, final int i, final NumFold f) {
     if (cp.ops[i] == CompiledPredicate.OP_FP_CMP) {
-      final double t = cp.dblLit[i];
-      return Math.abs(t) >= 9.0e18
-          ? Double.NaN
-          : t;
+      return thresholdOfLongs(cp.dblLit[i]);
     }
     final BigDecimal dec = cp.decLit[i];
     if (dec == null) {

@@ -81,6 +81,24 @@ final class ValueRoutesTest {
     assertAnswer(maximum, "max(for $r in SRC where $r.n gt -1e9 return $r.n)");
   }
 
+  @ParameterizedTest
+  @DisplayName("integers are compared with a double as doubles, also where several are equal to one")
+  @CsvSource(delimiter = '|', textBlock = """
+      $r.n le 9007199254740992e0                                  | 4
+      $r.n gt 9007199254740992e0                                  | 1
+      $r.n eq 9007199254740992e0                                  | 2
+      $r.n lt 9007199254740992e0                                  | 2
+      $r.n eq -9007199254740992e0                                 | 1
+      $r.n eq 9007199254740992e0 or $r.n eq 1                     | 3
+      $r.n le 9007199254740992e0 and $r.i ge 0                    | 4
+      $r.n le 9007199254740991e0                                  | 2
+      """)
+  void largeDoubles(final String condition, final String expected) {
+    store("[{'i':0,'n':9007199254740993},{'i':1,'n':9007199254740992},{'i':2,'n':1},"
+        + "{'i':3,'n':-9007199254740993},{'i':4,'n':9007199254740996}]");
+    assertAnswer(expected, "count(for $r in SRC where " + condition + " return $r)");
+  }
+
   private void store(final String document) {
     try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
         var context = SirixQueryContext.createWithJsonStore(store);
