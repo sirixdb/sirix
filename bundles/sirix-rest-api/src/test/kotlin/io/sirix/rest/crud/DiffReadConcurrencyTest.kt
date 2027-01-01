@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -65,9 +67,10 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
         }
     }
 
-    /** REST-308/310: retire a history between the release of its readers and publication. */
-    @Test
-    fun aTreeResultCrossingTruncateIsRecomputedAfterReleasingBothReaders() {
+    /** REST-308/310 and FMT-218: recompute once after retirement, releasing both readers each time. */
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun aTreeResultCrossingTruncateIsRecomputedAfterReleasingBothReaders(retirements: Int) {
         history("[0]", HashType.NONE, false) {
             at(0); setNumberValue(1); commit()
         }
@@ -75,7 +78,8 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
         val stillOpen = AtomicInteger()
         val observer = object : DiffReadWork.Observer {
             override fun readerClosed() {
-                if (closed.incrementAndGet() != 2) return
+                val released = closed.incrementAndGet()
+                if (released % 2 != 0 || released / 2 > retirements) return
                 // Inspect the request's own session before its database handle can release readers.
                 val database = DatabasesInternals.getOpenDatabases().getValue(databasePath.toRealPath()).single()
                 val session = database.beginResourceSession("res") as JsonResourceSession
@@ -85,7 +89,7 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
                 session.beginNodeTrx().use { writer -> writer.truncateTo(1) }
                 session.beginNodeTrx().use { writer ->
                     writer.at(0)
-                    writer.setNumberValue(2)
+                    writer.setNumberValue(1 + released / 2)
                     writer.commit()
                 }
             }
@@ -99,12 +103,17 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
                     .send().coAwait()
             }
             assertEquals(0, stillOpen.get(), "both readers must be released before retiring history")
-            assertEquals(200, crossed.statusCode(), crossed.bodyAsString())
             val after = get(path)
             assertEquals(200, after.statusCode(), after.bodyAsString())
             assertTrue(before.bodyAsString() != after.bodyAsString(), "the reissued revision contains another value")
-            assertEquals(after.bodyAsJsonObject(), crossed.bodyAsJsonObject(), "do not serve the retired result")
-            assertEquals(4, closed.get(), "the two readers of each attempt were released")
+            if (retirements == 1) {
+                assertEquals(200, crossed.statusCode(), crossed.bodyAsString())
+                assertEquals(after.bodyAsJsonObject(), crossed.bodyAsJsonObject(), "do not serve the retired result")
+            } else {
+                assertEquals(500, crossed.statusCode(), crossed.bodyAsString())
+                assertEquals(500, crossed.bodyAsJsonObject()?.getInteger("statusCode"))
+            }
+            assertEquals(4, closed.get(), "both readers are released on the original attempt and the single retry")
             assertRequestHandlesReleased(path)
         }
     }
