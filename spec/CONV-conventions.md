@@ -1599,7 +1599,9 @@ first two divide the index tree. Outside it, `storage` includes the package tree
 all four MUST supply test results and execution data. The other platforms keep the two complementary
 filters `index` and `non-index`, with the heavy tests excluded. The `index` filter includes the
 `io.sirix.index`, `io.sirix.axis`, `io.sirix.diff` and `io.sirix.settings` package trees;
-`non-index` takes the complement. All four trees run on every eligible pull request on Linux x86,
+`non-index` takes the complement. The compiled-class check MUST independently verify this ownership
+for every class, including nested classes and descendant packages, and reject a wrong owner even
+when the partition remains disjoint and complete. All four trees run on every eligible pull request on Linux x86,
 Linux arm64 and Windows, and on macOS for `main`, release branches and nightly.
 
 The isolated test tasks of `sirix-core`, which the partition by `coreTestLane` does not cover, MUST
