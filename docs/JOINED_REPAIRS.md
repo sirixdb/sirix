@@ -23,6 +23,8 @@ Two of the branches went on after their merge. These heads are in:
 | `8e5e40259` | `claude/sirixdb-writer-faults-xetkco`, `7f1250f090` | Two test classes |
 | `199cb42a0` | the same, `d4b62079cb` | Tests, dispositions and counts of its last round |
 | `d0f412256` | `claude/sirixdb-1-0-faults-ssyveq`, `ccba3360e4` | `where` in the vectorized route (QRY-208), creation of an index in bounded memory (TXN-711), page lists of one revision (QRY-209) |
+| `9af2ea07e` | `claude/sirixdb-writer-faults-xetkco`, `7079cc8cf7` | A bulk load in bounded memory in every mode (TXN-309), a bulk sort and a flush that do not depend on a lost thread (TXN-707, TXN-708) |
+| `211088b71` | `claude/sirixdb-1-0-faults-ssyveq`, `4da52b2b03` | Tests of QRY-208 and TXN-711, and a walk for new indexes that asks for a flush only where a builder writes |
 
 ## Where two branches met
 
@@ -36,6 +38,7 @@ Two of the branches went on after their merge. These heads are in:
 | Failure handler of the REST server (REST-209) | A pruned revision answers 410 and an unreadable page 500 | Nothing; each branch knew one of them |
 | Pages that a scan leaves out (QRY-209, TXN-404) | The lists of several revisions, bounded in number, of the query branch; as key the incarnation of the resource, of #1677 | The commit time as key: a caller can choose it. A resource made again with the same time answered 33 instead of 785 (`VectorizedAnswersAfterTruncateTest`). The one list for each field of #1677: queries of two revisions in turn scanned all pages each time |
 | Creation of a resource whose files cannot be forced, wait for a commit in progress | The tests of the writer branch | The repairs made here in the meantime |
+| Flush that no thread has begun (TXN-708 clause 4) | The waiting writer writes it, as the writer branch has it, if its thread is lost. Behind a thread that works it waits for its turn, for the stall time at most | Writing it after 50 milliseconds in each case. With a slow device the writers wrote beside the full pool; the [append saturation](../bundles/sirix-query/bench/clickbench/README.md) of the base allows no append on the thread of a caller (`PinnedTrieProjectionSpillColdReopenTest`) |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
@@ -61,9 +64,11 @@ Two of the branches went on after their merge. These heads are in:
 - **`check-models.sh` did not read one message of TLC.** Three models that end in the expected violation were reported as unexpected.
 - **Two tests asked for what the other side had changed.** `ReaderOpenWorkBudgetTest` expects the failure of a page as the cause of the named failure
   (FMT-248).
-
 - **A compiled query failed after its session had closed** (QRY-208). It may outlive the session it first ran on, as #1677 has it; the new question for arrays asked that session.
   The executor takes the answer when it is made. `TruncatedHistoryQueryConformanceTest#aCompiledQueryOverAProjectionCanBeRepeated` failed.
+- **The indexes of a bulk load stayed in memory in one mode** (TXN-309, TXN-711). The writer branch lets a load write in steps with `KEEP_OPEN_ASYNC_COMMIT` too; the query
+  branch builds the indexes of a load in bounded memory, but asked by a rule that this mode never fulfils. Of 237 index leaves all stayed, where 80 are allowed.
+  `IndexCreationMemoryBoundTest#theIndexesOfABulkLoadHoldABoundedNumberOfLeaves` failed for this mode only. The rule of a load step counts there now.
 - **The lists of tests had come apart.** A merge by lines had mixed eleven entries of the mutation associations, and one wrong entry voids the whole file. Seven work
   budgets of three branches were missing from the inventory, and the change scope of the CI did not know the module of the API manifest. The branches, too, lacked the budgets; the tests of the
   scripts find all of it now.

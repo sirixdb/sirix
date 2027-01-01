@@ -14,4 +14,8 @@
 - A trap of the repair: the task of a writer is one object for all its flushes. A thread that took it and comes late can now claim the flush
   after the one it was given. That is harmless only if the flush is complete before it can be claimed, so the claim is opened as the
   last step in front of the submission.
+- A second trap: the first repair took every flush that had not begun after 50 milliseconds for a lost one. Behind a slow device
+  a flush waits longer than that for its turn, and the writers then wrote beside the full pool. The limit for the threads that write at once
+  ([append saturation](../../bundles/sirix-query/bench/clickbench/README.md)) did not hold any more; `PinnedTrieProjectionSpillColdReopenTest` in the module of the
+  queries failed. A flush is lost if it is not in the queue, or if no thread works in front of it. `FlushWriterThreadLossTest#aFlushBehindWorkingThreadsIsLeftToThem`.
 - Lesson: see [the lessons](../LESSONS.md), "A bounded wait was taken for a repaired one".

@@ -3114,7 +3114,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * Interrupt-deferred, progress-aware acquire of the flush permit. A large but healthy epoch can run
    * longer than the stall window as long as its coordinator advances; a lost/dead worker cannot turn
    * the next epoch, rollback, and close into three repeated multi-minute parks. A flush that no
-   * thread has started is written here. {@code spec: TXN-708} clause 4
+   * thread has started is written here, unless it only waits for its turn behind another one that is
+   * being written. {@code spec: TXN-708} clause 4
    *
    * @param rotationAcquire {@code true} while starting the next epoch (ingestion backpressure),
    *        {@code false} while explicitly draining an in-flight worker
@@ -3133,7 +3134,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             recordSuccessfulFlushPermitAcquire(waitStart, rotationAcquire);
             return true;
           }
-          writeUnstartedSnapshot();
+          if (!SNAPSHOT_APPEND_EXECUTOR.waitsBehindAWorkingThread(asyncSnapshotWriteTask)
+              || System.nanoTime() - asyncFlushProgressNanos >= asyncFlushStallNanos()) {
+            writeUnstartedSnapshot();
+          }
           lookNanos = ASYNC_FLUSH_PROGRESS_POLL_NANOS;
         } catch (final InterruptedException e) {
           interrupted = true;
@@ -3168,8 +3172,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /**
    * Writes the pending flush on the thread of the writer if no other thread has started it: its
-   * thread may have died with it. The claim decides who writes. Claimed either way, the flush needs
-   * no place in the queue any more.
+   * thread may have died with it, or those in front of it stand still. The claim decides who writes.
+   * Claimed either way, the flush needs no place in the queue any more.
    */
   private void writeUnstartedSnapshot() {
     runAsyncSnapshotWriteTask();
@@ -3849,6 +3853,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     private final Semaphore admissions;
     private final AtomicLong progress = new AtomicLong();
 
+    /** Threads inside a task. The active count of the pool has lost threads in it, too. */
+    private final AtomicInteger working = new AtomicInteger();
+
     private SnapshotAppendExecutor(final int parallelism, final int queueCapacity) {
       super(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
           new ArrayBlockingQueue<>(Math.addExact(parallelism, queueCapacity)), runnable -> {
@@ -3908,6 +3915,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       return progress.get();
     }
 
+    /** Whether a task is still in the queue while a thread works, which takes it when it has ended. */
+    boolean waitsBehindAWorkingThread(final AdmittedSnapshotAppendTask task) {
+      return working.get() > 0 && getQueue().contains(task);
+    }
+
     int availableAdmissions() {
       return admissions.availablePermits();
     }
@@ -3940,10 +3952,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     protected void beforeExecute(final Thread thread, final Runnable runnable) {
       signalProgress();
       super.beforeExecute(thread, runnable);
+      working.incrementAndGet();
     }
 
     @Override
     protected void afterExecute(final Runnable runnable, final Throwable failure) {
+      working.decrementAndGet();
       try {
         if (runnable instanceof final AdmittedSnapshotAppendTask task && task.executorReleasesAdmission()) {
           releaseTaskAdmission(task);

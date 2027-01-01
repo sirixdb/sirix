@@ -1,4 +1,4 @@
-Real coverage: 120/125 (96%)
+Real coverage: 120/127 (94%)
 
 # Trace validation
 
@@ -13,13 +13,14 @@ that takes the same steps with the same states, and [coverage.py](coverage.py) c
 | `pipeline` | `PipelineModelTraceTest` | 7 | 22 of 25 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
 | `truncate` | `TruncateModelTraceTest` | 5 | 16 of 17 | the root of every revision past all caches, the same root in the cache, the head, the answers of the readers |
 | `publication` | `PublicationModelTraceTest` | 3 | 17 of 17 | the newest beacon, the head, the revision a reader got; a second real process |
-| `flush` | `FlushModelTraceTest` | 6 | 17 of 18 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
+| `flush` | `FlushModelTraceTest` | 6 | 17 of 20 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
 
 Not taken: `SecondSubmit` and `SecondWait` of the pipeline, a second writer that commits in the
 background over a pool with a lost thread. `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`
 runs that case on the real code. `WriteEarly`, a long value of an import that is written before the commit:
 `SuccessorOfHardeningCommitTest` runs it. Of `truncate`, `SessionCloses`: a session that closes under a reader. Of the flush, `GivePermitBack`: the writer learns the failure of the last flush at
-one of three places, and the recorded executions took the other two.
+one of three places, and the recorded executions took the other two. `CoordinatorDies` and `CoordinatorReplaced`, a thread that is lost before it
+starts the flush: `FlushWriterThreadLossTest` runs that case on the real code.
 
 Left out of the count: `Finished`, the end of a finite program.
 

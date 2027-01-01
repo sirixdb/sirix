@@ -132,6 +132,8 @@ The flush of `KEEP_OPEN_ASYNC_FLUSH` uses the same pass for each window of pages
 ([TXN-708](../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)): the thread that
 writes the flush starts the pass, writes the window before it, and then takes whatever no serializer has taken. If the thread
 that writes the flush has not taken it when a call waits for it, that call writes the flush itself, 50 milliseconds after it began to wait.
+It leaves a flush alone that is in the queue behind one that is being written: then no thread is lost, and the writers together must not write with
+more threads than `sirix.asyncFlush.appendParallelism`. After the stall time it writes that one, too.
 
 A commit that builds a projection or another index in bulk sorts the entries with `BoundedParallelSort`, a sequence of such passes:
 each splits the ranges of the one before in two, and the last one sorts them. The parts together cost the comparisons of one

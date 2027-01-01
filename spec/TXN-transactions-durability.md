@@ -1777,8 +1777,10 @@ One thread writes the flush of a writer (`KEEP_OPEN_ASYNC_FLUSH`, TXN-702); the 
    close MUST refuse in bounded time and keep the ownership (TXN-504); after that they succeed and the next
    writer is admitted.
 4. **A flush that its writing thread has not started** is written by the call that waits for it: the next flush, the
-   commit, the rollback or the close. It leaves the flush to the other thread for 50 milliseconds at most. The flush is
-   written exactly once, also when the other thread comes late. A late thread MAY write a later flush, once that one is
+   commit, the rollback or the close. It leaves the flush to the other thread for 50 milliseconds at most. A flush that
+   is in the queue behind another one that a thread is writing is not lost: it MUST be left to the threads, so that no
+   more of them write at once than `sirix.asyncFlush.appendParallelism` allows. After the stall time the waiting call writes it, too.
+   The flush is written exactly once, also when the other thread comes late. A late thread MAY write a later flush, once that one is
    ready to be written.
 
 ### TXN-709 — An import needs bounded memory
