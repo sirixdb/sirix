@@ -526,41 +526,58 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * @return the created key
    */
   public int setName(final String name, final NodeKind nodeKind, final StorageEngineWriter storageEngineReader) {
+    return namesForWrite(nodeKind, storageEngineReader).setName(name, storageEngineReader);
+  }
+
+  /**
+   * Give a name a key without counting an occurrence, see {@link Names#reserveName}.
+   *
+   * @param name name to give a key
+   * @param nodeKind kind of node, selecting the dictionary
+   * @param storageEngineWriter the writer for the records of a new name
+   * @return the key of the name
+   */
+  public int reserveName(final String name, final NodeKind nodeKind, final StorageEngineWriter storageEngineWriter) {
+    return namesForWrite(nodeKind, storageEngineWriter).reserveName(name, storageEngineWriter);
+  }
+
+  /** The dictionary of a kind of node, which this page keeps from now on. */
+  private Names namesForWrite(final NodeKind nodeKind, final StorageEngineWriter storageEngineWriter) {
     // $CASES-OMITTED$
-    switch (nodeKind) {
+    return switch (nodeKind) {
       case ELEMENT -> {
         if (elements == null) {
-          elements = getNames(storageEngineReader, ELEMENTS_REFERENCE_OFFSET);
+          elements = getNames(storageEngineWriter, ELEMENTS_REFERENCE_OFFSET);
         }
-        return elements.setName(name, storageEngineReader);
+        yield elements;
       }
       case NAMESPACE -> {
         if (namespaces == null) {
-          namespaces = getNames(storageEngineReader, NAMESPACE_REFERENCE_OFFSET);
+          namespaces = getNames(storageEngineWriter, NAMESPACE_REFERENCE_OFFSET);
         }
-        return namespaces.setName(name, storageEngineReader);
+        yield namespaces;
       }
       case ATTRIBUTE -> {
         if (attributes == null) {
-          attributes = getNames(storageEngineReader, ATTRIBUTES_REFERENCE_OFFSET);
+          attributes = getNames(storageEngineWriter, ATTRIBUTES_REFERENCE_OFFSET);
         }
-        return attributes.setName(name, storageEngineReader);
+        yield attributes;
       }
       case PROCESSING_INSTRUCTION -> {
         if (processingInstructions == null) {
-          processingInstructions = getNames(storageEngineReader, PROCESSING_INSTRUCTION_REFERENCE_OFFSET);
+          processingInstructions = getNames(storageEngineWriter, PROCESSING_INSTRUCTION_REFERENCE_OFFSET);
         }
-        return processingInstructions.setName(name, storageEngineReader);
+        yield processingInstructions;
       }
       case OBJECT_NAMED_OBJECT, OBJECT_NAMED_ARRAY, OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NUMBER, OBJECT_NAMED_STRING,
           OBJECT_NAMED_NULL -> {
         if (jsonObjectKeys == null) {
-          jsonObjectKeys = getNames(storageEngineReader, JSON_OBJECT_KEY_REFERENCE_OFFSET);
+          jsonObjectKeys = getNames(storageEngineWriter, JSON_OBJECT_KEY_REFERENCE_OFFSET);
         }
-        return jsonObjectKeys.setName(name, storageEngineReader);
+        yield jsonObjectKeys;
       }
       default -> throw new IllegalStateException("No other node types supported!");
-    }
+    };
   }
 
   /** Rebuild an explicit JSON name binding in the private identity-import namespace. */
@@ -680,41 +697,7 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * @param key the key to remove
    */
   public void removeName(final int key, final NodeKind nodeKind, final StorageEngineWriter storageEngineReader) {
-    // $CASES-OMITTED$
-    switch (nodeKind) {
-      case ELEMENT -> {
-        if (elements == null) {
-          elements = getNames(storageEngineReader, ELEMENTS_REFERENCE_OFFSET);
-        }
-        elements.removeName(key, storageEngineReader);
-      }
-      case NAMESPACE -> {
-        if (namespaces == null) {
-          namespaces = getNames(storageEngineReader, NAMESPACE_REFERENCE_OFFSET);
-        }
-        namespaces.removeName(key, storageEngineReader);
-      }
-      case ATTRIBUTE -> {
-        if (attributes == null) {
-          attributes = getNames(storageEngineReader, ATTRIBUTES_REFERENCE_OFFSET);
-        }
-        attributes.removeName(key, storageEngineReader);
-      }
-      case PROCESSING_INSTRUCTION -> {
-        if (processingInstructions == null) {
-          processingInstructions = getNames(storageEngineReader, PROCESSING_INSTRUCTION_REFERENCE_OFFSET);
-        }
-        processingInstructions.removeName(key, storageEngineReader);
-      }
-      case OBJECT_NAMED_OBJECT, OBJECT_NAMED_ARRAY, OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NUMBER, OBJECT_NAMED_STRING,
-          OBJECT_NAMED_NULL -> {
-        if (jsonObjectKeys == null) {
-          jsonObjectKeys = getNames(storageEngineReader, JSON_OBJECT_KEY_REFERENCE_OFFSET);
-        }
-        jsonObjectKeys.removeName(key, storageEngineReader);
-      }
-      default -> throw new IllegalStateException("No other node types supported!");
-    }
+    namesForWrite(nodeKind, storageEngineReader).removeName(key, storageEngineReader);
   }
 
   /**

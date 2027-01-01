@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-504](FMT-disk-format.md#fmt-504--the-names-of-a-path-class): a path class stores -1 for a namespace it
+  does not have, where it stored 0, and for every other part of its name the key that the part has in the
+  dictionary. A key takes four bytes either way. [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails)
+  names JAPI-318 for what an XML import stores.
 - Add [JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition): one
   interpretation of a document type definition for every way in. The internal subset is applied as XML
   1.0 demands of a processor that does not validate; nothing outside the document is read; what is not
@@ -505,8 +509,8 @@
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
   the resource open and holds no transaction afterwards.
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
-  equals its source node by node, white space, empty comments and attribute order included. Imports
-  keep trimming character data; the requirement names the calls that do.
+  equals its source node by node, white space, empty comments and attribute order included. What an
+  import keeps is the subject of JAPI-318.
 - Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
   Every `create` of the library stores refuses the name of an existing database, before it reads its
   input. It used to remove that database first. A creation that fails leaves its name free.

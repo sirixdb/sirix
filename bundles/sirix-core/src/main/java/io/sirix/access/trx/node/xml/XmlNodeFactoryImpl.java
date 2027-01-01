@@ -19,9 +19,9 @@ import io.sirix.page.PathSummaryPage;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.Compression;
-import io.sirix.utils.NamePageHash;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.openhft.hashing.LongHashFunction;
+import org.jspecify.annotations.Nullable;
 import io.brackit.query.atomic.QNm;
 
 import java.lang.foreign.MemorySegment;
@@ -123,32 +123,12 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
   @Override
   public PathNode createPathNode(final long parentKey, final long leftSibKey, final long rightSibKey, final QNm name,
       final NodeKind kind, final int level) {
-    // Resolve through the name dictionaries, NOT NamePageHash.generateHashForString, and against
-    // the same dictionary the corresponding RECORD uses (see createElementNode): the dictionary
-    // probes past hash collisions, so two names colliding in String.hashCode own distinct keys,
-    // while the bare hash gave both path nodes the same one. A path node reloaded from disk
-    // resolves its name from these keys, so the collision-losing path reported the other name and
-    // PathSummaryReader.match() could not find it at all.
-    //
-    // keyForName rather than createNameKey: a path node is one per distinct path, not a record, so
-    // it must not be counted as an occurrence of the name.
-    //
-    // Each component resolves against the dictionary PathSummaryReader#getName reads it back from:
-    // the namespace dictionary for the URI, and this path node's own kind for prefix and local
-    // name. The empty-URI case keeps the bare hash it always had, so an absent namespace still
-    // stores the key it stored before rather than whatever name happens to own slot 0.
-    final String nsUri = name.getNamespaceURI();
-    final int uriKey = nsUri != null && !nsUri.isEmpty()
-        ? storageEngineWriter.keyForName(nsUri, NodeKind.NAMESPACE)
-        : NamePageHash.generateHashForString(nsUri == null
-            ? ""
-            : nsUri);
-    final int prefixKey = name.getPrefix() != null && !name.getPrefix().isEmpty()
-        ? storageEngineWriter.keyForName(name.getPrefix(), kind)
-        : -1;
-    final int localName = name.getLocalName() != null && !name.getLocalName().isEmpty()
-        ? storageEngineWriter.keyForName(name.getLocalName(), kind)
-        : -1;
+    // FMT-504: the keys are those of the dictionaries that the nodes of the path use, and a path class
+    // does not count as an occurrence. The entries are made here and not with the first node, because
+    // two new names with one hash would otherwise both be told that the first free key is theirs.
+    final int uriKey = reserveNameKey(name.getNamespaceURI(), NodeKind.NAMESPACE);
+    final int prefixKey = reserveNameKey(name.getPrefix(), kind);
+    final int localName = reserveNameKey(name.getLocalName(), kind);
 
     // CRITICAL FIX: Use accessor method instead of direct .getPage() call
     // After TIL.put(), PageReference.getPage() returns null
@@ -164,6 +144,13 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
     return storageEngineWriter.createRecord(new PathNode(name, kind, 1, level, nodeKey, parentKey,
         Constants.NULL_REVISION_NUMBER, revisionNumber, (SirixDeweyID) null, nullKey, lastChildKey, rightSibKey,
         leftSibKey, 0L, 0L, uriKey, prefixKey, localName, 0L), IndexType.PATH_SUMMARY, 0);
+  }
+
+  /** The key of a part of a name, or -1 if the name does not have this part. */
+  private int reserveNameKey(final @Nullable String part, final NodeKind kind) {
+    return part == null || part.isEmpty()
+        ? -1
+        : storageEngineWriter.reserveNameKey(part, kind);
   }
 
   @Override

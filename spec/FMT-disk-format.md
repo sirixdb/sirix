@@ -3173,6 +3173,38 @@ counts, no key with two names, and a kept entry only in front of another entry; 
 again on the way. In a store with "Aa" and "BB", which have the same hash, remove every "Aa", insert
 "BB" again, and require one key for "BB" in each revision, with and without a new process between them.
 
+### FMT-504 — The names of a path class
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeFactoryImpl.java):`createPathNode`; [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`reserveName`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`nameOf`
+- **Verified by:** [PathClassNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/PathClassNamesTest.java) (the keys, and what each index and filter answers); [CollidingNamesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingNamesPropertyTest.java) and [CollidingFieldNamesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingFieldNamesPropertyTest.java) (random histories of XML and JSON against a plain tree)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A path class in no namespace stored the hash of the empty text, 0, as the key of its namespace, which can be the key of a namespace; and the keys of its names were computed before any of them had an entry, so that two new names with one hash got one key ([post-mortem](../docs/postmortems/path-class-names.md)).
+
+A path-summary record (record kind 16) stores three keys for its name: namespace, prefix and local
+name. The namespace key belongs to the dictionary of namespaces, the other two to the dictionary of
+the kind of its path.
+
+1. A part that the name does not have MUST be stored as −1, the key of "no name" (FMT-503): no
+   namespace, no prefix, and in a JSON resource always the first two. No other number means "none",
+   because each other number can be the key of a name.
+2. A part that the name has MUST be stored as the key that this name has in the dictionary of the same
+   revision. Two different parts in one dictionary therefore never have the same key, also when both
+   are new, have the same hash and enter the dictionary with this path class.
+3. The path class is no occurrence of the name: it does not change a count (FMT-502).
+
+A reader that builds the names of a path class from the record MUST get the names that the nodes of
+the path have, in every revision that holds the path class. An entry stays as long as a node carries
+its name, and a path class exists only as long as it has a node, so the keys stay valid.
+
+**Acceptance criteria.** Choose element names, attribute names, prefixes, namespaces, namespace
+declarations and field names with equal and with neighbouring hashes, also around 2^31 − 1, −2, −1 and
+0. In random histories with insertions, renames, removals, moves, commits, reverts and new processes,
+compare with a plain tree in every revision and for every versioning type: the path classes and their
+counts, the answers of a path filter by name, and the answers of the PATH, CAS and NAME indexes.
+
 ## Temporal aggregate slots (FMT-601 to FMT-605)
 
 A temporal aggregate index stores its groups as slots of a HOT tree (`IndexType` id 12). The slots
@@ -3620,6 +3652,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
 | FMT-502 | See [FMT-502 verification](#fmt-502--reference-counts-of-paths-and-names). | partial |
 | FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java) | partial |
+| FMT-504 | See [FMT-504 verification](#fmt-504--the-names-of-a-path-class). | partial |
 | FMT-601 | See [FMT-601 verification](#fmt-601--aggregate-parts-in-narrow-columns). | partial |
 | FMT-602 | See [FMT-602 verification](#fmt-602--aggregate-group-heads-in-narrow-columns). | partial |
 | FMT-603 | See [FMT-603 verification](#fmt-603--aggregate-slot-keys). | partial |

@@ -298,25 +298,7 @@ public final class Names {
     final NameEntry previousEntry = nameMap.get(key);
 
     if (previousEntry == null) {
-      // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
-      // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
-      // row even though only the first occurrence needs stored bytes. It comes first because it
-      // refuses a name that has no exact form (TXN-921), and nothing may have changed by then.
-      final byte[] encoded = Utf8.encode(name);
-      maxNodeKey++;
-
-      final HashEntryNode hashEntryNode = new HashEntryNode(maxNodeKey, key, name);
-      final HashCountEntryNode hashCountEntryNode = new HashCountEntryNode(maxNodeKey + 1, 1);
-
-      storageEngineWriter.createRecord(hashEntryNode, IndexType.NAME, indexNumber);
-      maxNodeKey++;
-
-      countNodeMap.put(key, maxNodeKey);
-      storageEngineWriter.createRecord(hashCountEntryNode, IndexType.NAME, indexNumber);
-
-      nameMap.put(key, new NameEntry(name, encoded));
-      countNameMapping.put(key, 1);
-
+      createEntry(key, name, 1, storageEngineWriter);
       return key;
     } else {
       countNameMapping.put(key, Math.incrementExact(countNameMapping.get(key)));
@@ -329,6 +311,23 @@ public final class Names {
 
       return key;
     }
+  }
+
+  private void createEntry(final int key, final String name, final long count,
+      final StorageEngineWriter storageEngineWriter) {
+    // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
+    // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
+    // row even though only the first occurrence needs stored bytes. It comes first because it
+    // refuses a name that has no exact form (TXN-921), and nothing may have changed by then.
+    final byte[] encoded = Utf8.encode(name);
+    final long entryKey = maxNodeKey + 1;
+    final long countKey = maxNodeKey + 2;
+    storageEngineWriter.createRecord(new HashEntryNode(entryKey, key, name), IndexType.NAME, indexNumber);
+    storageEngineWriter.createRecord(new HashCountEntryNode(countKey, count), IndexType.NAME, indexNumber);
+    maxNodeKey = countKey;
+    countNodeMap.put(key, countKey);
+    nameMap.put(key, new NameEntry(name, encoded));
+    countNameMapping.put(key, count);
   }
 
   /**
@@ -344,6 +343,24 @@ public final class Names {
   public int keyForName(final String name) {
     assert name != null;
     return probe(name, name.hashCode());
+  }
+
+  /**
+   * Give {@code name} a key without counting an occurrence. A name without an entry gets one with the
+   * count 0, so that no other name can take the key before the first record with the name counts it.
+   *
+   * @param name the name, never {@code null}
+   * @param storageEngineWriter the writer for the two records of a new entry
+   * @return the key of the name
+   */
+  public int reserveName(final String name, final StorageEngineWriter storageEngineWriter) {
+    assert name != null;
+    assert storageEngineWriter != null;
+    final int key = probe(name, name.hashCode());
+    if (!nameMap.containsKey(key)) {
+      createEntry(key, name, 0, storageEngineWriter);
+    }
+    return key;
   }
 
   /**
