@@ -4,6 +4,8 @@
 
 - Add [JAPI-321](JAPI-java-api.md#japi-321--the-functions-of-sirix-come-before-those-of-the-engine). The functions of
   Sirix come before the ones of the engine with the same names.
+- Add [QRY-944](QRY-query-execution.md#qry-944--a-route-over-columns-gives-what-the-interpreter-gives). A route over
+  columns gives what the interpreter gives.
 - Add [QRY-943](QRY-query-execution.md#qry-943--the-implicit-timezone-is-utc). The implicit timezone is UTC and no
   longer the timezone of the machine.
 - Add [QRY-952](QRY-query-execution.md#qry-952--the-names-of-an-xml-element-count-after-all-updates-of-a-query). The

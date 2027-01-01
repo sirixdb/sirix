@@ -394,7 +394,10 @@ public class SirixTranslator extends TopDownTranslator {
           && argument.getValue() instanceof QNm inner && "distinct-values".equals(inner.getLocalName())
           && argument.getChild(0).getType() == XQ.PipeExpr
           && Boolean.TRUE.equals(argument.getChild(0).getProperty(VectorizedScanAnnotation.VECTORIZED_AGGREGATE))) {
-        return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_AGGREGATE);
+        // The route counts the values of every record: it has no argument for a condition (QRY-944).
+        return argument.getChild(0).getProperty(VectorizedScanAnnotation.PREDICATE_TREE) == null
+            ? withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_AGGREGATE)
+            : genericCall(node, VectorizedScanAnnotation.VECTORIZED_AGGREGATE);
       }
     }
     return super.functionCall(node);
@@ -402,7 +405,10 @@ public class SirixTranslator extends TopDownTranslator {
 
   /** The routed call with the ordinary one behind it, for a route that refuses while it runs. */
   private Expr withGenericCall(final AST node, final String annotation) {
-    final Expr routed = super.functionCall(node);
+    return new VectorizedFallbackExpr(super.functionCall(node), genericCall(node, annotation));
+  }
+
+  private Expr genericCall(final AST node, final String annotation) {
     final AST genericCall = node.copyTree();
     // Disable only this scalar SPI annotation; nested expressions keep their own routing.
     AST pipe = genericCall.getChild(0);
@@ -410,7 +416,7 @@ public class SirixTranslator extends TopDownTranslator {
       pipe = pipe.getChild(0); // the argument of distinct-values
     }
     pipe.setProperty(annotation, false);
-    return new VectorizedFallbackExpr(routed, super.functionCall(genericCall));
+    return super.functionCall(genericCall);
   }
 
   private static boolean builtinAggregate(final QNm fn) {

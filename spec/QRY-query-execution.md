@@ -1262,6 +1262,27 @@ the implicit timezone take UTC. Stored data is compared and indexed by the same 
 ([QRY-942](#qry-942--an-index-of-moments-and-durations-answers-what-the-values-answer)), so an answer does not change
 with the machine that gives it.
 
+### QRY-944 — A route over columns gives what the interpreter gives
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java):`functionCall`
+- **Verified by:** [ValueRoutesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ValueRoutesTest.java); [ValueRoutesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ValueRoutesPropertyTest.java) (random documents and queries, without an index, with indexes of values and with a projection); [TypedGroupByDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/TypedGroupByDifferentialTest.java) (rule 2)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+
+A query that a scan of columns, an index or a projection answers MUST have the answer of the interpreter. A route that
+cannot give it MUST leave the query to the interpreter and MUST NOT raise an error of its own. In particular:
+
+1. a condition applies to every function over the selected records, `count(distinct-values(…))` included;
+2. groups that depend on the order of the records, because one number is equal to two that are not equal to each other
+   or because equal numbers have different texts, are those of the interpreter;
+3. `-0.0` is equal to 0 in a condition, whether it is stored or written in the query;
+4. `min` and `max` return the value that wins with its own type: of 5000000 and 1.0E0 the maximum is 5000000, not 5.0E6;
+5. an integer and an `xs:double` are compared as doubles, also from 2^53 on, where several integers are equal to one
+   double.
+
+Which one of 0 and `-0.0` is the minimum or maximum is open, as the specification of `fn:min` and `fn:max` says.
+
 ## Requirements — updates of JSON documents
 
 ### QRY-950 — The updates of a query make one change
