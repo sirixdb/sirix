@@ -294,12 +294,12 @@ final class CASBoundedScanSemanticsTest {
    */
   @ParameterizedTest
   @DisplayName("a search for a part of a date compares the values and not their texts")
-  @CsvSource({"GYE,2020,2020Z,2021", "GYM,2020-05,2020-05Z,2020-06", "GMON,--05,--05Z,--06", "GMD,--05-04,--05-04Z,--05-05",
-      "GDAY,---04,---04Z,---05"})
+  @CsvSource({"GYE,2020,2020Z,2021", "GYM,2020-05,2020-05Z,2020-06", "GMON,--05,--05Z,--06",
+      "GMD,--05-04,--05-04Z,--05-05", "GDAY,---04,---04Z,---05"})
   void aSearchForAPartOfADateComparesValues(final String typeName, final String local, final String utc,
       final String other) {
-    final Map<String, Type> types = Map.of("GYE", Type.GYE, "GYM", Type.GYM, "GMON", Type.GMON, "GMD", Type.GMD, "GDAY",
-        Type.GDAY);
+    final Map<String, Type> types =
+        Map.of("GYE", Type.GYE, "GYM", Type.GYM, "GMON", Type.GMON, "GMD", Type.GMD, "GDAY", Type.GDAY);
     final Type type = types.get(typeName);
     final String json = "[{\"t\":\"" + local + "\"},{\"t\":\"" + utc + "\"},{\"t\":\"" + other + "\"}]";
 
@@ -309,11 +309,9 @@ final class CASBoundedScanSemanticsTest {
         for (final Map.Entry<SearchMode, List<String>> search : Map.of(SearchMode.EQUAL, List.of(local, utc),
             SearchMode.LOWER_OR_EQUAL, List.of(local, utc), SearchMode.LOWER, List.<String>of(), SearchMode.GREATER,
             List.of(other), SearchMode.GREATER_OR_EQUAL, List.of(local, utc, other)).entrySet()) {
-          assertEquals(search.getValue(),
-              valuesOf(rtx,
-                  indexController.openCASIndex(rtx.getStorageEngineReader(), casDef,
-                      indexController.createCASFilter(Set.of(T_PATH), key, search.getKey(),
-                          new JsonPCRCollector(rtx)))),
+          assertEquals(search.getValue(), valuesOf(rtx,
+              indexController.openCASIndex(rtx.getStorageEngineReader(), casDef,
+                  indexController.createCASFilter(Set.of(T_PATH), key, search.getKey(), new JsonPCRCollector(rtx)))),
               search.getKey() + " " + probe);
         }
       }
