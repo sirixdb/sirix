@@ -242,7 +242,7 @@ class HistoryImportConformanceTest {
 
   /**
    * The flag of a repeated name belongs to the revisions that have it, and stays when the second
-   * member is gone, so nothing in the content tells an import about it (FMT-506, TXN-914).
+   * member is gone, so nothing in the content tells an import about it (FMT-506, TXN-915).
    */
   @Test
   @Verifies("FMT-703")

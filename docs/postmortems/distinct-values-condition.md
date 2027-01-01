@@ -12,3 +12,5 @@
 - Regression test: `ValueRoutesTest`; `ValueRoutesPropertyTest` found it.
 - Lesson: a rewrite reads every annotation of what it replaces
   ([lesson](../lessons.d/distinct-values-condition.md)).
+- Again on an open write transaction: another branch gave this query its own way around the check there, and a merge without
+  a conflict joined the two. `LiveWriterArrayFieldRegressionTest` has the query with a condition now.

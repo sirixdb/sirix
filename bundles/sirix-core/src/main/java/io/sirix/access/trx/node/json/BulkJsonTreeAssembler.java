@@ -8,7 +8,6 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import org.jspecify.annotations.Nullable;
-import io.sirix.exception.SirixUsageException;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.JsonText;
@@ -310,12 +309,6 @@ public final class BulkJsonTreeAssembler {
       levelChildCount[0] = 0;
     }
     depth = 0;
-    if (!memberMode) {
-      final int first = scanner.peek();
-      if (first != BulkJsonScanner.EVENT_BEGIN_OBJECT && first != BulkJsonScanner.EVENT_BEGIN_ARRAY) {
-        throw new SirixUsageException("JSON to insert must begin with an array or object.");
-      }
-    }
 
     loop: while (true) {
       final int event = scanner.next();

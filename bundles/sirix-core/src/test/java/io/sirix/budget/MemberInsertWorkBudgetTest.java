@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What an insert may read to find out whether its name is repeated (TXN-914 clauses 4 and 5):
+ * What an insert may read to find out whether its name is repeated (TXN-915 clauses 4 and 5):
  * nothing where the answer is known, and the members of an object once where it is not.
  *
  * <p>
@@ -40,8 +40,8 @@ final class MemberInsertWorkBudgetTest {
   private static final int MEMBERS = 200;
 
   private static final WorkCounter READS = EngineWorkCounters.REPEATED_NAME_MEMBER_READS;
-  private static final WorkCounter CHECKED_READS = EngineWorkCounters.REPEATED_NAME_CHECKED_READS;
-  private static final WorkCapture CAPTURE = WorkCapture.of(READS, CHECKED_READS);
+  private static final WorkCounter LONG_READS = EngineWorkCounters.REPEATED_NAME_LONG_READS;
+  private static final WorkCapture CAPTURE = WorkCapture.of(READS, LONG_READS);
 
   @TempDir
   Path directory;
@@ -161,11 +161,9 @@ final class MemberInsertWorkBudgetTest {
     }, "the control: the name is known elsewhere, so each member is looked at");
   }
 
-  /**
-   * Only a record that starts in the last 320 bytes of its page is read with a check of each access.
-   */
+  /** The first member, and those that start in the last 320 bytes of a page. */
   @Test
-  void aStoredMemberIsReadWithOneCheck() throws Exception {
+  void onlyAFewStoredMembersAreReadInTheLongWay() throws Exception {
     store();
     trx.commit();
     CAPTURE.run(() -> {
@@ -173,7 +171,7 @@ final class MemberInsertWorkBudgetTest {
       trx.insertObjectRecordAsLastChild("n7", new NumberValue(1));
     })
            .assertExactly(READS, MEMBERS, "the control")
-           .assertAtMost(CHECKED_READS, 16, "320 bytes hold no more records than this");
+           .assertAtMost(LONG_READS, 16, "320 bytes hold no more records than this");
   }
 
   @Test
@@ -190,7 +188,7 @@ final class MemberInsertWorkBudgetTest {
     assertEquals(10_200L, childCount(), "fixture: the inserts reached the object");
   }
 
-  /** TXN-914, clause 5: that a member lies on an unchanged page is found out once as well. */
+  /** TXN-915, clause 5: that a member lies on an unchanged page is found out once as well. */
   @Test
   void insertsIntoAnObjectOfManyPagesReadOnePageOfItOnce() throws Exception {
     store();

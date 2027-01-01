@@ -349,7 +349,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
 
   /**
    * Note that a member came into an object, and set the flag of its path class if it repeats a name
-   * of the object (TXN-914). To be called once for each such member, after it was linked and after
+   * of the object (TXN-915). To be called once for each such member, after it was linked and after
    * {@link #getPathNodeKey} or {@link #addReferences} counted it.
    *
    * @param memberPathKey the path class of the member as its record has it: for an array that of the
@@ -398,7 +398,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   public void setNameRepeated(final long pathNodeKey) {
     final PathNode path = storageEngineWriter.prepareRecordForModification(pathNodeKey, IndexType.PATH_SUMMARY, 0);
     path.setNameRepeated();
-    persistPathSummaryRecord(path);
     getPathSummary().putMapping(pathNodeKey, path);
   }
 

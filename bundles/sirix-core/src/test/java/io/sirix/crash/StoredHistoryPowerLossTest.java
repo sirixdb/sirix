@@ -219,7 +219,7 @@ final class StoredHistoryPowerLossTest {
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   @Verifies("FMT-506")
-  @Verifies("TXN-914")
+  @Verifies("TXN-915")
   void theFlagOfARepeatedNameIsWholeAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
     final Path recorded = directory.resolve("recorded-repeated-names");
     record(recorded);

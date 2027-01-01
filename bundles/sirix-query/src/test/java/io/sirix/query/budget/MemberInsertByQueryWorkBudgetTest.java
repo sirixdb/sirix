@@ -34,11 +34,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A query that inserts a member has looked its name up, so the store reads no other member to find
- * out whether the name is there (TXN-914, clause 4). The control is the same insert by the cursor
+ * out whether the name is there (TXN-915, clause 4). The control is the same insert by the cursor
  * of a transaction.
  */
 @Isolated
-@Verifies("TXN-914")
+@Verifies("TXN-915")
 final class MemberInsertByQueryWorkBudgetTest {
 
   private static final int MEMBERS = 200;

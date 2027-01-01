@@ -3390,7 +3390,7 @@ JSON permits an object with a name twice, and a store keeps both members. In a p
 The flag 1 says: an object of this revision may have two members of this path class. The flag 0 says: no
 object of this revision has. It follows that the flag MUST be 1 in each revision in which an object has a
 name twice, in the path class of that name, whatever the kinds of the two values are. It MAY be 1 without
-such an object ([TXN-914](TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name)).
+such an object ([TXN-915](TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name)).
 
 Only the path class of an object member (kind 52) can have the flag. A reader MUST refuse a record whose
 flag is 1 with any other kind, and a kind no record has. The flag is no part of the kind: a reader that

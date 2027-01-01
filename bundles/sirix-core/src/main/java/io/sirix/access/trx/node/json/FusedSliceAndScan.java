@@ -110,7 +110,7 @@ final class FusedSliceAndScan implements AutoCloseable {
    *        coordinator did not ask for them. Only a load that must name every record — a one-pass
    *        projection build — needs them; an ordinary import pays neither the array nor the stores.
    * @param repeatedSteps the steps of which this chunk is the first with an object that has the name
-   *        twice (TXN-914)
+   *        twice (TXN-915)
    */
   record Chunk(ChunkBuffer bytes, int length, boolean isFinal, long nodes, long members, long lastMemberNodes,
       List<PathStep> newSteps, List<PathStep> touchedSteps, int[] stepOccurrences, List<String> newNames,

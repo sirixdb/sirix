@@ -1,5 +1,7 @@
 {
   "sirix-core": [
+    "io.sirix.budget.MemberInsertWorkBudgetTest",
+    "io.sirix.index.projection.ProjectionIndexChangeListenerWorkBudgetTest",
     "io.sirix.access.trx.node.ReaderAdmissionAllocationBudgetTest",
     "io.sirix.access.trx.node.ReaderStateAllocationBudgetTest",
     "io.sirix.access.trx.node.WriterCatalogueHandoffTest",
@@ -102,6 +104,9 @@
     "io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest"
   ],
   "sirix-query": [
+    "io.sirix.query.budget.MemberInsertByQueryWorkBudgetTest",
+    "io.sirix.query.budget.RootArrayGateAllocationBudgetTest",
+    "io.sirix.query.budget.RootArrayGateWorkBudgetTest",
     "io.sirix.query.TemporalAggregateBoundPresenceTest",
     "io.sirix.query.bench.bitemporal.BitemporalLoaderBudgetTest",
     "io.sirix.query.bench.bitemporal.BitemporalTemporalAggregateTimestampTest",

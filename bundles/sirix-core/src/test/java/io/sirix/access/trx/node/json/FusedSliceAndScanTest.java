@@ -203,7 +203,7 @@ final class FusedSliceAndScanTest {
   }
 
   /**
-   * TXN-914: a step is given on as repeated with the chunk of the first object that has its name
+   * TXN-915: a step is given on as repeated with the chunk of the first object that has its name
    * twice, and only then. A name is the same one however its text writes it.
    */
   @Test

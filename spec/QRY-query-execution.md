@@ -1450,7 +1450,7 @@ with the machine that gives it.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java):`functionCall`
-- **Verified by:** [ValueRoutesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ValueRoutesTest.java); [ValueRoutesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ValueRoutesPropertyTest.java) (random documents and queries, without an index, with indexes of values and with a projection); [TypedGroupByDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/TypedGroupByDifferentialTest.java) (rule 2)
+- **Verified by:** [ValueRoutesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ValueRoutesTest.java); [ValueRoutesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ValueRoutesPropertyTest.java) (random documents and queries, without an index, with indexes of values and with a projection); [LiveWriterArrayFieldRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldRegressionTest.java) (rule 1 on an open write transaction); [TypedGroupByDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/TypedGroupByDifferentialTest.java) (rule 2)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
 

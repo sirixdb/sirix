@@ -15,7 +15,7 @@ import java.io.IOException
  *
  * The parser of Vert.x hands every number with a fraction or an exponent out as a `double`, so `0.10` arrives as `0.1`
  * and `1e400` as infinity. This one reads a number as every other import of SirixDB does ([JsonNumber]), which keeps
- * the number exactly (TXN-921). The body has to be one array or one object, by the rules of every other import (TXN-922).
+ * the number exactly (TXN-921). The body has to be one value, by the rules of every other import (TXN-922).
  *
  * Not thread-safe: all calls have to come from the event loop of [stream]. After [pause] no event is delivered until
  * [resume]; bytes that arrive in between are kept.
@@ -108,7 +108,7 @@ class JsonBodyParser(stream: ReadStream<Buffer>? = null) {
                     }
                     !ended -> return
                     token == null -> {
-                        if (!hasDocument) throw IOException("There is no array and no object")
+                        if (!hasDocument) throw IOException("There is no value")
                         done = true
                         endHandler()
                     }
@@ -156,13 +156,12 @@ class JsonBodyParser(stream: ReadStream<Buffer>? = null) {
         failureHandler(failure)
     }
 
-    /** The body is one array or one object; the parser itself would go on with the next value. */
+    /** The body is one value; the parser itself would go on with the next value. */
     private fun checkDocument(token: JsonToken) {
         val context = parser.parsingContext
         val isOuter = if (token.isStructStart) context.parent.inRoot() else token.isScalarValue && context.inRoot()
         if (!isOuter) return
         if (hasDocument) throw IOException("A value follows the document")
-        if (!token.isStructStart) throw IOException("The document is a single value")
         hasDocument = true
     }
 
