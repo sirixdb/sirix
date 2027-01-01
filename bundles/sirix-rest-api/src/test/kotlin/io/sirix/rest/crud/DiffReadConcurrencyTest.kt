@@ -2,6 +2,8 @@ package io.sirix.rest.crud
 
 import io.sirix.access.DatabasesInternals
 import io.sirix.access.trx.node.HashType
+import io.sirix.api.json.JsonResourceSession
+import io.sirix.service.json.serialize.DiffReadWork
 import io.vertx.core.json.JsonObject
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.Timeout
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 
 /** REST-310. A suite timeout diagnoses deadlock. No elapsed time enters a verdict. */
 @PlannedDiffRead
@@ -59,6 +62,50 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
                     assertArrayEquals(serial.getValue(held), task.await().body()!!.bytes)
                 }
             }
+        }
+    }
+
+    /** REST-308/310: retire a history between the release of its readers and publication. */
+    @Test
+    fun aTreeResultCrossingTruncateIsRecomputedAfterReleasingBothReaders() {
+        history("[0]", HashType.NONE, false) {
+            at(0); setNumberValue(1); commit()
+        }
+        val closed = AtomicInteger()
+        val stillOpen = AtomicInteger()
+        val observer = object : DiffReadWork.Observer {
+            override fun readerClosed() {
+                if (closed.incrementAndGet() != 2) return
+                // Inspect the request's own session before its database handle can release readers.
+                val database = DatabasesInternals.getOpenDatabases().getValue(databasePath.toRealPath()).single()
+                val session = database.beginResourceSession("res") as JsonResourceSession
+                val active = session.activeTrxCount()
+                stillOpen.set(active)
+                if (active != 0) return // History retirement must never wait for this request's own readers.
+                session.beginNodeTrx().use { writer -> writer.truncateTo(1) }
+                session.beginNodeTrx().use { writer ->
+                    writer.at(0)
+                    writer.setNumberValue(2)
+                    writer.commit()
+                }
+            }
+        }
+        http {
+            val path = tree("res", 1, 2)
+            val before = get(path)
+            assertEquals(200, before.statusCode(), before.bodyAsString())
+            val crossed = DiffReadObservers.register("truncate-tree", observer).use {
+                client.get(port, "127.0.0.1", path).putHeader("X-Test-Observation", "truncate-tree")
+                    .send().coAwait()
+            }
+            assertEquals(0, stillOpen.get(), "both readers must be released before retiring history")
+            assertEquals(200, crossed.statusCode(), crossed.bodyAsString())
+            val after = get(path)
+            assertEquals(200, after.statusCode(), after.bodyAsString())
+            assertTrue(before.bodyAsString() != after.bodyAsString(), "the reissued revision contains another value")
+            assertEquals(after.bodyAsJsonObject(), crossed.bodyAsJsonObject(), "do not serve the retired result")
+            assertEquals(4, closed.get(), "the two readers of each attempt were released")
+            assertRequestHandlesReleased(path)
         }
     }
 

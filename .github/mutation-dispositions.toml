@@ -2131,23 +2131,6 @@ same encoding and refusal operations, with identical persisted bytes, work and a
 protected helper is internal to the two node transaction implementations."""
 
 [[mutant]]
-class = "io.sirix.rest.crud.PermissionCheckingQuery$run$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [7]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "26105c4f6975054578831a51200f5aaffa41771c"
-justification = """REST-226. The coroutine has one suspension, the lookup of the roles, and returns what
-it was resumed with. Resumed with a failure, the unmutated body rethrows it and the coroutine library
-completes runBlocking with that failure. Without the call the body returns the same Result.Failure
-object, which the library reads as the outcome of the coroutine: Result is an inline class, so the
-returned object is the failed result itself, and runBlocking throws the same exception. The first start
-passes Unit, for which the call does nothing. aFailedLookupOfTheRolesIsNoRefusal observes the exception
-in both cases. The change adds no work: it is one static call less per updating query."""
-
-[[mutant]]
 class = "io.sirix.rest.crud.json.JsonCreate$insertJsonSubtreeAsFirstChild$2$2"
 method = "invokeSuspend"
 descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
