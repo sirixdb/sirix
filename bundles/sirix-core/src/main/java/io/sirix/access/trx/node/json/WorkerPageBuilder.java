@@ -199,6 +199,26 @@ final class WorkerPageBuilder implements BulkRecordSink {
     return pages;
   }
 
+  /**
+   * Returns the frames of a build that did not finish. Its pages never reached anyone else.
+   */
+  void abandon() {
+    final KeyValueLeafPage unfinished = currentPage;
+    currentPage = null;
+    if (unfinished != null) {
+      pages.add(unfinished);
+    }
+    retireAll(pages);
+    pages.clear();
+  }
+
+  /** Returns the frames of pages that the intent log does not own. */
+  static void retireAll(final List<KeyValueLeafPage> pages) {
+    for (final KeyValueLeafPage page : pages) {
+      page.retire();
+    }
+  }
+
   // ==== projection extraction hooks (no-ops when nothing is armed) =============================
 
   /**
