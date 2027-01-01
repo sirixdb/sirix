@@ -140,11 +140,11 @@ tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest"]
 # TXN-615 lifetime, storage ownership and backup contracts cross these entry points.
 [[association]]
 class = "io.sirix.access.DatabaseHandle"
-tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest"]
+tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.access.ResourceCreationTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.access.XmlValidTimePathTest", "io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest", "io.sirix.property.TruncatedHistoryReadPropertyTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.access.XmlValidTimePathTest", "io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest", "io.sirix.property.TruncatedHistoryReadPropertyTest", "io.sirix.access.ResourceCreationTest"]
 
 # FMT-209 spans public lifecycle operations and kind-local revision-root metadata.
 [[association]]
@@ -220,7 +220,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.function.xml.io.Load"
-tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest", "io.sirix.query.function.xml.io.XmlQueryContentTest"]
+tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.FailedStoreTest"]
 
 [[association]]
 class = "io.sirix.query.function.FreeResourceName"
@@ -232,12 +232,12 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.RevisionOriginTest"]
+tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.RevisionOriginTest", "io.sirix.query.FailedStoreTest", "io.sirix.query.ImportMemoryBoundTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
 class = "io.sirix.query.node.XmlDBCollectionImpl"
-tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest", "io.sirix.query.node.XmlMoveSelectionHistoryTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.RevisionOriginTest"]
+tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest", "io.sirix.query.node.XmlMoveSelectionHistoryTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.RevisionOriginTest", "io.sirix.query.FailedStoreTest", "io.sirix.query.ImportMemoryBoundTest"]
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
@@ -478,7 +478,7 @@ tests = ["io.sirix.io.DurableFilesTest", "io.sirix.io.PosixDirectoryBarriersTest
 # atomic replacement and the retired flag are specified by these suites.
 [[association]]
 class = "io.sirix.access.ReplacementNames"
-tests = ["io.sirix.access.ResourceReplacementTest"]
+tests = ["io.sirix.access.ResourceReplacementTest", "io.sirix.access.ResourceCreationTest"]
 
 [[association]]
 class = "io.sirix.query.function.RetiredStoreFlag"
@@ -1804,7 +1804,7 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
-tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest", "io.sirix.query.function.ServerFileAccessTest", "io.sirix.query.StoreWriterRollbackTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest", "io.sirix.query.UpdatingQueryEvaluationTest"]
+tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest", "io.sirix.query.function.ServerFileAccessTest", "io.sirix.query.StoreWriterRollbackTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest", "io.sirix.query.UpdatingQueryEvaluationTest", "io.sirix.query.FailedAutomaticCommitTest", "io.sirix.query.WriterOrderTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.PathSummaryHandler"
@@ -2262,9 +2262,10 @@ tests = ["io.sirix.query.node.DocumentNodeStepsTest"]
 class = "io.sirix.rest.crud.QueryRights"
 tests = ["io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.budget.QueryRightsAllocationBudgetTest"]
 
+# REST-226: the class is tested through the queries that reach it.
 [[association]]
 class = "io.sirix.access.ResourceAccessScope"
-tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.access.ResourceCreationTest"]
 
 [[association]]
 class = "io.sirix.access.PrivateStagingDatabase"
@@ -2382,9 +2383,10 @@ tests = ["io.sirix.cli.commands.UpdatingQueryTest"]
 class = "io.sirix.query.WriterRelease"
 tests = ["io.sirix.query.StoreWriterRollbackTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
 
+# QRY-814: the classes that decide which revision a change starts from, tested through the queries that reach them.
 [[association]]
 class = "io.sirix.query.WriterAdmission"
-tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest"]
+tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest", "io.sirix.query.WriterOrderTest", "io.sirix.query.FailedAutomaticCommitTest"]
 
 [[association]]
 class = "io.sirix.query.RevisionOrigin"
@@ -2396,7 +2398,7 @@ tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest"
 
 [[association]]
 class = "io.sirix.query.ResourceId"
-tests = ["io.sirix.query.StaleUpdateTest"]
+tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.WriterOrderTest"]
 
 [[association]]
 class = "io.sirix.query.NestedQueryContext"
@@ -2473,3 +2475,21 @@ tests = ["io.sirix.query.RevisionOriginTest", "io.sirix.query.scan.SirixVectoriz
 [[association]]
 class = "io.sirix.query.node.ThreadSafeXmlReadOnlyTrx"
 tests = ["io.sirix.query.RevisionOriginTest"]
+
+# TXN-407, QRY-816, QRY-815: stores that fail, commits that fail and the order of writers are tested
+# through the calls and queries that reach these classes.
+[[association]]
+class = "io.sirix.query.ResourceAdditions"
+tests = ["io.sirix.query.FailedStoreTest", "io.sirix.query.ImportMemoryBoundTest"]
+
+[[association]]
+class = "io.sirix.query.PartialCommitException"
+tests = ["io.sirix.query.FailedAutomaticCommitTest"]
+
+[[association]]
+class = "io.sirix.access.MutationGate"
+tests = ["io.sirix.access.ResourceCreationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.QueryAttemptsKt"
+tests = ["io.sirix.rest.crud.WriterOrderOfAttemptTest"]

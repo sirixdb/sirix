@@ -289,6 +289,25 @@
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
   route that answers in XML.
 
+- Extend [TXN-407](TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all):
+  the memory of an import does not grow with its input (clause 10), and a table names every state that a
+  process that ends can leave, with what the next open does (clause 11). No stored byte changes its form.
+
+- Add [QRY-815](QRY-query-execution.md#qry-815--the-updates-of-one-query-take-their-writers-in-one-order).
+  A query that changes several resources takes their writers before the first update, in the order of the ids
+  of database and resource; the last attempt of a request keeps the same order. No stored byte changes its
+  form.
+
+- Add [QRY-816](QRY-query-execution.md#qry-816--a-failed-automatic-commit-leaves-no-writer-and-says-what-it-saved).
+  When the automatic commit of a query over several resources fails, the writers that are left are rolled back
+  and closed, and the error names the resources that are saved. No stored byte changes its form.
+
+- Add [TXN-407](TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all).
+  A store or load into an existing database adds all its resources, each complete, or none, also when the
+  process ends in the middle. While it runs its resources have internal names `$create-…`, and a store of
+  several has a record `.sirix-create-publish` in the first of them while it publishes. Both are gone when
+  it ends, or after the next open; a record that a crash left in a published resource has no effect. No stored byte of a resource changes its form.
+
 - Add [QRY-814](QRY-query-execution.md#qry-814--an-update-never-drops-a-revision-it-has-not-seen),
   [QRY-812](QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed) and
   [REST-231](REST-api.md#rest-231--a-successful-change-is-in-the-newest-revision). A change that names no

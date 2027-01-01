@@ -758,7 +758,7 @@ read everything they decide on through it.
 When a query request fails with `sdb:SIRIXDBF0008` (QRY-814) and has committed nothing itself, the server
 MUST roll back what it holds and evaluate the request again from the start on the newest revision. The
 client is not told. The third attempt is the last. It MUST take the writers of the resources the earlier
-attempts wrote to, in one order for all requests, before it evaluates, so that no other request can
+attempts wrote to, in the order every query keeps (QRY-815), before it evaluates, so that no other request can
 commit to them in between and the request cannot starve. An attempt whose updates were refused wrote to
 every resource these updates name, not only to the one the conflict was raised for.
 
@@ -792,8 +792,8 @@ When a query request fails after it has committed something, or has created, rep
 resource or a database, the failure answer MUST carry the member `commitOutcome` with the value
 `"committed"`, and its message MUST say that what was committed before is saved, that only the answer is
 incomplete, and that the request is not to be sent again as it is. Status and the other members are those
-of the error. A creation that fails and is undone by the function that made it is not claimed; whatever
-stays of it is, such as the empty resource a failed `jn:store` leaves in a database that existed before.
+of the error. A creation that fails and is undone by the function that made it is not claimed: a failed
+store leaves nothing ([TXN-407](TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all)).
 The answer MUST NOT contain a part of the result. What was not committed is not saved
 (REST-230). An answer without that member claims nothing of the kind; when the outcome of a commit is
 unknown or refused, `commitOutcome` says that instead (TXN-705).

@@ -111,6 +111,13 @@ public interface Database<T extends ResourceSession<? extends NodeReadOnlyTrx, ?
   ResourceReplacement beginResourceReplacement(String resourceName);
 
   /**
+   * Begin to add resources that appear together and complete, or not at all (TXN-407).
+   *
+   * @return the handle to create them with, which must be closed
+   */
+  ResourceCreation beginResourceCreation();
+
+  /**
    * Truncating a resource. This includes the removal of all data stored within this resource.
    *
    * <p>

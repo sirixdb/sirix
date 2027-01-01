@@ -11,16 +11,22 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.query.function.sdb.SDBFun;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.XmlDBNode;
+import io.sirix.settings.Fixed;
 import org.jspecify.annotations.Nullable;
 
+import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * The one way in which a query takes the writer of a resource ({@code spec: QRY-814}).
@@ -37,8 +43,64 @@ public final class WriterAdmission {
   /** In the place of a revision: the change continues what the writer holds. */
   private static final int WRITER_CONTENT = -1;
 
+  /** The revision before the first content. No item was read from it, so no writer continues it. */
+  private static final int EMPTY_REVISION = 0;
+
   private WriterAdmission() {
     throw new AssertionError();
+  }
+
+  /**
+   * Takes the writers of pending updates that change several resources nobody holds a writer of, in
+   * the order of their ids ({@code spec: QRY-815}). Two queries that change the same resources then
+   * never wait for each other in a circle. For one resource there is no order to keep, and nothing is
+   * done.
+   *
+   * @param operations the pending updates
+   * @param withoutWriter the sessions of their targets that hold no writer
+   * @return the writers by resource; they belong to their sessions
+   */
+  static Map<ResourceId, NodeTrx> takeInOrder(final List<UpdateOp> operations,
+      final Set<ResourceSession<?, ?>> withoutWriter) {
+    if (withoutWriter.size() < 2) {
+      return Map.of();
+    }
+    final NavigableMap<ResourceId, ResourceSession<?, ?>> sessions = new TreeMap<>();
+    final Set<ResourceId> held = new HashSet<>();
+    for (final UpdateOp operation : operations) {
+      final NodeReadOnlyTrx source = readerOf(operation);
+      if (source != null) {
+        final ResourceSession<?, ?> session = source.getResourceSession();
+        if (withoutWriter.contains(session)) {
+          sessions.putIfAbsent(ResourceId.of(session), session);
+        } else {
+          held.add(ResourceId.of(session));
+        }
+      }
+    }
+    // Another session of the caller has that writer: it cannot be taken a second time.
+    sessions.keySet().removeAll(held);
+    final Map<ResourceId, NodeTrx> taken = LinkedHashMap.newLinkedHashMap(sessions.size());
+    for (final Map.Entry<ResourceId, ResourceSession<?, ?>> entry : sessions.entrySet()) {
+      taken.put(entry.getKey(), entry.getValue().beginNodeTrx());
+    }
+    return taken;
+  }
+
+  /**
+   * Gives back the JSON writers of {@link #takeInOrder} that no update has asked for: an update that
+   * finds nothing to change does not ask. Its resource gets no revision, as if the writer had not
+   * been taken. A writer that was asked for stands on the item to change, or holds a change.
+   *
+   * @param taken the writers by resource, after the updates are applied
+   */
+  static void giveBackUnused(final Map<ResourceId, NodeTrx> taken) {
+    for (final NodeTrx writer : taken.values()) {
+      if (writer instanceof JsonNodeTrx json && json.getNodeKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()
+          && json.basisFor(EMPTY_REVISION, true) == ChangeBasis.REVERTS) {
+        json.close();
+      }
+    }
   }
 
   /**
@@ -291,7 +353,7 @@ public final class WriterAdmission {
   }
 
   /** The layout is {@code <database>/<directory of the resources>/<resource>}. */
-  private static String databaseOf(final ResourceConfiguration resource) {
+  static String databaseOf(final ResourceConfiguration resource) {
     return resource.getResource().getParent().getParent().getFileName().toString();
   }
 }
