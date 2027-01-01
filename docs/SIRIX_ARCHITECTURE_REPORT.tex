@@ -4239,8 +4239,8 @@ revisions 5 → 6: book[0].price changed 12 → 19.99, and a "discount" field wa
 \end{diagramS}
 
 A third operation imports an \emph{external} document \emph{as} a diff. The \textbf{FMES} service
-(\code{FMSEImport} and \code{JsonFMSEImport}, \pp{io/sirix/diff/service/}) implements the Fast-Match\,/\,Edit-Script
-tree-correction algorithm of Chawathe, Rajaraman, Garcia-Molina and Widom~\cite{chawathe}. Its job is to fold a
+(\code{FMSEImport} and \code{JsonFMSEImport}, \pp{io/sirix/diff/service/}) combines a shared content-based
+matcher with an edit script derived from Chawathe, Rajaraman, Garcia-Molina and Widom~\cite{chawathe}. Its job is to fold a
 new version of a document into the store as a \emph{structural delta}, preserving node identity under
 \href{../spec/JAPI-java-api.md\#japi-309--an-import-keeps-the-identity-of-what-did-not-change}{JAPI-309}.
 The pipeline has three steps. First the new document is shredded into a throwaway

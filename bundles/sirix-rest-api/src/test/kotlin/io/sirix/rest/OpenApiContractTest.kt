@@ -70,9 +70,9 @@ class OpenApiContractTest {
         rejected("undocumented header") { check("GET", "/db/res/diff", 400, ERROR, "Sirix-Snapshot" to "t") }
     }
 
-    /** REST-226: a client finds in the schema how to ask for the indented form, wherever it can get XML. */
+    /** REST-227: a client finds in the schema how to ask for the indented form, wherever it can get XML. */
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-227")
     fun everyRouteThatAnswersXmlNamesPrettyPrint() {
         val answeringXml = DocumentedOperation.all.filter { "application/xml" in it.answerTypes }
         assertEquals(

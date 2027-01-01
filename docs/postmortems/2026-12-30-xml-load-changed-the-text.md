@@ -28,6 +28,6 @@
   `XmlContentPropertyTest`, `XmlQueryContentTest`, `XmlContentRestTest`, `XmlContentCommandTest` and
   `XmlContentToolTest`, for [JAPI-318](../../spec/JAPI-java-api.md#japi-318--a-load-keeps-the-content-of-an-xml-document),
   [JAPI-319](../../spec/JAPI-java-api.md#japi-319--writing-out-an-xml-document-keeps-its-content) and
-  [REST-226](../../spec/REST-api.md#rest-226--the-content-of-an-xml-document-over-rest).
+  [REST-227](../../spec/REST-api.md#rest-227--the-content-of-an-xml-document-over-rest).
 - Lesson: [compare what is stored with what was given, using a parser that is not the one under
   test](../LESSONS.md).

@@ -100,7 +100,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
 
         /**
          * How a request asks for its XML document to be read: the parameters `dropWhitespaceOnlyText`
-         * and `ignoreExternalDefinitions` (REST-226). Each is false when omitted, otherwise exactly
+         * and `ignoreExternalDefinitions` (REST-227). Each is false when omitted, otherwise exactly
          * `true` or `false`. Every other value is a client error naming the parameter.
          */
         internal fun xmlLoadOptions(ctx: RoutingContext): XmlLoadOptions = XmlLoadOptions(
@@ -292,7 +292,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             requireSupportedNameIndexes(ctx)
             // REST-223: an instant that no commit can record is refused here for the same reason.
             requestedCommitTimestamp(ctx)
-            // REST-226: an unsupported value is refused here too.
+            // REST-227: an unsupported value is refused here too.
             xmlLoadOptions(ctx)
         }
 
@@ -325,7 +325,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
      * before accessing the database filesystem (REST-202). The operation declares `hashType`
      * (REST-216), `descendantCounts` (REST-214), `useDeweyIDs`, and
-     * `dropWhitespaceOnlyText` and `ignoreExternalDefinitions` (REST-226); all of them are read before
+     * `dropWhitespaceOnlyText` and `ignoreExternalDefinitions` (REST-227); all of them are read before
      * the database is created. This route builds no name index, so the route refuses a `nameIndex`
      * parameter with [requireNoNameIndexes] before the body handler stages anything, rather than
      * ignoring it (REST-221). A request refused for an unsupported value creates nothing, and all

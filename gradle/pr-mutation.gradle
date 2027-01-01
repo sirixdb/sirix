@@ -94,7 +94,7 @@ configure(mutationProject) {
             }
         }
         pitest {
-            pitestVersion = '1.30.2'
+            pitestVersion = providers.gradleProperty('prMutationPitestVersion').get()
             junit5PluginVersion = '1.2.3'
             targetClasses = targets
             targetTests = providers.gradleProperty('prMutationTests').get().split(',').toList()
@@ -129,7 +129,7 @@ configure(mutationProject) {
             // must not observe another mutant's staged files as their own request's side effect.
             threads = mutationModule == 'sirix-rest-api' ? 1 : 2
             timestampedReports = false
-            // The controlling-JVM agent drains units in completion order: PIT 1.30.2
+            // The lane's agent drains units in completion order in the controlling JVM: PIT 1.30.2
             // otherwise waits for earlier units before delivering STREAM callbacks.
             outputFormats = ['HTML', 'XML', 'STREAM']
             reportDir = rootProject.file(providers.gradleProperty('prMutationReportDir').get())
@@ -149,10 +149,14 @@ configure(mutationProject) {
             }
             // Each part runs the full module test selection over its own target classes. Leave room for coverage
             // alongside the 2 GiB Gradle daemon and two bounded minions on the Linux runner.
+            // PIT hands the agent on to its minions. There it raises the operation limit of PIT's class
+            // writer, at which the largest class of sirix-query has no coverage, and records each class
+            // PIT still cannot instrument in the file named here (CONV-205).
+            def uninstrumented = new File(reportDir.get().asFile, 'uninstrumented.tsv')
             mainProcessJvmArgs = rootProject.project(':sirix-pit-changed-lines').tasks.named('jar')
                     .flatMap { it.archiveFile }.map { agent ->
                         ['--enable-preview', '-Xmx4g', '-XX:+ExitOnOutOfMemoryError',
-                         "-javaagent:${agent.asFile.absolutePath}".toString()]
+                         "-javaagent:${agent.asFile.absolutePath}=${uninstrumented}".toString()]
                     }
         }
     }

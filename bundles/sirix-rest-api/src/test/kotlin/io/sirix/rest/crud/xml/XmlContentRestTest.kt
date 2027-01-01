@@ -26,7 +26,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.stream.Collectors
 
-/** REST-226, with JAPI-318 and JAPI-319 for the documents that go through the server. */
+/** REST-227, with JAPI-318 and JAPI-319 for the documents that go through the server. */
 @Tag("offline")
 @Isolated
 @Timeout(300)
@@ -45,7 +45,7 @@ class XmlContentRestTest {
 
     @ParameterizedTest
     @EnumSource(Route::class)
-    @Verifies("REST-226")
+    @Verifies("REST-227")
     @Verifies("JAPI-318")
     @Verifies("JAPI-319")
     fun aDocumentComesBackAsItWasGiven(route: Route) = runBlocking {
@@ -151,7 +151,7 @@ class XmlContentRestTest {
 
     @ParameterizedTest
     @EnumSource(Route::class)
-    @Verifies("REST-226")
+    @Verifies("REST-227")
     fun theParameterLeavesOutTextOfWhiteSpaceOnly(route: Route) = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             for ((name, query, expected) in listOf(
@@ -172,7 +172,7 @@ class XmlContentRestTest {
 
     @ParameterizedTest
     @EnumSource(Route::class)
-    @Verifies("REST-226")
+    @Verifies("REST-227")
     fun anotherValueIsRefusedBeforeAnythingIsCreated(route: Route) = runBlocking {
         for (xml in listOf(true, false)) {
             for (value in listOf("TRUE", "1", "", "yes")) {
@@ -191,7 +191,7 @@ class XmlContentRestTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-227")
     fun anInsertedPartKeepsItsContentToo() = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             val before = "<r><x/></r>"
@@ -216,7 +216,7 @@ class XmlContentRestTest {
     /** The document says how it is decoded, on the update as on the creation. */
     @ParameterizedTest
     @ValueSource(strings = ["ISO-8859-1", "UTF-16", "UTF-8"])
-    @Verifies("REST-226")
+    @Verifies("REST-227")
     fun aDocumentIsDecodedAsItDeclares(encoding: String) = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             val sentence = "<p>\u00A7 5 f\u00FCr <b>\u00E4</b> </p>"
@@ -234,7 +234,7 @@ class XmlContentRestTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-227")
     fun anAnswerIsIndentedOnRequestOnly() = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             val document = "<r><p>see <b>x</b> of</p><q><c/></q></r>"
@@ -279,7 +279,7 @@ class XmlContentRestTest {
     /** The answer to a creation and to an update shows the document in the form the request asks for. */
     @ParameterizedTest
     @ValueSource(strings = ["", "prettyPrint", "prettyPrint=true"])
-    @Verifies("REST-226")
+    @Verifies("REST-227")
     fun anEchoIsIndentedOnRequestOnly(parameter: String) = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             val created = client.put(port, "localhost", "/$DB/doc?$parameter").putHeader("Content-Type", XML)
