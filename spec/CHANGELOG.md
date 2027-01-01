@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
+  kept in memory under a revision number.
 - Amend [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):
   `xmlns=""` agrees with an element without a prefix and without a namespace, in a rename and at the end of
   an import.
