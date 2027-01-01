@@ -18,20 +18,22 @@ What a release publishes, on which platforms, and what must be true of a publish
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [release.yml](../.github/workflows/release.yml); [package-native.sh](../tests/release/package-native.sh)
-- **Verified by:** [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `PackageTest`; [gradle.yml](../.github/workflows/gradle.yml) `TestPlatforms`, `NativeImageTest`.
+- **Code:** [release.yml](../.github/workflows/release.yml); [package-native.sh](../tests/release/package-native.sh); `nativeImageCpuArgs` of [build.gradle](../build.gradle)
+- **Verified by:** [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `PackageTest`; [`cpu_features.py`](../tests/native/cpu_features.py), run by [`check_executable.py`](../tests/native/check_executable.py) on every pull request and by `package-native.sh` on the release; [`test_check_executable.py`](../tests/native/test_check_executable.py) `CpuFeaturesTest`, `CommandTest`; [gradle.yml](../.github/workflows/gradle.yml) `TestPlatforms`, `NativeImageTest`.
 - **Evidence class:** code+test
-- **Gap/note:** Linux x64 is the first native platform; macOS arm64 and Windows x64 binaries are later work. Nothing measures a build on the "built, not supported" row. The x86-64-v3 floor is the default CPU level of the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain) image builder: neither `sirix-kotlin-cli` nor `sirix-rest-api` passes `-march`, and no step checks the CPU level of the packed binary, so a toolchain update that moved that default would not be noticed.
+- **Gap/note:** Linux x64 is the first native platform; macOS arm64 and Windows x64 binaries are later work. Nothing measures a build on the "built, not supported" row. The x86-64-v3 floor is the default CPU level of the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain) image builder: neither `sirix-kotlin-cli` nor `sirix-rest-api` passes `-march`. The check of the packed binary asks for SSE4.2 and CLMUL only, so a toolchain update that raised the default would not be noticed.
 
 Each published artifact MUST be listed here with the platforms it is supported on. *Supported* means that a release does not appear unless the artifact passed OPS-104 there; a jar is also supported on a platform the release does not run on, but only for as long as that module's own tests gate every pull request there. *Built, not supported* means that the source builds and starts there today, nothing published is checked there, and it can break in any release. A platform in neither column is not claimed.
 
 | Artifact | Supported | Built, not supported |
 |---|---|---|
-| `sirix-cli` and `sirix-rest-api` native archives | Linux x64: glibc 2.34 or later, a processor with the x86-64-v3 instructions (AVX2; Intel Haswell, AMD Excavator or later) | Linux arm64, macOS arm64 and Windows x64, built from source with the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain); no binary is published |
+| `sirix-cli` and `sirix-rest-api` native archives | Linux x64: glibc 2.34 or later, a processor, or a virtual machine, that shows the x86-64-v3 instructions (AVX2) and CLMUL (`pclmulqdq`): Intel Haswell, AMD Excavator or later | Linux arm64, macOS arm64 and Windows x64, built from source with the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain); no binary is published |
 | Container image `sirixdb/sirix:<version>` | Linux x64 | Linux arm64, built from the [Dockerfile](../Dockerfile) |
 | Jars on Maven Central | JDK 25 on Linux x64: every published module, each one smoke-tested by the release (OPS-104). JDK 25 on Linux arm64, macOS arm64 and Windows x64: `sirix-core`, `sirix-query`, `sirix-kotlin-api` and `sirix-kotlin-cli`, the modules whose tests the `TestPlatforms` lanes of [gradle.yml](../.github/workflows/gradle.yml) run there on every pull request, without the `heavy`-tagged suites | `sirix-rest-api`, `sirix-mcp`, `sirix-benchmarks` and `sirix-example` on Linux arm64, macOS arm64 and Windows x64 |
 
 The packaging step MUST refuse a native binary that needs a newer glibc than the table says.
+
+An x64 native binary MUST be compiled for the processor's own CRC32C instruction, which takes SSE4.2 and CLMUL together: the image builder's default target leaves CLMUL out and then compiles `java.util.zip.CRC32C` as a table loop, with equal results and about 15 times the time. The image does not choose at run time. It names the features it requires, and on a processor without one of them it MUST end before it opens a store. The check MUST read the built binary, not the build's options, and the packaging step MUST refuse a binary that does not name both. Nothing is asked of an arm64 binary: the default target there holds the instruction.
 
 The table is the whole set. [Dockerfile.native](../Dockerfile.native), which packs a locally built native REST server into an image tagged `sirixdb/sirix:native`, is a developer convenience that no workflow builds, tests or publishes, so that image is not a published artifact and is in neither column.
 

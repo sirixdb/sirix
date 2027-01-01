@@ -26,11 +26,14 @@ import zipfile
 from pathlib import Path
 
 from check_executable import decompressed_members, occurrences
+from cpu_features import missing_cpu_features
 
 PREVIEW_SONAME = 'libsirix.so.0'
 PREVIEW_ABI_VERSION = 1  # major 0, minor 1
 PREVIEW_CAPABILITIES = 0
 CPU_TARGET = 'x86-64-v3'
+# What the library needs beyond the target: the processor's CRC32C instruction (NATIVE-503).
+CPU_FEATURES = ['CLMUL']
 NOP_PROVIDER = 'org.slf4j.nop.NOPServiceProvider'
 PROVIDER_SERVICE = 'META-INF/services/org.slf4j.spi.SLF4JServiceProvider'
 # NATIVE-502: the image holds core, query and their third-party dependencies only. The example
@@ -289,15 +292,19 @@ def toolchain_pin(workflows):
 
 
 def check_toolchain(toolchain, pin, properties):
-    """NATIVE-503: the pinned builder and the explicit portable CPU target."""
+    """NATIVE-503: the pinned builder, the explicit portable CPU target and the features beside it."""
     builder = str(toolchain.get('graalvm'))
     if not re.search(r'(?<![0-9.])' + re.escape(pin) + r'(?![0-9.])', builder):
         yield f'built by {builder!r}, the pinned GraalVM is {pin}'
     if toolchain.get('cpuTarget') != CPU_TARGET:
         yield f'CPU target is {toolchain.get("cpuTarget")!r}, required {CPU_TARGET}'
-    declared = re.findall(r'(?<!\S)-march=(\S+)', native_image_arguments(properties))
+    arguments = native_image_arguments(properties)
+    declared = re.findall(r'(?<!\S)-march=(\S+)', arguments)
     if declared != [CPU_TARGET]:
         yield f'{Path(properties).name} declares CPU targets {declared}, required [{CPU_TARGET!r}]'
+    features = re.findall(r'(?<!\S)-H:CPUFeatures=(\S+)', arguments)
+    if features != CPU_FEATURES:
+        yield f'{Path(properties).name} declares CPU features {features}, required {CPU_FEATURES}'
 
 
 def native_image_arguments(properties):
@@ -877,6 +884,8 @@ def command_verify(options):
         findings.check('NATIVE-503', 'toolchain',
                        check_toolchain(manifest['toolchain'], toolchain_pin(options.workflows),
                                        options.properties))
+        findings.check('NATIVE-503', 'processor features',
+                       missing_cpu_features(library.read_bytes(), library.name))
         findings.check('NATIVE-503', 'dependency records',
                        check_dependencies(manifest['dependencies'], dependencies))
     findings.check('NATIVE-504', 'exported symbols', check_exports(library, inventory))

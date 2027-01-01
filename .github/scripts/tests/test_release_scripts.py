@@ -113,11 +113,16 @@ class PackageTest(ScriptCase):
     def setUp(self):
         super().setUp()
         self.build = self.directory / 'build'
-        self.tool(self.build / 'sirix-cli', '#!/bin/sh\necho started\n')
+        self.image('CLMUL, ')
         (self.build / 'libjsvml.so').write_text('library')
         (self.build / 'default.iprof').write_text('{}')
         self.tool(self.tools / 'objdump', OBJDUMP)
         self.needs('2.17 2.34')
+
+    def image(self, clmul):
+        """A program that names the processor features it requires, as a native image does."""
+        self.tool(self.build / 'sirix-cli',
+                  f'#!/bin/sh\n# CX8, CMOV, FXSR, MMX, SSE, SSE2, SSE4_2, AVX2, {clmul}BMI2\necho started\n')
 
     def needs(self, versions, **files):
         """What every file of the archive names, except the files given a list of their own."""
@@ -174,6 +179,13 @@ class PackageTest(ScriptCase):
                 self.assertEqual(1, run.returncode, run.stderr)
                 self.assertIn(f'{offender} needs glibc 2.38', run.stderr)
                 self.assertFalse((self.directory / 'out').exists())
+
+    def test_a_program_without_the_crc32c_instruction_is_refused(self):
+        self.image('')
+        run = self.package()
+        self.assertEqual(1, run.returncode)
+        self.assertIn('sirix-cli is compiled without CLMUL', run.stderr)
+        self.assertFalse((self.directory / 'out').exists())
 
     def test_what_is_no_release_binary_is_refused(self):
         self.needs('')
