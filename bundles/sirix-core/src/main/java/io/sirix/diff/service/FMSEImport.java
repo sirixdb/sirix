@@ -191,6 +191,8 @@ public final class FMSEImport {
     // The database must not be replaced or removed while its directory holds the staged document.
     try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
       ResourceAccessScope.checkWrite(target);
+      // Closed in finally through release: cleanup must not hide a stored revision (TXN-307).
+      @SuppressWarnings("java:S2095")
       final var staging = new PrivateStagingDatabase(databasePath);
       try {
         return staging.scope().call(() -> {

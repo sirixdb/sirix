@@ -2106,3 +2106,26 @@ records use the structural sibling/child generators instead. Thus no admissible 
 reaches the guard with a zero final division. The two comparisons execute the same branch and the
 same encoding and refusal operations, with identical persisted bytes, work and allocation. The
 protected helper is internal to the two node transaction implementations."""
+
+[[mutant]]
+class = "io.sirix.query.function.xml.diff.XmlDiffScript"
+method = "replaceRootElement"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [68]
+description = "removed call to it/unimi/dsi/fastutil/longs/Long2IntOpenHashMap::defaultReturnValue"
+kind = "equivalent"
+checked_at = "44b3facf8329e2ada4ad4e317d1d24b34a0e90b7"
+justification = """QRY-901: oldPositions contains every old document child, including oldRoot.
+Removing the -1 default changes only a lookup of a new child absent from those old children.
+The full diff reports every such child as INSERTED or REPLACEDNEW (a moved-up descendant also
+changes parent), so inserted.contains(node) or replaced.containsKey(node) already prevents it
+from staying. Removing top-level tuples does not remove these sets. Both script directions
+therefore retain exactly the same neighbours and emit the same operations, node identities,
+errors and persisted content. Under CONV-201's single-boundary constant-step exception, the
+missing-key boundary can evaluate the constant-time staying eligibility predicate once more:
+with default 0 rather than -1, the side comparison and insertion/replacement membership checks
+can run before refusing that child. No additional child traversal, allocation or IO results;
+the key-to-position map still makes the document-child walk linear. Existing XmlDiffScriptTest
+replays insertions on either side of a replaced root, retained neighbours, moves across the root
+and both revision directions against the independently stored target revision."""
