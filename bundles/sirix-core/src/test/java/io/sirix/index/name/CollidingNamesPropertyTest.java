@@ -72,9 +72,20 @@ final class CollidingNamesPropertyTest {
     return step().list().ofMinSize(1).ofMaxSize(25);
   }
 
+  /** Renames and the nodes that take the names they leave. */
+  @Provide
+  Arbitrary<List<Step>> renames() {
+    return step(Arbitraries.of(Edit.CHILD, Edit.SIBLING, Edit.ATTRIBUTE, Edit.RENAME, Edit.RENAME,
+        Edit.RENAME_ATTRIBUTE, Edit.COMMIT, Edit.REOPEN)).list().ofMinSize(1).ofMaxSize(25);
+  }
+
   @Provide
   Arbitrary<Step> step() {
-    return Combinators.combine(Arbitraries.of(Edit.class), Arbitraries.integers().between(0, 0xffff),
+    return step(Arbitraries.of(Edit.class));
+  }
+
+  private static Arbitrary<Step> step(final Arbitrary<Edit> edits) {
+    return Combinators.combine(edits, Arbitraries.integers().between(0, 0xffff),
         Arbitraries.integers().between(0, 0xffff), Arbitraries.integers().between(0, 0xffff)).as(Step::new);
   }
 
@@ -82,6 +93,18 @@ final class CollidingNamesPropertyTest {
   @Verifies("FMT-504")
   void everyRevisionAnswersWithTheNamesOfItsNodes(@ForAll("names") final Names names, @ForAll("step") final Step first,
       @ForAll("steps") final List<Step> steps, @ForAll final VersioningType versioning) {
+    replay(names, first, steps, versioning);
+  }
+
+  @Property(tries = 200)
+  @Verifies("FMT-504")
+  void aRenamedNodeLeavesItsClass(@ForAll("names") final Names names, @ForAll("step") final Step first,
+      @ForAll("renames") final List<Step> steps, @ForAll final VersioningType versioning) {
+    replay(names, first, steps, versioning);
+  }
+
+  private static void replay(final Names names, final Step first, final List<Step> steps,
+      final VersioningType versioning) {
     final Path directory = temporaryDirectory();
     try {
       new CollidingNamesHistory(directory, names.prefixes(), names.uris(), names.locals()).replay(versioning, first,

@@ -4108,9 +4108,6 @@ final class JsonNodeTrxImpl extends
       // Fused NamePage entries live in the OBJECT_KEY namespace, so remove+create always uses OBJECT_KEY.
       final NodeKind nameNamespaceKind = NodeKind.OBJECT_NAMED_OBJECT;
       final int oldNameKey = nameNode.getLocalNameKey();
-      final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-      page.removeName(oldNameKey, nameNamespaceKind, storageEngineWriter);
-
       final int newNameKey = storageEngineWriter.createNameKey(key, nameNamespaceKind);
 
       // Install the stable cursor record in the modified page before touching its fields.
@@ -4146,6 +4143,12 @@ final class JsonNodeTrxImpl extends
               OPType.SETNAME);
         }
       }
+
+      // The old name leaves after its path class changed. Its free key could be given to the new name,
+      // and the class, which has no name but its key, would answer with that one when it is taken out
+      // of the lookup (FMT-504).
+      storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                         .removeName(oldNameKey, nameNamespaceKind, storageEngineWriter);
 
       // Array fields anchor their path key at the synthetic ARRAY layer, already adopted above.
       // Other kinds use the target path node selected by adaptPathForChangedNode.

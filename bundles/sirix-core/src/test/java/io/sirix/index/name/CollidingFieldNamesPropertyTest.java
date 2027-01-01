@@ -353,7 +353,17 @@ final class CollidingFieldNamesPropertyTest {
 
   @Provide
   Arbitrary<List<Step>> steps() {
-    return Combinators.combine(Arbitraries.of(Edit.class), Arbitraries.integers().between(0, 0xffff),
+    return steps(Arbitraries.of(Edit.class));
+  }
+
+  /** Renames and the fields that take the names they leave. */
+  @Provide
+  Arbitrary<List<Step>> renames() {
+    return steps(Arbitraries.of(Edit.OBJECT, Edit.NUMBER, Edit.RENAME, Edit.RENAME, Edit.COMMIT, Edit.REOPEN));
+  }
+
+  private static Arbitrary<List<Step>> steps(final Arbitrary<Edit> edits) {
+    return Combinators.combine(edits, Arbitraries.integers().between(0, 0xffff),
         Arbitraries.integers().between(0, 0xffff)).as(Step::new).list().ofMinSize(1).ofMaxSize(25);
   }
 
@@ -361,6 +371,17 @@ final class CollidingFieldNamesPropertyTest {
   @Verifies("FMT-504")
   void everyRevisionAnswersWithTheFieldsOfItsDocument(@ForAll("names") final List<String> names,
       @ForAll("steps") final List<Step> steps, @ForAll final VersioningType versioning) {
+    replay(names, steps, versioning);
+  }
+
+  @Property(tries = 200)
+  @Verifies("FMT-504")
+  void aRenamedFieldLeavesItsClass(@ForAll("names") final List<String> names, @ForAll("renames") final List<Step> steps,
+      @ForAll final VersioningType versioning) {
+    replay(names, steps, versioning);
+  }
+
+  private static void replay(final List<String> names, final List<Step> steps, final VersioningType versioning) {
     final java.nio.file.Path directory = temporaryDirectory();
     try {
       new History(directory, names).replay(versioning, steps);

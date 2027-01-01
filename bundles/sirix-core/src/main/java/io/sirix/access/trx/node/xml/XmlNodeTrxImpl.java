@@ -2171,15 +2171,10 @@ final class XmlNodeTrxImpl extends
           // PCR. Re-indexed under the new name/path after the adaptation below (see the INSERT).
           notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, node.getPathNodeKey());
 
-          // Remove old keys from mapping.
           final NodeKind nodeKind = node.getKind();
           final int oldPrefixKey = node.getPrefixKey();
           final int oldLocalNameKey = node.getLocalNameKey();
           final int oldUriKey = node.getURIKey();
-          final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-          page.removeName(oldPrefixKey, nodeKind, storageEngineWriter);
-          page.removeName(oldLocalNameKey, nodeKind, storageEngineWriter);
-          page.removeName(oldUriKey, NodeKind.NAMESPACE, storageEngineWriter);
 
           // Create new keys for mapping.
           final int prefixKey = name.getPrefix() != null && !name.getPrefix().isEmpty()
@@ -2217,6 +2212,14 @@ final class XmlNodeTrxImpl extends
                     ? indexController
                     : null);
           }
+
+          // The old names leave after the path classes changed. A free key could be given to a part of
+          // the new name, and the old class, which has no name but its keys, would answer with that one
+          // when it is taken out of the lookup (FMT-504).
+          final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
+          page.removeName(oldPrefixKey, nodeKind, storageEngineWriter);
+          page.removeName(oldLocalNameKey, nodeKind, storageEngineWriter);
+          page.removeName(oldUriKey, NodeKind.NAMESPACE, storageEngineWriter);
 
           // Re-acquire the record: adaptPathForChangedNode may have rebound the write
           // singleton to a different node, because the remap it delegates to prepares every

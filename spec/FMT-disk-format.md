@@ -3179,9 +3179,9 @@ again on the way. In a store with "Aa" and "BB", which have the same hash, remov
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [XmlNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeFactoryImpl.java):`createPathNode`; [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`reserveName`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`nameOf`
-- **Verified by:** [PathClassNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/PathClassNamesTest.java) (the keys, and what each index and filter answers); [CollidingNamesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingNamesPropertyTest.java) and [CollidingFieldNamesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingFieldNamesPropertyTest.java) (random histories of XML and JSON against a plain tree)
+- **Verified by:** [PathClassNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/PathClassNamesTest.java) (the keys, and what each index and filter answers); [RenamedPathClassTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RenamedPathClassTest.java) (a rename, and a node with the old name after it, in XML and JSON); [CollidingNamesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingNamesPropertyTest.java) and [CollidingFieldNamesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingFieldNamesPropertyTest.java) (random histories of XML and JSON against a plain tree)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** A path class in no namespace stored the hash of the empty text, 0, as the key of its namespace, which can be the key of a namespace; and the keys of its names were computed before any of them had an entry, so that two new names with one hash got one key ([post-mortem](../docs/postmortems/path-class-names.md)).
+- **Gap/note:** A path class in no namespace stored the hash of the empty text, 0, as the key of its namespace, which can be the key of a namespace; and the keys of its names were computed before any of them had an entry, so that two new names with one hash got one key; and a rename released the old name before its path class had changed, in XML and in JSON, so that a node that got the old name again joined the renamed class ([post-mortem](../docs/postmortems/path-class-names.md)).
 
 A path-summary record (record kind 16) stores three keys for its name: namespace, prefix and local
 name. The namespace key belongs to the dictionary of namespaces, the other two to the dictionary of
@@ -3194,6 +3194,8 @@ the kind of its path.
    revision. Two different parts in one dictionary therefore never have the same key, also when both
    are new, have the same hash and enter the dictionary with this path class.
 3. The path class is no occurrence of the name: it does not change a count (FMT-502).
+4. A rename MUST give the path classes their new names before it releases the old ones. A node that gets
+   the old name later has a class of its own, also when the new name has the same hash.
 
 A reader that builds the names of a path class from the record MUST get the names that the nodes of
 the path have, in every revision that holds the path class. An entry stays as long as a node carries
