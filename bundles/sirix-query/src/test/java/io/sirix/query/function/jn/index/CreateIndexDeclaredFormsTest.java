@@ -63,6 +63,33 @@ final class CreateIndexDeclaredFormsTest {
     assertEquals(expected, xml(longDocument + "return " + scan));
   }
 
+  /** An argument that is given restricts the index, also in a scan that asks for everything. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"xn:create-path-index($d, '/r/x') | " + XML_PATH_SCAN + " | 1",
+          "xn:create-name-index($d, xs:QName('x')) | " + XML_NAME_SCAN + " | 1",
+          "xn:create-cas-index($d, 'string', '/r/x') | " + XML_CAS_SCAN + " | 1"})
+  void xmlRestricted(final String creation, final String scan, final String expected) {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+      run(store, null, "xn:store('db', 'r', " + XML + ")");
+    }
+    xml("let $d := xn:doc('db', 'r') let $i := " + creation + " return sdb:commit($d)");
+    assertEquals(expected, xml("let $d := xn:doc('db', 'r') return " + scan));
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"jn:create-path-index($d, '/a') | " + JSON_PATH_SCAN + " | 1",
+          "jn:create-name-index($d, 'b') | " + JSON_NAME_SCAN + " | 1",
+          "jn:create-cas-index($d, 'string', '/a') | " + JSON_CAS_SCAN + " | 1"})
+  void jsonRestricted(final String creation, final String scan, final String expected) {
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      run(null, store, "jn:store('db', 'r', '" + JSON + "')");
+    }
+    json("let $d := jn:doc('db', 'r') let $i := " + creation + " return sdb:commit($d)");
+    assertEquals(expected, json("let $d := jn:doc('db', 'r') return " + scan));
+  }
+
   @ParameterizedTest
   @CsvSource(delimiter = '|',
       value = {"jn:create-path-index | ($d) | ($d, ()) | " + JSON_PATH_SCAN,
