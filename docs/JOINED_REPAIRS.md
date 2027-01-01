@@ -203,7 +203,7 @@ kinds of the values, which only a condition on a text asks for (QRY-208). They h
 
 ### Instructions
 
-Counted with callgrind on the calling thread, the least of the runs, on `b4bd36001`; the tables of allocation and work are from `5960eb5bc`. One commit differs from the next by up to 80 %, and the same code from one process to
+Counted with callgrind on the calling thread, the least of the runs, on `b4bd36001` and the point reads after the last change; the tables of allocation and work are from `5960eb5bc`. One commit differs from the next by up to 80 %, and the same code from one process to
 the next by up to 1.5 %, because the compiler is ready at other times; so the rows of the commits are the least of three processes with 14 commits each.
 The commits of 200 records in the same place of the history differ from the base by +1.2, +1.0 and −0.3 % in the middle of the three pairs of processes. The
 [bytecodes](#work), which do not depend on the compiler, are 0.01 % more for one record and 0.2 % less for 200.
@@ -216,17 +216,28 @@ The commits of 200 records in the same place of the history differ from the base
 | Open and close a storage reader | Simple | 154,147 | 150,349 | −2.46 % |
 | Open and close a node reader | Simple | 215,262 | 212,165 | −1.44 % |
 | Open a node reader, empty caches | Simple | 29,616,627 | 29,428,411 | −0.64 % |
-| 1,000 point reads | Optimizing | 1,470,598 | 1,470,769 | +0.01 % |
-| 1,000 point reads | Simple | 6,177,925 | 6,266,560 | **+1.43 %** |
+| 1,000 point reads | Optimizing | 1,470,598 | 1,457,948 | −0.86 % |
+| 1,000 point reads | Simple | 6,176,567 | 6,084,947 | −1.48 % |
 | Scan of all nodes | Optimizing | 10,248,410 | 10,152,428 | −0.94 % |
 | 1,000 steps to the right sibling | Optimizing | 528,753 | 526,751 | −0.38 % |
 | Scan of all nodes, empty caches | Simple | 282,992,338 | 282,884,588 | −0.04 % |
 
-**A point read is above one percent in code of the simple compiler only.** A read of another page puts the guard of that page in place with one atomic
-exchange, once in the cursor and once in the storage reader. That is the repair of a session that closes beside a reader
-([write-up](postmortems/session-close-lost-page-guards.md)); the model finds the fault again without the exchange (`MC_hunt_close_steal`). The simple compiler
-turns the exchange into some 40 instructions, the optimizing one into a single instruction. A thread runs the simple code only until
-the method is hot.
+**The point read was 1.43 % above the base in code of the simple compiler** on `b4bd36001`, 0.36 % after the later merges, and is below it now. Each suspected line was
+taken out alone and counted in 40 runs of 1,000 reads:
+
+| Variant, simple compiler | Instructions | Against the base |
+|---|---:|---:|
+| Base | 6,176,567 | |
+| Joined, before the change | 6,198,522 | +0.36 % |
+| without the exchange in `NodeStorageEngineReader.holdPageGuard` | 6,160,051 | −0.27 % |
+| without the exchange in `AbstractNodeReadOnlyTrx.replaceCurrentPageGuard` | 6,159,127 | −0.28 % |
+| with both exchanges, the state of the page read as a field | 6,084,947 | **−1.48 %** |
+
+The two lines are `CURRENT_PAGE_GUARD_VH.getAndSet(this, guard)`, 39 instructions each for a read of another page. They are the repair of a session that
+closes beside a reader ([write-up](postmortems/session-close-lost-page-guards.md)); the model finds the fault again without them (`MC_hunt_close_steal`), so
+they stay. What went instead is on the same path and no part of the repair: `KeyValueLeafPage` read its volatile field `stateFlags` through a handle each time
+it took or gave back a guard or asked whether the page is closed. A read of the field is the same volatile read and takes 114 instructions less for each point
+read. In code of the optimizing compiler the same change goes from −0.55 % to −0.86 % in 20 runs.
 
 The JVM ends in a crash under Valgrind with optimized code, because it takes a read of null from the fault that the processor reports and Valgrind reports
 it late. With `--vex-iropt-register-updates=allregs-at-mem-access` it runs. The switches of these counts were `-Xbatch -XX:-TieredCompilation` for the
