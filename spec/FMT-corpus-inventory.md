@@ -369,6 +369,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `NodeKind.OBJECT_NAMED_STRING` | `json-temporal-aggregate` |
 | `NodeKind.PATH` | `json-temporal-aggregate`, `xml-incremental` |
 | `NodeKind.PROCESSING_INSTRUCTION` | `xml-sliding-snapshot` |
+| `NodeKind.REPEATED_NAME_FLAG` | part of `NodeKind.PATH`: the highest bit of its kind byte (FMT-504); `path-node:repeated-name` holds it |
 | `NodeKind.REVISION_REFERENCES_NODE` | left out: a history is such a record only on a page of its own, see `NodeHistoryFrame.FLAG_OVERFLOW` |
 | `NodeKind.SEGMENT_DICTIONARY_DIRECTORY` | `json-segment-dictionary` |
 | `NodeKind.STRING_VALUE` | `json-temporal-aggregate` |
@@ -605,6 +606,7 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | `IndexCatalogueForm.*` | not stored: how the reader of the index definitions checks a value |
 | `IndexType.REVISIONS` | not stored: no tree of a revision has this type |
 | `KeyValueLeafPage.*` | not stored: the page in memory |
+| `MemberLookup.*` | not stored: what the caller of an insert knows |
 | `NodeFieldLayout.KIND_TABLE_SIZE` | not stored: a size, an offset, a bound or a mask |
 | `NodeKind.ATOMIC` | not stored: a value of the query engine |
 | `NodeKind.DEWEYIDMAPPING` | not stored: no writer emits it |

@@ -2287,6 +2287,7 @@ none for the cases of clause 4, each member once for 10,000 inserts one after th
 - **Code:** [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [JacksonJsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JacksonJsonShredder.java); [JsonItemShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonItemShredder.java)
 - **Verified by:** [SiblingFragmentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/SiblingFragmentTest.java)
 - **Evidence class:** code+test
+- **Gap/note:** Partial until a passing default-lane result is attributed to the test (CONV-102).
 
 1. An import as left or right sibling that leaves out the root of its text (`SkipRootToken.YES`) MUST put every member of an
    object and every element of an array directly in front of or behind the node of the call, without a gap, as its siblings and

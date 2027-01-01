@@ -403,7 +403,7 @@ final class StoredForms {
             ? (byte) kind
             : record.get(ValueLayout.JAVA_BYTE, 0)).name());
         if (record != null) {
-          pathClass(Bytes.wrapForRead(record));
+          pathClass(Bytes.wrapForRead(record), page.getPageKey() * PageLayout.SLOT_COUNT + slot);
         }
       }
       recordsOutside(page);
@@ -420,21 +420,22 @@ final class StoredForms {
   }
 
   /** The flag of FMT-504, if the record is that of a path class. */
-  private void pathClass(final BytesIn<?> record) {
+  private void pathClass(final BytesIn<?> record, final long recordKey) {
     if (NodeKind.getKind(record.readByte()) == NodeKind.PATH
-        && ((PathNode) NodeKind.PATH.deserialize(record, 1, null, configuration)).isNameRepeated()) {
+        && ((PathNode) NodeKind.PATH.deserialize(record, recordKey, null, configuration)).isNameRepeated()) {
       add("path-node:repeated-name");
     }
   }
 
   /** The records of a page that lie on pages of their own. */
   private void recordsOutside(final KeyValueLeafPage page) throws IOException {
-    for (final PageReference overflow : page.getReferencesMap().values()) {
+    for (final Map.Entry<Long, PageReference> entry : page.getReferencesMap().entrySet()) {
+      final PageReference overflow = entry.getValue();
       final OverflowPage overflowRecord = (OverflowPage) decode(image(overflow.getKey()));
       final String kind = NodeKind.getKind(overflowRecord.getDataBytes()[0]).name();
       add("NodeKind." + kind);
       add("outside-its-page:" + kind);
-      pathClass(Bytes.wrapForRead(overflowRecord.getDataBytes()));
+      pathClass(Bytes.wrapForRead(overflowRecord.getDataBytes()), entry.getKey());
       reference(overflow);
       hashForm(overflow.hasHash(), "SerializationType.HASH_FORM_CRC32C");
     }

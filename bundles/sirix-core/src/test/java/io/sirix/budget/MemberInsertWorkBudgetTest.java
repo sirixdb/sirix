@@ -12,6 +12,7 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.Constants;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -171,6 +172,23 @@ final class MemberInsertWorkBudgetTest {
       }
     }, "one walk looks for the first name, one keeps the names, and no insert after that walks");
     assertEquals(10_200L, childCount(), "fixture: the inserts reached the object");
+  }
+
+  /** TXN-914, clause 5: that a member lies on an unchanged page is found out once as well. */
+  @Test
+  void insertsIntoAnObjectOfManyPagesReadOnePageOfItOnce() throws Exception {
+    store();
+    trx.commit();
+    CAPTURE.run(() -> {
+      moveToElement(2);
+      final long object = trx.getNodeKey();
+      for (int i = 0; i < MEMBERS; i++) {
+        trx.moveTo(object);
+        trx.insertObjectRecordAsLastChild("m" + i, new NumberValue(i));
+      }
+    })
+           .assertAtLeast(READS, 1, "the first insert looks")
+           .assertAtMost(READS, Constants.NDP_NODE_COUNT, "one page, once");
   }
 
   private long childCount() {

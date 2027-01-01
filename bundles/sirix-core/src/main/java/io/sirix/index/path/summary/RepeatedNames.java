@@ -66,6 +66,8 @@ public final class RepeatedNames {
   /** The objects whose members were read, and the path classes of the members if that is known. */
   private final long[] readObjects = new long[KEPT_OBJECTS];
   private final @Nullable LongOpenHashSet[] readClasses = new LongOpenHashSet[KEPT_OBJECTS];
+  /** The same objects: whether a member was out of reach. It stays so until the commit. */
+  private final boolean[] readInVain = new boolean[KEPT_OBJECTS];
   private int readCount;
   private int oldest;
   private long membersRead;
@@ -193,11 +195,14 @@ public final class RepeatedNames {
       if (readObjects[i] != objectKey) {
         continue;
       }
+      if (readInVain[i]) {
+        return OUT_OF_REACH;
+      }
       LongOpenHashSet classes = readClasses[i];
       if (classes == null) {
         classes = new LongOpenHashSet();
-        final int all = readMembers(memberKey, NULL_KEY, classes);
-        if (all == OUT_OF_REACH) {
+        if (readMembers(memberKey, NULL_KEY, classes) == OUT_OF_REACH) {
+          readInVain[i] = true;
           return OUT_OF_REACH;
         }
         readClasses[i] = classes;
@@ -215,7 +220,9 @@ public final class RepeatedNames {
     }
     readObjects[slot] = objectKey;
     readClasses[slot] = null;
-    return readMembers(memberKey, pathKey, null);
+    final int found = readMembers(memberKey, pathKey, null);
+    readInVain[slot] = found == OUT_OF_REACH;
+    return found;
   }
 
   /**
