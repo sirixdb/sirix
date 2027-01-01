@@ -816,7 +816,7 @@ read, no reader and no allocation for each task beyond the one object that carri
 
 ## Requirements — updates and revisions
 
-### QRY-811 — An update never drops a revision it has not seen
+### QRY-814 — An update never drops a revision it has not seen
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [RevisionConflictException.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionConflictException.java); `isRevisionRequested` of [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java); `basisFor` of [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java); [ChangeBasis.java](../bundles/sirix-core/src/main/java/io/sirix/api/ChangeBasis.java); [RevisionOrigin.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionOrigin.java); [HistoryWalk.java](../bundles/sirix-core/src/main/java/io/sirix/axis/temporal/HistoryWalk.java)
@@ -873,7 +873,7 @@ context. A change pays for a comparison of revision numbers.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `commitJsonTrx`, `commitXmlTrx` of [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java)
-- **Verified by:** [AutomaticCommitTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/AutomaticCommitTest.java); over the server by the property of REST-228
+- **Verified by:** [AutomaticCommitTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/AutomaticCommitTest.java); over the server by the property of REST-231
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** The commit told the writers of two JSON resources apart by a number that is unique within one resource only. When the numbers were equal it left the second writer open: an embedded caller's change was lost when its session was closed, and a store that was closed published it without the message and the timestamp of the query ([write-up](../docs/postmortems/2027-01-lost-update.md)).
 
@@ -1074,7 +1074,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
 | QRY-805 | `XmlKeptDocumentTest`; jqwik `XmlKeptDocumentPropertyTest`; `XmlMoveSelectionHistoryTest`; `XmlKeptDocumentAllocationBudgetTest` | partial |
 | QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
-| QRY-811 | `StaleUpdateTest`; `HeldWriterUpdateTest`; `RevisionOriginTest`; `ForwardedRevisionOriginTest`; `ChangeBasisTest`; `HistoryWalkOriginTest`; over the server `OverlappingUpdateHttpTest` and jqwik `OverlappingUpdateProperty` | partial |
+| QRY-814 | `StaleUpdateTest`; `HeldWriterUpdateTest`; `RevisionOriginTest`; `ForwardedRevisionOriginTest`; `ChangeBasisTest`; `HistoryWalkOriginTest`; over the server `OverlappingUpdateHttpTest` and jqwik `OverlappingUpdateProperty` | partial |
 | QRY-812 | `AutomaticCommitTest`; over the server jqwik `OverlappingUpdateProperty` | partial |
 | QRY-813 | `UpdatingQueryEvaluationTest`; over the server `UpdatingQueryAnswerHttpTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |

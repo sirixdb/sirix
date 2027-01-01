@@ -36,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** QRY-811: an item says whether its revision was asked for, whichever way it was reached. */
-@Verifies("QRY-811")
+/** QRY-814: an item says whether its revision was asked for, whichever way it was reached. */
+@Verifies("QRY-814")
 final class RevisionOriginTest {
 
   @TempDir

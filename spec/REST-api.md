@@ -645,7 +645,7 @@ elements are the envelope, not content. With the query parameter `prettyPrint`, 
 each of these answers is indented by JAPI-319's rule for pretty printing. The API description MUST
 name the parameter on every route that answers in XML.
 
-### REST-228 — A successful change is in the newest revision
+### REST-231 — A successful change is in the newest revision
 
 - **Level:** MUST
 - **Status:** partial
@@ -653,7 +653,7 @@ name the parameter on every route that answers in XML.
 - **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [QueryAttempts.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryAttempts.kt); [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt)
 - **Verified by:** [OverlappingUpdateHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/OverlappingUpdateHttpTest.kt); [OverlappingUpdateProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/OverlappingUpdateProperty.kt); the write tools of the MCP server [OverlappingWriteToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/OverlappingWriteToolTest.java)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** The engine rule is QRY-811. **Choices a maintainer could take differently:** three attempts, and the writers taken before the third. Holding them during the evaluation makes other writers of these resources wait for it, with the same bounded wait as for any other writer. A request that gives up that wait saves nothing and fails as before. A request whose attempts each change a resource no earlier attempt has named can use up all three: one that names another resource each time, or one whose functions change several resources while it is evaluated, which become known one by one. Only such a request conflicts without having committed.
+- **Gap/note:** The engine rule is QRY-814. **Choices a maintainer could take differently:** three attempts, and the writers taken before the third. Holding them during the evaluation makes other writers of these resources wait for it, with the same bounded wait as for any other writer. A request that gives up that wait saves nothing and fails as before. A request whose attempts each change a resource no earlier attempt has named can use up all three: one that names another resource each time, or one whose functions change several resources while it is evaluated, which become known one by one. Only such a request conflicts without having committed.
 
 A change that a request was told is saved MUST be part of the newest revision when no later request
 changed the same content: overlapping requests have the effect of some order in which each one ran
@@ -661,7 +661,7 @@ alone. That holds for the query routes, for creating a resource, for inserting b
 for deleting a node and for a revert. The routes that do not evaluate a query take the writer first and
 read everything they decide on through it.
 
-When a query request fails with `sdb:SIRIXDBF0008` (QRY-811) and has committed nothing itself, the server
+When a query request fails with `sdb:SIRIXDBF0008` (QRY-814) and has committed nothing itself, the server
 MUST roll back what it holds and evaluate the request again from the start on the newest revision. The
 client is not told. The third attempt is the last. It MUST take the writers of the resources the earlier
 attempts wrote to, in one order for all requests, before it evaluates, so that no other request can
@@ -680,7 +680,7 @@ revision starts from it and never conflicts.
 A request that changes several resources commits them one after the other: the engine has no transaction
 over two resources, so a failure between two of these commits leaves the earlier ones saved.
 
-### REST-229 — A failed request that has saved something says so
+### REST-232 — A failed request that has saved something says so
 
 - **Level:** MUST
 - **Status:** partial

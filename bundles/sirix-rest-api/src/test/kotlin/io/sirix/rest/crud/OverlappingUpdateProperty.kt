@@ -28,7 +28,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * REST-228 against a model: rounds of concurrent requests over several resources. The history of a
+ * REST-231 against a model: rounds of concurrent requests over several resources. The history of a
  * resource is the order that has to explain everything. Every request answered as successful is in it
  * once, after those of earlier rounds; one answered as failed is not in it; the model, led through that
  * order, has the content of every revision and explains every read.
@@ -93,7 +93,7 @@ class OverlappingUpdateProperty {
     private class Answered(val id: Int, val request: Request, val answer: HttpResponse<Buffer>)
 
     @Property(tries = 30)
-    @Verifies("REST-228")
+    @Verifies("REST-231")
     fun theHistoryExplainsEveryAnswer(@ForAll("rounds") @Size(min = 1, max = 4) rounds: List<List<Request>>) = runBlocking {
         val (client, port) = server.endpoint()
         val name = "r${resources++}"

@@ -17,8 +17,8 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** QRY-811: a reader that forwards to another one says what that one says about its revision. */
-@Verifies("QRY-811")
+/** QRY-814: a reader that forwards to another one says what that one says about its revision. */
+@Verifies("QRY-814")
 final class ForwardedRevisionOriginTest {
 
   @TempDir

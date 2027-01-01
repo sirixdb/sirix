@@ -146,7 +146,7 @@ public interface NodeTrx extends NodeReadOnlyTrx {
 
   /**
    * Decides how a change that was evaluated on a revision of this resource can be applied by this
-   * writer ({@code spec: QRY-811}). Nothing is changed. This transaction is the resource's single
+   * writer ({@code spec: QRY-814}). Nothing is changed. This transaction is the resource's single
    * writer, so the answer holds until it commits, reverts or rolls back.
    *
    * @param revision the revision the change was evaluated on

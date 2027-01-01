@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.function.Supplier;
 
 /**
- * Whether a query asked for the revision of a reader it opens ({@code spec: QRY-811}). An update of an
+ * Whether a query asked for the revision of a reader it opens ({@code spec: QRY-814}). An update of an
  * item starts from a revision that was asked for; otherwise it belongs to the newest revision.
  */
 public final class RevisionOrigin {

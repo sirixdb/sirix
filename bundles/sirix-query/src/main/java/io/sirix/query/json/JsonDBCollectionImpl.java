@@ -262,7 +262,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
    * session stays open for everybody else who uses it.
    * </p>
    *
-   * @param requested whether the query asked for that revision (QRY-811)
+   * @param requested whether the query asked for that revision (QRY-814)
    */
   private @Nullable JsonDBItem openDocument(final JsonResourceSession session, final int revision,
       final boolean requested) {

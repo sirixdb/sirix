@@ -23,7 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The one way in which a query takes the writer of a resource ({@code spec: QRY-811}).
+ * The one way in which a query takes the writer of a resource ({@code spec: QRY-814}).
  *
  * <p>
  * A change for which the query named no revision is applied only if the revision it was evaluated on is
@@ -237,7 +237,7 @@ public final class WriterAdmission {
 
   /**
    * Asks for the right to change every resource the updates name. A conflict is raised at the first one,
-   * and whoever evaluates the query again has to know all of them (REST-228). Who lacks the right is told
+   * and whoever evaluates the query again has to know all of them (REST-231). Who lacks the right is told
    * that, and not which revisions there are.
    */
   static void checkRights(final List<UpdateOp> operations) {

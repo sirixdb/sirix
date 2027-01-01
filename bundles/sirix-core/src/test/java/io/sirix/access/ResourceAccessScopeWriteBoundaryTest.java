@@ -699,9 +699,9 @@ final class ResourceAccessScopeWriteBoundaryTest {
         "remove " + RESOURCE, "remove database"), policy.calls);
   }
 
-  /** REST-229: a commit that is completed in the background has begun before the caller goes on. */
+  /** REST-232: a commit that is completed in the background has begun before the caller goes on. */
   @Test
-  @Verifies("REST-229")
+  @Verifies("REST-232")
   void aCommitInTheBackgroundIsToldToo() throws IOException {
     final Path database = createDatabase();
     final AtomicInteger begun = new AtomicInteger();
@@ -729,11 +729,11 @@ final class ResourceAccessScopeWriteBoundaryTest {
   }
 
   /**
-   * REST-229: the engine says what stays however the caller ends, when it does, and nothing of what it
+   * REST-232: the engine says what stays however the caller ends, when it does, and nothing of what it
    * stages or finds absent. A commit that fails has begun and is not durable.
    */
   @Test
-  @Verifies("REST-229")
+  @Verifies("REST-232")
   void whatIsDurableIsToldOnce() throws IOException {
     final Path database = createDatabase();
     final RecordingPolicy policy = new RecordingPolicy() {

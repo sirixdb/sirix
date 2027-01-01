@@ -1767,7 +1767,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (kind != SourceRef.Kind.VARIABLE && kind != SourceRef.Kind.CONTEXT_ITEM) {
       final boolean accepted = acceptsSource(source);
       if (accepted && source.opensLatestRevision()) {
-        // The scan reads the resource in the place of jn:doc (QRY-811).
+        // The scan reads the resource in the place of jn:doc (QRY-814).
         RevisionOrigin.read(ctx, session, revision);
       }
       return accepted;

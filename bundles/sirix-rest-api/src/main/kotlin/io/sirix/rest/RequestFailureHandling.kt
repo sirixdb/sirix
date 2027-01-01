@@ -117,7 +117,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         )
         return@Handler
     }
-    // REST-228: another request committed to what this one wanted to change, and the query could not be
+    // REST-231: another request committed to what this one wanted to change, and the query could not be
     // evaluated again.
     val conflict = revisionConflictIn(failure)
     if (conflict != null) {
@@ -189,7 +189,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     )
 }
 
-/** Marks a request that has saved something although it fails (REST-229). */
+/** Marks a request that has saved something although it fails (REST-232). */
 internal fun RoutingContext.markSaved() {
     put(SAVED, true)
 }
@@ -202,7 +202,7 @@ private fun savedNote(context: RoutingContext): String =
 private fun savedMembers(context: RoutingContext): JsonObject =
     JsonObject().apply { if (context.get<Boolean>(SAVED) == true) put("commitOutcome", "committed") }
 
-/** What a client is told whose request has committed something and then could not be answered (REST-229). */
+/** What a client is told whose request has committed something and then could not be answered (REST-232). */
 internal const val SAVED_WITHOUT_ANSWER_MESSAGE =
     "What the request had committed before is saved; only the answer is incomplete. Do not send the request " +
         "again as it is: it would repeat those changes."

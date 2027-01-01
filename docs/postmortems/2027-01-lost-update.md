@@ -2,9 +2,9 @@
 
 - Fix / issue: no issue of its own; found beside
   [REST-230](../../spec/REST-api.md#rest-230--a-query-request-that-fails-saves-nothing), closed by
-  [QRY-811](../../spec/QRY-query-execution.md#qry-811--an-update-never-drops-a-revision-it-has-not-seen),
+  [QRY-814](../../spec/QRY-query-execution.md#qry-814--an-update-never-drops-a-revision-it-has-not-seen),
   [QRY-812](../../spec/QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed)
-  and [REST-228](../../spec/REST-api.md#rest-228--a-successful-change-is-in-the-newest-revision).
+  and [REST-231](../../spec/REST-api.md#rest-231--a-successful-change-is-in-the-newest-revision).
 - Symptom: two writers changed one resource at the same time, both were told that their change was saved,
   and the newest revision held only one of them. The other stayed readable in the history. Over the
   server 237 of 240 overlapping rounds lost a change.
@@ -32,7 +32,7 @@
   - The automatic commit told the writers of two JSON resources apart by a number that is unique within
     one resource only. With equal numbers it skipped the second. An embedded caller lost the change when
     the session closed; the server saved it while closing the store, without message and timestamp.
-- Not covered, recorded in QRY-811: what a query reads from *other* resources than the one it changes, and
+- Not covered, recorded in QRY-814: what a query reads from *other* resources than the one it changes, and
   one request over several resources, whose commits come one after the other.
 - Why tests missed it: every test of concurrent writers used the Java API, which begins the writer first
   and reads through it. The tests of the query engine ran one query at a time, and some pinned the return

@@ -24,10 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * QRY-811: a walk through the history asks for the older revisions it reaches. The newest one is where
+ * QRY-814: a walk through the history asks for the older revisions it reaches. The newest one is where
  * every walk ends, so it was not asked for, and the revision a walk starts from keeps its own origin.
  */
-@Verifies("QRY-811")
+@Verifies("QRY-814")
 final class HistoryWalkOriginTest {
 
   private static final String OLDER = "asked for";

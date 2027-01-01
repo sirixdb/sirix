@@ -48,7 +48,7 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
   private JsonNodeReadOnlyTrx ownerTrx;
   private final long ownerThreadId;
   private final DetachedCursorProvider detachedCursorProvider;
-  /** Set before the first item is published, like the owner; it outlives the owner (QRY-811). */
+  /** Set before the first item is published, like the owner; it outlives the owner (QRY-814). */
   private boolean revisionRequested;
   /** Published together with the cleared owner by the volatile {@link #ownerDetached} write. */
   private JsonResourceSession detachedResourceSession;

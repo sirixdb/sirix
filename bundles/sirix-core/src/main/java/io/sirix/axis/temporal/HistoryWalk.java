@@ -3,7 +3,7 @@ package io.sirix.axis.temporal;
 import io.sirix.api.NodeReadOnlyTrx;
 
 /**
- * What a walk through the history of a resource asks for ({@code spec: QRY-811}).
+ * What a walk through the history of a resource asks for ({@code spec: QRY-814}).
  *
  * <p>
  * A revision below the newest one the walk can see was asked for. The newest one was not: the walk

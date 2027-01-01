@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * What one evaluation has read and changed, as far as it decides on a further change ({@code spec:
- * QRY-811}): the oldest revision it has read of each resource without naming it, because a value a
+ * QRY-814}): the oldest revision it has read of each resource without naming it, because a value a
  * change writes is as old as the revision it was read from, and the resources whose writer holds
  * uncommitted changes of this evaluation.
  *

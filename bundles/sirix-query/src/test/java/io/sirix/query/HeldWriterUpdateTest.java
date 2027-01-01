@@ -37,10 +37,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * QRY-811 for a writer that stays open: one the caller holds, and one an earlier part of the query has
+ * QRY-814 for a writer that stays open: one the caller holds, and one an earlier part of the query has
  * left with uncommitted changes. {@code j/r}, {@code j/s} and {@code x/r} have the revisions 1 and 2.
  */
-@Verifies("QRY-811")
+@Verifies("QRY-814")
 final class HeldWriterUpdateTest {
 
   private static final String CONFLICT = "SIRIXDBF0008";

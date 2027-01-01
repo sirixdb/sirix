@@ -5,7 +5,7 @@ import io.sirix.query.function.sdb.SDBFun;
 
 /**
  * Another writer committed to a resource after a query had read what it wants to change, and the query
- * named no revision ({@code spec: QRY-811}). Nothing of the change is written. Evaluate the query
+ * named no revision ({@code spec: QRY-814}). Nothing of the change is written. Evaluate the query
  * again, and it reads the newest revision.
  */
 public final class RevisionConflictException extends QueryException {

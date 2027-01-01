@@ -262,7 +262,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
    * QRY-801: a reader that cannot be opened leaves nothing behind (TXN-205), and the borrowed session
    * stays open for everybody else who uses it.
    *
-   * @param requested whether the query asked for that revision (QRY-811)
+   * @param requested whether the query asked for that revision (QRY-814)
    */
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession,
       final boolean requested) {

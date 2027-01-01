@@ -256,7 +256,7 @@ final class XmlDBNodeRootElementTest {
     try (final XmlNodeReadOnlyTrx reader = resource.beginNodeReadOnlyTrx()) {
       final XmlNodeReadOnlyTrx unavailableRevision = spy(reader);
       doReturn(-1).when(unavailableRevision).getRevisionNumber();
-      // QRY-811: only a revision that was asked for is a place to start from.
+      // QRY-814: only a revision that was asked for is a place to start from.
       doReturn(true).when(unavailableRevision).isRevisionRequested();
       final XmlDBNode node = new XmlDBNode(unavailableRevision, store.lookup("db"));
       assertThrows(IllegalArgumentException.class, () -> node.append(Kind.ELEMENT, NAME, null));

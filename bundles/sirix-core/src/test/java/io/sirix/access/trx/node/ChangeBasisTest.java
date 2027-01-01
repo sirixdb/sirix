@@ -28,11 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * QRY-811: what a writer answers about a change that was evaluated on a revision, over a resource with
+ * QRY-814: what a writer answers about a change that was evaluated on a revision, over a resource with
  * the revisions 1 to 3. A revision that was asked for is a place to start from; one that was not must
  * still have been the newest when the writer was taken.
  */
-@Verifies("QRY-811")
+@Verifies("QRY-814")
 final class ChangeBasisTest {
 
   private static final boolean REQUESTED = true;

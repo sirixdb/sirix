@@ -126,7 +126,7 @@ final class TemporalNavigation {
    * <p>
    * The resolved revision is the ceiling, so the most recent revision is never read: reading it to
    * decide whether the ceiling binds would let a commit between that read and the axis' own read of
-   * it escape the pin. No revision was asked for (QRY-811). When the resolver answers the most recent revision this is what
+   * it escape the pin. No revision was asked for (QRY-814). When the resolver answers the most recent revision this is what
    * {@link LastAxis} does, the revision it opens included.
    * </p>
    *

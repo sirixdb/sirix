@@ -125,7 +125,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   private final DerivedAggregateReaders aggregateReaders = new DerivedAggregateReaders();
   private final EvaluationRecord evaluationRecord = new EvaluationRecord();
 
-  /** What the current evaluation has read without naming a revision (QRY-811). */
+  /** What the current evaluation has read without naming a revision (QRY-814). */
   EvaluationRecord evaluationRecord() {
     return evaluationRecord;
   }
@@ -402,7 +402,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   private static void beginXmlWriters(final List<UpdateOp> originals,
       final Map<ResourceId, XmlNodeTrx> suppliedWriters, final Map<ResourceId, XmlNodeTrx> writersByResource,
       final List<XmlNodeTrx> writers, final List<XmlNodeTrx> createdWriters) {
-    // Every update is admitted before the first one is applied, and before a writer is marked (QRY-811).
+    // Every update is admitted before the first one is applied, and before a writer is marked (QRY-814).
     for (final UpdateOp operation : originals) {
       if (operation.getTarget() instanceof XmlDBNode source) {
         final XmlNodeReadOnlyTrx reader = source.getTrx();

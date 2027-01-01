@@ -32,13 +32,13 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * REST-229 and QRY-813 over live requests: a query is evaluated once for its answer, and a request
+ * REST-232 and QRY-813 over live requests: a query is evaluated once for its answer, and a request
  * that fails after it has saved something says so.
  * `uq:tick()` counts its calls.
  */
 @Tag("offline")
 @Isolated
-@Verifies("REST-229")
+@Verifies("REST-232")
 @Verifies("QRY-813")
 class UpdatingQueryAnswerHttpTest {
 
@@ -152,7 +152,7 @@ class UpdatingQueryAnswerHttpTest {
         assertEquals(200, query("insert json 7 into jn:doc('j','r')", true, "application/json").statusCode())
     }
 
-    /** Another writer overtakes the rest of the request (REST-228): the answer tells both. */
+    /** Another writer overtakes the rest of the request (REST-231): the answer tells both. */
     @Test
     fun aConflictAfterACommitSaysSo() = live {
         Overlap.register()

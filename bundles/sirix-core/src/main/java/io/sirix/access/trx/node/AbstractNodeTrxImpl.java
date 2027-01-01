@@ -193,14 +193,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private long mutationSequence;
 
-  /** The value of {@link #mutationSequence} at the last commit or rollback (QRY-811). */
+  /** The value of {@link #mutationSequence} at the last commit or rollback (QRY-814). */
   private long committedMutationSequence;
 
-  /** The newest revision when this writer was taken: only this writer has committed since (QRY-811). */
+  /** The newest revision when this writer was taken: only this writer has committed since (QRY-814). */
   private int headWhenTaken;
 
   /**
-   * The revision the changes of this writer start from (QRY-811). An intermediate commit does not end
+   * The revision the changes of this writer start from (QRY-814). An intermediate commit does not end
    * a change, so it stays; an explicit commit ends it.
    */
   private int baseRevision;

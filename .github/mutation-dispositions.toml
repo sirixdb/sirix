@@ -1415,7 +1415,7 @@ itemIn(item, revision), or itemIn(item, revision - 1) when that revision does no
 node. The mutant asks `exists` whether the revision holds the node and then answers
 itemIn(item, mostRecent), which is the same revision, or itemIn(item, revision - 1). Both
 answer the same node of the same revision with the same collection, the same mark for a
-revision that was asked for (QRY-811), and hand out one reader;
+revision that was asked for (QRY-814), and hand out one reader;
 no error or persisted state differs. The only difference is one extra read-only transaction
 opened and closed at that one boundary input when the node is there, which reads the
 revision root and costs the same at any data size: one extra constant-time step."""
@@ -1940,7 +1940,7 @@ indexes = [337]
 description = "removed call to kotlin/ResultKt::throwOnFailure"
 kind = "equivalent"
 checked_at = "8f3b7897c4735b999fbfaffb4baa07f66eb01a43"
-justification = """REST-228: the removed call is the one the compiler emits where the function resumes after
+justification = """REST-231: the removed call is the one the compiler emits where the function resumes after
 the last attempt, whose result it returns as it is. After a success the call does nothing. After a failure
 the original throws, and the coroutine machinery resumes the caller with that exception. The mutant returns
 the Result.Failure object it was resumed with, which the machinery hands to the caller as
@@ -1958,7 +1958,7 @@ indexes = [375, 391]
 description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
 kind = "equivalent"
 checked_at = "8f3b7897c4735b999fbfaffb4baa07f66eb01a43"
-justification = """REST-228: the removed call closes the resource session at the end of an attempt. The
+justification = """REST-231: the removed call closes the resource session at the end of an attempt. The
 next thing either path does, after a result and after a failure, is to close the database handle the
 session was opened through, in the enclosing use block. DatabaseHandle.close closes its own resource store
 first, and that closes every session opened through this handle, also while other handles of the
@@ -1975,7 +1975,7 @@ indexes = [11]
 description = "removed call to kotlin/ResultKt::throwOnFailure"
 kind = "equivalent"
 checked_at = "8f3b7897c4735b999fbfaffb4baa07f66eb01a43"
-justification = """REST-228: the lambda's only suspension is its last expression, the evaluation of the query,
+justification = """REST-231: the lambda's only suspension is its last expression, the evaluation of the query,
 and the compiler places one call before it distinguishes the start from the resumption. At the start the
 argument is Unit and the call does nothing. At the resumption the lambda returns its argument: after a
 success the call does nothing, and after a failure the mutant returns the Result.Failure object, which

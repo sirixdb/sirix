@@ -143,7 +143,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                     contextRevisionImplicit, startResultSeqIndex, endResultSeqIndex, writePolicy, attempt.writersToTake
                 )
             } catch (failure: Throwable) {
-                // REST-229: the client has to know, whatever ended the request.
+                // REST-232: the client has to know, whatever ended the request.
                 if (writePolicy.hasSavedSomething) routingContext.markSaved()
                 throw failure
             }
@@ -221,7 +221,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             if (manager != null && dbCollection != null && contextRevision != null) {
                 @Suppress("UNCHECKED_CAST") val rtx =
                     openingPinned(snapshot) { manager.beginNodeReadOnlyTrx(contextRevision[0]) } as R
-                // QRY-811: an update of the context item starts from a revision the request names.
+                // QRY-814: an update of the context item starts from a revision the request names.
                 if (!contextRevisionImplicit) (rtx as NodeReadOnlyTrx).markRevisionRequested()
 
                 rtx.use {

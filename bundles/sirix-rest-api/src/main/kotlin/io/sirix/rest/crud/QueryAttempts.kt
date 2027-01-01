@@ -26,7 +26,7 @@ internal class WrittenResource(
     }
 }
 
-/** One evaluation of the query of a request (REST-228). */
+/** One evaluation of the query of a request (REST-231). */
 internal class QueryAttempt(
     /** What the earlier attempts asked to write to, in the last attempt; empty in the others. */
     val writersToTake: List<WrittenResource>
@@ -36,8 +36,8 @@ internal class QueryAttempt(
 }
 
 /**
- * REST-228: evaluates a query again when another writer has committed to what it wanted to change
- * (QRY-811), as long as the request itself has committed, created and removed nothing.
+ * REST-231: evaluates a query again when another writer has committed to what it wanted to change
+ * (QRY-814), as long as the request itself has committed, created and removed nothing.
  *
  * The last attempt gets the resources the earlier ones wrote to, and takes their writers before it
  * evaluates ([takeWriters]): nobody can commit to them meanwhile, so the request cannot starve.

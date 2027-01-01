@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Another writer is at work when a write tool is called and commits while the tool waits. The tool
  * takes the writer first, so its change is made on top of the other one.
  */
-@Verifies("REST-228")
+@Verifies("REST-231")
 final class OverlappingWriteToolTest {
 
   private static final String DATABASE = "db";

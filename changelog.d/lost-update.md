@@ -8,8 +8,8 @@ section: Fixed
   applied only to the newest revision. When another writer has committed since the query read the
   resource, nothing is written and the engine raises `sdb:SIRIXDBF0008` (`RevisionConflictException`);
   the server evaluates the request again, and answers 409 if the request had already committed something
-  ([QRY-811](spec/QRY-query-execution.md#qry-811--an-update-never-drops-a-revision-it-has-not-seen),
-  [REST-228](spec/REST-api.md#rest-228--a-successful-change-is-in-the-newest-revision)). A query that names
+  ([QRY-814](spec/QRY-query-execution.md#qry-814--an-update-never-drops-a-revision-it-has-not-seen),
+  [REST-231](spec/REST-api.md#rest-231--a-successful-change-is-in-the-newest-revision)). A query that names
   an older revision still starts from it. An embedded caller that binds an item of an older revision in
   order to change that revision now says so with `markRevisionRequested()` on the reader. Changes of one
   resource that start from different revisions are refused with `sdb:SIRIXDBF0009` instead of losing one

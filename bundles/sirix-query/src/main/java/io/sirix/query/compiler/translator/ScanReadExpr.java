@@ -15,7 +15,7 @@ import io.sirix.query.RevisionOrigin;
 /**
  * Brackit's analytical scan, which answers in the place of a document the query would open. It does not
  * pass its source on to the executor, so this expression says that the query named no revision ({@code
- * spec: QRY-811}).
+ * spec: QRY-814}).
  */
 final class ScanReadExpr implements Expr {
 

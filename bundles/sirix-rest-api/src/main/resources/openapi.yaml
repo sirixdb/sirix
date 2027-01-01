@@ -246,7 +246,7 @@ paths:
         index created by a query that changes nothing else is saved only when
         the query commits it with `sdb:commit`.
 
-        A change belongs to the newest revision (REST-228). When another
+        A change belongs to the newest revision (REST-231). When another
         request commits to the resource while the query is evaluated, the
         server evaluates the query again, so both changes are saved. It answers
         409 instead when the query has already committed something itself. An

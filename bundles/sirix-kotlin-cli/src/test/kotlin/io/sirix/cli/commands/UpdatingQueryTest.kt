@@ -34,7 +34,7 @@ import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 
 /** The `query` command evaluates an updating query once, and starts from the revision it names. */
-@Verifies("QRY-811")
+@Verifies("QRY-814")
 @Verifies("QRY-813")
 internal class UpdatingQueryTest : CliCommandTest() {
 

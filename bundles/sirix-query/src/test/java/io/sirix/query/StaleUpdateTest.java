@@ -47,10 +47,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * QRY-811: an update never drops a revision it has not seen. {@code t:after($item)} lets another
+ * QRY-814: an update never drops a revision it has not seen. {@code t:after($item)} lets another
  * caller commit to the item's resource after the query has read the item.
  */
-@Verifies("QRY-811")
+@Verifies("QRY-814")
 final class StaleUpdateTest {
 
   private static final String JSON = "{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3]}";

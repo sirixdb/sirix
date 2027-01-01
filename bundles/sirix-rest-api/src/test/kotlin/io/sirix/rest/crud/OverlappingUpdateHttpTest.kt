@@ -22,13 +22,13 @@ import java.net.URLEncoder
 import java.nio.file.Path
 
 /**
- * REST-228 over live requests: another writer commits while a request is evaluated. A request that is
+ * REST-231 over live requests: another writer commits while a request is evaluated. A request that is
  * answered as saved is in the newest revision together with the other change; one that is refused has
  * saved nothing.
  */
 @Tag("offline")
 @Isolated
-@Verifies("REST-228")
+@Verifies("REST-231")
 class OverlappingUpdateHttpTest {
 
     @TempDir

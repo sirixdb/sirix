@@ -99,7 +99,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   private volatile int revisionNumber;
 
-  /** Whether the revision was asked for (QRY-811). Set before this transaction is handed on. */
+  /** Whether the revision was asked for (QRY-814). Set before this transaction is handed on. */
   private boolean revisionRequested;
 
   /**

@@ -32,7 +32,7 @@ public interface NodeReadOnlyTrx extends AutoCloseable {
 
   /**
    * Whether the revision this transaction reads was asked for, as opposed to being the newest one when
-   * the transaction was opened ({@code spec: QRY-811}). An updating query starts from a revision that
+   * the transaction was opened ({@code spec: QRY-814}). An updating query starts from a revision that
    * was asked for; otherwise it is refused once that revision is no longer the newest.
    *
    * @return {@code true} after {@link #markRevisionRequested()}

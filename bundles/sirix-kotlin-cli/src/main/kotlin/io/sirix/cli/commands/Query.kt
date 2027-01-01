@@ -62,7 +62,7 @@ class Query(options: io.sirix.cli.CliOptions, private val queryOptions: QueryOpt
                     )
 
                     val trx = manager.beginNodeReadOnlyTrx(revisionNumber[0])
-                    // QRY-811: an update of the context item starts from a revision the command names.
+                    // QRY-814: an update of the context item starts from a revision the command names.
                     if (isRevisionNamed()) trx.markRevisionRequested()
 
                     trx.use {
@@ -117,7 +117,7 @@ class Query(options: io.sirix.cli.CliOptions, private val queryOptions: QueryOpt
                         manager
                     )
                     val trx = manager.beginNodeReadOnlyTrx(revisionNumber[0])
-                    // QRY-811: an update of the context item starts from a revision the command names.
+                    // QRY-814: an update of the context item starts from a revision the command names.
                     if (isRevisionNamed()) trx.markRevisionRequested()
 
                     trx.use {

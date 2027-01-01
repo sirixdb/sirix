@@ -3,7 +3,7 @@
 - Fix / issue: no issue of its own; named as a residual by
   [REST-230](../../spec/REST-api.md#rest-230--a-query-request-that-fails-saves-nothing), closed by
   [QRY-813](../../spec/QRY-query-execution.md#qry-813--an-updating-query-is-evaluated-once) and
-  [REST-229](../../spec/REST-api.md#rest-229--a-failed-request-that-has-saved-something-says-so).
+  [REST-232](../../spec/REST-api.md#rest-232--a-failed-request-that-has-saved-something-says-so).
 - Symptom: a function with a side effect ran twice for one updating query. An error that only the second
   evaluation raised was answered as a failure although the change was saved. An index created together
   with an update was created a second time: the server saved it in a revision of its own, and an embedded

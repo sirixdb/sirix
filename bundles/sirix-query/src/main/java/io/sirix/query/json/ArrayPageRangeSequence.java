@@ -71,7 +71,7 @@ final class ArrayPageRangeSequence extends LazySequence {
   private final long pageKeyTo;
 
   /**
-   * @param revisionRequested whether that revision was asked for (QRY-811)
+   * @param revisionRequested whether that revision was asked for (QRY-814)
    * @param pageKeyFrom first record page key, inclusive
    * @param pageKeyTo last record page key, exclusive
    */

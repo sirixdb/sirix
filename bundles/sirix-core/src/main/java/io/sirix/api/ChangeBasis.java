@@ -2,7 +2,7 @@ package io.sirix.api;
 
 /**
  * How a change that was evaluated on one revision relates to what a writer holds
- * ({@code spec: QRY-811}). {@link NodeTrx#basisFor(int, boolean)} answers it.
+ * ({@code spec: QRY-814}). {@link NodeTrx#basisFor(int, boolean)} answers it.
  */
 public enum ChangeBasis {
 

@@ -78,12 +78,12 @@ internal class QueryWritePolicy(
     private var ownResources: MutableSet<Long>? = null
     private var ownDatabases: MutableSet<Long>? = null
 
-    /** What the query asked to write to, for the attempt that takes the writers first (REST-228). */
+    /** What the query asked to write to, for the attempt that takes the writers first (REST-231). */
     private var written: MutableList<WrittenResource>? = null
 
     /**
      * Whether the query has committed, or created, replaced or removed a resource or a database, or has
-     * begun to. Such a request is not evaluated again: it would repeat that (REST-228).
+     * begun to. Such a request is not evaluated again: it would repeat that (REST-231).
      */
     var hasChangedSomething = false
         private set
@@ -98,7 +98,7 @@ internal class QueryWritePolicy(
     private var savedElsewhere = false
 
     /**
-     * Whether something the request did stays, however the request ends (REST-229). A creation that
+     * Whether something the request did stays, however the request ends (REST-232). A creation that
      * fails is undone by the function that made it and does not count.
      */
     val hasSavedSomething: Boolean
