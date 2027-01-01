@@ -130,10 +130,11 @@ operation waits for it forever.
 
 The flush of `KEEP_OPEN_ASYNC_FLUSH` uses the same pass for each window of pages that its serializers encode in advance
 ([TXN-708](../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)): the thread that
-writes the flush starts the pass, writes the window before it, and then takes whatever no serializer has taken. If the thread
-that writes the flush has not taken it when a call waits for it, that call writes the flush itself, 50 milliseconds after it began to wait.
-It leaves a flush alone that is in the queue behind one that is being written: then no thread is lost, and the writers together must not write with
-more threads than `sirix.asyncFlush.appendParallelism`. After the stall time it writes that one, too.
+writes the flush starts the pass, writes the window before it, and then takes whatever no serializer has taken. A call that waits for
+a flush looks whether a thread is going to write it. If a thread has taken it and not begun, or it is queued and no thread of the pool is at
+work, and this is still so 50 milliseconds later, the call writes the flush itself. A flush that waits behind the flushes of other writers
+stays with the pool, whose size bounds the appends at one time. Its stall time starts again with each step of the pool; if no thread there advances for that
+long, the call writes the flush.
 
 A commit that builds a projection or another index in bulk sorts the entries with `BoundedParallelSort`, a sequence of such passes:
 each splits the ranges of the one before in two, and the last one sorts them. The parts together cost the comparisons of one
@@ -148,7 +149,7 @@ Choices that could be made differently:
 | The stall time is 120 s, for each step (`sirix.commit.stallTimeoutMillis`). | A shorter one takes a slow disk for a dead one and forces a reopen; none is the wait without end. |
 | A failure before the hardening starts is a known one, and fences nothing. The writer still ends, because its open epoch builds on the lost revision. | Treating it as unknown would refuse every write until a reopen, although nothing is in doubt. |
 | The thread that writes a flush encodes pages as well, whenever it would wait. | Encoding only when no serializer has begun keeps the number of encoding threads at the size of the pool, but leaves the pages of a serializer that is slow to start to nobody. |
-| A waiting call leaves a flush to its thread for 50 ms. | Writing it at once would do the work on the thread of the writer whenever the pool is a moment late, and end the parallelism. A longer time delays a writer whose thread is lost. |
+| A waiting call takes a flush from a lost thread after seeing it twice without one, at looks 50 ms apart. | Writing it at once would do the work on the thread of the writer whenever the pool is a moment late, and end the parallelism. A longer time delays a writer whose thread is lost. |
 | The parts of a bulk sort are found level by level, each range split at a median of nine. | One split into many parts needs a second array, or an exchange between threads, and more allocation. |
 | A close is refused while a thread is still inside the part. | Releasing the writer would let a successor, or another process, write into files that the thread still writes. |
 

@@ -14,8 +14,11 @@
 - A trap of the repair: the task of a writer is one object for all its flushes. A thread that took it and comes late can now claim the flush
   after the one it was given. That is harmless only if the flush is complete before it can be claimed, so the claim is opened as the
   last step in front of the submission.
-- A second trap: the first repair took every flush that had not begun after 50 milliseconds for a lost one. Behind a slow device
-  a flush waits longer than that for its turn, and the writers then wrote beside the full pool. The limit for the threads that write at once
-  ([append saturation](../../bundles/sirix-query/bench/clickbench/README.md)) did not hold any more; `PinnedTrieProjectionSpillColdReopenTest` in the module of the
-  queries failed. A flush is lost if it is not in the queue, or if no thread works in front of it. `FlushWriterThreadLossTest#aFlushBehindWorkingThreadsIsLeftToThem`.
+- A second trap: the first form of the repair took over every flush that had not begun after 50 milliseconds, also one that only
+  waited its turn behind the flush of another writer. That added a thread to the appends, whose number is bounded.
+  `PinnedTrieProjectionSpillColdReopenTest` of the query module found it; no test of the core module had two writers on one busy
+  pool, and `aFlushBehindAnotherOneIsLeftToThePool` is that test now.
+- A third one: the stall time of a flush ran while it waited for its turn. With slow writers in front of it, or with threads there that stood still, its
+  transaction failed although nothing was wrong with its pages. Steps of the pool count as progress now, and behind threads without any the writer writes the
+  flush: `aFlushBehindAThreadThatAdvancesOutlastsTheStallTime`, `aFlushBehindThreadsThatStandStillIsWrittenByTheWriter`.
 - Lesson: see [the lessons](../LESSONS.md), "A bounded wait was taken for a repaired one".

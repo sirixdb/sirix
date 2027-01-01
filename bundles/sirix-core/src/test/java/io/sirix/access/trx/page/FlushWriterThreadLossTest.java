@@ -27,18 +27,24 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -130,21 +136,109 @@ final class FlushWriterThreadLossTest {
   }
 
   /**
-   * A flush in the queue behind threads that write for other writers is not lost: it waits for its
-   * turn, so that no more threads write at once than the limit allows.
+   * The only thread of the pool writes the flush of another writer for a while. The flush behind it
+   * waits for its turn and is not written by its own writer, which would be one thread more.
    */
   @Test
-  void aFlushBehindWorkingThreadsIsLeftToThem(@TempDir final Path root) throws Exception {
-    final List<Boolean> writtenByThePool = commitBehindBusyThreads(root, release -> {
-      final Thread timer = new Thread(() -> {
-        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(600L));
-        release.countDown();
-      }, "release");
-      timer.setDaemon(true);
-      timer.start();
-    });
-    assertFalse(writtenByThePool.isEmpty());
-    assertFalse(writtenByThePool.contains(false), "the writer wrote a flush that only waited for its turn");
+  void aFlushBehindAnotherOneIsLeftToThePool(@TempDir final Path root) throws Exception {
+    final Path first = create(Files.createDirectory(root.resolve("first")), VersioningType.SLIDING_SNAPSHOT);
+    final Path second = create(Files.createDirectory(root.resolve("second")), VersioningType.SLIDING_SNAPSHOT);
+    executor.setCorePoolSize(1 + LOST.get());
+    executor.setMaximumPoolSize(1 + LOST.get());
+    final CountDownLatch busy = new CountDownLatch(1);
+    final CountDownLatch goOn = new CountDownLatch(1);
+    final AtomicInteger flushes = new AtomicInteger();
+    final AtomicInteger outsideThePool = new AtomicInteger();
+    NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
+      if ("write".equals(site)) {
+        if (!NodeStorageEngineWriter.isSnapshotAppendWorkerThread()) {
+          outsideThePool.incrementAndGet();
+        }
+        if (flushes.getAndIncrement() == 0) {
+          busy.countDown();
+          awaitUninterrupted(goOn);
+        }
+      }
+    };
+    try (final var databaseOfFirst = FaultedStore.open(first, Flavor.JSON);
+        final var databaseOfSecond = FaultedStore.open(second, Flavor.JSON);
+        final var sessionOfFirst = (JsonResourceSession) databaseOfFirst.beginResourceSession(FaultedStore.RESOURCE);
+        final var sessionOfSecond = (JsonResourceSession) databaseOfSecond.beginResourceSession(FaultedStore.RESOURCE);
+        final ExecutorService writers = Executors.newFixedThreadPool(2)) {
+      try {
+        final Future<?> blocked = writers.submit(() -> commit(sessionOfFirst));
+        busy.await();
+        final Future<?> queued = writers.submit(() -> commit(sessionOfSecond));
+        // Long enough for the writer to look at its flush several times.
+        assertThrows(TimeoutException.class, () -> queued.get(1, TimeUnit.SECONDS));
+        goOn.countDown();
+        blocked.get();
+        queued.get();
+      } finally {
+        goOn.countDown();
+      }
+    } finally {
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+    }
+    assertEquals(0, outsideThePool.get(), "flushes that a writer wrote itself, of " + flushes.get());
+  }
+
+  /**
+   * A thread that begins 75 milliseconds after it got its flush is not lost. The machine may stop the
+   * one thread or the other for longer, so the pool has to write one of twenty such flushes, not
+   * each.
+   */
+  @Test
+  void aFlushWhoseThreadBeginsSoonIsLeftToIt(@TempDir final Path root) throws Exception {
+    final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
+    final AtomicInteger flushes = new AtomicInteger();
+    final AtomicInteger writtenByThePool = new AtomicInteger();
+    NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
+      if ("write".equals(site) && flushes.getAndIncrement() == 0
+          && NodeStorageEngineWriter.isSnapshotAppendWorkerThread()) {
+        writtenByThePool.incrementAndGet();
+      }
+    };
+    try (final var database = FaultedStore.open(store, Flavor.JSON);
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+      for (int round = 0; round < 20 && writtenByThePool.get() == 0; round++) {
+        replaceThreads("every-one-is-slow");
+        flushes.set(0);
+        try (final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+          FlushSerializerFailureTest.insert(writer, LOST_VALUES);
+          writer.rollback();
+        }
+      }
+    } finally {
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+    }
+    assertEquals(1, writtenByThePool.get(), "first flushes that the thread wrote which got them");
+  }
+
+  /**
+   * The queue takes longer than the stall time, but the thread in front advances: the flush behind it
+   * is neither lost nor given up.
+   */
+  @Test
+  void aFlushBehindAThreadThatAdvancesOutlastsTheStallTime(@TempDir final Path root) throws Exception {
+    System.setProperty(STALL_TIME, "600");
+    try {
+      final List<Boolean> writtenByThePool = commitBehindBusyThreads(root, release -> {
+        final Thread other = new Thread(() -> {
+          for (int step = 0; step < 20; step++) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100L));
+            executor.signalProgress();
+          }
+          release.countDown();
+        }, "progress-of-another-flush");
+        other.setDaemon(true);
+        other.start();
+      });
+      assertFalse(writtenByThePool.isEmpty());
+      assertFalse(writtenByThePool.contains(false), "the writer wrote a flush that only waited for its turn");
+    } finally {
+      System.clearProperty(STALL_TIME);
+    }
   }
 
   /** Threads that stand still keep a flush behind them for the stall time and not longer. */
@@ -193,7 +287,7 @@ final class FlushWriterThreadLossTest {
           @Override
           public void run() {
             busy.countDown();
-            awaitUninterruptibly(release);
+            awaitUninterrupted(release);
           }
         };
         work.armAdmission();
@@ -219,16 +313,10 @@ final class FlushWriterThreadLossTest {
     return writtenByThePool;
   }
 
-  private static void awaitUninterruptibly(final CountDownLatch latch) {
-    boolean interrupted = false;
-    while (latch.getCount() > 0) {
-      try {
-        latch.await();
-      } catch (final InterruptedException e) {
-        interrupted = true;
-      }
-    }
-    if (interrupted) {
+  private static void awaitUninterrupted(final CountDownLatch latch) {
+    try {
+      latch.await();
+    } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
     }
   }
@@ -286,12 +374,17 @@ final class FlushWriterThreadLossTest {
           : healthy.newThread(work);
       case "none-starts" -> null;
       // Longer than several flushes take: it finds its own flush written, and maybe the next one waiting.
-      case "every-one-is-late" -> healthy.newThread(() -> {
-        LockSupport.parkNanos(700_000_000L);
-        work.run();
-      });
+      case "every-one-is-late" -> late(work, 700_000_000L);
+      case "every-one-is-slow" -> late(work, 75_000_000L);
       default -> throw new IllegalArgumentException(fault);
     };
+  }
+
+  private Thread late(final Runnable work, final long nanos) {
+    return healthy.newThread(() -> {
+      LockSupport.parkNanos(nanos);
+      work.run();
+    });
   }
 
   private static Thread lost() {

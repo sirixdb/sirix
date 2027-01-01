@@ -999,8 +999,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   /** Poll interval only while a foreground thread is already applying epoch backpressure. */
   private static final long ASYNC_FLUSH_PROGRESS_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(250L);
 
-  /** How long a waiting writer leaves a flush to a thread that has yet to take it. */
-  private static final long ASYNC_FLUSH_START_NANOS = TimeUnit.MILLISECONDS.toNanos(50L);
+  /**
+   * How often a waiting writer looks at its flush. One without a thread at two looks is abandoned.
+   */
+  private static final long ASYNC_FLUSH_LOOK_NANOS = TimeUnit.MILLISECONDS.toNanos(50L);
 
   /**
    * Test-only fault injection for asynchronous flush and its rollback teardown, {@code null} in
@@ -3114,8 +3116,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * Interrupt-deferred, progress-aware acquire of the flush permit. A large but healthy epoch can run
    * longer than the stall window as long as its coordinator advances; a lost/dead worker cannot turn
    * the next epoch, rollback, and close into three repeated multi-minute parks. A flush that no
-   * thread has started is written here, unless it only waits for its turn behind another one that is
-   * being written. {@code spec: TXN-708} clause 4
+   * thread is going to write is written here. {@code spec: TXN-708} clause 4
    *
    * @param rotationAcquire {@code true} while starting the next epoch (ingestion backpressure),
    *        {@code false} while explicitly draining an in-flight worker
@@ -3126,25 +3127,29 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         ? System.nanoTime()
         : 0L;
     boolean interrupted = false;
-    long lookNanos = ASYNC_FLUSH_START_NANOS;
+    boolean abandoned = false;
+    long poolProgress = SNAPSHOT_APPEND_EXECUTOR.progressMarker();
     try {
       for (;;) {
         try {
-          if (flushPermit.tryAcquire(lookNanos, TimeUnit.NANOSECONDS)) {
+          if (flushPermit.tryAcquire(ASYNC_FLUSH_LOOK_NANOS, TimeUnit.NANOSECONDS)) {
             recordSuccessfulFlushPermitAcquire(waitStart, rotationAcquire);
             return true;
           }
-          if (!SNAPSHOT_APPEND_EXECUTOR.waitsBehindAWorkingThread(asyncSnapshotWriteTask)) {
-            writeUnstartedSnapshot();
+          // Twice in a row: a healthy thread may be between the queue and its claim at one look.
+          final boolean abandonedBefore = abandoned;
+          abandoned = isSnapshotAbandoned();
+          if (abandoned && abandonedBefore) {
+            writeAbandonedSnapshot();
           }
-          lookNanos = ASYNC_FLUSH_PROGRESS_POLL_NANOS;
+          poolProgress = restartStallTimeInTheQueue(poolProgress);
         } catch (final InterruptedException e) {
           interrupted = true;
         }
         final long lastProgress = asyncFlushProgressNanos;
         if (lastProgress == 0L || System.nanoTime() - lastProgress >= asyncFlushStallNanos()) {
-          // The threads in front of a flush that is still in the queue stand still.
-          writeUnstartedSnapshot();
+          // No thread in front of a flush that is still in the queue advances.
+          writeAbandonedSnapshot();
           // The worker may have released between the timed acquire and the deadline check. This
           // allocation-free final probe avoids poisoning a flush that completed on that boundary.
           if (flushPermit.tryAcquire()) {
@@ -3172,11 +3177,38 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
-   * Writes the pending flush on the thread of the writer if no other thread has started it: its
-   * thread may have died with it, or those in front of it stand still. The claim decides who writes.
+   * Whether no thread is going to write the pending flush, as it looks now. A flush that waits behind
+   * those of other writers is not abandoned: the threads at work come back to the queue, and their
+   * number bounds the appends at one time. {@code spec: TXN-708} clauses 4 and 5
+   */
+  private boolean isSnapshotAbandoned() {
+    return (int) ASYNC_SNAPSHOT_WRITE_TASK_STATE.getAcquire(this) == ASYNC_TASK_ENQUEUED && !isInTheQueueOfAThread();
+  }
+
+  private boolean isInTheQueueOfAThread() {
+    return SNAPSHOT_APPEND_EXECUTOR.isAtWork() && SNAPSHOT_APPEND_EXECUTOR.getQueue().contains(asyncSnapshotWriteTask);
+  }
+
+  /**
+   * Counts a step of the pool as progress of a flush that waits there for its turn, so that the stall
+   * time runs only while nobody advances. {@code spec: TXN-708} clause 5
+   *
+   * @param seen the progress of the pool at the last look
+   * @return its progress now
+   */
+  private long restartStallTimeInTheQueue(final long seen) {
+    final long now = SNAPSHOT_APPEND_EXECUTOR.progressMarker();
+    if (now != seen && isInTheQueueOfAThread()) {
+      asyncFlushProgressNanos = System.nanoTime();
+    }
+    return now;
+  }
+
+  /**
+   * Writes the pending flush on the thread of the writer, unless a thread has claimed it after all.
    * Claimed either way, the flush needs no place in the queue any more.
    */
-  private void writeUnstartedSnapshot() {
+  private void writeAbandonedSnapshot() {
     runAsyncSnapshotWriteTask();
     SNAPSHOT_APPEND_EXECUTOR.remove(asyncSnapshotWriteTask);
   }
@@ -3854,8 +3886,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     private final Semaphore admissions;
     private final AtomicLong progress = new AtomicLong();
 
-    /** Threads inside a task. The active count of the pool has lost threads in it, too. */
-    private final AtomicInteger working = new AtomicInteger();
+    /**
+     * Threads that run a flush. {@link #getActiveCount()} also counts those that were lost before they
+     * began.
+     */
+    private final AtomicInteger atWork = new AtomicInteger();
 
     private SnapshotAppendExecutor(final int parallelism, final int queueCapacity) {
       super(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
@@ -3916,11 +3951,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       return progress.get();
     }
 
-    /** Whether a task is still in the queue while a thread works, which takes it when it has ended. */
-    boolean waitsBehindAWorkingThread(final AdmittedSnapshotAppendTask task) {
-      return working.get() > 0 && getQueue().contains(task);
-    }
-
     int availableAdmissions() {
       return admissions.availablePermits();
     }
@@ -3934,6 +3964,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         admissions.release();
         signalProgress();
       }
+    }
+
+    boolean isAtWork() {
+      return atWork.get() != 0;
     }
 
     void releaseUnassignedAdmission() {
@@ -3951,14 +3985,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
     @Override
     protected void beforeExecute(final Thread thread, final Runnable runnable) {
+      atWork.getAndIncrement();
       signalProgress();
       super.beforeExecute(thread, runnable);
-      working.incrementAndGet();
     }
 
     @Override
     protected void afterExecute(final Runnable runnable, final Throwable failure) {
-      working.decrementAndGet();
+      atWork.getAndDecrement();
       try {
         if (runnable instanceof final AdmittedSnapshotAppendTask task && task.executorReleasesAdmission()) {
           releaseTaskAdmission(task);
