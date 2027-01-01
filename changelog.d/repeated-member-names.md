@@ -1,6 +1,5 @@
 ---
 section: Fixed
 ---
-- **Repeated member names.** A lookup by a PATH or NAME index gives the member of a name that an object has twice once,
-  the first one, as a query without the index does. `D[].a` over `[{"a":1,"a":2}]` gave both
-  ([QRY-940](spec/QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives) lists what is still open).
+- **Repeated member names.** An object may have a name twice, and a query then sees the first member. The path summary now
+  records which path classes have such a name ([FMT-504](spec/FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name)).

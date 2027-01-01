@@ -1,8 +1,8 @@
-# Repeated member names: what is right, what is open, and a proposal
+# Repeated member names: one flag in the path summary
 
 JSON permits an object with a name twice, and the store keeps both members. A query sees the first one
 ([QRY-940](../spec/QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives)). This document says which routes do
-that, what it costs, and what the others would need. **The proposal is not decided and not built.**
+that, what the repair costs, and why it is a flag in the path summary.
 
 ## Who answers how
 
@@ -26,8 +26,8 @@ Examples of the open part, over `[{"a":1,"b":3,"a":2},{"a":4,"b":5},{"b":6}]`:
 | `count(for $r in D[] where $r.a eq 2 return $r)` | 0 | 1 |
 | `sum(for $r in D[] where $r.a gt 0 return $r.b)` | 8 | 11 |
 
-`RepeatedNamesTest.noRouteSeesAHiddenMember` holds these and the other open cases. It is disabled until the
-proposal is decided.
+`RepeatedNamesTest.noRouteSeesAHiddenMember` holds these and the other cases. It is enabled with the routes that read the
+flag.
 
 ## What the repair costs
 
@@ -100,44 +100,38 @@ name and the other has not. The same holds for child counts of an object (they c
 Two cases can be excluded for free: a path class with one node has no repetition, and one with more nodes than its parents
 has one. Neither says anything about the usual class in between.
 
-## Proposal: one bit in the path summary
+## The flag in the path summary
 
-A path node gets a fact: *an object has, or had, two members of this path class.* Its place is the high bit of the byte
-that holds the kind of the path node. Kinds use 7 bits, so the byte of every path class without a repetition stays as
-it is.
+Proposal B below, decided and built on 2027-01-01. A path class has a fact: *an object has, or had, two members of this
+path class.* It is the high bit of the byte that holds the kind of the path node
+([FMT-504](../spec/FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name)). Kinds use 7 bits, so the byte of every
+path class without a repetition stays as it is.
 
-* **Who sets it.** The import, when a member has the same parent as the last member of its path class. Between two
-  members of one class in one object comes no member of that class from another object, so one remembered key for each class is enough. An
-  insert into an object that exists looks at the names of its members, and so do a rename and a move.
-* **Who clears it.** Nobody. After a removal the class is handled with care although it need not be. A revert
-  brings the bit of the older revision back with the path summary.
-* **Who reads it.** The planner of each route, once for a query, for the classes along its path. It has those
-  path nodes in its hands already. If no bit is set, which is every document that JSONiq can describe, the query runs as
-  today. If one is set, the query is left to the scan.
-* **What it replaces.** The check of the parents in PATH and NAME lookups (5 % to 7 %), and the walk over the members in
-  front of each step of a CAS lookup.
+* **Who sets it.** Every write that brings a member into an object
+  ([TXN-914](../spec/TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name)): insert, import, copy,
+  rename, move.
+* **Who clears it.** Nobody. After a removal the class is handled with care although it need not be. A revert brings back the
+  flags of the older revision with its path summary.
+* **Who reads it.** Each route, once for a query, for the classes along its path. If no flag is set, which is every document
+  that JSONiq can describe, the query runs as before. If one is set, the query is left to the scan.
 
-Numbers, from a prototype that is not in the repository:
+## What an insert costs
 
-| | Cost |
-|---|---|
-| Bytes, documents without repeated names | 0; the files are the same |
-| Bytes, documents with them | 0; a bit in a byte that exists |
-| Import of 5,000 records, 30,000 nodes | 1.7800 G to 1.7812 G instructions, +0.07 %, with a map of its own for the remembered keys; less if they share the map that counts references today |
-| Memory of an import | 16 bytes for each path class |
-| Lookup or scan of any kind | one test of a bit for each step of the path and query, nothing for each result |
-| Insert of a member into an existing object | a walk over its members; 200 members are about as many moves. Not measured |
+An import has one number for each path class, the last object with a member of it. Two members of one class in one object
+follow each other among the members of the class, so this is enough, and no member is read.
 
-What it changes in the format: the kind byte of a path node has a flag, so the format chapter, the frozen corpus and the
-inventory of the codecs need an entry, and a store written before has no flag. That is why it has to come with the
-1.0 format or not at all.
+An insert into an object that exists needs to know whether the name is there. Most inserts know it without a look at the other
+members ([TXN-914](../spec/TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name), clause 4). What is
+left is the first insert of a transaction into an object that was stored before, in a path class that other objects have.
+It reads the names of the members once, straight from the page that the insert has changed, without a cursor and without an
+object for each. A second insert into the same object reads them once more and keeps the classes; after that none is read.
 
-## Alternatives
+## Alternatives that were compared
 
 | | For | Against |
 |---|---|---|
 | A. A path class of its own for later members | no new field; the executor already declines a path with two classes | more path classes; every reader that resolves a path has to know it; a removed first member would have to move the second one to the other class |
-| B. The bit (recommended) | 0 bytes, no cost for a result | changes the format by a flag |
+| B. The bit (built) | 0 bytes, no cost for a result | changes the format by a flag |
 | C. Find out on the first query of a revision and keep it in memory | no stored byte | the first query of each revision and path pays the walk: +110 % and more, for every reader process |
 | D. Refuse repeated names on import | every route is right without work | refuses valid JSON that the store accepts today |
 | E. Leave it | nothing to do | wrong sums and filters for such documents, without an error |

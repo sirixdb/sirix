@@ -20,6 +20,7 @@ import io.sirix.cache.ScratchLease;
 import io.sirix.cache.ScratchUse;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -71,6 +72,9 @@ final class FusedSliceAndScan implements AutoCloseable {
     /** Occurrences THIS chunk (drained at handoff into reference-count deltas). */
     int chunkOccurrences;
     boolean touchedThisChunk;
+    /** The last object with a member of this step, and whether an object was seen to have two. */
+    long lastObject = -1;
+    boolean repeated;
 
     PathStep(final PathStep parent, final int nameSlot, final String name) {
       this.parent = parent;
@@ -105,10 +109,12 @@ final class FusedSliceAndScan implements AutoCloseable {
    * @param memberNodes the node count of each member in document order, or {@code null} when the
    *        coordinator did not ask for them. Only a load that must name every record — a one-pass
    *        projection build — needs them; an ordinary import pays neither the array nor the stores.
+   * @param repeatedSteps the steps of which this chunk is the first with an object that has the name
+   *        twice (TXN-914)
    */
   record Chunk(ChunkBuffer bytes, int length, boolean isFinal, long nodes, long members, long lastMemberNodes,
       List<PathStep> newSteps, List<PathStep> touchedSteps, int[] stepOccurrences, List<String> newNames,
-      List<int[]> nameTallies, long @Nullable [] memberNodes) {
+      List<int[]> nameTallies, long @Nullable [] memberNodes, List<PathStep> repeatedSteps) {
   }
 
   /**
@@ -377,6 +383,9 @@ final class FusedSliceAndScan implements AutoCloseable {
   // Container context: the current PATH STEP + object flag, mirroring the assembler's rules
   // (plain OBJECT is transparent; arrays add one __array__ step; named containers anchor theirs).
   private PathStep[] contextStep = new PathStep[INITIAL_DEPTH_CAPACITY];
+  /** The open containers by a number of their own, to tell one object from the next. */
+  private long[] contextNumber = new long[INITIAL_DEPTH_CAPACITY];
+  private long containers;
   private boolean[] contextIsObject = new boolean[INITIAL_DEPTH_CAPACITY];
   private int depth;
 
@@ -387,6 +396,7 @@ final class FusedSliceAndScan implements AutoCloseable {
   /** The document-ordered handoff lists for the CURRENT chunk. */
   private final ArrayList<PathStep> newSteps = new ArrayList<>();
   private final ArrayList<PathStep> touchedSteps = new ArrayList<>();
+  private final ArrayList<PathStep> repeatedSteps = new ArrayList<>();
   private final ArrayList<String> newNames = new ArrayList<>();
 
   private long nodes;
@@ -428,6 +438,12 @@ final class FusedSliceAndScan implements AutoCloseable {
   private byte[][] nameBytes = new byte[NAME_TABLE_CAPACITY][];
   private int[] nameIdBySlot = new int[NAME_TABLE_CAPACITY];
   private String[] nameStringById = new String[64];
+  /**
+   * Names are told apart by their bytes, so a name that the text writes with an escape sequence here
+   * and without one there has two ids. It is one name and one step, that of its first id. Made with
+   * the first name that has an escape sequence.
+   */
+  private @Nullable Object2IntOpenHashMap<String> firstIdOfName;
   private int[] nameChunkOccurrencesById = new int[64];
   private int nameCount;
   private int nameMask = NAME_TABLE_CAPACITY - 1;
@@ -521,6 +537,7 @@ final class FusedSliceAndScan implements AutoCloseable {
     namePending = false;
     newSteps.clear();
     touchedSteps.clear();
+    repeatedSteps.clear();
     newNames.clear();
 
     while (true) {
@@ -827,12 +844,21 @@ final class FusedSliceAndScan implements AutoCloseable {
   /** Get-or-create the named child step; occurrences tally per step for reference deltas. */
   private PathStep fieldStepUnder(final PathStep parent, final int nameId) {
     final Int2ObjectOpenHashMap<PathStep> children = parent.childrenByNameSlot();
-    PathStep step = children.get(nameId);
+    final int stepId = firstIdOfName == null
+        ? nameId
+        : firstIdOfName.getInt(nameStringById[nameId]);
+    PathStep step = children.get(stepId);
     if (step == null) {
-      step = new PathStep(parent, nameId, nameStringById[nameId]);
-      children.put(nameId, step);
+      step = new PathStep(parent, stepId, nameStringById[nameId]);
+      children.put(stepId, step);
       newSteps.add(step);
     }
+    final long object = contextNumber[depth];
+    if (step.lastObject == object && !step.repeated) {
+      step.repeated = true;
+      repeatedSteps.add(step);
+    }
+    step.lastObject = object;
     tallyStep(step);
     return step;
   }
@@ -878,7 +904,8 @@ final class FusedSliceAndScan implements AutoCloseable {
         ? null
         : memberNodes.toLongArray();
     final Chunk result = new Chunk(out, chunkLength, isFinal, nodes, members, lastMemberNodes, List.copyOf(newSteps),
-        List.copyOf(touchedSteps), stepOccurrences, List.copyOf(newNames), tallies, memberNodeCounts);
+        List.copyOf(touchedSteps), stepOccurrences, List.copyOf(newNames), tallies, memberNodeCounts,
+        List.copyOf(repeatedSteps));
     for (int i = 0; i < touchedNameCount; i++) {
       nameChunkOccurrencesById[touchedNameSlots[i]] = 0;
     }
@@ -907,10 +934,28 @@ final class FusedSliceAndScan implements AutoCloseable {
       nameChunkOccurrencesById = Arrays.copyOf(nameChunkOccurrencesById, nameChunkOccurrencesById.length << 1);
     }
     nameStringById[nameId] = decoded;
+    if (firstIdOfName != null) {
+      firstIdOfName.putIfAbsent(decoded, nameId);
+    } else if (hasEscape(copy)) {
+      final var firstIds = new Object2IntOpenHashMap<String>(nameCount);
+      for (int id = 0; id < nameCount; id++) {
+        firstIds.putIfAbsent(nameStringById[id], id);
+      }
+      firstIdOfName = firstIds;
+    }
     newNames.add(decoded);
     if (nameCount * 2 > nameMask) {
       growNameTable();
     }
+  }
+
+  private static boolean hasEscape(final byte[] name) {
+    for (final byte b : name) {
+      if (b == '\\') {
+        return true;
+      }
+    }
+    return false;
   }
 
   private void rememberTouched(final int slot) {
@@ -956,7 +1001,9 @@ final class FusedSliceAndScan implements AutoCloseable {
     if (depth == contextStep.length) {
       contextStep = Arrays.copyOf(contextStep, contextStep.length << 1);
       contextIsObject = Arrays.copyOf(contextIsObject, contextIsObject.length << 1);
+      contextNumber = Arrays.copyOf(contextNumber, contextNumber.length << 1);
     }
+    contextNumber[depth] = containers++;
     contextStep[depth] = step;
     contextIsObject[depth] = isObject;
   }

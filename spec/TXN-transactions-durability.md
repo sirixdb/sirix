@@ -2161,6 +2161,46 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
    rename. Restricted definitions incur a document subtree walk only if their matching class membership
    changes. The implementation MUST NOT retain a list of the document records.
 
+### TXN-914 — Who sets the flag of a repeated name
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RepeatedNames.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/RepeatedNames.java); [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`memberAdded`, `memberRemoved`, `remapMovedPath`; [BulkJsonTreeAssembler.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonTreeAssembler.java); [FusedSliceAndScan.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/FusedSliceAndScan.java); [JsonReplayPaths.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayPaths.java)
+- **Verified by:** [RepeatedNameFlagPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagPropertyTest.java); [RepeatedNameFlagTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagTest.java); [MemberInsertWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/MemberInsertWorkBudgetTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Clause 5 sets the flag without need when an object that was stored before this transaction has members on other pages. Reading those pages instead is open; [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md#what-an-insert-costs) has both prices.
+
+A path class of an object member has the flag of [FMT-504](FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name)
+in every revision in which an object has the name twice. Every write of a JSON node transaction keeps it so.
+
+1. **Set.** When a member comes into an object that has a member of the same path class, the transaction MUST set
+   the flag of that class. A member comes into an object by an insert, by every kind of import, by a copy, by a rename,
+   and by a move of its subtree to another object.
+2. **Kept.** No removal, rename, move or commit clears a flag. It goes with its path class when the last member of the
+   class is gone, and a class that is made later starts without it. A class that is renamed in place keeps it. When a rename
+   or a move gives the members of a subtree other classes, each new class MUST get the flag if the old one has it.
+3. **History.** A flag belongs to its revision. A rollback and a revert bring back the flags of the revision they
+   return to, and a truncation leaves the flags of the revisions that stay as they are. A copy of a history copies them.
+4. **No walk where the answer is known.** The transaction MUST NOT read a member of the object to answer clause 1 if
+   - the class has no other member, or has the flag;
+   - the object or the class was made in this transaction, since its last commit, and the objects got their
+     members of the class in the order of their node keys, as they do in every import;
+   - the object got its last members in this transaction too, one after the other;
+   - a member of the same class was the last one taken out of the object, as in a replacement;
+   - the caller has looked the name up in the revision that the transaction continues.
+5. **The bound of the walk.** Otherwise it reads the names of the members, and only on pages that the same change has
+   read. If a member lies on another page, it MUST set the flag without reading it. After one walk the members of this
+   object are known until the commit, so n inserts into one object read its members once.
+6. **Work.** No write reads a page for the flag. The memory for clauses 4 and 5 is bounded by the number of path classes,
+   and is not by the number of members.
+
+**Acceptance criteria.** Random histories of inserts at each place, imports, renames, moves, copies, replacements,
+removals, commits, rollbacks and reverts, over names from a small alphabet and for every versioning type: in each revision, also
+after the store was opened again and while older readers are open, a walk over all objects finds a name twice only in classes
+with the flag. Histories without a repeated name whose objects fit into a page have no flag at all. Count the members read:
+none for the cases of clause 4, each member once for 10,000 inserts one after the other into one object.
+
 ### TXN-921 — A value is stored exactly, or the call fails
 
 - **Level:** MUST
@@ -2410,4 +2450,5 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
 | TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
+| TXN-914 | See [TXN-914 verification](#txn-914--who-sets-the-flag-of-a-repeated-name). | partial |
 | TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |

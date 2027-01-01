@@ -331,6 +331,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `chunk-codec:2` | `json-profile-chunked` |
 | `chunk-codec:3` | `json-profile-chunked` |
 | `path-node-key-column:plain` | `json-wide-index-keys` |
+| `path-node:repeated-name` | `json-values` |
 | `record-body:inline` | `json-temporal-aggregate`, `xml-incremental` |
 | `record-body:several-chunks` | `json-profile-chunked` |
 | `record-body:templates` | `json-temporal-aggregate`, `xml-incremental` |

@@ -8,6 +8,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.hot.PostingDeltas;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionKeysSegments;
@@ -401,6 +402,9 @@ final class StoredForms {
         add("NodeKind." + NodeKind.getKind(record == null
             ? (byte) kind
             : record.get(ValueLayout.JAVA_BYTE, 0)).name());
+        if (record != null) {
+          pathClass(Bytes.wrapForRead(record));
+        }
       }
       recordsOutside(page);
       if (page.getFsstSymbolTableId() != KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID) {
@@ -415,6 +419,14 @@ final class StoredForms {
     body(image, chunked);
   }
 
+  /** The flag of FMT-504, if the record is that of a path class. */
+  private void pathClass(final BytesIn<?> record) {
+    if (NodeKind.getKind(record.readByte()) == NodeKind.PATH
+        && ((PathNode) NodeKind.PATH.deserialize(record, 1, null, configuration)).isNameRepeated()) {
+      add("path-node:repeated-name");
+    }
+  }
+
   /** The records of a page that lie on pages of their own. */
   private void recordsOutside(final KeyValueLeafPage page) throws IOException {
     for (final PageReference overflow : page.getReferencesMap().values()) {
@@ -422,6 +434,7 @@ final class StoredForms {
       final String kind = NodeKind.getKind(overflowRecord.getDataBytes()[0]).name();
       add("NodeKind." + kind);
       add("outside-its-page:" + kind);
+      pathClass(Bytes.wrapForRead(overflowRecord.getDataBytes()));
       reference(overflow);
       hashForm(overflow.hasHash(), "SerializationType.HASH_FORM_CRC32C");
     }

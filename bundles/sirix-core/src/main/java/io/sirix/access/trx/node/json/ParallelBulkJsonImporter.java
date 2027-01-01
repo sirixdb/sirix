@@ -969,6 +969,9 @@ public final class ParallelBulkJsonImporter {
       nameIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
 
+    if (buildPathSummary) {
+      pathSummaryWriter.forgetMembers(); // the workers stored them
+    }
     // Root array + document fixups, once, with GLOBAL counts.
     // Each chunk counted its own containers; the root array and the document, open across all of
     // them, gain the chunks' record totals, and the document the array itself.
@@ -1180,6 +1183,9 @@ public final class ParallelBulkJsonImporter {
         if (delta > 0) {
           pathSummaryWriter.addReferences(step.pcr, delta);
         }
+      }
+      for (final FusedSliceAndScan.PathStep step : chunk.repeatedSteps()) {
+        pathSummaryWriter.setNameRepeated(step.pcr);
       }
     }
     // Name occurrence deltas + the worker's name table.

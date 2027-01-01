@@ -562,6 +562,44 @@ replaced fragments, all refused.
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
 changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
 
+## The flag of a repeated member name
+
+[FMT-504](../spec/FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name) came after the seven parts, from the branch
+`claude/sirixdb-1-0-faults-ssyveq`. It changes one bit.
+
+**Which bytes change.** In a record of the path summary (record kind 16), the byte with the kind of the path node, in front of
+the reference count. Its bit 7 was always 0. It is 1 for the class of a member name that an object has twice, so the byte is
+`b4` and not `34`. No length changes, no other record, no page. A store without repeated names has the bytes that it had.
+
+**The exact place.** `NodeKind.PATH` in
+[NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java): `serialize` writes the byte with
+`sink.writeByte(node.getPathKind().getId())`, and `deserialize` reads it as the first byte behind the name keys. On the
+storage base and on the integration branch these are the same two lines; the work of the storage base on the path summary
+lies behind them (count, level, statistics). If both sides changed the record, take the other side and then these two
+changes:
+
+- `serialize`: `id | (isNameRepeated ? NodeKind.REPEATED_NAME_FLAG : 0)`;
+- `deserialize`: the kind is `byte & ~REPEATED_NAME_FLAG`, and with the flag `PathNode.setNameRepeated()`, which refuses any
+  kind but 52.
+
+`RepeatedNameFlagConformanceTest` has the two images and fails if one of them is lost.
+
+**What the integration branch has to take over.** A flag that is missing is a wrong answer without an error, so every way
+that writes a member has to report it ([TXN-914](../spec/TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name)):
+
+| Where | What |
+|---|---|
+| `JsonNodeTrxImpl` | `noteMemberAdded` behind each link of a named record: six inserts, `setObjectKeyName`, both moves; `memberRemoved` in `remove`, in `setObjectKeyName` and in the moves; `forgetMembers` at the end of `importRevision` |
+| `PathSummaryWriter` | `remapStructuralSubtree` hands the flag of the old class to the new one |
+| `BulkJsonTreeAssembler` | `resolveFieldPcr` calls `memberOfNewObject` on both of its ways, also with a remembered class |
+| `FusedSliceAndScan`, `ParallelBulkJsonImporter` | `repeatedSteps` of a chunk, which the coordinator turns into flags; one step for two spellings of one name |
+| `JsonReplayPaths` | the copy of a history takes the flag and compares it |
+| a new way to import, such as `JsonImportedTree` of the integration branch | either `memberAdded` for each member or the same test as `BulkJsonTreeAssembler` |
+| the corpus | the member `json-values` and the form `path-node:repeated-name` of `StoredForms`; write the fixture archives again |
+
+`RepeatedNameFlagPropertyTest` runs all of these ways and compares the flags with a walk over the document. It is the test to
+run after the merge; a new way of import belongs into its `Route`.
+
 ## Found on main as well
 
 The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. Main

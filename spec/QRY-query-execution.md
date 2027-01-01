@@ -1095,8 +1095,8 @@ linear in the number of elements.
 - **Code:** [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java), [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java), [JsonCASStep.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonCASStep.java), [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
 - **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [RepeatedNamesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RepeatedNamesPropertyTest.java); [RepeatedNamesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RepeatedNamesTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java); [MinimumDocumentSizeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/walker/json/MinimumDocumentSizeTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* and the known gap under *Repeated names* below. The first could be closed by leaving every resource without DeweyIDs to
-  the scan; the second needs a stored fact ([REPEATED_NAMES.md](../docs/REPEATED_NAMES.md)).
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* below; it could be closed by leaving every resource without DeweyIDs to
+  the scan. How a repeated name was handled before 1.0, and what each way costs, is in [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md).
 
 The optimizer MAY answer a path expression over a stored document, or a filter over one, from a CAS, PATH
 or NAME index. The answer MUST hold the items that the same query gives without the index, each as often,
@@ -1136,24 +1136,21 @@ one. A query that needs the order in such a document asks for it.
 **Repeated names.** If an object has a name twice, the first member in the order of the document counts, on every
 route. An item, a count, a sum, a filter and a group MUST NOT see a later one.
 
-- A CAS route MUST look for an earlier member of the same name at each step and leave the query to the scan if it
-  finds one.
-- A PATH or NAME route MUST give the member of the last name once, the first one. It sees a repetition without a
-  walk: the lookup holds all members of the name and path, so two of them have one parent if and only if an object
-  repeats the name. Only then it MAY walk the members in front of its results.
-- Known gap: three answers still have a hidden member. A PATH or NAME route does not see a repeated name in front of
-  the last one (`D.d[].a` over `{"d":[…],"d":[…]}`), nor a member that is no array and hides an array whose elements
-  are asked for (`D.a[]` over `{"a":5,"a":[1]}`). The vectorized executor and projection indexes count, sum, filter and
-  group by every member. Nothing that is stored says whether a name is repeated, and the walk that finds it costs more
-  than the lookup. [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md) has the measurements and the proposal.
+Nobody searches for a repetition when a query runs: the path class of a member says whether it may be repeated
+([FMT-504](FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name)).
+
+- A route that takes members by the class of their path, which are the CAS, PATH and NAME indexes, a projection
+  index and every form of the vectorized executor, MUST read the flag of each class of an object member along each path
+  that it uses, once for each query and revision. If one has the flag, the route MUST leave the query to the scan.
+- If a route knows its members by their name alone, the classes are all those with this name.
+- If no flag is set, the route MUST NOT look for a repetition in any other way.
 
 **Small documents.** Every lookup, of a path and of a filter, MUST be left to the scan if the document has fewer
 nodes below its document node than `org.sirix.xquery.optimize.min.node.number`. The default is 0, so that every
 document uses its indexes.
 
 **Work.** For each posting the route MUST NOT move the cursor more often than once for each step between
-the indexed node and the first position that has to be checked, plus the moves that a position or the
-search for a repeated name needs.
+the indexed node and the first position that has to be checked, plus the moves that a position needs.
 
 ### QRY-941 — An index does not change an update
 

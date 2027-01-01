@@ -607,6 +607,9 @@ public final class BulkJsonTreeAssembler {
     final long parentPcr = levelContentPcr[depth];
     final long memoized = memoizedPcr(parentPcr, name);
     if (memoized >= 0) {
+      if (pathSummaryWriter != null) {
+        pathSummaryWriter.memberOfNewObject(memoized, levelContainerKey[depth]);
+      }
       return memoized;
     }
     if (pathSummaryWriter == null) {
@@ -618,6 +621,7 @@ public final class BulkJsonTreeAssembler {
     // Same literal path kind the cursor passes for EVERY named step (fields of all value types).
     final long pcr = pathSummaryWriter.getPathNodeKey(parentPcr, new QNm(name), NodeKind.OBJECT_NAMED_OBJECT);
     rememberPcr(parentPcr, name, pcr);
+    pathSummaryWriter.memberOfNewObject(pcr, levelContainerKey[depth]);
     return pcr;
   }
 

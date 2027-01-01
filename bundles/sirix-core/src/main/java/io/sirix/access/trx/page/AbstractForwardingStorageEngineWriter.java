@@ -154,6 +154,11 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   }
 
   @Override
+  public @Nullable PageContainer getChangedDocumentPage(final long recordPageKey) {
+    return delegate().getChangedDocumentPage(recordPageKey);
+  }
+
+  @Override
   public @Nullable KeyValueLeafPage getModifiedPageForRead(final long recordPageKey, final IndexType indexType,
       final int index) {
     return delegate().getModifiedPageForRead(recordPageKey, indexType, index);

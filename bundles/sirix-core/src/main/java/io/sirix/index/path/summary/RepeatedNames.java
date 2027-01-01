@@ -1,0 +1,304 @@
+package io.sirix.index.path.summary;
+
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
+import io.sirix.cache.PageContainer;
+import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.NameNode;
+import io.sirix.node.interfaces.StructNode;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.settings.Constants;
+import io.sirix.settings.Fixed;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import org.jspecify.annotations.Nullable;
+
+import java.util.concurrent.atomic.AtomicLong;
+
+import static java.util.Objects.requireNonNull;
+
+/**
+ * Finds out whether a member that came into an object repeats a name of it, for the flag of its
+ * path class (TXN-914).
+ *
+ * <p>
+ * Nearly every member is answered by one number for each path class: the highest key of an object
+ * that got a member of the class from this transaction. An object with a higher key has none from
+ * this transaction, and none from an earlier one if the object or the class is new. That covers
+ * every import and every pass over the objects of a document. Only a member that comes into an
+ * older object, in a class with older members, makes the other members count: they are read once to
+ * look for the one name, a second time to keep the classes of all of them, and not again.
+ *
+ * <p>
+ * An object of this class belongs to one {@link PathSummaryWriter}, which a transaction replaces at
+ * each commit, rollback and revert. So what it remembers never outlives the revision it was true
+ * for.
+ */
+public final class RepeatedNames {
+
+  private static final AtomicLong MEMBERS_READ = new AtomicLong();
+
+  private static final long NULL_KEY = Fixed.NULL_NODE_KEY.getStandardProperty();
+
+  /** So many objects can be filled in turns without reading their members again. */
+  private static final int KEPT_OBJECTS = 4;
+
+  private static final int ABSENT = 0;
+  private static final int PRESENT = 1;
+  /** A member lies on a page that this transaction has not changed. */
+  private static final int OUT_OF_REACH = 2;
+
+  private final StorageEngineWriter storage;
+  private final PathSummaryReader paths;
+  /** Nodes and path classes from these keys on were made by this transaction. */
+  private final long firstNewNode;
+  private final long firstNewPath;
+
+  /** Path class to the highest key of an object that got a member of it; -1 if none did. */
+  private final Long2LongOpenHashMap highestObject = new Long2LongOpenHashMap();
+
+  /** The objects whose members were read, and the path classes of the members if that is known. */
+  private final long[] readObjects = new long[KEPT_OBJECTS];
+  private final @Nullable LongOpenHashSet[] readClasses = new LongOpenHashSet[KEPT_OBJECTS];
+  private int readCount;
+  private int oldest;
+  private long membersRead;
+
+  /** The last member that was taken out of an object, which has no other one of its class. */
+  private long takenClass = NULL_KEY;
+  private long takenFrom = NULL_KEY;
+
+  /** Members read to find a repeated name, by all transactions. One update for each walk. */
+  public static long membersRead() {
+    return MEMBERS_READ.get();
+  }
+
+  /**
+   * @param storage the transaction's storage
+   * @param paths its path summary
+   * @param maxNodeKey the highest node key before this transaction
+   * @param maxPathKey the highest key of a path class before this transaction
+   */
+  RepeatedNames(final StorageEngineWriter storage, final PathSummaryReader paths, final long maxNodeKey,
+      final long maxPathKey) {
+    this.storage = requireNonNull(storage);
+    this.paths = requireNonNull(paths);
+    firstNewNode = maxNodeKey + 1;
+    firstNewPath = maxPathKey + 1;
+    highestObject.defaultReturnValue(NULL_KEY);
+  }
+
+  /**
+   * A member came into an object and is linked there. Its class counts it already.
+   *
+   * @param path the path class of the member's name
+   * @param objectKey the object
+   * @param memberKey the member
+   * @param lookup what the caller knows
+   * @return whether the class needs the flag and has none yet
+   */
+  boolean memberAdded(final PathNode path, final long objectKey, final long memberKey, final MemberLookup lookup) {
+    if (path.isNameRepeated()) {
+      return false;
+    }
+    final long pathKey = path.getNodeKey();
+    final long highest = highestObject.get(pathKey);
+    final boolean repeated = path.getReferences() > 1 && lookup != MemberLookup.ABSENT_NOW
+        && isRepeated(pathKey, objectKey, memberKey, highest, lookup == MemberLookup.ABSENT_BEFORE);
+    if (highest < objectKey) {
+      highestObject.put(pathKey, objectKey);
+    }
+    if (takenClass == pathKey && takenFrom == objectKey) {
+      takenClass = NULL_KEY;
+    }
+    for (int i = 0; i < readCount; i++) {
+      final LongOpenHashSet classes = readClasses[i];
+      if (readObjects[i] == objectKey && classes != null) {
+        classes.add(pathKey);
+      }
+    }
+    return repeated;
+  }
+
+  private boolean isRepeated(final long pathKey, final long objectKey, final long memberKey, final long highest,
+      final boolean lookedUp) {
+    if (highest == objectKey) {
+      return true;
+    }
+    if (highest < objectKey && (objectKey >= firstNewNode || pathKey >= firstNewPath || lookedUp)) {
+      return false;
+    }
+    if (takenClass == pathKey && takenFrom == objectKey) {
+      return false;
+    }
+    return lookAtMembers(pathKey, objectKey, memberKey) != ABSENT;
+  }
+
+  /**
+   * A member came into an object that this transaction makes, one member after the other, as an
+   * import does. Needs no count of the class.
+   *
+   * @return whether the object had a member of this class already
+   */
+  boolean memberOfNewObject(final long pathKey, final long objectKey) {
+    return highestObject.put(pathKey, objectKey) == objectKey;
+  }
+
+  /**
+   * A member is about to leave an object. Without the flag the object has no other one of the class.
+   */
+  void memberRemoved(final PathNode path, final long objectKey) {
+    if (path.isNameRepeated()) {
+      return;
+    }
+    final long pathKey = path.getNodeKey();
+    takenClass = pathKey;
+    takenFrom = objectKey;
+    if (highestObject.get(pathKey) == objectKey) {
+      highestObject.put(pathKey, objectKey - 1);
+    }
+    for (int i = 0; i < readCount; i++) {
+      final LongOpenHashSet classes = readClasses[i];
+      if (readObjects[i] == objectKey && classes != null) {
+        classes.remove(pathKey);
+      }
+    }
+  }
+
+  /**
+   * A member stays in its object and got another class or its class another name, because something
+   * above it or the member itself was moved or renamed. Its object keeps the repetitions it had,
+   * which the caller takes over from the old class; what is remembered here are the new names.
+   */
+  void memberReclassified(final long pathKey, final long objectKey) {
+    if (highestObject.get(pathKey) < objectKey) {
+      highestObject.put(pathKey, objectKey);
+    }
+    readCount = 0;
+  }
+
+  private int lookAtMembers(final long pathKey, final long objectKey, final long memberKey) {
+    for (int i = 0; i < readCount; i++) {
+      if (readObjects[i] != objectKey) {
+        continue;
+      }
+      LongOpenHashSet classes = readClasses[i];
+      if (classes == null) {
+        classes = new LongOpenHashSet();
+        final int all = readMembers(memberKey, NULL_KEY, classes);
+        if (all == OUT_OF_REACH) {
+          return OUT_OF_REACH;
+        }
+        readClasses[i] = classes;
+      }
+      return classes.contains(pathKey)
+          ? PRESENT
+          : ABSENT;
+    }
+    final int slot;
+    if (readCount < KEPT_OBJECTS) {
+      slot = readCount++;
+    } else {
+      slot = oldest;
+      oldest = (oldest + 1) % KEPT_OBJECTS;
+    }
+    readObjects[slot] = objectKey;
+    readClasses[slot] = null;
+    return readMembers(memberKey, pathKey, null);
+  }
+
+  /**
+   * Read the path classes of the members on both sides of a new one straight from the pages of the
+   * transaction's log. The new member is on such a page, and so is each neighbour that it was linked
+   * to.
+   *
+   * @param newKey the member that just came
+   * @param wantedPath the class to look for, or {@code NULL_KEY}
+   * @param all takes the class of each member, or {@code null}
+   */
+  private int readMembers(final long newKey, final long wantedPath, final @Nullable LongOpenHashSet all) {
+    final long before = membersRead;
+    int result = follow(newKey, false, wantedPath, all);
+    if (result == ABSENT) {
+      result = follow(newKey, true, wantedPath, all);
+    }
+    MEMBERS_READ.addAndGet(membersRead - before);
+    return result;
+  }
+
+  private int follow(final long newKey, final boolean right, final long wantedPath,
+      final @Nullable LongOpenHashSet all) {
+    long pageKey = NULL_KEY;
+    PageContainer pages = null;
+    long key = newKey;
+    while (true) {
+      if (key >> Constants.NDP_NODE_COUNT_EXPONENT != pageKey) {
+        pageKey = key >> Constants.NDP_NODE_COUNT_EXPONENT;
+        pages = storage.getChangedDocumentPage(pageKey);
+      }
+      if (pages == null) {
+        return OUT_OF_REACH;
+      }
+      final int slot = StorageEngineReader.recordPageOffset(key);
+      KeyValueLeafPage page = (KeyValueLeafPage) pages.getModified();
+      DataRecord record = page.getRecord(slot);
+      if (record == null && !page.hasSlot(slot)) {
+        // The changed half of a page need not hold the records that did not change.
+        page = (KeyValueLeafPage) pages.getComplete();
+        record = page.getRecord(slot);
+      }
+      final int kindId = record == null
+          ? page.getSlotNodeKindId(slot)
+          : 0;
+      if (record == null && kindId == 0) {
+        record = storage.getRecord(key, IndexType.DOCUMENT, -1); // inline in its general form
+      }
+      final long pathKey;
+      final long next;
+      final boolean array;
+      if (kindId != 0) {
+        pathKey = page.getObjectKeyPathNodeKeyFromSlot(slot, key);
+        next = page.getSlotSiblingKey(slot, right);
+        array = kindId == NodeKind.OBJECT_NAMED_ARRAY.getId();
+      } else if (record instanceof final StructNode member && record instanceof final NameNode name) {
+        pathKey = name.getPathNodeKey();
+        next = right
+            ? member.getRightSiblingKey()
+            : member.getLeftSiblingKey();
+        array = record.getKind() == NodeKind.OBJECT_NAMED_ARRAY;
+      } else {
+        return OUT_OF_REACH;
+      }
+      if (key != newKey) {
+        membersRead++;
+        final long namePath = array
+            ? classOfArray(pathKey)
+            : pathKey;
+        if (namePath == NULL_KEY) {
+          return OUT_OF_REACH;
+        }
+        if (all != null) {
+          all.add(namePath);
+        } else if (namePath == wantedPath) {
+          return PRESENT;
+        }
+      }
+      if (next == NULL_KEY) {
+        return ABSENT;
+      }
+      key = next;
+    }
+  }
+
+  /**
+   * An array member names the class of its elements' array, one level below the class of its name.
+   */
+  private long classOfArray(final long arrayPathKey) {
+    final PathNode array = paths.getPathNodeForPathNodeKey(arrayPathKey);
+    return array == null
+        ? NULL_KEY
+        : array.getParentKey();
+  }
+}
