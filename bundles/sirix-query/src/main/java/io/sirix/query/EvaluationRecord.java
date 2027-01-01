@@ -28,9 +28,10 @@ final class EvaluationRecord {
 
   /** Forgets what an earlier execution has read and changed. */
   void enter(final @Nullable QueryExecution current) {
-    State known = state.get();
-    while (known.execution != current && !state.compareAndSet(known, new State(current))) {
-      known = state.get();
+    final State known = state.get();
+    if (known.execution != current) {
+      // Several threads of one execution can come here together; the first one enters for all of them.
+      state.compareAndSet(known, new State(current));
     }
   }
 
