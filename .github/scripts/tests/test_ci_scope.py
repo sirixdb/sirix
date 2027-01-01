@@ -59,6 +59,7 @@ MODULES = {
     'sirix-benchmarks': module('bundles/sirix-benchmarks', 'sirix-core', 'sirix-query'),
     'sirix-example': module('bundles/sirix-examples', 'sirix-core'),
     'sirix-pit-changed-lines': module('tools/pit-changed-lines'),
+    'sirix-api-manifest': module('tools/api-manifest', 'sirix-core', 'sirix-query'),
 }
 
 
@@ -85,6 +86,8 @@ class RuleTest(unittest.TestCase):
                 ('bundles/sirix-mcp/src/main/java/A.java',
                  ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
                 ('tools/pit-changed-lines/src/main/java/A.java',
+                 ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
+                ('tools/api-manifest/src/main/java/A.java',
                  ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
                 ('bundles/sirix-examples/src/main/java/A.java', ALWAYS | MUTATION | {'Sonar'})):
             with self.subTest(path=path):

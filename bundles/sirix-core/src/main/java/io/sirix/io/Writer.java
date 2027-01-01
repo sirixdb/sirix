@@ -29,6 +29,8 @@ import io.sirix.node.BytesOut;
 import java.lang.foreign.MemorySegment;
 import java.util.function.Predicate;
 
+import java.lang.foreign.MemorySegment;
+
 /**
  * Interface to provide the abstract layer related to write access of the Sirix-backend.
  *
@@ -99,6 +101,16 @@ public interface Writer extends Reader {
    */
   default void recoverTo(final int revision) {
     throw new UnsupportedOperationException("Storage cannot recover a persistent frontier");
+  }
+
+  /**
+   * Makes both beacon copies name the committed frontier, durably, before a truncation overwrites one
+   * of them. After a power failure one copy may be damaged or a revision behind; a truncation that
+   * then loses the other one would leave no beacon at all, or a frontier that is neither the old one
+   * nor the target. Writes nothing when the copies agree. {@code spec: TXN-604}
+   */
+  default void mirrorFrontierBeacon() {
+    throw new UnsupportedOperationException("Storage cannot mirror its beacon");
   }
 
   default void requireCompatibleRevisionRoots(final int lastRevision) {
@@ -176,6 +188,24 @@ public interface Writer extends Reader {
   default boolean copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final BytesOut<?> bufferedBytes, final Predicate<MemorySegment> change) {
     throw new UnsupportedOperationException(NO_SPILLED_WRITES);
+  }
+
+  /**
+   * Write bytes of the running transaction to the spill file at once, not through a buffer. They can
+   * be written again at the same place. The caller owns the append permit, so no spilled frame is
+   * buffered meanwhile.
+   *
+   * @param offset where the bytes were written before, or a negative number for a new place
+   * @param extent the size of a new place, at least {@code length}
+   * @return the offset of the place
+   */
+  default long writeSpilledBytes(final long offset, final MemorySegment source, final int length, final int extent) {
+    throw new UnsupportedOperationException("This backend does not support spilled writes.");
+  }
+
+  /** Read bytes that {@link #writeSpilledBytes} wrote at {@code offset}. */
+  default void readSpilledBytes(final long offset, final MemorySegment destination, final int length) {
+    throw new UnsupportedOperationException("This backend does not support spilled writes.");
   }
 
   /** Forget every spilled frame (after a commit copied the live ones, or on abort). */

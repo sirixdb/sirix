@@ -51,7 +51,7 @@ public interface ImplicitRevisionResolver {
    */
   static int forItem(final QueryContext context, final Item item) {
     if (item instanceof JsonDBItem json) {
-      final ResourceSession<?, ?> session = json.getTrx().getResourceSession();
+      final ResourceSession<?, ?> session = json.getTrxUnpositioned().getResourceSession();
       final JsonDBStore store = context instanceof SirixQueryContext sirixContext
           ? sirixContext.getJsonItemStore()
           : null;
@@ -60,7 +60,7 @@ public interface ImplicitRevisionResolver {
           : store.implicitRevisions().revision(session);
     }
     if (item instanceof XmlDBNode xml) {
-      final ResourceSession<?, ?> session = xml.getTrx().getResourceSession();
+      final ResourceSession<?, ?> session = xml.getTrxUnpositioned().getResourceSession();
       final XmlDBStore store = context instanceof SirixQueryContext sirixContext
           ? sirixContext.getNodeStore()
           : null;

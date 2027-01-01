@@ -4,10 +4,11 @@ import io.sirix.index.changelog.ChangeLogSlab.Entry;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
 import io.sirix.page.pax.HeapBits;
 import io.sirix.page.pax.VarInt;
+import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.longs.LongArrays;
 import org.jspecify.annotations.Nullable;
 
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.CharacterCodingException;
 import java.util.List;
 import java.util.Objects;
 
@@ -286,7 +287,11 @@ final class ChangeLogSlabDecoder {
       if (length < 0 || length > remaining()) {
         throw damaged();
       }
-      strings[i] = new String(bytes, at, (int) length, StandardCharsets.UTF_8);
+      try {
+        strings[i] = Utf8.decode(bytes, at, (int) length);
+      } catch (final CharacterCodingException e) {
+        throw damaged();
+      }
       at += (int) length;
     }
   }

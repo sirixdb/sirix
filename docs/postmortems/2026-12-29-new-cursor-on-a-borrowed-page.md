@@ -1,7 +1,7 @@
 # Bug: a new cursor stood on a page it did not hold
 
 - Fix / issue: found by the review of the page lookup of the cursor
-  ([JAPI-119](../../spec/JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record)); fixed with
+  ([JAPI-121](../../spec/JAPI-java-api.md#japi-121--a-cursor-holds-the-page-of-its-record)); fixed with
   the change that introduced that requirement.
 - Symptom: none was reported. A read-only cursor that had not moved yet stood on the document root,
   bound to the memory of a page that no guard of the cursor protected. Once the page was evicted, its

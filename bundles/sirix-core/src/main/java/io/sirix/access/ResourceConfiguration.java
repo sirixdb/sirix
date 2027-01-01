@@ -80,6 +80,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import static io.sirix.utils.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
@@ -480,6 +481,14 @@ public final class ResourceConfiguration {
    */
   private volatile long incarnationId;
 
+  /**
+   * What stands for this resource in the keys of the process-wide caches: the incarnation id, except
+   * between the publication of a new one by a truncation and the end of that truncation. A reader
+   * takes it once, when it opens. Not volatile: the admission a reader takes before and checks
+   * afterwards orders the two (TXN-404), so a read costs what a read of a constant field costs.
+   */
+  private long cacheIdentity;
+
   // END MEMBERS FOR FIXED FIELDS
 
   /** One shared generator; {@link SecureRandom} is thread-safe and the draws are rare. */
@@ -557,6 +566,7 @@ public final class ResourceConfiguration {
     resourceUuid = builder.resourceUuid;
     // Never a sentinel (FMT-209): even a configuration that is never persisted carries a real draw.
     incarnationId = drawIncarnationId();
+    cacheIdentity = incarnationId;
   }
 
   /**
@@ -566,6 +576,26 @@ public final class ResourceConfiguration {
    */
   public long getIncarnationId() {
     return incarnationId;
+  }
+
+  /**
+   * The number that stands for this resource in the keys of the process-wide caches, next to the id
+   * of its database. No two histories share it: a revision number and a file offset below it mean one
+   * content for as long as the process runs (TXN-404).
+   *
+   * @return the identity of the resource in cache keys
+   */
+  public long getCacheIdentity() {
+    return cacheIdentity;
+  }
+
+  /**
+   * Ends the use of the identity under which the caches hold the removed revisions: every reader that
+   * opens from here on uses the incarnation id the truncation published. Runs after the files are cut
+   * and before a reader may open a revision that takes a removed number.
+   */
+  public void startCacheIdentity() {
+    cacheIdentity = incarnationId;
   }
 
   /**
@@ -589,6 +619,7 @@ public final class ResourceConfiguration {
    */
   void drawIncarnationIdForCreation() {
     incarnationId = drawIncarnationId();
+    cacheIdentity = incarnationId;
   }
 
   /**
@@ -1056,6 +1087,7 @@ public final class ResourceConfiguration {
       throw new SirixIOException(e);
     }
     config.incarnationId = incarnationId;
+    config.cacheIdentity = incarnationId;
     final StringWriter text = new StringWriter(1024);
     try (final JsonWriter jsonWriter = new JsonWriter(text)) {
       jsonWriter.beginObject();
@@ -1170,14 +1202,30 @@ public final class ResourceConfiguration {
    * @throws UnsupportedFormatVersionException if the persisted binary encoding is not supported
    */
   public static ResourceConfiguration deserialize(final Path file) throws SirixIOException {
-    return deserialize(file, false);
+    return deserialize(file, () -> DatabaseConfiguration.deserialize(databaseOf(file)));
   }
 
   public static ResourceConfiguration deserializeForTool(final Path file) {
-    return deserialize(file, true);
+    return deserialize(file, () -> DatabaseConfiguration.deserializeForTool(databaseOf(file)));
   }
 
-  private static ResourceConfiguration deserialize(final Path file, final boolean forTool) {
+  /**
+   * As {@link #deserializeForTool(Path)}, for a resource whose database has no settings file yet: a
+   * backup writes it last (TXN-614).
+   *
+   * @param file where the resource lies in
+   * @param database the settings its database is going to have
+   */
+  public static ResourceConfiguration deserializeForTool(final Path file, final DatabaseConfiguration database) {
+    requireNonNull(database);
+    return deserialize(file, () -> database);
+  }
+
+  private static Path databaseOf(final Path resource) {
+    return resource.getParent().getParent();
+  }
+
+  private static ResourceConfiguration deserialize(final Path file, final Supplier<DatabaseConfiguration> database) {
     final Path configFile = file.resolve(ResourcePaths.CONFIG_BINARY.getPath());
     final byte[] content;
     try {
@@ -1186,7 +1234,7 @@ public final class ResourceConfiguration {
       throw new SirixIOException(unreadable);
     }
     try {
-      return deserialize(file, forTool, configFile, content);
+      return deserialize(file, database, configFile, content);
     } catch (final RuntimeException refusal) {
       // Every open reads the settings, so the version is looked for on its own only on this path.
       requireSupportedBinaryEncoding(content, configFile);
@@ -1194,8 +1242,8 @@ public final class ResourceConfiguration {
     }
   }
 
-  private static ResourceConfiguration deserialize(final Path file, final boolean forTool, final Path configFile,
-      final byte[] content) {
+  private static ResourceConfiguration deserialize(final Path file, final Supplier<DatabaseConfiguration> database,
+      final Path configFile, final byte[] content) {
     try (final JsonReader jsonReader =
         new JsonReader(new StringReader(TextFileChecksum.openJson(content, configFile)))) {
       jsonReader.beginObject();
@@ -1387,10 +1435,7 @@ public final class ResourceConfiguration {
       requireResourceIdentity(resourceUuid, configFile);
 
       // Deserialize database config.
-      final Path database = file.getParent().getParent();
-      final DatabaseConfiguration dbConfig = forTool
-          ? DatabaseConfiguration.deserializeForTool(database)
-          : DatabaseConfiguration.deserialize(database);
+      final DatabaseConfiguration dbConfig = database.get();
 
       // Builder.
       final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(file.getFileName().toString());
@@ -1425,6 +1470,7 @@ public final class ResourceConfiguration {
       // Deserialized instance.
       final ResourceConfiguration config = new ResourceConfiguration(builder);
       config.incarnationId = incarnationId;
+      config.cacheIdentity = incarnationId;
       config.setDatabaseConfiguration(dbConfig);
       return config.setID(ID);
     } catch (IOException | IllegalArgumentException e) {

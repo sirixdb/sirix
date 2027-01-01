@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -39,7 +40,7 @@ final class LifecycleLockAllocationBudgetTest {
       assertEquals(ADMISSIONS * (1L + (window & 1)), windows.results()[window],
           "every admission of the window must be taken");
     }
-    assertEquals(0, lock.getHoldCount(), "the measured admissions must leave the lock free");
+    assertFalse(lock.isHeldByCurrentThread(), "the measured admissions must leave the lock free");
     lock.lock();
     try {
       assertTrue(lock.isHeldByCurrentThread());

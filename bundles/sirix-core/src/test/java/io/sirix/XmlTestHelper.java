@@ -24,6 +24,7 @@ package io.sirix;
 import static org.junit.Assert.fail;
 
 import java.io.BufferedReader;
+import java.io.FileInputStream;
 import java.io.FileReader;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -42,6 +43,8 @@ import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.service.InsertPosition;
+import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.CharsForSerializing;
 import io.sirix.utils.XmlDocumentCreator;
 
@@ -273,6 +276,23 @@ public final class XmlTestHelper {
     in.close();
 
     return sBuilder;
+  }
+
+  /**
+   * Loads the elements and texts of a document into the resource {@link #RESOURCE} of a new database,
+   * without its indentation, comments and processing instructions, so that the node keys a test
+   * expects do not depend on how the file is laid out.
+   *
+   * @param document the file with the document
+   * @param database the path of the database
+   */
+  public static void loadWithoutIndentation(final Path document, final Path database) throws IOException {
+    try (final XmlResourceSession session = getDatabase(database).beginResourceSession(RESOURCE);
+        final XmlNodeTrx wtx = session.beginNodeTrx();
+        final FileInputStream input = new FileInputStream(document.toFile())) {
+      new XmlShredder.Builder(wtx, XmlShredder.dropWhitespaceOnlyText(XmlShredder.createFileReader(input)),
+          InsertPosition.AS_FIRST_CHILD).includeComments(false).includePIs(false).commitAfterwards().build().call();
+    }
   }
 
   /**

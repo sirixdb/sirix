@@ -1023,8 +1023,10 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
    the result is
    adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired
    (`#loadHOTLeafPageWithVersioning`, `#adoptCompleteHOTLeaf`).
-6. `SirixIOException` → null, which `HOTTrieReader` turns into
-   `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#compareFirstKeyOfChild`).
+6. An unreadable page fails with a `SirixIOException` that names it, never with null
+   ([FMT-248](../spec/FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read)). A child reference that
+   leads to no page of the trie is `IllegalStateException("HOT structural corruption: ...")`
+   (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#compareFirstKeyOfChild`).
 
 HOT cache sizing, residency and requested-slot admission are owned by
 [Projection read performance](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).

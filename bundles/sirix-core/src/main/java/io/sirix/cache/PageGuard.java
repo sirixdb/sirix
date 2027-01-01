@@ -170,7 +170,7 @@ public final class PageGuard implements AutoCloseable {
   /**
    * Release one guard the caller holds on a page without a guard object. For a holder that keeps the
    * guarded page in a field of its own, as the node cursor and the page reader do: they switch pages
-   * once per move, and an object per switch is garbage on their hot path (JAPI-119).
+   * once per move, and an object per switch is garbage on their hot path (JAPI-121).
    *
    * <p>
    * A held guard keeps the frame, so the version check of {@link #close()} has nothing to find here:

@@ -1,6 +1,7 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
@@ -18,6 +19,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -179,7 +181,6 @@ final class ArrayContainsPredicateTest {
   void aNestedArrayElementIsNotAStringMatch() throws Exception {
     final String resource = "nested.jn";
     final int n = 300;
-    long expectedDrama = 0;
     long expectedComedy = 0;
     final StringBuilder sb = new StringBuilder(n * 48);
     sb.append('[');
@@ -191,11 +192,10 @@ final class ArrayContainsPredicateTest {
       switch (i % 3) {
         case 0 -> {
           sb.append("[\"Drama\"]");
-          expectedDrama++;
         }
         case 1 -> {
           // "Drama" sits INSIDE a nested array element; only "Comedy" is an element of genres.
-          sb.append("[[\"Drama\"],\"Comedy\"]");
+          sb.append("[\"Comedy\",[\"Drama\"]]");
           expectedComedy++;
         }
         default -> {
@@ -211,9 +211,13 @@ final class ArrayContainsPredicateTest {
         var chain = SirixCompileChain.createWithJsonStore(store)) {
       new Query(chain, "jn:store('" + DB + "','" + resource + "','" + sb + "')").evaluate(ctx);
     }
-    assertEquals(expectedDrama, count(resource, "some $g in $m.genres[] satisfies $g eq 'Drama'", true),
-        "a string inside a NESTED array element must not satisfy membership in the "
-            + "field's array — the ARRAY-kind child is an element, not a value layer");
+    // The interpreter compares the nested array itself, which has no atomized value. A route that took
+    // the string inside it for an element would count these records instead.
+    final String drama = "some $g in $m.genres[] satisfies $g eq 'Drama'";
+    for (final boolean routed : new boolean[] {false, true}) {
+      assertEquals("FOTY0012",
+          assertThrows(QueryException.class, () -> count(resource, drama, routed)).getCode().getLocalName());
+    }
     assertEquals(expectedComedy, count(resource, "some $g in $m.genres[] satisfies $g eq 'Comedy'", true),
         "top-level string elements beside a nested array element must still match");
   }

@@ -5,6 +5,7 @@ package io.sirix.page.pax;
 
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.LE;
+import io.sirix.node.NodeKind;
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorSpecies;
@@ -113,6 +114,63 @@ public final class ObjectKeyNameKeyRegion {
   }
 
   private ObjectKeyNameKeyRegion() {}
+
+  /** Node kinds of a named member: true or false, number, text, null, object, array. */
+  private static final int FIRST_NAMED_KIND = NodeKind.OBJECT_NAMED_BOOLEAN.getId();
+  private static final int LAST_NAMED_KIND = NodeKind.OBJECT_NAMED_ARRAY.getId();
+  private static final long TEXT_AND_NULL_KINDS =
+      1L << NodeKind.OBJECT_NAMED_STRING.getId() | 1L << NodeKind.OBJECT_NAMED_NULL.getId();
+
+  /** The names from this dictionary position on share one bit of {@link #namesOfOtherValues}. */
+  private static final int SHARED_NAME_BIT = 63;
+
+  /**
+   * The names under which this page holds a value that is neither a text nor null, one bit for each
+   * dictionary position (QRY-208).
+   *
+   * @param directory the slot directory of the page body, two bytes for each populated slot in slot
+   *        order, whose low six bits are the node kind
+   * @param slots how many slots it describes
+   * @return the names; all of them if the directory does not describe the members of this column
+   */
+  public static long namesOfOtherValues(final MemorySegment payload, final byte[] directory, final int slots) {
+    final int numUnique = payload.get(ValueLayout.JAVA_BYTE, 0) & 0xFF;
+    final int members = numUnique == 0
+        ? 0
+        : getShortU(payload, countOffset(numUnique));
+    final int dictIdsOff = dictIdsOffset(numUnique);
+    long names = 0L;
+    int member = 0;
+    for (int slot = 0; slot < slots; slot++) {
+      final int kind = directory[2 * slot + 1] & 0x3F;
+      if (kind >= FIRST_NAMED_KIND && kind <= LAST_NAMED_KIND) {
+        if (member == members) {
+          return -1L;
+        }
+        if ((TEXT_AND_NULL_KINDS >>> kind & 1L) == 0L) {
+          final int name = payload.get(ValueLayout.JAVA_BYTE, dictIdsOff + member) & 0xFF;
+          names |= 1L << Math.min(name, SHARED_NAME_BIT);
+        }
+        member++;
+      }
+    }
+    return member == members
+        ? names
+        : -1L;
+  }
+
+  /**
+   * Whether {@code names}, a result of {@link #namesOfOtherValues}, has the field {@code fieldKey}.
+   */
+  public static boolean isNameIn(final MemorySegment payload, final int fieldKey, final long names) {
+    final int numUnique = payload.get(ValueLayout.JAVA_BYTE, 0) & 0xFF;
+    for (int name = 0; name < numUnique; name++) {
+      if (getInt(payload, 1 + name * 4) == fieldKey) {
+        return (names >>> Math.min(name, SHARED_NAME_BIT) & 1L) != 0L;
+      }
+    }
+    return false;
+  }
 
   /**
    * Encode from parallel arrays (bitmap order).

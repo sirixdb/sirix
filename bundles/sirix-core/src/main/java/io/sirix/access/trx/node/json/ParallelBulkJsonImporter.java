@@ -511,17 +511,18 @@ public final class ParallelBulkJsonImporter {
       throw new IllegalArgumentException(
           "parallel bulk import requires the standard JsonNodeTrx implementation, got " + wtx.getClass().getName());
     }
-    final ProjectionBulkLoad[] projectionLoads = refuseUnsupportedShape(impl);
     try {
-      final PushbackInputStream stream = new PushbackInputStream(input, 1);
-      if (!nextIsArray(stream)) {
-        // Not a top-level array: nothing to parallelize — the sequential assembler is the
-        // general path for every other shape. Its own record sink notifies the projection
-        // listener, which feeds any armed load exactly as it does for a sequential import.
-        BulkJsonTreeAssembler.assemble(wtx, Utf8.reader(stream));
-        return;
-      }
-      new ParallelBulkJsonImporter(impl, chunkCharBudget, projectionLoads).run(stream, Math.max(1, parallelism));
+      impl.runBulkLoad(() -> refuseUnsupportedShape(impl), projectionLoads -> {
+        final PushbackInputStream stream = new PushbackInputStream(input, 1);
+        if (!nextIsArray(stream)) {
+          // Not a top-level array: nothing to parallelize — the sequential assembler is the
+          // general path for every other shape. Its own record sink notifies the projection
+          // listener, which feeds any armed load exactly as it does for a sequential import.
+          BulkJsonTreeAssembler.assemble(wtx, Utf8.reader(stream));
+          return;
+        }
+        new ParallelBulkJsonImporter(impl, chunkCharBudget, projectionLoads).run(stream, Math.max(1, parallelism));
+      });
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -962,13 +963,13 @@ public final class ParallelBulkJsonImporter {
     // Materialise the PATH/CAS/NAME indexes: every chunk's tuples are drained, so one flush per
     // family builds each trie in a single pass, before the caller's commit persists it.
     for (final PathIndexBuilder pathIndexBuilder : pathIndexBuilders) {
-      pathIndexBuilder.finish();
+      pathIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
     for (final CASIndexBuilder casIndexBuilder : casIndexBuilders) {
-      casIndexBuilder.finish();
+      casIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
     for (final NameIndexBuilder nameIndexBuilder : nameIndexBuilders) {
-      nameIndexBuilder.finish();
+      nameIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
 
     // Root array + document fixups, once, with GLOBAL counts.

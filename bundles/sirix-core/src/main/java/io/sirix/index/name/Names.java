@@ -11,9 +11,13 @@ import io.sirix.node.NodeKind;
 import io.sirix.settings.Constants;
 import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
+import it.unimi.dsi.fastutil.ints.Int2LongMaps;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import org.roaringbitmap.longlong.LongIterator;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 import org.jspecify.annotations.Nullable;
@@ -249,11 +253,7 @@ public final class Names {
   private void releaseUnusedEntries(final int lastKey, final StorageEngineWriter storageEngineWriter) {
     int key = lastKey;
     while (nameMap.containsKey(key) && countNameMapping.get(key) == 0 && !nameMap.containsKey(nextKey(key))) {
-      nameMap.remove(key);
-      countNameMapping.remove(key);
-      final long countNodeKey = countNodeMap.remove(key);
-      storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
-      storageEngineWriter.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+      removeEntry(key, storageEngineWriter);
 
       if (key == 0) {
         // Two keys lead to 0: the largest one, and the one in front of the "no name" key.
@@ -265,6 +265,17 @@ public final class Names {
         key--;
       }
     }
+  }
+
+  /**
+   * The first key of the probe chain of a hash. -1 is the "this node has no name" sentinel every name
+   * node carries, so it can never be handed out as a real key: a name stored there would read back as
+   * having no name at all. It is skipped both here (a name CAN hash to -1) and mid-walk.
+   */
+  private static int firstKey(final int hash) {
+    return hash == NO_NAME_KEY
+        ? 0
+        : hash;
   }
 
   /** The key behind this one in every probe chain. */
@@ -300,22 +311,8 @@ public final class Names {
     if (previousEntry == null) {
       // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
       // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
-      // row even though only the first occurrence needs stored bytes. It comes first because it
-      // refuses a name that has no exact form (TXN-921), and nothing may have changed by then.
-      final byte[] encoded = Utf8.encode(name);
-      maxNodeKey++;
-
-      final HashEntryNode hashEntryNode = new HashEntryNode(maxNodeKey, key, name);
-      final HashCountEntryNode hashCountEntryNode = new HashCountEntryNode(maxNodeKey + 1, 1);
-
-      storageEngineWriter.createRecord(hashEntryNode, IndexType.NAME, indexNumber);
-      maxNodeKey++;
-
-      countNodeMap.put(key, maxNodeKey);
-      storageEngineWriter.createRecord(hashCountEntryNode, IndexType.NAME, indexNumber);
-
-      nameMap.put(key, new NameEntry(name, encoded));
-      countNameMapping.put(key, 1);
+      // row even though only the first occurrence needs stored bytes.
+      createEntry(key, name, 1, storageEngineWriter);
 
       return key;
     } else {
@@ -349,6 +346,11 @@ public final class Names {
   /**
    * Rebuild one occurrence in an import-owned name namespace. The explicit binding preserves
    * collision assignments used by persisted document hashes; ordinary inserts still use probing.
+   * {@link #importKeptNames} has to follow for each revision, so that every walk reaches its name.
+   *
+   * @param key the key the name has in the source
+   * @param name the name
+   * @param writer the writer of the copy
    */
   public void importName(final int key, final String name, final StorageEngineWriter writer) {
     Objects.requireNonNull(name);
@@ -358,21 +360,85 @@ public final class Names {
     }
     final NameEntry existing = nameMap.get(key);
     if (existing != null) {
-      if (!existing.string().equals(name)) {
+      if (existing.string().equals(name)) {
+        addCount(key, 1, writer);
+        return;
+      }
+      if (countNameMapping.get(key) != 0) {
         throw new IllegalStateException("Conflicting imported name binding at " + key);
       }
-      addCount(key, 1, writer);
-      return;
+      // A revert gave the key of a removed name to another one, which the source says by the binding.
+      removeEntry(key, writer);
     }
+    createEntry(key, name, 1, writer);
+  }
+
+  private void createEntry(final int key, final String name, final long count, final StorageEngineWriter writer) {
+    // First, because it refuses a name that has no exact form (TXN-921) before anything has changed.
     final byte[] encoded = Utf8.encode(name);
     final long entryKey = Math.addExact(maxNodeKey, 1);
     final long countKey = Math.addExact(entryKey, 1);
     writer.createRecord(new HashEntryNode(entryKey, key, name), IndexType.NAME, indexNumber);
-    writer.createRecord(new HashCountEntryNode(countKey, 1), IndexType.NAME, indexNumber);
+    writer.createRecord(new HashCountEntryNode(countKey, count), IndexType.NAME, indexNumber);
     maxNodeKey = countKey;
     countNodeMap.put(key, countKey);
     nameMap.put(key, new NameEntry(name, encoded));
-    countNameMapping.put(key, 1);
+    countNameMapping.put(key, count);
+  }
+
+  private void removeEntry(final int key, final StorageEngineWriter writer) {
+    nameMap.remove(key);
+    countNameMapping.remove(key);
+    final long countNodeKey = countNodeMap.remove(key);
+    writer.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
+    writer.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+  }
+
+  /** The kept entries of removed names (FMT-503), by ascending key. O(live). */
+  public Int2ObjectSortedMap<String> keptNames() {
+    final var kept = new Int2ObjectRBTreeMap<String>();
+    for (final var entry : Int2LongMaps.fastIterable(countNameMapping)) {
+      if (entry.getLongValue() == 0) {
+        kept.put(entry.getIntKey(), nameMap.get(entry.getIntKey()).string());
+      }
+    }
+    return kept;
+  }
+
+  /**
+   * Make the kept entries those of an imported revision, after its names were imported. Which entries
+   * stay depends on the edits in between, which an importer does not see. O(live).
+   *
+   * @param kept the names of the kept entries by key
+   * @param writer the writer
+   * @throws IllegalStateException if an entry of {@code kept} is one that FMT-503 does not keep, or
+   *         if a name of the revision is not found by a walk from its hash
+   */
+  public void importKeptNames(final Int2ObjectMap<String> kept, final StorageEngineWriter writer) {
+    Objects.requireNonNull(kept);
+    Objects.requireNonNull(writer);
+    for (final var entry : keptNames().int2ObjectEntrySet()) {
+      if (!entry.getValue().equals(kept.get(entry.getIntKey()))) {
+        removeEntry(entry.getIntKey(), writer);
+      }
+    }
+    for (final var entry : kept.int2ObjectEntrySet()) {
+      final int key = entry.getIntKey();
+      if (!nameMap.containsKey(key)) {
+        createEntry(key, entry.getValue(), 0, writer);
+      } else if (countNameMapping.get(key) != 0) {
+        throw new IllegalStateException("The name key " + key + " is in use, so it belongs to no removed name");
+      }
+    }
+    for (final var entry : Int2ObjectMaps.fastIterable(nameMap)) {
+      final int key = entry.getIntKey();
+      if (key == NO_NAME_KEY || probe(entry.getValue().string(), entry.getValue().string().hashCode()) != key) {
+        throw new IllegalStateException("The name '" + entry.getValue().string() + "' is not found at its key " + key);
+      }
+      if (countNameMapping.get(key) == 0 && !nameMap.containsKey(nextKey(key))) {
+        throw new IllegalStateException("The name key " + key + " is free, because no name stands behind it");
+      }
+    }
   }
 
   /**
@@ -426,12 +492,7 @@ public final class Names {
    * @return the key the name owns, occupied or free
    */
   private int probe(final String name, final int hash) {
-    // -1 is the "this node has no name" sentinel every name node carries, so it can never be handed
-    // out as a real key: a name stored there would read back as having no name at all. Skip it both
-    // as a chain head (a name CAN hash to -1) and mid-walk.
-    int key = hash == NO_NAME_KEY
-        ? 0
-        : hash;
+    int key = firstKey(hash);
     // Bound the walk by the table's population: a full pass means every slot is taken, and the
     // dictionary cannot hold another name.
     for (int probed = 0, live = nameMap.size(); probed <= live; probed++) {

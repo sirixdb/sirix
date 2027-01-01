@@ -2,7 +2,7 @@
 
 How a cursor gets from a node key to the record, what that step used to do that a move does not need,
 and what it must keep. The requirement is
-[JAPI-119](../spec/JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record). No stored byte
+[JAPI-121](../spec/JAPI-java-api.md#japi-121--a-cursor-holds-the-page-of-its-record). No stored byte
 is involved.
 
 ## The way of a move
@@ -102,7 +102,7 @@ Merged on 2026-12-29 with the reader and the writer of the row form
 - `moveToOtherPage` asks the new page for its rows. A page of rows is bound by `moveOnRows`, one of slots by `bindRecord`; both
   have the same three outcomes, and the guards stay with `moveToOtherPage`. A move inside a page of slots asks nothing about rows.
 - A page that lets itself be guarded has its memory until it is closed, in either form.
-- An unreadable page fails the move, as JAPI-119 asks.
+- An unreadable page fails the move, as JAPI-121 asks.
 
 ## Measurements
 

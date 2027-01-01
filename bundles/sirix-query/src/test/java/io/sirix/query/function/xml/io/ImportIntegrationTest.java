@@ -59,6 +59,32 @@ class ImportIntegrationTest {
     }
   }
 
+  /** JAPI-309: a new paragraph in front of others leaves the others what they are. */
+  @Test
+  void anEntryInFrontTakesNobodysHistory() {
+    try (
+        final var store =
+            BasicXmlDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build();
+        final var context = SirixQueryContext.createWithNodeStore(store);
+        final var chain = SirixCompileChain.createWithNodeStore(store)) {
+      store.create("versions", "doc", new DocumentParser("<l><p>alpha</p><p>beta</p></l>"));
+      final long alpha = keyOf("alpha", chain, context);
+      final long beta = keyOf("beta", chain, context);
+
+      new Query(chain, "xn:import('versions','doc','<l><p>gamma</p><p>alpha</p><p>beta</p></l>')").evaluate(context);
+
+      assertEquals(alpha, keyOf("alpha", chain, context));
+      assertEquals(beta, keyOf("beta", chain, context));
+      assertTrue(keyOf("gamma", chain, context) > beta, "a new node has a new key");
+    }
+  }
+
+  private static long keyOf(final String text, final SirixCompileChain chain, final SirixQueryContext context) {
+    return node(
+        new Query(chain, "for $p in xn:doc('versions','doc')/l/p where string($p) = '" + text + "' return $p").evaluate(
+            context)).getNodeKey();
+  }
+
   @Test
   void rejectsMissingResourcesWithoutMutation() {
     try (

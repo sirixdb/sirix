@@ -86,13 +86,13 @@ public final class ValidAt extends AbstractFunction {
       return answer;
     } finally {
       if (!handedOut) {
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
       }
     }
   }
 
   private static Sequence validObjects(final JsonDBItem document, final Instant validTime) {
-    final JsonResourceSession resourceSession = document.getTrx().getResourceSession();
+    final JsonResourceSession resourceSession = document.getTrxUnpositioned().getResourceSession();
     final ValidTimeConfig validTimeConfig = ValidTimeSupport.requireConfig(resourceSession.getResourceConfig());
 
     // Exact interval keys avoid object reads; exceptional bounds retain demand-time verification

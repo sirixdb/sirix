@@ -44,6 +44,7 @@ import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
@@ -563,12 +564,31 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     }
   }
 
-  /** Rebuild an explicit JSON name binding in the private identity-import namespace. */
+  /**
+   * Rebuild an explicit JSON name binding in the private identity-import namespace.
+   *
+   * @param key the key the name has in the source
+   * @param name the name
+   * @param writer the writer of the copy
+   */
   public void importJsonName(final int key, final String name, final StorageEngineWriter writer) {
     if (jsonObjectKeys == null) {
       jsonObjectKeys = getNames(writer, JSON_OBJECT_KEY_REFERENCE_OFFSET);
     }
     jsonObjectKeys.importName(key, name, writer);
+  }
+
+  /** The kept entries of removed JSON field names (FMT-503), by ascending key. */
+  public Int2ObjectSortedMap<String> keptJsonNames(final StorageEngineReader reader) {
+    return namesForRead(NodeKind.OBJECT_NAMED_OBJECT, reader).keptNames();
+  }
+
+  /** Make the kept entries of the JSON field names those of an imported revision. */
+  public void importKeptJsonNames(final Int2ObjectMap<String> kept, final StorageEngineWriter writer) {
+    if (jsonObjectKeys == null) {
+      jsonObjectKeys = getNames(writer, JSON_OBJECT_KEY_REFERENCE_OFFSET);
+    }
+    jsonObjectKeys.importKeptNames(kept, writer);
   }
 
   /**
@@ -836,6 +856,17 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
   public boolean isSecondaryNameIndexInitialized(final DatabaseType databaseType, final int index) {
     validateSecondaryNameIndexSlot(databaseType, index);
     return secondaryNameIndexInitialized(index);
+  }
+
+  /**
+   * Give the tree of a secondary NAME index up, so that its number can name a new one. Only an import
+   * needs it: a revert freed the number in the history it replays (FMT-704).
+   *
+   * @param index the number of an index that is initialized
+   */
+  public void releaseSecondaryNameIndex(final int index) {
+    setOrCreateReference(index, new PageReference());
+    maxHotPageKeys.remove(index);
   }
 
   private boolean secondaryNameIndexInitialized(final int index) {

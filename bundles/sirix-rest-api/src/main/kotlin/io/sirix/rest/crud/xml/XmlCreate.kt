@@ -21,8 +21,10 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.ImportedResource
 import io.sirix.rest.crud.requestedCommitTimestamp
+import io.sirix.rest.crud.RequestDispatchers
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
+import io.sirix.service.xml.shredder.XmlLoadOptions
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
@@ -40,7 +42,7 @@ class XmlCreate(
     ) {
         ctx.request().pause()
         val requestContext = currentCoroutineContext()
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
@@ -66,6 +68,7 @@ class XmlCreate(
                         withContext(requestContext) {
                             val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
                             ctx.request().pipeTo(file).coAwait()
+                            // Not RequestDispatchers.writes, whose threads may all wait for this resource (REST-226).
                             withContext(Dispatchers.IO) {
                                 database.beginResourceSession(target).use { manager ->
                                     val imported = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
@@ -97,14 +100,12 @@ class XmlCreate(
      * Imports one staged upload of `POST /{database}`. The event reader streams the file, so an
      * upload is never held in memory as a whole.
      */
-    override fun insertUploadedResource(manager: XmlResourceSession, file: Path) {
+    override fun insertUploadedResource(manager: XmlResourceSession, file: Path, xmlOptions: XmlLoadOptions) {
         manager.beginNodeTrx().use { wtx ->
             FileInputStream(file.toFile()).use { input ->
-                val eventStream = XmlShredder.createFileReader(input)
+                val eventStream = XmlShredder.createFileReader(input, xmlOptions)
                 try {
                     wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
-                    while (!eventStream.nextEvent().isEndDocument) {
-                    }
                 } finally {
                     eventStream.close()
                 }
@@ -120,7 +121,7 @@ class XmlCreate(
     ): Buffer {
         val out = ByteArrayOutputStream()
         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out, revision)
-        val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
+        val serializer = serializerBuilder.buildAnswer(routingContext)
 
         return XmlSerializeHelper().serializeXml(
             serializer, out, routingContext, manager, intArrayOf(revision)
@@ -140,7 +141,7 @@ class XmlCreate(
         return wtx.use {
             val inputStream = FileInputStream(filePath.toFile())
             return@use inputStream.use {
-                val eventStream = XmlShredder.createFileReader(inputStream)
+                val eventStream = XmlShredder.createFileReader(inputStream, xmlLoadOptions(ctx))
                 wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                 eventStream.close()
                 wtx.commit(commitMessage, commitTimestamp)

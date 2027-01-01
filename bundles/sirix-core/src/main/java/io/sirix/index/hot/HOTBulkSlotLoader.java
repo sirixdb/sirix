@@ -3,7 +3,6 @@
  */
 package io.sirix.index.hot;
 
-import it.unimi.dsi.fastutil.ints.IntArrays;
 import it.unimi.dsi.fastutil.ints.IntComparator;
 import it.unimi.dsi.fastutil.ints.IntIterator;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -213,7 +212,7 @@ public final class HOTBulkSlotLoader {
       winners[w++] = ordinals.nextInt();
     }
     final IntComparator byKey = (a, b) -> Long.compare(keys[a], keys[b]);
-    IntArrays.parallelQuickSort(winners, byKey);
+    BoundedParallelSort.sort(winners, byKey);
 
     final List<HOTBulkBuilder.Entry> entries = new ArrayList<>(distinct);
     for (int i = 0; i < distinct; i++) {

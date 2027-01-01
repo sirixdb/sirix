@@ -25,9 +25,11 @@ import java.util.Arrays;
 /**
  * Evaluates a predicate over the rows of a page (FMT-279, rules 4 to 6), for one worker. A leaf
  * becomes a bitmap with a bit for each row of a group: a comparison of numbers and times is a range
- * of codes, a text is compared once for each entry of the dictionary, a field that the group does
- * not have or that is of another type matches no row. AND, OR and NOT work on the bitmaps, which is
- * what the evaluator does for one record.
+ * of codes, a text is compared once for each entry of the dictionary, and a field that the group does
+ * not have, or that is null, answers by {@link WhereRules} for all rows at once. AND, OR and NOT work
+ * on the bitmaps, which is what the evaluator does for one record. A group with a value of another
+ * type is left to that evaluator: whether the query has an error depends on the conditions in front
+ * of it (QRY-208).
  *
  * <p>
  * A page answers with {@link #count} for the rows of its lanes and with {@link #scan} for the
@@ -59,6 +61,8 @@ final class RowPredicate {
   private long[][] satisfying = NONE;
   private long[] dictionaries = LongArrays.EMPTY_ARRAY;
   private long testedTexts;
+  // Whether a leaf met a value of the group for which its condition is an error, or decided elsewhere.
+  private boolean undecided;
   private long[] numbers = LongArrays.EMPTY_ARRAY;
   private byte[] text = ByteArrays.EMPTY_ARRAY;
   private final int[] scale = new int[1];
@@ -258,6 +262,9 @@ final class RowPredicate {
       return -1;
     }
     final int matches = count();
+    if (scan.slotCount() != 0) {
+      return -1;
+    }
     rows.addCoveredTo(taken);
     return matches;
   }
@@ -292,12 +299,15 @@ final class RowPredicate {
     return scan;
   }
 
-  /** How many rows of the lanes match. */
+  /**
+   * How many rows of the lanes match. The rows of groups that the lanes do not decide are among the
+   * {@link #scan records to read} behind this call, and are not counted.
+   */
   int count() {
     int matches = 0;
     for (int group = 0; group < scan.groups(); group++) {
       if (lanes.liveCount(group) != 0) {
-        final long[] matching = matches(group);
+        final long[] matching = matchesOrLeaves(group);
         for (int word = 0; word < lanes.rows(group) + 63 >>> 6; word++) {
           matches += Long.bitCount(matching[word]);
         }
@@ -313,7 +323,7 @@ final class RowPredicate {
   void leaveMatches() {
     for (int group = 0; group < scan.groups(); group++) {
       if (lanes.liveCount(group) != 0) {
-        final long[] matching = matches(group);
+        final long[] matching = matchesOrLeaves(group);
         long any = 0;
         for (int word = 0; word < lanes.rows(group) + 63 >>> 6; word++) {
           any |= matching[word];
@@ -325,11 +335,21 @@ final class RowPredicate {
     }
   }
 
-  /** A bit for each row of a group that is live and matches. */
-  long[] matches(final int group) {
+  /**
+   * A bit for each row of a group that is live and matches; no bit if the lanes do not decide the
+   * group, whose rows are then left to be read one by one.
+   */
+  private long[] matchesOrLeaves(final int group) {
+    final long[] matching = bitmaps[0];
+    undecided = false;
     evaluate(group, 0);
-    lanes.keepLive(group, bitmaps[0]);
-    return bitmaps[0];
+    if (undecided) {
+      scan.leave(group);
+      clear(group, matching);
+    } else {
+      lanes.keepLive(group, matching);
+    }
+    return matching;
   }
 
   // ==================== THE TREE ====================
@@ -370,10 +390,11 @@ final class RowPredicate {
         }
       }
       case CompiledPredicate.OP_BOOL_REF -> {
-        if (lanes.lane(group, predicate.fieldIdx[node]) == ValueClass.BOOLEAN) {
+        final int valueClass = lanes.lane(group, predicate.fieldIdx[node]);
+        if (valueClass == ValueClass.BOOLEAN) {
           lanes.selectRange(group, 1, 1, target);
         } else {
-          clear(group, target);
+          answerForAll(group, target, WhereRules.truthOther(otherKind(group, node, valueClass)));
         }
       }
       case CompiledPredicate.OP_NUM_CMP, CompiledPredicate.OP_FP_CMP, CompiledPredicate.OP_DEC_CMP ->
@@ -382,6 +403,26 @@ final class RowPredicate {
           CompiledPredicate.OP_STR_CONTAINS ->
         compareTexts(group, node, target);
       default -> throw new IllegalStateException("bad opcode " + predicate.ops[node]);
+    }
+  }
+
+  /** What the rows of a group have instead of a value of the type that a leaf asks for. */
+  private byte otherKind(final int group, final int node, final int valueClass) {
+    if (valueClass == RowLanes.MISSING) {
+      return WhereRules.MISSING;
+    }
+    return lanes.kind(group, predicate.fieldIdx[node]) == KeyValueLeafPage.FUSED_OBJECT_NAMED_NULL_KIND_ID
+        ? WhereRules.NULL
+        : WhereRules.COMPLEX; // or a value of another type: both are for the evaluator
+  }
+
+  /** The answer of a leaf that is the same for all rows of a group, or none. */
+  private void answerForAll(final int group, final long[] target, final byte answer) {
+    if (answer == WhereRules.TRUE) {
+      lanes.fill(group, target);
+    } else {
+      clear(group, target);
+      undecided |= answer == WhereRules.UNDECIDED;
     }
   }
 
@@ -396,7 +437,8 @@ final class RowPredicate {
   // ==================== NUMBERS ====================
 
   private void compareNumbers(final int group, final int node, final long[] target) {
-    switch (lanes.lane(group, predicate.fieldIdx[node])) {
+    final int valueClass = lanes.lane(group, predicate.fieldIdx[node]);
+    switch (valueClass) {
       case ValueClass.INTEGER, ValueClass.LONG -> {
         lanes.selectRange(group, low[node], high[node], target);
         // For a decimal literal that is no whole number the range is that of the operator itself.
@@ -407,7 +449,9 @@ final class RowPredicate {
       }
       case ValueClass.DOUBLE -> compareDoubles(group, node, target);
       case ValueClass.NUMBER_BYTES -> compareNumbersOfBytes(group, node, target);
-      default -> clear(group, target);
+      default ->
+        answerForAll(group, target,
+            WhereRules.compareOther(otherKind(group, node, valueClass), predicate.cmpOp[node]));
     }
   }
 
@@ -532,7 +576,15 @@ final class RowPredicate {
       }
       case ValueClass.DATE, ValueClass.TIME_T, ValueClass.TIME_SPACE, ValueClass.TIME_Z, ValueClass.TIME_MILLIS ->
         compareTimes(group, node, valueClass, target);
-      default -> clear(group, target);
+      default -> {
+        final byte kind = otherKind(group, node, valueClass);
+        answerForAll(group, target, switch (predicate.ops[node]) {
+          case CompiledPredicate.OP_STR_CONTAINS -> WhereRules.containsOther(kind);
+          case CompiledPredicate.OP_STR_EQ -> WhereRules.compareOther(kind, SirixVectorizedExecutor.OP_EQ);
+          case CompiledPredicate.OP_STR_NE -> WhereRules.compareOther(kind, SirixVectorizedExecutor.OP_NE);
+          default -> WhereRules.compareOther(kind, predicate.cmpOp[node]);
+        });
+      }
     }
   }
 

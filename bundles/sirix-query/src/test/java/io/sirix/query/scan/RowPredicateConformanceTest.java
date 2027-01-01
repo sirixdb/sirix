@@ -26,6 +26,7 @@ import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,6 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * and neighbours meet.
  */
 @Verifies("FMT-279")
+@Verifies("QRY-208")
 final class RowPredicateConformanceTest {
 
   private static final int RECORDS = 1_200;
@@ -146,7 +148,8 @@ final class RowPredicateConformanceTest {
     return switch (value.charAt(0)) {
       case '"' -> value.substring(1, value.length() - 1);
       case 't', 'f' -> Boolean.parseBoolean(value);
-      case 'n', '{' -> new Object();
+      case 'n' -> NULL;
+      case '{' -> new Object();
       default -> value.indexOf('e') >= 0
           ? Double.valueOf(value)
           : value.indexOf('.') >= 0
@@ -155,31 +158,95 @@ final class RowPredicateConformanceTest {
     };
   }
 
+  /** What a member has that is there and null. */
+  private static final Object NULL = new Object();
+
+  /** What a predicate says of a record: the table of QRY-208, and where the lanes may not decide. */
+  private enum Says {
+    NO, YES, LEFT;
+
+    static Says of(final boolean answer) {
+      return answer
+          ? YES
+          : NO;
+    }
+  }
+
   /**
-   * What a predicate says of a record; a comparison with a value of another type, or with none, is
-   * false.
+   * @param strict whether all parts are asked, so that one that the lanes may not decide shows also
+   *        behind one that decides the whole
    */
-  private static boolean isMatch(final PredicateNode predicate, final Map<String, Object> fieldValues) {
+  private static Says says(final PredicateNode predicate, final Map<String, Object> fieldValues,
+      final boolean strict) {
     return switch (predicate) {
-      case PredicateNode.And and -> and.children().stream().allMatch(child -> isMatch(child, fieldValues));
-      case PredicateNode.Or or -> or.children().stream().anyMatch(child -> isMatch(child, fieldValues));
-      case PredicateNode.Not not -> !isMatch(not.child(), fieldValues);
-      case PredicateNode.BoolRef flag -> Boolean.TRUE.equals(fieldValues.get(flag.field()));
-      case PredicateNode.NumCmp number -> isInOrder(number.op(), fieldValues.get(number.field()), number.value());
-      case PredicateNode.FpCmp number -> isInOrder(number.op(), fieldValues.get(number.field()), number.value());
-      case PredicateNode.DecCmp number -> isInOrder(number.op(), fieldValues.get(number.field()), number.value());
-      case PredicateNode.StrEq text -> text.value().equals(fieldValues.get(text.field()));
-      case PredicateNode.StrNe text -> fieldValues.get(text.field()) instanceof String value
-          && !value.equals(text.value());
-      case PredicateNode.StrContains text ->
-        fieldValues.get(text.field()) instanceof String value && value.contains(text.value());
-      case PredicateNode.StrCmp text -> fieldValues.get(text.field()) instanceof String value
-          && holds(text.op(), Arrays.compareUnsigned(value.getBytes(StandardCharsets.UTF_8),
-              text.value().getBytes(StandardCharsets.UTF_8)));
-      case PredicateNode.AlwaysTrue _ -> true;
-      case PredicateNode.AlwaysFalse _ -> false;
+      case PredicateNode.And and -> joined(and.children(), fieldValues, strict, Says.NO);
+      case PredicateNode.Or or -> joined(or.children(), fieldValues, strict, Says.YES);
+      case PredicateNode.Not not -> switch (says(not.child(), fieldValues, strict)) {
+        case NO -> Says.YES;
+        case YES -> Says.NO;
+        case LEFT -> Says.LEFT;
+      };
+      case PredicateNode.BoolRef flag -> {
+        final Object value = fieldValues.get(flag.field());
+        yield value instanceof Boolean || value == null || value == NULL
+            ? Says.of(Boolean.TRUE.equals(value))
+            : Says.LEFT;
+      }
+      case PredicateNode.NumCmp number -> compared(number.op(), fieldValues.get(number.field()), number.value());
+      case PredicateNode.FpCmp number -> compared(number.op(), fieldValues.get(number.field()), number.value());
+      case PredicateNode.DecCmp number -> compared(number.op(), fieldValues.get(number.field()), number.value());
+      case PredicateNode.StrEq text -> compared("eq", fieldValues.get(text.field()), text.value());
+      case PredicateNode.StrNe text -> compared("ne", fieldValues.get(text.field()), text.value());
+      case PredicateNode.StrCmp text -> compared(text.op(), fieldValues.get(text.field()), text.value());
+      case PredicateNode.StrContains text -> {
+        final Object value = fieldValues.get(text.field());
+        yield value == null
+            ? Says.NO
+            : value instanceof String present
+                ? Says.of(present.contains(text.value()))
+                : Says.LEFT;
+      }
+      case PredicateNode.AlwaysTrue _ -> Says.YES;
+      case PredicateNode.AlwaysFalse _ -> Says.NO;
       default -> throw new IllegalArgumentException(predicate.toString());
     };
+  }
+
+  private static Says joined(final List<PredicateNode> parts, final Map<String, Object> fieldValues,
+      final boolean strict, final Says decides) {
+    Says all = decides == Says.NO
+        ? Says.YES
+        : Says.NO;
+    for (final PredicateNode part : parts) {
+      final Says one = says(part, fieldValues, strict);
+      if (one == Says.LEFT || one == decides && !strict) {
+        return one;
+      }
+      if (one == decides) {
+        all = decides;
+      }
+    }
+    return all;
+  }
+
+  /** Nothing compares with what is missing, null is below everything, and types do not mix. */
+  private static Says compared(final String operator, final @Nullable Object value, final Object literal) {
+    if (value == null) {
+      return Says.NO;
+    }
+    if (value == NULL) {
+      return Says.of("ne".equals(operator) || "lt".equals(operator) || "le".equals(operator));
+    }
+    if (literal instanceof Number number) {
+      return value instanceof Number
+          ? Says.of(isInOrder(operator, value, number))
+          : Says.LEFT;
+    }
+    return value instanceof String text
+        ? Says.of(holds(operator,
+            Arrays.compareUnsigned(text.getBytes(StandardCharsets.UTF_8),
+                ((String) literal).getBytes(StandardCharsets.UTF_8))))
+        : Says.LEFT;
   }
 
   /** Numbers are compared exactly, unless one of them is a double. */
@@ -355,8 +422,9 @@ final class RowPredicateConformanceTest {
         assertNotNull(rows);
         final boolean leaves = random.nextBoolean();
         for (int page = 0; page < pages.size(); page++) {
+          // The tree in the order in which its parts are asked.
           final BitSet[] found = require(rows, pages.get(page), (long) page << Constants.NDP_NODE_COUNT_EXPONENT,
-              predicate, compiled.fieldNames[0], records, recordOfField, leaves);
+              compiled.tree, compiled.fieldNames[0], records, recordOfField, leaves);
           judged += found[0].cardinality();
           matched += found[1].cardinality();
         }
@@ -373,7 +441,6 @@ final class RowPredicateConformanceTest {
     assertTrue(rows.open(page));
     final RowFieldScan scan = rows.scan();
     final BitSet inLanes = new BitSet();
-    final BitSet expected = new BitSet();
     final int[] slots = new int[Constants.NDP_NODE_COUNT];
     for (int group = 0; group < scan.groups(); group++) {
       if (scan.lanes().liveCount(group) == 0) {
@@ -387,32 +454,39 @@ final class RowPredicateConformanceTest {
         final int recordIndex = recordOfField.get(firstKey + slots[row]);
         assertTrue(records.get(recordIndex).containsKey(first));
         inLanes.set(recordIndex);
-        expected.set(recordIndex, isMatch(predicate, records.get(recordIndex)));
       }
     }
-    final BitSet found = new BitSet();
+    final int others = scan.slotCount();
+    int count = -1;
     if (leaves) {
-      final int others = scan.slotCount();
       rows.leaveMatches();
-      for (int i = others; i < scan.slotCount(); i++) {
-        found.set(recordOfField.get(firstKey + scan.slots()[i]));
-      }
     } else {
-      assertEquals(expected.cardinality(), rows.count(), () -> "count of " + predicate);
-      for (int group = 0; group < scan.groups(); group++) {
-        if (scan.lanes().liveCount(group) != 0) {
-          final long[] matching = rows.matches(group);
-          scan.lanes().slots(group, 0, slots);
-          for (int row = 0; row < scan.lanes().rows(group); row++) {
-            if ((matching[row >>> 6] >>> row & 1) != 0) {
-              found.set(recordOfField.get(firstKey + slots[row]));
-            }
-          }
-        }
+      count = rows.count();
+    }
+    final BitSet toRead = new BitSet();
+    for (int i = others; i < scan.slotCount(); i++) {
+      toRead.set(recordOfField.get(firstKey + scan.slots()[i]));
+    }
+    final BitSet matching = new BitSet();
+    for (int i = inLanes.nextSetBit(0); i >= 0; i = inLanes.nextSetBit(i + 1)) {
+      final int recordIndex = i;
+      final Says strictly = says(predicate, records.get(i), true);
+      final Says inOrder = says(predicate, records.get(i), false);
+      if (strictly != Says.LEFT) {
+        // Nothing in the way: the lanes decide, and nobody has to read the record again.
+        assertEquals(leaves && strictly == Says.YES, toRead.get(i), () -> "record " + recordIndex + " of " + predicate);
+      } else if (!toRead.get(i)) {
+        assertTrue(inOrder == Says.NO || !leaves && inOrder == Says.YES,
+            () -> "record " + recordIndex + " was decided for " + predicate);
+      }
+      if (inOrder == Says.YES && (leaves || !toRead.get(i))) {
+        matching.set(i);
       }
     }
-    assertEquals(expected, found, () -> "records of " + predicate);
-    return new BitSet[] {inLanes, found};
+    if (!leaves) {
+      assertEquals(matching.cardinality(), count, () -> "count of " + predicate);
+    }
+    return new BitSet[] {inLanes, matching};
   }
 
   // ==================== SINGLE CASES ====================
@@ -613,7 +687,7 @@ final class RowPredicateConformanceTest {
             if (Arrays.stream(besideLanes).noneMatch(other -> other == own)
                 && cursor.moveTo(((long) key << Constants.NDP_NODE_COUNT_EXPONENT) + slot) && cursor.getName() != null
                 && cursor.getName().getLocalName().equals("z")
-                && isMatch(predicate, Map.of("z", cursor.getNumberValue().longValue()))) {
+                && says(predicate, Map.of("z", cursor.getNumberValue().longValue()), true) == Says.YES) {
               expected.add(slot);
             }
           }

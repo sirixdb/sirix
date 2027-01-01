@@ -2100,7 +2100,7 @@ epochs. Storage epochs release flushed record pages without publishing a revisio
 | Sync auto-commit (`maxNodeCount`/timer, `KEEP_OPEN`) | yes | yes | full commit protocol, transaction stays open |
 | [Plain-transaction storage epoch](#storage-only-epochs-in-plain-transactions) | **no** | **no** | spills record pages while deferring incremental projection maintenance |
 | Async pre-flush (`KEEP_OPEN_ASYNC_FLUSH`) | **no** | **no** | shadow-writes leaf pages ahead of the next real commit |
-| Async durable commit (`KEEP_OPEN_ASYNC_COMMIT`) | yes | yes | page writes on the writer thread, durability barriers in the background (`docs/ASYNC_COMMIT_DESIGN.md`) |
+| Async durable commit (`KEEP_OPEN_ASYNC_COMMIT`) | yes | yes | page writes on the writer thread, durability barriers in the background (`docs/ASYNC_COMMIT_DESIGN.md`); inside a mutation that must not be split, such as a bulk load, it pre-flushes instead |
 
 **The async pre-flush is a durability optimization, not a transactional
 event.** When triggered, the TIL takes an O(1) snapshot (an array swap that
@@ -2175,7 +2175,8 @@ Two invariants follow that other subsystems rely on:
 On `FILE_CHANNEL` and `MEMORY_MAPPED`, a plain node write transaction rotates
 its live TIL at a safe mutation boundary when it reaches the budget-derived
 page bound, including inside a publication scope. Compound structural operations
-finish before rotation. Count-based auto-commit keeps its modification count
+finish before rotation; the removal of a subtree is the exception and rotates
+between two descendants, because it touches as many pages as the subtree has. Count-based auto-commit keeps its modification count
 and still publishes at its configured threshold; `KEEP_OPEN_ASYNC_COMMIT` uses
 its own revision pipeline instead.
 
@@ -2195,7 +2196,16 @@ need final FSST encoding are re-encoded against their bound table, preserving
 any binding reused from an earlier revision. Superseded
 spill frames never enter the committed store, and spill keys must never appear
 in committed pages. The spill file is discarded on commit or abort and deleted
-on writer close. Storage rotation preserves the committed layout of a transaction
+on writer close.
+
+Changed index leaves stay addressable until the commit and are not part of an
+epoch. When as many of them are in memory as the page bound allows, the next
+rotation writes their slots to the spill file and frees the frames, in both flush
+modes; a leaf comes back, identical, when an operation asks for it, and the commit
+reads each one back in turn
+([TXN-710](../spec/TXN-transactions-durability.md#txn-710--a-removal-needs-bounded-memory)).
+
+Storage rotation preserves the committed layout of a transaction
 that never rotated; see [verification](VERIFICATION.md#running-the-layers) for
 the deterministic store-identity suites.
 

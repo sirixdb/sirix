@@ -1033,12 +1033,13 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
 | `sirix-core` `ReferenceBlockWriteAllocationBudgetTest` (FMT-228) | write of the reference block of a full and a bitmap body | no top tier |
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
+| `sirix-core` `CommitsInProgressAllocationBudgetTest` | announcement and withdrawal of a commit | no top tier |
 | `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
 | `sirix-core` `ValidTimeSplitAllocationBudgetTest` | reading the stored bounds of a record and planning its valid-time split | no top tier |
 | `sirix-core` `CompactImageAllocationBudgetTest` (MEM step 3) | warm pool lease, release and decode | no top tier |
 | `sirix-core` `PressureReliefAllocationBudgetTest` | relieving a byte shortfall from the record-page cache, and from the two fragment caches, inside a clock revolution that has already started | no top tier |
 | `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
-| `sirix-core` `CursorMoveAllocationBudgetTest` (JAPI-119) | a move of a read-only JSON or XML cursor to a random record, within one page and to its neighbours, with the structural keys read, under each versioning type | no top tier |
+| `sirix-core` `CursorMoveAllocationBudgetTest` (JAPI-121) | a move of a read-only JSON or XML cursor to a random record, within one page and to its neighbours, with the structural keys read, under each versioning type | no top tier |
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
 | `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |
 | `sirix-core` `ProjectionIntegerFormsAllocationTest` | decoding an integer projection lane into a slab and summing it from its segment, in each of its forms | no top tier |
@@ -1051,6 +1052,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `HOTNodeLookupAllocationTest` (CONV-310) | the routing of a key through an indirect HOT page, for one, two and four bytes per partial key, with and without a gather of key bytes | drained top tier: the search's vectors exist only in top-tier code |
 | `sirix-core` `HOTLeafCodecAllocationTest` | the leaf writer and the cached leaf lookup | drained top tier: the class's other bounds are those of the former slot form, counted in top-tier code |
 | `sirix-query` `StoredDateTimeAllocationBudgetTest` | the fixed-layout primitive parse, a repeated stored field cast | no top tier |
+| `sirix-query` `GroupTableAllocationBudgetTest` (QRY-206) | counting a text that already has a group | no top tier |
 | `sirix-query` `BitemporalLoaderBudgetTest` | canonical event parsing, the interval replacement/read/write cycle | no top tier |
 
 ### CONV-307 — Evidence manifest and its freshness check

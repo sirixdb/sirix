@@ -4,6 +4,7 @@
 package io.sirix.query.scan;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
 import io.sirix.index.projection.ProjectionIndexCatalog;
@@ -66,6 +67,11 @@ final class RowPageQueryConformanceTest {
       "for $u in " + RECORD + " where $u.id mod 211 eq 0 return $u", DOCUMENT + "[17].at", DOCUMENT + "[1499]",
       "count(" + DOCUMENT + "[].list[])", "sum(" + DOCUMENT + "[].in.deep)",
       "count(for $u in " + RECORD + " where (some $t in $u.list[] satisfies $t eq \"tag 2\") return $u)",
+      // A number or a null among the texts, and a condition in front that keeps the query away from it (QRY-208).
+      "count(for $u in " + RECORD + " where $u.sparse ne \"t1\" return $u)",
+      "count(for $u in " + RECORD + " where $u.name eq 3 return $u)",
+      "count(for $u in " + RECORD + " where $u.id lt 0 and $u.name eq 3 return $u)",
+      "count(for $u in " + RECORD + " where not($u.sparse) return $u)",
       "count(for $v in distinct-values(for $u in " + RECORD + " return $u.at) return $v)",
       "count(distinct-values(for $u in " + RECORD + " return $u.name))",
       "count(distinct-values(for $u in " + RECORD + " return $u.sparse))",
@@ -109,9 +115,7 @@ final class RowPageQueryConformanceTest {
       }
       json.append(",\"list\":[\"tag ")
           .append(i % 6)
-          .append("\",")
-          .append(i)
-          .append("],\"in\":{\"deep\":")
+          .append("\",null],\"in\":{\"deep\":")
           .append(i * 2);
       json.append("}}");
     }
@@ -142,6 +146,8 @@ final class RowPageQueryConformanceTest {
           // to scan.
           try (var chain = SirixCompileChain.createWithJsonStore(store); PrintWriter out = new PrintWriter(answer)) {
             new StringSerializer(out).serialize(new Query(chain, query).execute(context));
+          } catch (final QueryException error) {
+            answer.append("error ").append(String.valueOf(error.getCode()));
           }
           answers.add(query + "\n  = " + answer);
         }

@@ -1,5 +1,6 @@
 package io.sirix.index.aggregate;
 
+import io.sirix.access.CommitsInProgress;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.spec.Verifies;
@@ -56,22 +57,22 @@ final class DerivedMaintainerCloseTest {
 
   @Test
   void aCloseGivesUpOnAWorkerThatHoldsOnAndTheNextOneFinishes() throws Exception {
-    final var maintainer = new DerivedIndexMaintainer("held", SHORT);
+    final var maintainer = new DerivedIndexMaintainer("held", new CommitsInProgress(), SHORT);
     maintainer.register(source, derived);
     assertTrue(working.await(30, TimeUnit.SECONDS));
 
     final var refusal = assertThrows(IllegalStateException.class, maintainer::close);
 
     assertTrue(refusal.getMessage().contains("did not stop"), refusal::toString);
-    verify((InternalResourceSession<?, ?>) source, never()).removeRevisionListener(any());
+    verify((InternalResourceSession<?, ?>) source, never()).removeRevisionSignal(any());
     letTheWorkerEnd();
     maintainer.close();
-    verify((InternalResourceSession<?, ?>) source).removeRevisionListener(any());
+    verify((InternalResourceSession<?, ?>) source).removeRevisionSignal(any());
   }
 
   @Test
   void anInterruptedCloseReleasesNothingAndCanBeRepeated() throws Exception {
-    final var maintainer = new DerivedIndexMaintainer("interrupted");
+    final var maintainer = new DerivedIndexMaintainer("interrupted", new CommitsInProgress());
     maintainer.register(source, derived);
     assertTrue(working.await(30, TimeUnit.SECONDS));
 
@@ -79,10 +80,10 @@ final class DerivedMaintainerCloseTest {
     assertThrows(IllegalStateException.class, maintainer::close);
 
     assertTrue(Thread.interrupted(), "the caller still learns that it was interrupted");
-    verify((InternalResourceSession<?, ?>) source, never()).removeRevisionListener(any());
+    verify((InternalResourceSession<?, ?>) source, never()).removeRevisionSignal(any());
     letTheWorkerEnd();
     maintainer.close();
-    verify((InternalResourceSession<?, ?>) source).removeRevisionListener(any());
+    verify((InternalResourceSession<?, ?>) source).removeRevisionSignal(any());
   }
 
   private void letTheWorkerEnd() throws InterruptedException {

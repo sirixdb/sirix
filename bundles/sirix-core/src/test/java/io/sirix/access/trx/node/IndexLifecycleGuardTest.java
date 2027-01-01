@@ -11,6 +11,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.access.trx.node.xml.XmlIndexController;
+import io.sirix.api.NodeTrx;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -40,6 +41,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -57,7 +61,7 @@ final class IndexLifecycleGuardTest {
   void initializedPhysicalIdWithoutCatalogDefinitionFailsBeforeMutation(final IndexType indexType) {
     final JsonIndexController controller = new JsonIndexController();
     final IndexDef indexDef = definition(indexType);
-    final JsonNodeTrx wtx = mock(JsonNodeTrx.class);
+    final JsonNodeTrx wtx = transaction(JsonNodeTrx.class);
     final StorageEngineWriter storageEngineWriter = mock(StorageEngineWriter.class);
     final RevisionRootPage revisionRootPage = mock(RevisionRootPage.class);
     when(wtx.getStorageEngineWriter()).thenReturn(storageEngineWriter);
@@ -80,7 +84,7 @@ final class IndexLifecycleGuardTest {
       verify(wtx).getResourceSession();
     }
     verify(wtx).getStorageEngineWriter();
-    verifyNoMoreInteractions(wtx);
+    verifyNoOtherUse(wtx);
     verifyReadOnlyPhysicalProbe(indexType, storageEngineWriter, revisionRootPage);
   }
 
@@ -88,7 +92,7 @@ final class IndexLifecycleGuardTest {
   void loadTimeProjectionArmRejectsInitializedPhysicalIdBeforePublishingOwnerOrCatalog() throws PathException {
     final JsonIndexController controller = new JsonIndexController();
     final IndexDef projection = definition(IndexType.PROJECTION);
-    final JsonNodeTrx wtx = mock(JsonNodeTrx.class);
+    final JsonNodeTrx wtx = transaction(JsonNodeTrx.class);
     final JsonResourceSession resourceSession = mock(JsonResourceSession.class);
     final StorageEngineWriter storageEngineWriter = mock(StorageEngineWriter.class);
     final RevisionRootPage revisionRootPage = mock(RevisionRootPage.class);
@@ -116,7 +120,7 @@ final class IndexLifecycleGuardTest {
   void xmlNameGuardUsesTheXmlSecondarySlotRange() {
     final XmlIndexController controller = new XmlIndexController();
     final IndexDef indexDef = IndexDefs.createNameIdxDef(LOGICAL_ID, IndexDef.DbType.XML);
-    final XmlNodeTrx wtx = mock(XmlNodeTrx.class);
+    final XmlNodeTrx wtx = transaction(XmlNodeTrx.class);
     final StorageEngineWriter storageEngineWriter = mock(StorageEngineWriter.class);
     final RevisionRootPage revisionRootPage = mock(RevisionRootPage.class);
     final NamePage namePage = new NamePage();
@@ -132,7 +136,7 @@ final class IndexLifecycleGuardTest {
     assertTrue(failure.getMessage().contains("NAME index " + indexDef.getID()));
     assertTrue(controller.getIndexes().getIndexDefs().isEmpty());
     verify(wtx).getStorageEngineWriter();
-    verifyNoMoreInteractions(wtx);
+    verifyNoOtherUse(wtx);
     verifyReadOnlyPhysicalProbe(IndexType.NAME, storageEngineWriter, revisionRootPage);
   }
 
@@ -143,7 +147,7 @@ final class IndexLifecycleGuardTest {
     final IndexDef path = IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON);
 
     assertThrows(UnsupportedOperationException.class,
-        () -> controller.createIndexes(Set.of(path, vector), mock(JsonNodeTrx.class)));
+        () -> controller.createIndexes(Set.of(path, vector), transaction(JsonNodeTrx.class)));
 
     assertTrue(controller.getIndexes().getIndexDefs().isEmpty());
   }
@@ -154,7 +158,7 @@ final class IndexLifecycleGuardTest {
     final IndexDef vector = vectorDefinition(IndexDef.DbType.XML);
 
     assertThrows(UnsupportedOperationException.class,
-        () -> controller.createIndexes(Set.of(vector), mock(XmlNodeTrx.class)));
+        () -> controller.createIndexes(Set.of(vector), transaction(XmlNodeTrx.class)));
 
     assertTrue(controller.getIndexes().getIndexDefs().isEmpty());
   }
@@ -189,7 +193,7 @@ final class IndexLifecycleGuardTest {
     final IndexDef requested = IndexDefs.createPathIdxDef(Set.of(Path.parse("/[]/new", PathParser.Type.JSON)),
         LOGICAL_ID, IndexDef.DbType.JSON);
     controller.getIndexes().add(existing);
-    final JsonNodeTrx wtx = mock(JsonNodeTrx.class);
+    final JsonNodeTrx wtx = transaction(JsonNodeTrx.class);
 
     final IllegalStateException creationFailure =
         assertThrows(IllegalStateException.class, () -> controller.createIndexes(Set.of(requested), wtx));
@@ -197,12 +201,12 @@ final class IndexLifecycleGuardTest {
     assertSame(existing, controller.getIndexes().getIndexDef(LOGICAL_ID, IndexType.PATH),
         "the rejected definition replaced the catalogued definition");
     assertEquals(1, controller.getIndexes().getIndexDefs().size());
-    verifyNoMoreInteractions(wtx);
+    verifyNoOtherUse(wtx);
 
     final IllegalStateException listenerFailure =
         assertThrows(IllegalStateException.class, () -> controller.createIndexListeners(Set.of(requested), wtx));
     assertTrue(listenerFailure.getMessage().contains("different definition"));
-    verifyNoMoreInteractions(wtx);
+    verifyNoOtherUse(wtx);
   }
 
   @Test
@@ -210,22 +214,22 @@ final class IndexLifecycleGuardTest {
     final XmlIndexController controller = new XmlIndexController();
     final IndexDef validTime = IndexDefs.createValidTimeIdxDef(Set.of(Path.parse("/validFrom", PathParser.Type.XML)),
         LOGICAL_ID, IndexDef.DbType.XML);
-    final XmlNodeTrx wtx = mock(XmlNodeTrx.class);
+    final XmlNodeTrx wtx = transaction(XmlNodeTrx.class);
 
     assertThrows(UnsupportedOperationException.class, () -> controller.createIndexes(Set.of(validTime), wtx));
     assertTrue(controller.getIndexes().getIndexDefs().isEmpty());
-    verifyNoMoreInteractions(wtx);
+    verifyNoOtherUse(wtx);
 
     assertThrows(UnsupportedOperationException.class, () -> controller.createIndexListeners(Set.of(validTime), wtx));
     assertTrue(controller.getIndexes().getIndexDefs().isEmpty());
-    verifyNoMoreInteractions(wtx);
+    verifyNoOtherUse(wtx);
   }
 
   @Test
   void jsonValidTimeDefinitionWithoutResourceConfigIsRejectedBeforeCatalogOrPhysicalMutation() {
     final JsonIndexController controller = new JsonIndexController();
     final IndexDef validTime = definition(IndexType.VALIDTIME);
-    final JsonNodeTrx wtx = mock(JsonNodeTrx.class);
+    final JsonNodeTrx wtx = transaction(JsonNodeTrx.class);
     final JsonResourceSession resourceSession = mock(JsonResourceSession.class);
     final ResourceConfiguration resourceConfiguration = ResourceConfiguration.newBuilder("guard-resource").build();
     when(wtx.getResourceSession()).thenReturn(resourceSession);
@@ -236,7 +240,7 @@ final class IndexLifecycleGuardTest {
     assertTrue(creationFailure.getMessage().contains("no ValidTimeConfig"));
     assertTrue(controller.getIndexes().getIndexDefs().isEmpty());
     verify(wtx).getResourceSession();
-    verifyNoMoreInteractions(wtx);
+    verifyNoOtherUse(wtx);
 
     final IllegalStateException listenerFailure =
         assertThrows(IllegalStateException.class, () -> controller.createIndexListeners(Set.of(validTime), wtx));
@@ -309,5 +313,21 @@ final class IndexLifecycleGuardTest {
       default -> throw new IllegalArgumentException("unsupported guard fixture type: " + indexType);
     }
     verifyNoMoreInteractions(storageEngineWriter);
+  }
+
+  /** A transaction that runs what it is given to run, as each one does. */
+  private static <T extends NodeTrx> T transaction(final Class<T> type) {
+    final T wtx = mock(type);
+    doAnswer(call -> {
+      call.<Runnable>getArgument(0).run();
+      return null;
+    }).when(wtx).runLocked(any());
+    return wtx;
+  }
+
+  /** Taking the lock of the transaction is no use of its state. */
+  private static void verifyNoOtherUse(final NodeTrx wtx) {
+    verify(wtx, atLeast(0)).runLocked(any());
+    verifyNoMoreInteractions(wtx);
   }
 }

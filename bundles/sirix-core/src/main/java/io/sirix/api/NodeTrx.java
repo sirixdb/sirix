@@ -1,11 +1,11 @@
 package io.sirix.api;
 
 import io.sirix.access.User;
-import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.path.summary.PathSummaryReader;
@@ -130,6 +130,13 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * a closed transaction is rejected before recovery handling. Lifecycle calls from this database's
    * commit hooks/listeners are rejected with IllegalStateException before locking.
    *
+   * <p>
+   * The cursor stays on the node it stands on if the last committed revision has a node with that
+   * key. Otherwise it is moved to the document node. This holds whatever came before the call:
+   * uncommitted changes, a failed {@link #commit()} or {@link #commit(String)}, a failed automatic
+   * commit, a {@link #truncateTo(int)}, or an operation that left the transaction rollback-only
+   * ({@code spec: TXN-401}).
+   *
    * @return NodeTrx return current instance
    * @throws SirixException if the changes in this revision couldn't be rollbacked
    */
@@ -145,8 +152,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   void markRollbackOnly(Throwable cause);
 
   /**
-   * Reverting all changes to the revision defined. This command has to be finalized with a commit. A
-   * revert is always bound to a {@link XmlNodeReadOnlyTrx#moveToDocumentRoot()}.
+   * Reverting all changes to the revision defined. This command has to be finalized with a commit.
+   * Afterwards the cursor stands on the document node, wherever it stood before.
    *
    * @param revision revert to the revision
    * @return NodeTrx return current instance
@@ -174,15 +181,16 @@ public interface NodeTrx extends NodeReadOnlyTrx {
 
   /**
    * Run {@code work} while holding this transaction's internal lock — the lock that serializes
-   * mutators and commits against a delay-scheduled auto-commit. Read-side coordination that touches
-   * transaction-owned state (e.g. wtx-visible index serving, which flushes pending index maintenance
-   * and navigates the transaction) must run under it, or it races the auto-commit thread.
-   * Post-publication notifications run asynchronously with independent committed read views and do
-   * not borrow this execution scope. Close must be called after this scope returns, so it cannot join
-   * the scheduler under an enclosing lock. Transactions configured without a lock are single-threaded
-   * by contract; the default simply runs {@code work}.
+   * mutators and commits against a delay-scheduled auto-commit and against a close by another thread.
+   * Read-side coordination that touches transaction-owned state (e.g. wtx-visible index serving,
+   * which flushes pending index maintenance and navigates the transaction) must run under it, or it
+   * races the auto-commit thread. Post-publication notifications run asynchronously with independent
+   * committed read views and do not borrow this execution scope. Close must be called after this
+   * scope returns, so it cannot join the scheduler under an enclosing lock; a close by another thread
+   * waits for the scope, for no longer than the close timeout. {@code spec: TXN-506}
    *
    * @param work the work to run under the transaction's lock
+   * @throws IllegalStateException if the transaction is closed; {@code work} does not run then
    */
   default void runLocked(Runnable work) {
     work.run();
@@ -213,14 +221,25 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   }
 
   /**
-   * Truncate to a revision after fencing pending hardening and asynchronous flush work and
-   * establishing bounded quiescence of revision-pinned notification views. A callback timeout retains
-   * history and reports failure. Deferred notifications that require a removed revision cause
-   * rejection without changing history; retry after delivery. Notification delivery pauses while
-   * history is invalidated. Calls from commit hooks/listeners of the same database are rejected
-   * before locking, including through another user session. Invoke outside an enclosing
-   * {@link #runLocked(Runnable)} scope. The cursor still refers to the truncated revision afterwards;
-   * close or roll back the transaction without committing through it.
+   * Truncate to a revision: remove every later one for good.
+   *
+   * <p>
+   * While any reader of this process holds a revision that would be removed, the call fails at once
+   * and names those readers. It does not wait for them, changes neither the resource nor this
+   * transaction, and succeeds once they are closed. This includes readers of other sessions and
+   * database handles, path summaries, a session's per-thread shared readers and the view of a running
+   * post-commit hook. Readers at or below {@code revision} stay open and valid. A reader that is
+   * opened concurrently either blocks the truncation or fails like one of an unknown revision.
+   *
+   * <p>
+   * Otherwise the call fences pending hardening and asynchronous flush work, establishing bounded
+   * quiescence of revision-pinned notification views. A callback timeout retains history and reports
+   * failure. Deferred notifications that require a removed revision cause rejection without changing
+   * history; retry after delivery. Notification delivery pauses while history is invalidated. Calls
+   * from commit hooks/listeners of the same database are rejected before locking, including through
+   * another user session. Invoke outside an enclosing {@link #runLocked(Runnable)} scope. The cursor
+   * still refers to the truncated revision afterwards; close or roll back the transaction. Until then
+   * every change and every commit is refused, and a timed commit passes.
    *
    * <p>
    * If a durability barrier fails, close and reopen the database before retrying. The published
@@ -229,7 +248,10 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    *
    * @param revision the revision to truncate to
    * @return NodeTrx return current instance
+   * @throws SirixRevisionInUseException if open readers hold revisions after {@code revision}
    * @throws SirixRevisionPrunedException if retention has pruned the target revision
+   * @throws UnsupportedOperationException if the storage backend cannot truncate: in-memory storage,
+   *         and memory-mapped storage on a platform that does not shorten a mapped file (Windows)
    */
   NodeTrx truncateTo(int revision);
 
@@ -257,7 +279,9 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   void close();
 
   /**
-   * Get the page read-write transaction.
+   * Get the page read-write transaction. If another thread can close this transaction or its session,
+   * write through it only inside {@link #runLocked(Runnable)}: a close does not see such a write
+   * otherwise. {@code spec: TXN-506}
    *
    * @return the page read-write transaction used for reading pages from the index structure(s)
    */

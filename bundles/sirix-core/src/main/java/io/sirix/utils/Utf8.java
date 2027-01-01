@@ -34,6 +34,9 @@ public final class Utf8 {
 
   private static final int MAX_BYTES_PER_CHAR = 3;
 
+  /** What the JDK's decoder writes for bytes that are not UTF-8. */
+  private static final char REPLACEMENT = '\uFFFD';
+
   private Utf8() {
     throw new AssertionError("no instances");
   }
@@ -166,7 +169,23 @@ public final class Utf8 {
    *         of such bytes
    */
   public static String decode(final byte[] encoded) throws CharacterCodingException {
-    return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(encoded)).toString();
+    return decode(encoded, 0, encoded.length);
+  }
+
+  /**
+   * The text of {@code length} bytes from {@code from} on, which have to be UTF-8.
+   *
+   * <p>
+   * HFT: the JDK's decoder does the work. It puts U+FFFD in the place of what is not UTF-8, so only a
+   * text with that character, which may also stand in the bytes, is read a second time.
+   *
+   * @throws CharacterCodingException if they are not
+   */
+  public static String decode(final byte[] encoded, final int from, final int length) throws CharacterCodingException {
+    final String text = new String(encoded, from, length, StandardCharsets.UTF_8);
+    return text.indexOf(REPLACEMENT) < 0
+        ? text
+        : StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(encoded, from, length)).toString();
   }
 
   /** The most bytes {@code chars} chars can take; a pair takes four bytes for its two chars. */

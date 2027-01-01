@@ -52,6 +52,7 @@ import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.RevisionRootPageCacheKey;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
@@ -239,7 +240,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private volatile boolean isClosed;
 
-  private @Nullable StorageEngineReader derivedIndexReader;
+  private volatile @Nullable StorageEngineReader derivedIndexReader;
 
   /**
    * One-shot latch making {@link #close()} run exactly once. {@link #isClosed} is only set at the END
@@ -252,11 +253,17 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private volatile int closeInitiated;
 
   private static final VarHandle CLOSE_INITIATED_VH;
+  private static final VarHandle GUARDED_PAGE_VH;
+  private static final VarHandle ROWS_IN_HAND_VH;
 
   static {
     try {
       CLOSE_INITIATED_VH =
           MethodHandles.lookup().findVarHandle(NodeStorageEngineReader.class, "closeInitiated", int.class);
+      GUARDED_PAGE_VH =
+          MethodHandles.lookup().findVarHandle(NodeStorageEngineReader.class, "guardedPage", KeyValueLeafPage.class);
+      ROWS_IN_HAND_VH =
+          MethodHandles.lookup().findVarHandle(NodeStorageEngineReader.class, "rowsInHand", KeyValueLeafPage.class);
     } catch (final ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -324,7 +331,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private @Nullable KeyValueLeafPage rowsInHand;
   private long keyOfRowsInHand;
-  private final Consumer<Page> keepRows = page -> rowsInHand = (KeyValueLeafPage) page;
+  private final Consumer<Page> keepRows = page -> {
+    ROWS_IN_HAND_VH.setVolatile(this, (KeyValueLeafPage) page);
+    if (closeInitiated != 0) { // as holdPageGuard: publish, then look at the latch
+      dropRowsInHand();
+    }
+  };
 
   /**
    * Cached name page of this revision.
@@ -480,6 +492,26 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         resourceBufferManager, revisionRootPageReader, trxIntentLog);
   }
 
+  /**
+   * A reader of a committed revision whose {@linkplain ResourceSession#assertAccess(int) access} the
+   * session has just checked, so opening it does not check a second time.
+   *
+   * @param trxId the transaction-ID
+   * @param resourceSession the session that checked the access
+   * @param uberPage the published uber page
+   * @param revision the revision to read
+   * @param reader reads the stored pages; the caller closes it if this method fails
+   * @param resourceBufferManager the process-wide caches
+   * @return the reader
+   * @throws SirixIOException if reading the revision root fails
+   */
+  public static NodeStorageEngineReader ofCheckedRevision(final int trxId,
+      final InternalResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> resourceSession,
+      final UberPage uberPage, final int revision, final Reader reader, final BufferManager resourceBufferManager) {
+    return new NodeStorageEngineReader(trxId, requireNonNull(resourceSession).getResourceConfig(), resourceSession,
+        uberPage, revision, reader, resourceBufferManager, null, null);
+  }
+
   public static NodeStorageEngineReader forTool(final ResourceConfiguration config, final UberPage uberPage,
       final Reader reader, final BufferManager buffers) {
     return new NodeStorageEngineReader(1, config, null, requireNonNull(uberPage), uberPage.getRevisionNumber(), reader,
@@ -489,7 +521,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private NodeStorageEngineReader(final int trxId, final ResourceConfiguration config,
       final @Nullable InternalResourceSession<?, ?> resourceSession, final UberPage uberPage, final int revision,
       final Reader reader, final BufferManager resourceBufferManager,
-      final RevisionRootPageReader revisionRootPageReader, final @Nullable TransactionIntentLog trxIntentLog) {
+      final @Nullable RevisionRootPageReader revisionRootPageReader,
+      final @Nullable TransactionIntentLog trxIntentLog) {
     checkArgument(trxId > 0, "Transaction-ID must be >= 0.");
     this.trxId = trxId;
     this.resourceBufferManager = requireNonNull(resourceBufferManager);
@@ -503,12 +536,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     // Extract database and resource IDs for use in composite cache keys
     this.databaseId = resourceConfig.getDatabaseId();
-    this.resourceId = resourceConfig.getID();
+    this.resourceId = resourceConfig.getCacheIdentity();
+    reader.bindCacheIdentity(databaseId, resourceId);
     // No initialization needed - using specific fields for most recent pages
     // (mostRecentDocumentPage, mostRecentNamePages[], etc. initialized to null)
 
     revisionNumber = revision;
-    rootPage = revisionRootPageReader.loadRevisionRootPage(this, revision);
+    rootPage = revisionRootPageReader == null
+        ? loadCommittedRoot(revision)
+        : revisionRootPageReader.loadRevisionRootPage(this, revision);
 
     // Register with epoch tracker for MVCC-aware eviction
     this.epochTicket = resourceSession == null
@@ -534,14 +570,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // if (trxIntentLog == null) {
     // REMOVED INCORRECT ASSERTION: logKey can be != NULL_ID_INT if page was in TIL then cleared
     // assert reference.getLogKey() == Constants.NULL_ID_INT;
-    page = resourceBufferManager.getPageCache().get(reference, (_, _) -> {
-      try {
-        // Reader will fixup PageReference IDs during deserialization
-        return pageReader.read(reference, resourceConfig);
-      } catch (final SirixIOException e) {
-        throw new IllegalStateException(e);
-      }
-    });
+    // Reader will fixup PageReference IDs during deserialization
+    page = resourceBufferManager.getPageCache().get(reference, (_, _) -> readTriePage(reference));
     if (page != null) {
       reference.setPage(page);
     }
@@ -577,10 +607,19 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (trxIntentLog != null || resourceSession == null) {
       return null;
     }
-    if (derivedIndexReader == null || derivedIndexReader.isClosed()) {
-      derivedIndexReader = resourceSession.openDerivedIndexReader(this);
+    final StorageEngineReader current = derivedIndexReader;
+    if (current != null && !current.isClosed()) {
+      return current;
     }
-    return derivedIndexReader;
+    final StorageEngineReader opened = resourceSession.openDerivedIndexReader(this);
+    derivedIndexReader = opened;
+    if (closeInitiated != 0) { // as holdPageGuard: publish, then look at the latch
+      if (opened != null) {
+        opened.close();
+      }
+      throw new IllegalStateException("Transaction is already closed.");
+    }
+    return opened;
   }
 
   void bindTransactionView(final StorageEngineWriter writer) {
@@ -606,6 +645,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   public long getDatabaseId() {
     assertNotClosed();
     return databaseId;
+  }
+
+  /** {@link #getResourceId()} of a reader that may be closed already. */
+  long getCacheIdentity() {
+    return resourceId;
   }
 
   @Override
@@ -697,7 +741,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
         if (pageReferenceToPage != null && pageReferenceToPage.page instanceof final KeyValueLeafPage page
             && page.holdsNodeHistoryRuns()) {
-          return (V) checkItemIfDeleted(getEncodedNodeHistory(page, recordKey));
+          final DataRecord history;
+          try {
+            history = getEncodedNodeHistory(page, recordKey);
+          } catch (final RuntimeException undecodable) {
+            throw UnreadablePage.named(resourceConfig, pageReferenceToPage.reference.getKey(), undecodable);
+          }
+          return (V) checkItemIfDeleted(history);
         }
       }
       default -> throw new IllegalStateException();
@@ -708,7 +758,38 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // noinspection unchecked
     return page == null
         ? null
-        : (V) checkItemIfDeleted(getSlottedValue(page, recordKey));
+        : (V) readableRecord(page, recordKey, pageReferenceToPage.reference);
+  }
+
+  /** A record of a page that is held; one that cannot be decoded fails with an error that names the page (FMT-248). */
+  private @Nullable DataRecord readableRecord(final KeyValueLeafPage page, final long recordKey,
+      final PageReference reference) {
+    try {
+      return checkItemIfDeleted(getSlottedValue(page, recordKey));
+    } catch (final RuntimeException undecodable) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), undecodable);
+    }
+  }
+
+  /** {@link #readableRecord} for the page that the last lookup of a document page found. */
+  private @Nullable DataRecord readableDocumentRecord(final KeyValueLeafPage page, final long recordKey) {
+    return readableRecord(page, recordKey, requireNonNull(mostRecentDocumentPage).pageReference);
+  }
+
+  /** The copy of a record of a row, {@code null} if it is no record of the rows. */
+  private @Nullable DataRecord readableRowRecord(final RowRecord row, final RowPage rows, final long recordKey,
+      final boolean sameRow) {
+    try {
+      final int found = sameRow
+          ? row.moveToKey(rows, recordKey)
+          : row.moveToRow(rows, recordKey);
+      return found > 0
+          ? copy(row)
+          : null;
+    } catch (final RuntimeException undecodable) {
+      throw UnreadablePage.named(resourceConfig, requireNonNull(mostRecentDocumentPage).pageReference.getKey(),
+          undecodable);
+    }
   }
 
   private @Nullable KeyValueLeafPage pageOfRecord(final @Nullable PageReferenceToPage found, final long recordKey,
@@ -736,15 +817,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final RowPage rowsOfPage = guardedRows;
       if (rowsOfPage != null && rowsOfPage.isPageOf(recordKey)) {
         // The page of the last record, whose rows nobody can take away: the rest was looked at when they were kept.
-        final RowRecord currentRow = requireNonNull(rowRecord);
-        if (currentRow.moveToKey(rowsOfPage, recordKey) > 0) {
-          return copy(currentRow);
+        final DataRecord record = readableRowRecord(requireNonNull(rowRecord), rowsOfPage, recordKey, true);
+        if (record != null) {
+          return record;
         }
       }
       final KeyValueLeafPage page = heldDocumentPage(recordPageKey);
       if (page != null) {
         keepRows(page);
-        return checkItemIfDeleted(getSlottedValue(page, recordKey));
+        return readableDocumentRecord(page, recordKey);
       }
     }
     RowFormDiagnostics.pageLookup();
@@ -763,13 +844,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (page.holdsRows() && guardedPage == page) {
       final RowPage rows = keepRows(page);
       if (rows != null) {
-        final RowRecord currentRow = requireNonNull(rowRecord);
-        if (currentRow.moveToRow(rows, recordKey) > 0) {
-          return copy(currentRow);
+        final DataRecord record = readableRowRecord(requireNonNull(rowRecord), rows, recordKey, false);
+        if (record != null) {
+          return record;
         }
       }
     }
-    return checkItemIfDeleted(getSlottedValue(page, recordKey));
+    return readableDocumentRecord(page, recordKey);
   }
 
   /**
@@ -794,8 +875,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         || !page.tryAcquireGuard()) {
       return null;
     }
-    closeCurrentPageGuard();
-    guardedPage = page;
+    holdPageGuard(page);
     RecordPage recent = mostRecentDocumentPage;
     if (recent == null) {
       recent = new RecordPage();
@@ -879,9 +959,19 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     final PageReference reference = page.getPageReference(nodeKey);
     return isReadableOverflowReference(reference)
-        ? getDataRecord(nodeKey, StorageEngineReader.recordPageOffset(nodeKey),
-            requireStoredForm(readOverflowPage(reference, page, nodeKey).getData(), nodeKey), page)
+        ? readOverflowRecord(reference, page, nodeKey)
         : null;
+  }
+
+  private DataRecord readOverflowRecord(final PageReference reference, final KeyValueLeafPage page,
+      final long nodeKey) {
+    final MemorySegment data = readOverflowPage(reference, page, nodeKey).getData();
+    try {
+      return getDataRecord(nodeKey, StorageEngineReader.recordPageOffset(nodeKey), requireStoredForm(data, nodeKey),
+          page);
+    } catch (final RuntimeException undecodable) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), undecodable);
+    }
   }
 
   /** The record of an overflow page; the joined form of a history is one of memory only (FMT-244). */
@@ -915,8 +1005,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Overflow page fallback
     final PageReference reference = page.getPageReference(nodeKey);
     if (isReadableOverflowReference(reference)) {
-      return getDataRecord(nodeKey, offset,
-          requireStoredForm(readOverflowPage(reference, page, nodeKey).getData(), nodeKey), page);
+      return readOverflowRecord(reference, page, nodeKey);
     }
     if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS) {
       LOGGER.error(
@@ -1039,7 +1128,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (reference.getPage() instanceof OverflowPage overflowPage) {
       return overflowPage;
     }
-    final OverflowPage loaded = (OverflowPage) pageReader.read(reference, resourceConfig);
+    final Page loadedPage = readPage(reference);
+    if (!(loadedPage instanceof OverflowPage loaded)) {
+      throw wrongKind(reference, loadedPage, "an overflow page");
+    }
     if (owner instanceof KeyValueLeafPage leaf && owner.getIndexType() == IndexType.DOCUMENT) {
       final OverflowPage retained =
           StoredOverflowPages.GLOBAL.retain(reference, loaded, leaf, recordKey, databaseId, resourceId);
@@ -1051,6 +1143,74 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     OVERFLOW_PAGES_READ_UNPINNED.increment();
     return loaded;
+  }
+
+  /** Read one page; a page that cannot be read fails with an error that names it (FMT-248). */
+  private Page readPage(final PageReference reference) {
+    try {
+      return pageReader.read(reference, resourceConfig);
+    } catch (final RuntimeException failure) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), failure);
+    }
+  }
+
+  /**
+   * As {@link #readPage}, for a page whose reader may decline: see
+   * {@link UnreadablePage#namedForTrie}.
+   */
+  private Page readTriePage(final PageReference reference) {
+    try {
+      return pageReader.read(reference, resourceConfig);
+    } catch (final RuntimeException failure) {
+      throw UnreadablePage.namedForTrie(resourceConfig, reference.getKey(), failure);
+    }
+  }
+
+  private KeyValueLeafPage readRecordPage(final PageReference reference) {
+    return recordPageOf(reference, readPage(reference));
+  }
+
+  private KeyValueLeafPage readRecordPageLazily(final PageReference reference) {
+    final Page page;
+    try {
+      page = pageReader.readRecordPageLazily(reference, resourceConfig);
+    } catch (final RuntimeException failure) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), failure);
+    }
+    return recordPageOf(reference, page);
+  }
+
+  private KeyValueLeafPage recordPageOf(final PageReference reference, final @Nullable Page page) {
+    if (page instanceof KeyValueLeafPage recordPage) {
+      return recordPage;
+    }
+    throw wrongKind(reference, page, "a record page");
+  }
+
+  private @Nullable RegionsOnlyPage readRegionsOnly(final PageReference reference, final int regionKindMask,
+      final int regionDeferMask) {
+    try {
+      return pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, regionDeferMask);
+    } catch (final RuntimeException failure) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), failure);
+    }
+  }
+
+  /** Retires a page that decoded as another kind than its reference names and returns the failure. */
+  private SirixIOException wrongKind(final PageReference reference, final @Nullable Page page, final String expected) {
+    final SirixIOException failure = foreignKind(reference, page, expected);
+    retireUnadoptedPage(page, failure);
+    return failure;
+  }
+
+  /** As {@link #wrongKind}, for a page its caller retires. */
+  private SirixIOException foreignKind(final PageReference reference, final @Nullable Page page,
+      final String expected) {
+    return UnreadablePage.failure(resourceConfig, reference.getKey(),
+        "expected " + expected + " but found " + (page == null
+            ? "nothing"
+            : page.getClass().getSimpleName()),
+        null);
   }
 
   /**
@@ -1075,16 +1235,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // The parent side persists a bare offset key (no page-kind tag, no hash — integrity lives
     // in the owning descriptor). A dangling/corrupted offset can decode as ANY page kind; turn
     // that into an attributable error instead of a ClassCastException deep in a scan.
-    final var loadedPage = pageReader.read(reference, resourceConfig);
+    final var loadedPage = readPage(reference);
     if (!(loadedPage instanceof OverflowPage segmentPage)) {
-      final SirixIOException dangling =
-          new SirixIOException("Side-map overflow reference (offset key " + reference.getKey() + ") resolved to "
-              + (loadedPage == null
-                  ? "null"
-                  : loadedPage.getClass().getSimpleName())
-              + " — dangling or corrupted side-map reference.");
-      retireUnadoptedPage(loadedPage, dangling);
-      throw dangling;
+      throw wrongKind(reference, loadedPage, "an overflow page");
     }
     return segmentPage;
   }
@@ -1107,7 +1260,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         references[i] = reference;
       }
     }
-    final var loadedPages = pageReader.read(references, resourceConfig);
+    final Page[] loadedPages;
+    try {
+      loadedPages = pageReader.read(references, resourceConfig);
+    } catch (final RuntimeException failure) {
+      throw nameUnreadable(references, failure);
+    }
     final OverflowPage[] pages = new OverflowPage[offsets.length];
     for (int i = 0; i < loadedPages.length; i++) {
       final var loadedPage = loadedPages[i];
@@ -1115,11 +1273,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         continue;
       }
       if (!(loadedPage instanceof OverflowPage segmentPage)) {
-        final SirixIOException dangling =
-            new SirixIOException("Side-map overflow reference (offset key " + offsets[i] + ") resolved to "
-                + loadedPage.getClass().getSimpleName() + " — dangling or corrupted side-map reference.");
-        retireUnadoptedPages(loadedPages, 0, dangling);
-        throw dangling;
+        final SirixIOException foreign = foreignKind(references[i], loadedPage, "an overflow page");
+        retireUnadoptedPages(loadedPages, 0, foreign);
+        throw foreign;
       }
       pages[i] = segmentPage;
     }
@@ -1408,7 +1564,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       closeCurrentPageGuard();
       // Adopts the guard taken above rather than acquiring a fresh one, so there is no instant in
       // which this page is held by nobody.
-      guardedPage = page;
+      holdPageGuard(page);
     }
   }
 
@@ -1923,29 +2079,42 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /** Read a page, or take it if it is the one that {@link #getRecordPageRegionsOnly} has read already. */
-  private @Nullable Page readOrTakeRows(final PageReference reference) {
-    final KeyValueLeafPage rows = rowsInHand;
-    if (rows != null && keyOfRowsInHand == reference.getKey()) {
-      rowsInHand = null;
-      return rows;
+  private KeyValueLeafPage readOrTakeRows(final PageReference reference) {
+    if (rowsInHand != null && keyOfRowsInHand == reference.getKey()) {
+      final KeyValueLeafPage rows = takeRowsInHand();
+      if (rows != null) {
+        return rows;
+      }
     }
-    return pageReader.read(reference, resourceConfig);
+    return readRecordPage(reference);
+  }
+
+  /** A session may close this reader on another thread: one exchange decides who has the page. */
+  private @Nullable KeyValueLeafPage takeRowsInHand() {
+    return rowsInHand == null
+        ? null
+        : (KeyValueLeafPage) ROWS_IN_HAND_VH.getAndSet(this, (KeyValueLeafPage) null);
   }
 
   /** Give back a page of rows that nobody came for. */
   private void dropRowsInHand() {
-    final KeyValueLeafPage rows = rowsInHand;
+    final KeyValueLeafPage rows = (KeyValueLeafPage) ROWS_IN_HAND_VH.getAndSet(this, (KeyValueLeafPage) null);
     if (rows != null) {
-      rowsInHand = null;
       rows.close();
     }
   }
 
   private @Nullable RegionsOnlyPage readRegionsOrKeepRows(final PageReference reference, final int regionKindMask,
       final int regionDeferMask) {
-    dropRowsInHand();
+    if (rowsInHand != null) {
+      dropRowsInHand();
+    }
     keyOfRowsInHand = reference.getKey();
-    return pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, regionDeferMask, keepRows);
+    try {
+      return pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, regionDeferMask, keepRows);
+    } catch (final RuntimeException failure) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), failure);
+    }
   }
 
   /**
@@ -1966,7 +2135,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         recordPage.close();
         throw failure;
       }
-      recordPage.openRows(table);
+      try {
+        recordPage.openRows(table);
+      } catch (final RuntimeException damaged) {
+        throw UnreadablePage.named(resourceConfig, reference.getKey(), damaged);
+      }
     }
     return recordPage;
   }
@@ -2023,9 +2196,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           "Revision is outside the tool view");
     }
     if (trxIntentLog == null) {
-      final Cache<RevisionRootPageCacheKey, RevisionRootPage> cache = resourceBufferManager.getRevisionRootPageCache();
-      final var cacheKey = new RevisionRootPageCacheKey(databaseId, resourceId, revisionKey);
-      return cache.get(cacheKey, (_, _) -> pageReader.readRevisionRootPage(revisionKey, resourceConfig));
+      return loadCommittedRoot(revisionKey);
     } else {
       if (revisionKey == 0 && uberPage.getRevisionRootReference() != null) {
         final var revisionRootPageReference = uberPage.getRevisionRootReference();
@@ -2033,8 +2204,28 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         assert pageContainer != null;
         return (RevisionRootPage) pageContainer.getModified();
       }
-      return pageReader.readRevisionRootPage(revisionKey, resourceConfig);
+      return readRevisionRootPage(revisionKey);
     }
+  }
+
+  private RevisionRootPage readRevisionRootPage(final int revision) {
+    try {
+      return pageReader.readRevisionRootPage(revision, resourceConfig);
+    } catch (final RuntimeException failure) {
+      final long offset;
+      try {
+        offset = pageReader.getRevisionFileData(revision).offset();
+      } catch (final RuntimeException noSuchRecord) {
+        throw failure; // the record of the revision is at fault, not a page
+      }
+      throw UnreadablePage.named(resourceConfig, offset, failure);
+    }
+  }
+
+  private RevisionRootPage loadCommittedRoot(final int revision) {
+    final Cache<RevisionRootPageCacheKey, RevisionRootPage> cache = resourceBufferManager.getRevisionRootPageCache();
+    final var cacheKey = new RevisionRootPageCacheKey(databaseId, resourceId, revision);
+    return cache.get(cacheKey, (_, _) -> readRevisionRootPage(revision));
   }
 
   @Override
@@ -2188,9 +2379,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return swizzled;
     }
     final PageReference cacheKey = reference.revisionCacheKey(cacheRevision);
-    final Page page = resourceBufferManager.getPageCache().get(cacheKey, (_, _) -> {
-      return pageReader.read(reference, resourceConfig);
-    });
+    final Page page = resourceBufferManager.getPageCache().get(cacheKey, (_, _) -> readPage(reference));
     reference.setPage(page);
     return page;
   }
@@ -2330,7 +2519,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // that gives a guard has its records, see acquireOrLoadDocumentPage.
       closeCurrentPageGuard();
       if (page.tryAcquireGuard()) {
-        guardedPage = page;
+        holdPageGuard(page);
         return new PageReferenceToPage(pathSummaryRecordPage.pageReference, page);
       }
       pathSummaryRecordPage = null;
@@ -2353,7 +2542,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
       closeCurrentPageGuard();
       if (page.tryAcquireGuard()) {
-        guardedPage = page;
+        holdPageGuard(page);
         return new PageReferenceToPage(cachedPage.pageReference, page);
       }
       // The refused page stays remembered until the page found below takes its place. It is refused
@@ -2432,12 +2621,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       resourceBufferManager.getRecordPageCache().put(pageReferenceToRecordPage, loadedPage);
     }
 
-    closeCurrentPageGuard();
     if (!loadedPage.acquireGuard()) {
       throw new IllegalStateException("Cannot guard page " + loadedPage.getPageKey()
           + ": page is orphaned or closed (revision " + loadedPage.getRevision() + ")");
     }
-    guardedPage = loadedPage;
+    holdPageGuard(loadedPage);
 
     if (indexLogKey.getIndexType() == IndexType.PATH_SUMMARY && trxIntentLog != null) {
       if (bypassLoadedPathSummaryPages == null) {
@@ -2590,7 +2778,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // usable on a resident page. Falling through instead reads the committed image, which has
       // the columns.
       if (regions != null && !regions.isEmpty() && satisfies(regions, regionKindMask)) {
-        final RegionsOnlyPage served = serveFromCached(cached, indexLogKey.getRecordPageKey(), regions);
+        final RegionsOnlyPage served = serveFromCached(cached, indexLogKey.getRecordPageKey(), regions, regionKindMask);
         if (served != null) {
           return served;
         }
@@ -2619,7 +2807,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         cached.ensureRegionsFor(regionKindMask);
         final RegionTable derived = cached.getRegionTable();
         if (derived != null && !derived.isEmpty() && satisfies(derived, regionKindMask)) {
-          final RegionsOnlyPage served = serveFromCached(cached, indexLogKey.getRecordPageKey(), derived);
+          final RegionsOnlyPage served =
+              serveFromCached(cached, indexLogKey.getRecordPageKey(), derived, regionKindMask);
           if (served != null) {
             return served;
           }
@@ -2632,7 +2821,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     final RegionsOnlyPage page = readRegionsOrKeepRows(reference, regionKindMask, regionDeferMask);
     requireChecksumsOfHead(reference, page);
-    requireRequestedColumns(indexLogKey, page);
+    requireRequestedColumns(indexLogKey, reference, page);
     if (page != null && !page.hasCompleteColumnCoverage()) {
       page.close();
       return null;
@@ -2658,7 +2847,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * already fresh and never null, which is why it is passed through without another defensive clone.
    */
   private static @Nullable RegionsOnlyPage serveFromCached(final KeyValueLeafPage cached, final long recordPageKey,
-      final RegionTable regions) {
+      final RegionTable regions, final int regionKindMask) {
     // Overflow values are absent from PAX. Returning the resident table would either miss a value
     // that matches the predicate or resurrect an older inline value during fragment merging.
     if (!cached.getReferencesMap().isEmpty()) {
@@ -2676,9 +2865,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final int revision = cached.getRevision();
       final int populatedCount = cached.getCachedPopulatedCount();
       final long fsstSymbolTableId = cached.getFsstSymbolTableId();
+      final boolean valueKindsRead = cached.readValueKinds(regions, regionKindMask);
       VarHandle.fullFence();
       if (cached.isClosed()) {
         return null; // mid-close: the snapshot may be of recycled memory — the fallback serves
+      }
+      if (valueKindsRead) {
+        KeyValueLeafPage.noteValueKinds(regions);
       }
       final RegionsOnlyPage served =
           new RegionsOnlyPage(recordPageKey, revision, populatedCount, fsstSymbolTableId, regions, slotBitmap, true);
@@ -2773,9 +2966,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
             ? reference
             : fragmentRefs[i - 1];
         final RegionsOnlyPage fragment = readRegionsOrKeepRows(fragmentReference, regionKindMask, 0);
-        final KeyValueLeafPage rows = rowsInHand;
+        final KeyValueLeafPage rows = takeRowsInHand();
         if (rows != null) {
-          rowsInHand = null;
           if (i == 0) {
             takeChecksums(fragmentRefs, requireChecksumsOfHead(reference, rows).getOlderFragmentChecksums());
           }
@@ -2803,7 +2995,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           }
         }
       }
-      requireRequestedColumns(indexLogKey, fragments[0]);
+      requireRequestedColumns(indexLogKey, reference, fragments[0]);
       return fragments;
     } catch (final RuntimeException | Error failure) {
       try {
@@ -2860,7 +3052,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /** Refuse the columns of a head whose checksum list is not the one of its reference (FMT-249). */
-  private static void requireChecksumsOfHead(final PageReference reference, final @Nullable RegionsOnlyPage head) {
+  private void requireChecksumsOfHead(final PageReference reference, final @Nullable RegionsOnlyPage head) {
     if (head == null) {
       return;
     }
@@ -2868,19 +3060,29 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       OlderFragmentChecksums.requireOfHead(reference, head.olderFragmentChecksumCount());
     } catch (final RuntimeException refused) {
       head.close();
-      throw refused;
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), refused);
+    }
+  }
+
+  /**
+   * {@link OlderFragmentChecksums#requireOfHead}, with a refusal that names the resource (FMT-248).
+   */
+  private void requireChecksumList(final PageReference reference, final long @Nullable [] checksums) {
+    try {
+      OlderFragmentChecksums.requireOfHead(reference, checksums);
+    } catch (final SirixCorruptionException refused) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), refused);
     }
   }
 
   /** Refuse a freshly read head whose checksum list is not the one of its reference (FMT-249). */
-  private static @Nullable KeyValueLeafPage requireChecksumsOfHead(final PageReference reference,
-      final @Nullable Page head) {
-    final KeyValueLeafPage page = (KeyValueLeafPage) head;
+  private @Nullable KeyValueLeafPage requireChecksumsOfHead(final PageReference reference,
+      final @Nullable KeyValueLeafPage page) {
     if (page == null) {
       return null;
     }
     try {
-      OlderFragmentChecksums.requireOfHead(reference, page.getOlderFragmentChecksums());
+      requireChecksumList(reference, page.getOlderFragmentChecksums());
     } catch (final RuntimeException refused) {
       page.close();
       throw refused;
@@ -3124,8 +3326,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final KeyValueLeafPage page = loadAndGuardRecordPage(pageReferenceToRecordPage,
         indexLogKey.getRecordPageKey(), indexLogKey.getIndexType(), pointLookup);
     if (page != null) {
-      closeCurrentPageGuard();
-      guardedPage = page;
+      holdPageGuard(page);
     }
     return page;
   }
@@ -3160,14 +3361,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // page another thread is already loading is never loaded twice with two different policies:
       // whoever wins the lock decides, and the loser reads whatever that produced. Both answers are
       // correct; they differ only in when the records get expanded.
-      KeyValueLeafPage page =
-          resourceBufferManager.getRecordPageCache()
-                               .getOrLoadAndGuard(pageReferenceToRecordPage, pointLookup
-                                   ? ref -> opened(requireChecksumsOfHead(ref, pageReader.readRecordPageLazily(ref, config)), ref)
-                                   : ref -> opened(requireChecksumsOfHead(ref, readOrTakeRows(ref)), ref));
+      KeyValueLeafPage page = resourceBufferManager.getRecordPageCache()
+                                                   .getOrLoadAndGuard(pageReferenceToRecordPage, pointLookup
+                                                       ? ref -> opened(requireChecksumsOfHead(ref, readRecordPageLazily(ref)), ref)
+                                                       : ref -> opened(requireChecksumsOfHead(ref, readOrTakeRows(ref)), ref));
 
       if (page != null) {
-        requireRequestedPage(recordPageKey, indexType, page);
+        requireRequestedPage(recordPageKey, indexType, pageReferenceToRecordPage, page);
         pageReferenceToRecordPage.setPage(page);
       }
       return page;
@@ -3185,7 +3385,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
                                  ref -> (KeyValueLeafPage) loadDataPageFromDurableStorageAndCombinePageFragments(ref));
 
     if (page != null) {
-      requireRequestedPage(recordPageKey, indexType, page);
+      requireRequestedPage(recordPageKey, indexType, pageReferenceToRecordPage, page);
       pageReferenceToRecordPage.setPage(page);
     }
     return page;
@@ -3195,30 +3395,34 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * FMT-245: the page behind a reference is the one the path to it stands for. Two integer
    * comparisons for each page a transaction resolves.
    *
+   * @param requested what the path stands for
+   * @param reference the reference the page was read through
    * @param page the page, guarded by this call's caller; the guard is released before a refusal
    */
-  private static void requireRequestedPage(final long recordPageKey, final IndexType indexType,
+  private void requireRequestedPage(final long recordPageKey, final IndexType indexType, final PageReference reference,
       final KeyValueLeafPage page) {
     if (page.getPageKey() != recordPageKey || page.getIndexType() != indexType) {
-      final SirixIOException refusal = foreignPage(recordPageKey, indexType, page.getIndexType(), page.getPageKey());
+      final SirixIOException refusal =
+          foreignPage(recordPageKey, indexType, reference, page.getIndexType(), page.getPageKey());
       releaseFragmentGuardAfterFailure(page, refusal);
       throw refusal;
     }
   }
 
   /** FMT-245 for a page read without its records; columns are decoded from document pages alone. */
-  private static void requireRequestedColumns(final IndexLogKey requested, final @Nullable RegionsOnlyPage page) {
+  private void requireRequestedColumns(final IndexLogKey requested, final PageReference reference,
+      final @Nullable RegionsOnlyPage page) {
     if (page != null && page.getPageKey() != requested.getRecordPageKey()) {
       final long found = page.getPageKey();
       page.close();
-      throw foreignPage(requested.getRecordPageKey(), requested.getIndexType(), IndexType.DOCUMENT, found);
+      throw foreignPage(requested.getRecordPageKey(), requested.getIndexType(), reference, IndexType.DOCUMENT, found);
     }
   }
 
-  private static SirixIOException foreignPage(final long recordPageKey, final IndexType indexType,
+  private SirixIOException foreignPage(final long recordPageKey, final IndexType indexType, final PageReference reference,
       final IndexType foundType, final long foundKey) {
-    return new SirixIOException("Expected record page " + recordPageKey + " of index type " + indexType
-        + " but found record page " + foundKey + " of index type " + foundType);
+    return UnreadablePage.failure(resourceConfig, reference.getKey(), "Expected record page " + recordPageKey
+        + " of index type " + indexType + " but found record page " + foundKey + " of index type " + foundType, null);
   }
 
   private void setMostRecentlyReadRecordPage(IndexLogKey indexLogKey, PageReference pageReference,
@@ -3393,7 +3597,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final KeyValueLeafPage latestPage = readOwnedRecordPage(pageReference);
       pages.add(latestPage);
       final long[] olderFragmentChecksums = latestPage.getOlderFragmentChecksums();
-      OlderFragmentChecksums.requireOfHead(pageReference, olderFragmentChecksums);
+      requireChecksumList(pageReference, olderFragmentChecksums);
       if (resourceConfig.versioningType != VersioningType.FULL && latestPage.size() != Constants.NDP_NODE_COUNT) {
         readOwnedFragmentChain(pageReference.getPageFragments(), olderFragmentChecksums, pages);
         pages.subList(1, pages.size()).sort(Comparator.comparingInt(KeyValuePage<DataRecord>::getRevision).reversed());
@@ -3468,8 +3672,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     try {
       for (; handed < count; handed++) {
         if (!(loaded[handed] instanceof KeyValueLeafPage recordPage)) {
-          throw new SirixIOException(
-              "Durable key " + references[handed].getKey() + " does not reference a record page");
+          throw foreignKind(references[handed], loaded[handed], "a record page");
         }
         pages.add(recordPage);
       }
@@ -3518,16 +3721,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // eagerly is refused outright — no reader is reachable from deserialization, so its values cannot
     // be produced — and this route is one of the three a document page arrives through. The gate is
     // one check of the value page reference; see documentPagesUseTheTrieLane.
-    final Page page = documentPagesUseTheTrieLane()
-        ? pageReader.readRecordPageLazily(directReference, resourceConfig)
-        : pageReader.read(directReference, resourceConfig);
-    if (!(page instanceof KeyValueLeafPage recordPage)) {
-      if (page != null) {
-        page.close();
-      }
-      throw new SirixIOException("Durable key " + sourceReference.getKey() + " does not reference a record page");
-    }
-    return opened(recordPage, directReference);
+    return opened(documentPagesUseTheTrieLane()
+        ? readRecordPageLazily(directReference)
+        : readRecordPage(directReference), directReference);
   }
 
   @Nullable
@@ -3557,8 +3753,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final PageReference overflowReference = page.getPageReference(recordKey);
       if (isReadableOverflowReference(overflowReference)) {
         final byte[] data = readOverflowPage(overflowReference, page, recordKey).getDataBytes();
-        requireStoredForm(MemorySegment.ofArray(data), recordKey);
-        record = deserializeDetachedRecord(data, recordKey, offset, page);
+        try {
+          requireStoredForm(MemorySegment.ofArray(data), recordKey);
+          record = deserializeDetachedRecord(data, recordKey, offset, page);
+        } catch (final RuntimeException undecodable) {
+          throw UnreadablePage.named(resourceConfig, overflowReference.getKey(), undecodable);
+        }
       }
     }
     if (record == null) {
@@ -3603,12 +3803,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
         // tryAcquireGuard is atomic with close(): split acquire + isClosed
         // races under severe-pressure eviction.
-        closeCurrentPageGuard();
+        // Before the previous guard is given back, so that one exchange does for both.
         if (!kvLeafPage.tryAcquireGuard()) {
+          closeCurrentPageGuard();
           pageReferenceToRecordPage.setPage(null);
           return null;
         }
-        guardedPage = kvLeafPage;
+        holdPageGuard(kvLeafPage);
       }
       return page;
     }
@@ -3671,7 +3872,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
       if (page != null && !page.isClosed()) {
         try {
-          OlderFragmentChecksums.requireOfHead(pageReference, page.getOlderFragmentChecksums());
+          requireChecksumList(pageReference, page.getOlderFragmentChecksums());
           page.refuseUnresolvedGlobalTags(
               "the FULL-versioning fragment load, which may run under the record-page cache's load lock");
           page.ensureAllChunks();
@@ -3708,14 +3909,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Load first fragment atomically with guard
     KeyValueLeafPage page = resourceBufferManager.getRecordPageFragmentCache()
                                                  .getOrLoadAndGuard(pageReferenceWithKey,
-                                                     key -> opened(pageReader.read(key, resourceConfig), key));
+                                                     key -> opened(readRecordPage(key), key));
 
     assert page != null && !page.isClosed();
     pages.add(page);
 
     try {
       final long[] olderFragmentChecksums = page.getOlderFragmentChecksums();
-      OlderFragmentChecksums.requireOfHead(pageReference, olderFragmentChecksums);
+      requireChecksumList(pageReference, olderFragmentChecksums);
       if (originalPageFragments.isEmpty() || page.size() == Constants.NDP_NODE_COUNT) {
         page.refuseUnresolvedGlobalTags(
             "the single-fragment load, which may run under the record-page cache's load lock");
@@ -3870,7 +4071,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       for (; adopted < missCount; adopted++) {
         final Page loadedPage = loaded[adopted];
         if (!(loadedPage instanceof KeyValueLeafPage fragment)) {
-          throw new SirixIOException("Fragment key " + misses[adopted].getKey() + " does not reference a record page");
+          throw foreignKind(misses[adopted], loadedPage, "a record page");
         }
         assert missKeys[adopted].revision() == fragment.getRevision()
             : "Revision mismatch: key=" + missKeys[adopted].revision() + ", page=" + fragment.getRevision();
@@ -3919,7 +4120,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * per reference, input-aligned.
    */
   private Page[] readDurableBatch(final PageReference[] references) {
-    return readDurableBatch(references, false);
+    return readNamedBatch(references, false);
+  }
+
+  /**
+   * {@link #readDurableBatch(PageReference[], boolean)}, naming the page a failed batch cannot read.
+   */
+  private Page[] readNamedBatch(final PageReference[] references, final boolean hotFragments) {
+    try {
+      return readDurableBatch(references, hotFragments);
+    } catch (final RuntimeException failure) {
+      throw nameUnreadable(references, failure);
+    }
   }
 
   private Page[] readDurableBatch(final PageReference[] references, final boolean hotFragments) {
@@ -3946,7 +4158,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final Page[] pages = new Page[references.length];
     try {
       for (int i = 0; i < references.length; i++) {
-        pages[i] = pageReader.read(references[i], resourceConfig);
+        pages[i] = readPage(references[i]);
       }
     } catch (final RuntimeException | Error failure) {
       retireUnadoptedPages(pages, 0, failure);
@@ -4059,7 +4271,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case CAS, PATH -> throw new IllegalArgumentException(indexType + " secondary indexes use HOT storage");
       case NAME -> getNamePage(revisionRoot).getNameDictionaryReference(databaseType(), index);
       case PATH_SUMMARY -> getPathSummaryPage(revisionRoot).getIndirectPageReference(index);
-      case VECTOR -> getVectorPage(revisionRoot).getIndirectPageReference(index);
+      case VECTOR -> hasVectorPage(revisionRoot)
+          ? getVectorPage(revisionRoot).getIndirectPageReference(index)
+          : null;
       case VALUE -> {
         final ValuePage valuePage = getValuePage(revisionRoot);
         yield valuePage == null
@@ -4073,6 +4287,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     };
   }
 
+  /** The page with the roots of the vector indexes is written with the first index of a resource. */
+  private static boolean hasVectorPage(final RevisionRootPage revisionRoot) {
+    final PageReference reference = requireNonNull(revisionRoot.getVectorPageReference());
+    return reference.getKey() != Constants.NULL_ID_LONG || reference.getLogKey() != Constants.NULL_ID_INT;
+  }
+
   /**
    * Dereference indirect page reference.
    *
@@ -4083,7 +4303,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   @Override
   public IndirectPage dereferenceIndirectPageReference(final PageReference reference) {
-    return (IndirectPage) loadPage(reference);
+    try {
+      return (IndirectPage) loadPage(reference);
+    } catch (final ClassCastException foreignKind) {
+      throw UnreadablePage.named(resourceConfig, reference.getKey(), foreignKind);
+    }
   }
 
   /**
@@ -4184,13 +4408,31 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * Package-private to allow NodeStorageEngineWriter to release guards before TIL operations.
    */
   void closeCurrentPageGuard() {
-    final KeyValueLeafPage page = guardedPage;
+    // One exchange decides whether this thread or a session close on another one gives the guard back.
+    final KeyValueLeafPage page = guardedPage == null
+        ? null
+        : (KeyValueLeafPage) GUARDED_PAGE_VH.getAndSet(this, (KeyValueLeafPage) null);
     if (page != null) {
-      // Cleared first and unconditionally: a page left here after a failed release would be reported
-      // as guarded by getCurrentPage(), right up until the sweeper frees it.
-      guardedPage = null;
       guardedRows = null;
       PageGuard.release(page);
+    }
+  }
+
+  /**
+   * Hold the guard that the caller has on the page that is read next, and give the previous one back. A session may call
+   * {@link #close()} on another thread; it sets its latch before it takes the guard, and this method
+   * stores the guard before it looks at the latch. So at least one of them gives it back. The
+   * exchange is the fence between the two.
+   */
+  private void holdPageGuard(final KeyValueLeafPage page) {
+    final KeyValueLeafPage previous = (KeyValueLeafPage) GUARDED_PAGE_VH.getAndSet(this, page);
+    guardedRows = null;
+    if (previous != null) {
+      PageGuard.release(previous);
+    }
+    if (closeInitiated != 0) {
+      closeCurrentPageGuard();
+      throw new IllegalStateException("Transaction is already closed.");
     }
   }
 
@@ -4207,23 +4449,27 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /**
    * Leave the guard on {@link #getCurrentPage()} to the caller, who keeps the record read from it and
    * MUST release the guard with {@link PageGuard#release}. This reader holds no page afterwards.
+   *
+   * @return {@code false} if there is no guard to take over, because a session was closed on another thread
    */
-  public void handOverCurrentPageGuard() {
-    guardedPage = null;
+  public boolean handOverCurrentPageGuard() {
     guardedRows = null;
+    return GUARDED_PAGE_VH.getAndSet(this, (KeyValueLeafPage) null) != null;
   }
 
   @Override
   public RecordPageGuard preserveRecordPageGuard() {
     assertNotClosed();
-    final KeyValueLeafPage saved = guardedPage;
-    guardedPage = null;
+    final KeyValueLeafPage saved = (KeyValueLeafPage) GUARDED_PAGE_VH.getAndSet(this, (KeyValueLeafPage) null);
     guardedRows = null;
     return () -> {
       try {
         closeCurrentPageGuard();
       } finally {
-        guardedPage = saved;
+        GUARDED_PAGE_VH.setVolatile(this, saved);
+        if (closeInitiated != 0) { // as holdPageGuard, but nothing is read next, so nothing is refused
+          closeCurrentPageGuard();
+        }
       }
     };
   }
@@ -4234,8 +4480,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return;
     }
     if (!isClosed) {
-      // Close current page guard
-      closeCurrentPageGuard();
+      // Unconditional, because a plain look at the field could come before the latch is set.
+      final KeyValueLeafPage guarded = (KeyValueLeafPage) GUARDED_PAGE_VH.getAndSet(this, (KeyValueLeafPage) null);
+      guardedRows = null;
+      if (guarded != null) {
+        PageGuard.release(guarded);
+      }
       dropRowsInHand();
 
       // Deregister from epoch tracker (allow eviction of pages from this revision)
@@ -4335,6 +4585,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   public int getRevisionNumber() {
     assertNotClosed();
     return rootPage.getRevision();
+  }
+
+  /**
+   * The revision this reader was opened for. Unlike {@link #getRevisionNumber()} it can be asked of a
+   * reader that another thread is closing.
+   */
+  public int getOpenedRevision() {
+    return revisionNumber;
   }
 
   @Override
@@ -4445,10 +4703,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return cached;
     }
 
-    final Page loadedPage = pageReader.read(rootRef, resourceConfig);
-    return loadedPage instanceof HOTLeafPage hotLeaf
-        ? loadHOTLeafPageWithVersioning(rootRef, cacheKey, rootRef, hotLeaf)
-        : null;
+    final Page loadedPage = readPage(rootRef);
+    if (loadedPage instanceof HOTLeafPage hotLeaf) {
+      return loadHOTLeafPageWithVersioning(rootRef, cacheKey, rootRef, hotLeaf);
+    }
+    if (loadedPage instanceof HOTIndirectPage) {
+      return null; // the root is not a leaf
+    }
+    throw wrongKind(rootRef, loadedPage, "a HOT page");
   }
 
   /**
@@ -4485,7 +4747,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     if (versioningType == VersioningType.FULL) {
       try {
-        OlderFragmentChecksums.requireOfHead(chainRef, firstPage.getOlderFragmentChecksums());
+        requireChecksumList(chainRef, firstPage.getOlderFragmentChecksums());
       } catch (final RuntimeException refused) {
         retireUnadoptedPage(firstPage, refused);
         throw refused;
@@ -4724,26 +4986,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param chainRef the index-root reference carrying the prior-fragment chain
    * @return the window, newest first, of exactly {@code 1 + chainRef.getPageFragments().size()}
    *         fragments; empty only when {@code chainRef} has no durable key yet
-   * @throws SirixIOException if any fragment cannot be read, or resolves to something that is not a
-   *         {@link HOTLeafPage}
+   * @throws SirixIOException naming the page (FMT-248) if a fragment cannot be read, is not a
+   *         {@link HOTLeafPage}, or carries another revision
    */
   @Override
   public List<HOTLeafPage> loadHOTLeafFragments(final PageReference chainRef) {
     if (chainRef.getKey() < 0) {
       return List.of(); // nothing written yet — genuinely no prior fragment to carry forward
     }
-    final Page first = pageReader.read(chainRef, resourceConfig);
+    final Page first = readPage(chainRef);
     if (!(first instanceof HOTLeafPage firstPage)) {
-      // Close it: a non-leaf page here is a corrupt or mis-swizzled offset, and dropping the
-      // instance would leak its off-heap frame on the way out.
-      if (first != null) {
-        first.close();
-      }
-      throw new SirixIOException("HOT fragment window head at key " + chainRef.getKey() + " is not a HOTLeafPage but "
-          + (first == null
-              ? "null"
-              : first.getClass().getSimpleName())
-          + " — refusing to carry forward from an unreadable window");
+      // A corrupt or mis-swizzled offset: refuse to carry forward from an unreadable window.
+      throw wrongKind(chainRef, first, "a HOT leaf page");
     }
     return loadHOTPageFragments(chainRef, firstPage);
   }
@@ -4756,7 +5010,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     try {
       final long[] checksums = firstPage.getOlderFragmentChecksums();
-      OlderFragmentChecksums.requireOfHead(chainRef, checksums);
+      requireChecksumList(chainRef, checksums);
       if (pageFragments.isEmpty()) {
         return fragments;
       }
@@ -4836,7 +5090,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param pageFragments the chain keys, newest first
    * @param checksums the list of the newest fragment: one checksum for each of {@code pageFragments}
    * @param fragments the cleanup-owned window; element 0 is the caller's first page
-   * @throws SirixIOException when a fragment is absent, not a HOT leaf, or carries another revision
+   * @throws SirixIOException naming the page (FMT-248) when a fragment is absent, not a HOT leaf, or
+   *         carries another revision
    */
   // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
   // Splitting it changes what the compiler inlines there.
@@ -4873,7 +5128,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         final PageReference[] batch = missCount == misses.length
             ? misses
             : Arrays.copyOf(misses, missCount);
-        final Page[] loaded = readDurableBatch(batch, true);
+        final Page[] loaded = readNamedBatch(batch, true);
         for (int m = 0; m < missCount; m++) {
           final Page page = loaded[m];
           loaded[m] = null; // ownership moves to the adoption below
@@ -4913,13 +5168,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // A SHORT window is worse than none: carryForwardAgingHOTEntries takes the LAST element as
         // the fragment about to age out, so a skipped fragment silently re-points that at the
         // wrong one — carrying entries that are not aging and losing the ones that are.
-        throw new SirixIOException("HOT fragment at key " + fragmentKey.key()
-            + " is absent or not a HOTLeafPage — the versioning window is incomplete");
+        throw UnreadablePage.failure(resourceConfig, fragmentKey.key(),
+            "expected a HOT leaf page; without it the versioning window is incomplete", null);
       }
       final int physicalRevision = hotFragment.getRevision();
       if (fragmentKey.revision() != physicalRevision) {
-        throw new SirixIOException("HOT fragment revision mismatch at key " + fragmentKey.key() + ": metadata revision="
-            + fragmentKey.revision() + ", physical header revision=" + physicalRevision);
+        throw UnreadablePage.failure(resourceConfig, fragmentKey.key(),
+            "HOT fragment revision mismatch: metadata revision=" + fragmentKey.revision()
+                + ", physical header revision=" + physicalRevision,
+            null);
       }
     }
   }
@@ -4993,6 +5250,27 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     for (int k = from; k < loaded.length; k++) {
       retireOwnedPage(loaded[k], primary);
     }
+  }
+
+  /**
+   * The failure of a batch read, naming its first unreadable page. A batch fails as a whole, so each
+   * page is read again on its own; that happens only after a failure.
+   */
+  private RuntimeException nameUnreadable(final PageReference[] references, final RuntimeException failure) {
+    if (UnreadablePage.isNamed(failure)) {
+      return failure;
+    }
+    for (final PageReference reference : references) {
+      if (reference == null || reference.getKey() == Constants.NULL_ID_LONG) {
+        continue;
+      }
+      try {
+        retireUnadoptedPage(readPage(reference), failure);
+      } catch (final RuntimeException unreadable) {
+        return unreadable;
+      }
+    }
+    return failure;
   }
 
   /**
@@ -5188,8 +5466,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (scope != null) {
           scope.discardImage();
         }
-        final HOTProjectionRead selected =
-            pageReader.readHOTProjectionEntry(reference, resourceConfig, key, sideReferenceKey, retainImage);
+        final HOTProjectionRead selected;
+        try {
+          selected = pageReader.readHOTProjectionEntry(reference, resourceConfig, key, sideReferenceKey, retainImage);
+        } catch (final RuntimeException failure) {
+          throw UnreadablePage.named(resourceConfig, reference.getKey(), failure);
+        }
         if (selected != null) {
           if (selected.indirect() != null) {
             reference.setPage(selected.indirect());
@@ -5213,7 +5495,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       if (loaded instanceof HOTIndirectPage) {
         return null;
       }
-      throw new SirixIOException("Projection point route at key " + reference.getKey() + " is not a HOT page");
+      throw wrongKind(reference, loaded, "a HOT page");
     }
     return readVersionedHOTProjectionEntry(reference, canonicalKey, key, sideReferenceKey, intent, scope);
   }
@@ -5281,7 +5563,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     int visited = 1;
     try {
       final long[] checksums = fragment.getOlderFragmentChecksums();
-      OlderFragmentChecksums.requireOfHead(reference, checksums);
+      requireChecksumList(reference, checksums);
       final IndexType indexType = fragment.getIndexType();
       if (!indexType.hasOpaqueValues()) {
         throw new IllegalArgumentException("Slot read requires a leaf of opaque values, not " + indexType);
@@ -5315,7 +5597,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
         visited++;
         if (fragment.getRevision() != next.revision() || fragment.getIndexType() != indexType) {
-          throw new SirixIOException("Invalid " + indexType + " fragment header at key " + next.key());
+          throw UnreadablePage.failure(resourceConfig, next.key(), "invalid header of a " + indexType + " fragment",
+              null);
         }
       }
     } finally {
@@ -5354,16 +5637,21 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (!allowIndirectHead) {
       ownedKey.copyHashFrom(readReference);
     }
-    final Page loaded = pageReader.readHOTLeafFragment(allowIndirectHead
-        ? readReference
-        : ownedKey, resourceConfig, committedExtent);
+    final Page loaded;
+    try {
+      loaded = pageReader.readHOTLeafFragment(allowIndirectHead
+          ? readReference
+          : ownedKey, resourceConfig, committedExtent);
+    } catch (final RuntimeException failure) {
+      throw UnreadablePage.named(resourceConfig, readReference.getKey(), failure);
+    }
     if (allowIndirectHead && loaded instanceof HOTIndirectPage) {
       readReference.setPage(loaded);
       return null;
     }
     final HOTLeafPage fragment = adoptChainFragment(cache, ownedKey, loaded);
     if (fragment == null) {
-      throw new SirixIOException("Projection fragment at key " + readReference.getKey() + " is not a HOT leaf");
+      throw foreignKind(readReference, loaded, "a HOT leaf page");
     }
     return fragment;
   }
@@ -5441,7 +5729,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
       if (loadedPage == null) {
-        loadedPage = pageReader.read(reference, resourceConfig);
+        loadedPage = readPage(reference);
       }
 
       if (loadedPage instanceof HOTIndirectPage) {
@@ -5452,6 +5740,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       if (loadedPage instanceof HOTLeafPage hotLeaf) {
         return loadHOTLeafPageWithVersioning(reference, canonicalKey, reference, hotLeaf, retainLeafGuard);
       }
+      throw wrongKind(reference, loadedPage, "a HOT page");
     }
 
     return null;

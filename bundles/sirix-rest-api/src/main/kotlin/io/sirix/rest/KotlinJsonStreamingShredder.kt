@@ -116,7 +116,7 @@ class KotlinJsonStreamingShredder(
     /**
      * Async Future-based implementation for REST API usage.
      * Handlers are set up immediately (synchronously on current thread).
-     * Consumer processes events on worker thread via executeBlocking.
+     * Consumer processes events on a thread of Dispatchers.IO.
      * Returns a Future that completes when all events are processed.
      */
     private fun callAsyncFuture(): io.vertx.core.Future<Int> {
@@ -145,11 +145,12 @@ class KotlinJsonStreamingShredder(
         debugLog("F", "producer_setup_complete") { mapOf("handlersAttached" to true) }
         // #endregion
 
-        // Start consumer on worker thread using vertx.executeBlocking
+        // Start the consumer on a thread that no request waiting for a writer occupies (REST-226):
+        // the import may hold what such a request waits for, and needs this thread to finish.
         // #region agent log
-        debugLog("G", "executeBlocking_called") { mapOf("setup" to true) }
+        debugLog("G", "consumer_dispatched") { mapOf("setup" to true) }
         // #endregion
-        vertx!!.executeBlocking {
+        Dispatchers.IO.asExecutor().execute {
             // #region agent log
             debugLog("G", "consumer_blocking_start") { mapOf("thread" to Thread.currentThread().name) }
             // #endregion
@@ -165,15 +166,12 @@ class KotlinJsonStreamingShredder(
                 // Disable bulk insert mode after all events are processed
                 // Bulk mode maintains hashes incrementally for each insert.
                 internalTrx.setBulkInsertion(false)
+                promise.complete(revision)
             } catch (e: Throwable) {
                 // Ensure bulk insert is disabled even on error
                 try { internalTrx.setBulkInsertion(false) } catch (_: Exception) {}
-                throw e
+                promise.fail(e)
             }
-        }.onSuccess {
-            promise.complete(revision)
-        }.onFailure { e ->
-            promise.fail(e)
         }
 
         return promise.future()
@@ -441,6 +439,18 @@ class KotlinJsonStreamingShredder(
         var pendingKeyValue: KeyValue? = null
         var pendingEndEventType: JsonEventType? = null
 
+        // The events that are ready form one change (TXN-506). It ends before this coroutine waits for the
+        // producer, so a close never waits for the network, and a close that waits goes first between two.
+        val internalTrx = wtx as InternalJsonNodeTrx
+        var inChange = false
+
+        fun endChange() {
+            if (inChange) {
+                inChange = false
+                internalTrx.endChange()
+            }
+        }
+
         fun firstParentKind(): JsonEventType? = parentKind.firstOrNull()
 
         try {
@@ -457,6 +467,7 @@ class KotlinJsonStreamingShredder(
                 } else if (tryResult.isClosed) {
                     break
                 } else {
+                    endChange()
                     if (paused.get()) {
                         resumeCount?.incrementAndGet()
                         processedSinceResume = 0
@@ -465,6 +476,13 @@ class KotlinJsonStreamingShredder(
                     }
                     val received = channel.receiveCatching()
                     if (received.isClosed) break else received.getOrThrow()
+                }
+
+                if (inChange) {
+                    internalTrx.letWaitingGoFirst()
+                } else {
+                    internalTrx.beginChange()
+                    inChange = true
                 }
 
                 when (event) {
@@ -611,6 +629,8 @@ class KotlinJsonStreamingShredder(
         } catch (e: ClosedReceiveChannelException) {
             // Channel closed - either normally or due to error
             // The actual error is captured in consumerError/producerError and thrown in call()
+        } finally {
+            endChange()
         }
     }
 

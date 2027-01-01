@@ -13,7 +13,9 @@ import io.sirix.query.json.JsonDBItem
 import io.sirix.query.node.BasicXmlDBStore
 import io.sirix.query.node.XmlDBNode
 import io.sirix.service.json.serialize.JsonSerializer
+import io.sirix.service.xml.content.XmlContent
 import io.sirix.service.xml.serialize.XmlSerializer
+import io.sirix.spec.Verifies
 import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.sirix.rest.routerFailureHandler
@@ -99,6 +101,38 @@ class ContentImportAuthorizationTest {
         withStore(false, arrayOf("view", "create", "modify", "delete")) { fixture ->
             assertStatus(400) { fixture.run(call(function, "doc", xml)) }
             assertEquals(1, fixture.revision())
+        }
+    }
+
+    /** A query is given a document by the same rules as every other way in. */
+    @ParameterizedTest
+    @ValueSource(strings = ["xn:import", "xn:load", "xn:replace-resource-from"])
+    @Verifies("JAPI-320")
+    fun aDocumentTypeHasOneInterpretationInAQuery(function: String) {
+        val secret = Files.writeString(directory.resolve("entity-secret"), "treasure").toUri().toString()
+        val resource = if (function == "xn:load") "fresh" else "doc"
+        withStore(false, arrayOf("view", "create", "modify", "delete")) { fixture ->
+            for (refused in XmlContent.refusedDocuments(secret)) {
+                val failure = assertStatus(400) { fixture.run(call(function, resource, refused.document.replace("&", "&amp;"))) }
+                assertTrue(failure.contains(refused.named), refused.document.take(200) + failure)
+                assertFalse(failure.contains("treasure"), failure)
+                assertEquals(1, fixture.revision())
+                assertEquals(setOf("doc"), fixture.resources())
+                if (refused.withoutDefinitions == null) {
+                    val chosen = assertStatus(400) {
+                        fixture.run(call(function, resource, refused.document.replace("&", "&amp;"))
+                            .replace(Regex("\\)$"), ",{'${XmlContent.OPTION}':true()})"))
+                    }
+                    assertTrue(chosen.contains(refused.stillNamed), refused.document.take(200) + chosen)
+                }
+            }
+            fixture.run(call(function, resource, XmlContent.DECLARED.replace("&", "&amp;")))
+            assertEquals(XmlContent.DECLARED_ITEMS, storedXml(resource))
+            if (function != "xn:load") {
+                val named = "<!DOCTYPE p PUBLIC '-//p' '$secret' [<!ATTLIST p a CDATA 'd'>]><p> </p>"
+                fixture.run(call(function, resource, named).replace(Regex("\\)$"), ",{'${XmlContent.OPTION}':true()})"))
+                assertEquals(XmlContent.of("<p a='d'> </p>"), storedXml(resource))
+            }
         }
     }
 
@@ -354,7 +388,8 @@ class ContentImportAuthorizationTest {
         }
     }
 
-    private fun assertStatus(status: Int, action: () -> Unit) {
+    /** @return the messages of the failure and its causes */
+    private fun assertStatus(status: Int, action: () -> Unit): String {
         val failure = assertThrows(RuntimeException::class.java, action)
         val routing = Mockito.mock(RoutingContext::class.java)
         val response = Mockito.mock(HttpServerResponse::class.java, Mockito.RETURNS_SELF)
@@ -364,5 +399,11 @@ class ContentImportAuthorizationTest {
         Mockito.`when`(routing.response()).thenReturn(response)
         routerFailureHandler().handle(routing)
         Mockito.verify(response).setStatusCode(status)
+        return generateSequence(failure as Throwable) { it.cause }.joinToString("\n") { "${it.message}" }
     }
+
+    private fun storedXml(resource: String): List<String> =
+        Databases.openXmlDatabase(directory.resolve("auth")).use { database ->
+            database.beginResourceSession(resource).use { session -> XmlContent.of(session) }
+        }
 }

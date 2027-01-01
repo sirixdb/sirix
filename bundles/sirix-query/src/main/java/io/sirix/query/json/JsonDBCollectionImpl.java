@@ -21,6 +21,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixException;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 
@@ -184,7 +185,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     } catch (final RuntimeException | Error failure) {
       for (int i = 0; i < opened; i++) {
         final JsonDBItem document = documents[i];
-        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
+        FailedLookupCleanup.closeAfter(failure,
+            () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned()));
       }
       throw failure;
     }
@@ -301,7 +303,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final Options resourceOptions = OptionsFactory.createOptions(requireNonNull(options), jsonDbStore.options());
     final JsonDBItem result = createAndWriteResource(resourceName, reader, resourceOptions, true);
     if (result != null) {
-      ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
+      ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrxUnpositioned());
     }
   }
 
@@ -329,7 +331,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final List<JsonReader> readers = new ArrayList<>(uris.size());
     try {
       for (final String uri : uris) {
-        readers.add(new JsonReader(Utf8.reader(URIHandler.getInputStream(uri))));
+        readers.add(new WaitingJsonReader(Utf8.reader(URIHandler.getInputStream(uri))));
       }
       addUnderFreeNames(readers, resourceOptions);
     } catch (final IOException e) {
@@ -351,7 +353,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     for (final JsonReader reader : readers) {
       final JsonDBItem result = writeUnderFreeName(next, reader, resourceOptions, true);
       if (result != null) {
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrxUnpositioned());
       }
     }
   }
@@ -481,7 +483,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       }
     } catch (final RuntimeException | Error failure) {
       for (final JsonDBItem document : documents) {
-        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
+        FailedLookupCleanup.closeAfter(failure,
+            () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned()));
       }
       throw failure;
     }

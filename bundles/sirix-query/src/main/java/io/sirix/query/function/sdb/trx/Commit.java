@@ -70,7 +70,7 @@ public final class Commit extends AbstractFunction {
       wtx.commit(commitMessage, commitTimestamp);
       return new Int64(revision);
     } else {
-      final ResourceSession<?, ?> resourceSession = document.getTrx().getResourceSession();
+      final ResourceSession<?, ?> resourceSession = document.getTrxUnpositioned().getResourceSession();
       boolean newTrxOpened = false;
       NodeTrx wtx = null;
       try {
@@ -81,7 +81,7 @@ public final class Commit extends AbstractFunction {
           wtx = resourceSession.beginNodeTrx();
         }
         wtx.awaitPendingAsyncCommit();
-        final int revision = document.getTrx().getRevisionNumber();
+        final int revision = document.getTrxUnpositioned().getRevisionNumber();
         if (revision < resourceSession.getMostRecentRevisionNumber()
             && wtx.getStorageEngineWriter().getRevisionToRepresent() != revision) {
           wtx.revertTo(revision);

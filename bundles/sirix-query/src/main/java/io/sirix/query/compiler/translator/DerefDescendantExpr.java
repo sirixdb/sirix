@@ -488,7 +488,7 @@ class DerefDescendantExpr implements Expr {
 
               final var recordFieldAsString = getRecordFieldAsString(itemField);
               final var jsonDBItem = (JsonDBItem) item;
-              final var rtx = jsonDBItem.getTrx();
+              final var rtx = jsonDBItem.getTrxUnpositioned();
               rtx.moveTo(jsonDBItem.getNodeKey());
 
               if (lazySequence == null || nodeKindToLazySequence.get(rtx.getKind()) == null) {

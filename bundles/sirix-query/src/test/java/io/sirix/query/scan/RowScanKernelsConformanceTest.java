@@ -127,7 +127,7 @@ final class RowScanKernelsConformanceTest {
         case 1 -> "[\"four\",5]";
         default -> "6";
       };
-      case "tags" -> "[\"tag " + random.nextInt(4) + "\"," + recordIndex % 5 + ",\"tag " + random.nextInt(9) + "\"]";
+      case "tags" -> "[\"tag " + random.nextInt(4) + "\",null,\"tag " + random.nextInt(9) + "\"]";
       default -> throw new IllegalArgumentException(field);
     };
   }

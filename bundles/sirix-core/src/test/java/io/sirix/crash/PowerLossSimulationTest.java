@@ -695,7 +695,7 @@ public final class PowerLossSimulationTest {
     return resourceDir(dbPath).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve("sirix.revisions");
   }
 
-  private static Path commitMarkerPath(final Path dbPath) {
+  static Path commitMarkerPath(final Path dbPath) {
     return resourceDir(dbPath).resolve(ResourceConfiguration.ResourcePaths.TRANSACTION_INTENT_LOG.getPath())
                               .resolve(".commit");
   }

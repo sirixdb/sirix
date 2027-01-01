@@ -1,5 +1,6 @@
 package io.sirix.query.function.jn.index.create;
 
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.json.JsonDBItem;
 import io.brackit.query.QueryContext;
@@ -62,10 +63,6 @@ public final class CreateCASIndex extends AbstractFunction {
 
   @Override
   public Sequence execute(StaticContext sctx, QueryContext ctx, Sequence[] args) {
-    if (args.length != 2 && args.length != 3) {
-      throw new QueryException(new QNm("No valid arguments specified!"));
-    }
-
     final JsonDBItem document = (JsonDBItem) args[0];
     final JsonNodeReadOnlyTrx rtx = document.getTrx();
     final JsonResourceSession resourceSession = rtx.getResourceSession();
@@ -80,12 +77,8 @@ public final class CreateCASIndex extends AbstractFunction {
 
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
 
-    if (controller == null) {
-      throw new QueryException(new QNm("Document not found: " + ((Str) args[1]).stringValue()));
-    }
-
     Type type = null;
-    if (args[1] != null) {
+    if (args.length > 1 && args[1] != null) {
       final QNm name = new QNm(Namespaces.XS_NSURI, ((Str) args[1]).stringValue());
       type = sctx.getTypes().resolveAtomicType(name);
     }
@@ -95,7 +88,7 @@ public final class CreateCASIndex extends AbstractFunction {
       final Iter it = args[2].iterate();
       Item next = it.next();
       while (next != null) {
-        paths.add(Path.parse(((Str) next).stringValue(), io.brackit.query.util.path.PathParser.Type.JSON));
+        paths.add(JsonPathText.parse(((Str) next).stringValue()));
         next = it.next();
       }
     }

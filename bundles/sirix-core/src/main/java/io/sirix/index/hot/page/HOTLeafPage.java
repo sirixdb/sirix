@@ -35,6 +35,9 @@ import io.sirix.cache.CacheablePage;
 import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.FrameReusedException;
 import io.sirix.settings.VersioningType;
+import io.sirix.exception.SirixIOException;
+import io.sirix.io.PageHasher;
+import io.sirix.io.Writer;
 import io.sirix.node.LE;
 import io.sirix.node.SegmentAccess;
 import io.sirix.api.StorageEngineReader;
@@ -4966,7 +4969,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (remaining < 0) {
       throw new IllegalStateException("Guard count underflow for page " + recordPageKey);
     }
-    if (remaining == 0 && isOrphaned) {
+    // MEM-104: a second reader may have taken its guard between the count and the mark. Behind the mark
+    // no guard succeeds any more, so only a zero seen after it is final.
+    if (remaining == 0 && isOrphaned && guardCount.get() == 0) {
       if (closed.compareAndSet(false, true)) {
         releaseMemory();
       }
@@ -5153,7 +5158,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /** Claim and perform exactly-once reclamation when no published side-map reader remains. */
   private @Nullable Throwable tryReleaseRetiredSideReferences() {
-    if (sideReferenceReaders.get() != 0
+    // The mark first: a zero seen before it may already be outdated by a reader that entered since.
+    if (sideReferenceLifecycle.get() != SIDE_REFERENCES_RETIRED || sideReferenceReaders.get() != 0
         || !sideReferenceLifecycle.compareAndSet(SIDE_REFERENCES_RETIRED, SIDE_REFERENCES_RELEASING)) {
       return null;
     }
@@ -5891,6 +5897,85 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public void setCompletePageRef(final @Nullable HOTLeafPage completePage) {
     this.completePageRef = completePage;
+  }
+
+  /**
+   * Whether the transaction log may take the slots of this leaf out of memory: nobody reads it, it
+   * can change, and it has no side pages, which a background write may still have to complete.
+   */
+  public boolean canBeParked() {
+    return packedBody == null && !binarySearchOnly && !isClosed() && !isOrphaned() && guardCount.get() == 0
+        && segmentRefCount() == 0;
+  }
+
+  /**
+   * What a leaf leaves behind when its slots are written out: the leaf itself, closed, for what it
+   * has on the heap, and where and what the bytes are. It is no part of the leaf, so that a leaf that
+   * never leaves the memory is no larger for it.
+   */
+  public static final class ParkedSlots {
+    private static final long NOT_WRITTEN = -1L;
+
+    private long place = NOT_WRITTEN;
+    private long checksum;
+    private boolean isCopy;
+  }
+
+  /**
+   * Write the slots out and give their memory back. The leaf is closed after this; what it has on the
+   * heap stays for {@link #restoreParked}.
+   *
+   * @param store takes the bytes
+   * @param parked what an earlier call for the same entry left; its place in the file is used again
+   */
+  public void park(final Writer store, final ParkedSlots parked) {
+    if (!canBeParked()) {
+      throw new IllegalStateException("HOT leaf " + recordPageKey + " cannot leave the memory");
+    }
+    parked.checksum = slotChecksum(slotMemory, usedSlotMemorySize);
+    parked.isCopy = completePageRef != null;
+    parked.place = store.writeSpilledBytes(parked.place, slotMemory, usedSlotMemorySize, DEFAULT_SIZE);
+    close();
+  }
+
+  /**
+   * This parked leaf as it was, in a new page: the same slots, the same changed entries, the same
+   * relation to the stored leaf. The commit writes the bytes it would have written without the pause.
+   */
+  public HOTLeafPage restoreParked(final Writer store, final ParkedSlots parked) {
+    if (!isClosed()) {
+      throw new IllegalStateException("HOT leaf " + recordPageKey + " is not parked");
+    }
+    final MemorySegmentAllocator allocator = Allocators.getInstance();
+    final AllocatorSegmentReleaser frame = new AllocatorSegmentReleaser(allocator);
+    try {
+      final MemorySegment slots = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));
+      frame.bind(slots);
+      store.readSpilledBytes(parked.place, slots, usedSlotMemorySize);
+      if (slotChecksum(slots, usedSlotMemorySize) != parked.checksum) {
+        throw new SirixIOException("The spilled slots of HOT leaf " + recordPageKey + " are damaged");
+      }
+      final HOTLeafPage leaf = new HOTLeafPage(recordPageKey, revision, indexType, slots, frame, slotOffsets,
+          entryCount, usedSlotMemorySize, commonPrefix, commonPrefixLen, false, null, false);
+      System.arraycopy(dirtyBitmap, 0, leaf.dirtyBitmap, 0, DIRTY_BITMAP_WORDS);
+      leaf.completeDump = completeDump;
+      leaf.segmentReferencesChanged = segmentReferencesChanged;
+      leaf.olderFragmentChecksums = olderFragmentChecksums;
+      leaf.ancestorOwnedBits = ancestorOwnedBits;
+      leaf.ancestorOwnedValues = ancestorOwnedValues;
+      if (parked.isCopy) {
+        // Only its presence is asked for: the leaf already holds every entry of the stored one.
+        leaf.completePageRef = leaf;
+      }
+      return leaf;
+    } catch (final RuntimeException | Error failure) {
+      releaseAfterFailure(failure, frame);
+      throw failure;
+    }
+  }
+
+  private static long slotChecksum(final MemorySegment slots, final int used) {
+    return PageHasher.computeLong(slots.asSlice(0L, used), PageHasher.DEFAULT_ALGORITHM);
   }
 
   /**

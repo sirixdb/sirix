@@ -1,0 +1,6 @@
+---
+kind: row
+---
+| A hash table without growth probed forever once it was full, and its hash read only the beginning of a key. A comment beside another route named the limit. | Every probe loop has a proof that it meets a free slot. Test a grouping on both sides of each fixed size and with keys that share a long beginning. A comment that names a limit of a neighbour is a bug report: repair it or give it a test. | [Fixed table](postmortems/group-by-fixed-table.md), `GroupByManyValuesTest`, `GroupTableAllocationBudgetTest` |
+| A membership test was added to one of two record loaders, so counts were right and sums and groupings were empty. | Compare an operator with the interpreter in front of every kind of result, on random documents that also hold values of other types. A test that describes a difference to the interpreter is an open fault. | [Membership](postmortems/membership-behind-aggregates.md), `GroupingAndMembershipPropertyTest` |
+| A grouping read compressed dictionary entries as texts. | Read a stored form through the one function that also knows its mark, and run each query route once over a compressed resource. | [Compressed text](postmortems/group-by-compressed-text.md), `GroupByManyValuesTest` |

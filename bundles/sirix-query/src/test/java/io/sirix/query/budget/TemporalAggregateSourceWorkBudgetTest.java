@@ -125,6 +125,7 @@ final class TemporalAggregateSourceWorkBudgetTest {
         doReturn(reader).when(cursor).getStorageEngineReader();
         final JsonDBArray observed = spy(document);
         doReturn(cursor).when(observed).getTrx();
+        doReturn(cursor).when(observed).getTrxUnpositioned();
         return observed;
       }).when(collection).getDocument(eq("records"), anyInt());
       final WorkCounter documents =

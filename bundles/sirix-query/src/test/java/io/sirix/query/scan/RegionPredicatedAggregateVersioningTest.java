@@ -84,10 +84,8 @@ final class RegionPredicatedAggregateVersioningTest {
     // 7: insert a matching record mid-array
     fixture.update(
         "insert json " + lemire(-3, "true", List.of(str(ADMIN)), "7000") + " into " + doc + " at position 700");
-    // 8: rename tags of the matching probe record. One record per revision: renaming the fused
-    // named-array key of two records in one update throws an NPE under INCREMENTAL, DIFFERENTIAL and
-    // SLIDING_SNAPSHOT today (ObjectNamedArrayNode.setNameKey, ownerPage null; reported separately),
-    // and this test is about the route, not that defect.
+    // 8: rename tags of the matching probe record. Renaming more than one record in
+    // an update is the subject of FusedArrayRenameQueryTest.
     fixture.update("for $r in " + src + " where $r.id eq -2 return rename json $r.user.tags as \"labels\"");
     // 9: turn tags into a string
     fixture.update(

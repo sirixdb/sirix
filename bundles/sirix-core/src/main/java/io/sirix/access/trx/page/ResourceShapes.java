@@ -76,7 +76,7 @@ public final class ResourceShapes {
     @Override
     public SirixIOException unreadable(final RuntimeException cause) {
       return new SirixIOException("The shape table at " + head + " of resource " + config.getName()
-          + " cannot be read: " + cause.getMessage(), cause);
+          + " cannot be read: " + cause.getMessage(), UnreadablePage.named(config, head, cause));
     }
   }
 
@@ -143,11 +143,17 @@ public final class ResourceShapes {
 
   private static ShapeTablePage page(final PageReference reference, final Reader reader,
       final ResourceConfiguration config) {
-    final Page page = reader.read(reference, config);
+    final Page page;
+    try {
+      page = reader.read(reference, config);
+    } catch (final RuntimeException failure) {
+      throw UnreadablePage.named(config, reference.getKey(), failure);
+    }
     if (page instanceof ShapeTablePage shapes) {
       return shapes;
     }
-    throw new SirixIOException("The page at " + reference.getKey() + " is no page of a shape table");
+    throw UnreadablePage.failure(config, reference.getKey(),
+        "The page at " + reference.getKey() + " is no page of a shape table", null);
   }
 
   private void keep(final PageReference head, final ShapeTable table) {

@@ -32,7 +32,7 @@ import java.util.Locale;
 
 /**
  * A store with one container whose children fill several record pages, as JSON or as XML: what the
- * tests of cursor movement (JAPI-105, JAPI-119) move over. The JSON document is an array of numbers
+ * tests of cursor movement (JAPI-105, JAPI-121) move over. The JSON document is an array of numbers
  * and strings, the XML document an element with one element per child, each around a text.
  */
 public final class CursorStore implements AutoCloseable {

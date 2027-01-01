@@ -129,11 +129,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private volatile int closeInitiated;
 
   private static final VarHandle CLOSE_INITIATED_VH;
+  private static final VarHandle GUARDED_PAGE_VH;
 
   static {
     try {
       CLOSE_INITIATED_VH =
           MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "closeInitiated", int.class);
+      GUARDED_PAGE_VH =
+          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "guardedPage", KeyValueLeafPage.class);
     } catch (final ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -302,7 +305,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /**
    * Stand on the document root as a move would leave the cursor there: on a singleton bound to a page
-   * this cursor holds (JAPI-119). The reader has just read the record and holds its page, but only
+   * this cursor holds (JAPI-121). The reader has just read the record and holds its page, but only
    * until it reads anything else, so that guard is taken over; the record itself belongs to nobody
    * else yet and becomes the singleton of its kind. A record that is a copy needs no page.
    */
@@ -327,7 +330,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       currentNode = null;
       singletonMode = true;
     }
-    reader.handOverCurrentPageGuard();
+    if (!reader.handOverCurrentPageGuard()) {
+      throw new IllegalStateException("Transaction is already closed.");
+    }
     holdPage(page, rows, page.getPageKey());
   }
 
@@ -850,7 +855,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * The page comes from the reader with one guard on it, and that guard becomes the cursor's. The
    * page the cursor stood on is given up last, after the cursor is bound to the new record, so a move
    * that finds nothing or throws leaves the cursor on its old record with the page of that record
-   * held, and gives the new guard back (JAPI-119).
+   * held, and gives the new guard back (JAPI-121).
    * </p>
    */
   // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
@@ -882,17 +887,29 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       PageGuard.release(page);
       return outcome == RECORD_NOT_INLINE && moveToLegacy(nodeKey);
     }
-    final KeyValueLeafPage previous = guardedPage;
     holdPage(page, rows, nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT);
-    if (previous != null) {
-      PageGuard.release(previous);
-    }
     return true;
   }
 
-  /** The guard on the page is the cursor's from here on. On a page of rows it is in singleton mode until it leaves it. */
+  /**
+   * The guard on the page is the cursor's from here on, and the one of the page it leaves is given back. On a page of rows it is
+   * in singleton mode until it leaves it.
+   *
+   * <p>
+   * {@link #close()} may run on another thread. It sets its latch before it takes the guard, and this method stores the
+   * guard before it looks at the latch, so at least one of them gives it back. The exchange is the fence between
+   * the two. It is paid once per page, never by a move within a page.
+   * </p>
+   */
   private void holdPage(final KeyValueLeafPage page, final @Nullable RowPage rows, final long pageKey) {
-    guardedPage = page;
+    final KeyValueLeafPage previous = (KeyValueLeafPage) GUARDED_PAGE_VH.getAndSet(this, page);
+    if (previous != null) {
+      PageGuard.release(previous);
+    }
+    if (closeInitiated != 0) {
+      releaseCurrentPageGuard();
+      throw new IllegalStateException("Transaction is already closed.");
+    }
     currentPage = page;
     if (rows == null) {
       currentPageKey = pageKey;
@@ -1317,6 +1334,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
     boolean moved = bindWritePageSlot(nodeKey, page, writer);
     if (!moved) {
+      // A record that cannot be read throws here, before anything of the cursor has changed (FMT-248).
       moved = moveToLegacyWrite(nodeKey, writer);
     }
     if (moved) {
@@ -1349,12 +1367,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   private boolean moveToLegacyWrite(final long nodeKey, final StorageEngineWriter writer) {
-    DataRecord newNode;
-    try {
-      newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final IllegalArgumentException _) {
-      newNode = null;
-    }
+    final DataRecord newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
     if (newNode == null) {
       return false;
     }
@@ -1385,6 +1398,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private void replaceCurrentWritePage(final KeyValueLeafPage page, final StorageEngineWriter writer) {
     final KeyValueLeafPage previousPage = currentPage;
     if (previousPage != page) {
+      assert guardedPage == null : "a write cursor gives pages back to its writer and holds no guard";
       currentPage = page;
       writer.releasePageForRead(previousPage);
     }
@@ -1553,12 +1567,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * @return true if the move was successful
    */
   private boolean moveToLegacy(final long nodeKey) {
-    DataRecord newNode;
-    try {
-      newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final IllegalArgumentException _) {
-      newNode = null;
-    }
+    // An unreadable page fails the move; "false" says that there is no such node (JAPI-105, FMT-248).
+    final DataRecord newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
 
     if (newNode == null) {
       return false;
@@ -1576,12 +1586,15 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   /**
-   * Release the current page guard if one is held. This allows the page to be evicted if needed.
+   * Release the current page guard if one is held. This allows the page to be evicted if needed. A
+   * session may be closed by another thread: one exchange decides which of the two threads takes the
+   * guard out of its field, and only that one gives it back (MEM-104).
    */
   protected void releaseCurrentPageGuard() {
-    final KeyValueLeafPage guarded = guardedPage;
+    final KeyValueLeafPage guarded = guardedPage == null
+        ? null
+        : (KeyValueLeafPage) GUARDED_PAGE_VH.getAndSet(this, (KeyValueLeafPage) null);
     if (guarded != null) {
-      guardedPage = null;
       currentPage = null;
       currentPageKey = -1;
       PageGuard.release(guarded);
@@ -2102,11 +2115,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
     Throwable failure = null;
     try {
-      releaseCurrentPageGuard();
+      // Unconditional, because a plain look at the field could come before the latch is set.
+      final KeyValueLeafPage guarded = (KeyValueLeafPage) GUARDED_PAGE_VH.getAndSet(this, (KeyValueLeafPage) null);
+      if (guarded != null) {
+        PageGuard.release(guarded);
+      }
     } catch (final RuntimeException | Error e) {
       failure = e;
     } finally {
-      guardedPage = null;
       currentPage = null;
       currentPageKey = -1;
     }

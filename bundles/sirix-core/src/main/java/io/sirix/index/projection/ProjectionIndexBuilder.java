@@ -13,6 +13,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.index.IndexDef;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.settings.Constants;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathNode;
@@ -1321,9 +1322,9 @@ public final class ProjectionIndexBuilder {
     final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
     final String[] paths = new String[fieldPaths.size()];
     for (int i = 0; i < paths.length; i++) {
-      paths[i] = fieldPaths.get(i).toString();
+      paths[i] = JsonPathText.print(fieldPaths.get(i));
     }
-    final String rootPath = indexDef.getProjectionRootPath().toString();
+    final String rootPath = JsonPathText.print(indexDef.getProjectionRootPath());
     final String[] names = ProjectionIndexChangeListener.trailingFieldNames(indexDef);
     final Map<Integer, Map<String, Long>> persistedSetSummaries = setSummaries.writeAll(storage, columnKinds);
     final ProjectionIndexMetadata metadata = new ProjectionIndexMetadata(rootPath, paths, names, columnKinds,

@@ -12,6 +12,7 @@ import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.bench.bitemporal.BitemporalQueries;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.spec.Verifies;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
@@ -25,6 +26,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Isolated
 final class CheapFirstConjunctTest {
@@ -99,6 +101,33 @@ final class CheapFirstConjunctTest {
     final List<AST> terms = new ArrayList<>();
     flatten(onlySelectionWithAnd(plan.ast), terms);
     assertEquals(List.of(0, expensiveCost), terms.stream().map(CheapFirstConjunctStage::cost).toList());
+  }
+
+  @Test
+  @Verifies("QRY-208")
+  void aConjunctionInParenthesesIsPartOfTheOuterOne() {
+    final Plan plan = run("for $r in [{\"id\":1,\"v\":\"3\"},{\"id\":2,\"v\":\"4\"}][]"
+        + " where (xs:integer($r.v) gt 0 and $r.id + 2 gt 0) and $r.id eq 2 return $r.id");
+    assertEquals("2", plan.answer);
+    final List<AST> terms = new ArrayList<>();
+    flatten(onlySelectionWithAnd(plan.ast), terms);
+    assertEquals(List.of(0, 10, 20), terms.stream().map(CheapFirstConjunctStage::cost).toList());
+  }
+
+  @Test
+  void otherParenthesesStayWhereTheyAre() {
+    final AST grouped = new AST(XQ.ParenthesizedExpr);
+    grouped.addChild(new AST(XQ.VariableRef, new QNm("a")));
+    grouped.addChild(new AST(XQ.VariableRef, new QNm("b")));
+    final AST call = new AST(XQ.FunctionCall, new QNm(Namespaces.XS_NSURI, "xs", "integer"));
+    call.addChild(new AST(XQ.Str, new Str("7")));
+    final AST root = new AST(XQ.AndExpr);
+    root.addChild(call);
+    root.addChild(grouped);
+    final List<AST> terms = new ArrayList<>();
+    flatten(new CheapFirstConjunctStage().rewrite(new ModuleContext(), root), terms);
+    assertEquals(2, terms.size());
+    assertTrue(terms.contains(grouped), "a sequence is one term");
   }
 
   @ParameterizedTest

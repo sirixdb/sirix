@@ -11,7 +11,7 @@ public final class IndexDdl {
 
   public static boolean usesWriter(final JsonDBItem document, final @Nullable JsonNodeTrx writer) {
     Objects.requireNonNull(document);
-    final int revision = document.getTrx().getRevisionNumber();
+    final int revision = document.getTrxUnpositioned().getRevisionNumber();
     return writer != null && (revision >= document.getResourceSession().getMostRecentRevisionNumber()
         || writer.getStorageEngineWriter().getRevisionToRepresent() == revision);
   }

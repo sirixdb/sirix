@@ -1,7 +1,6 @@
 package io.sirix.rest
 
 import io.sirix.rest.crud.PlannedDiffRead
-import io.sirix.rest.crud.PlannedRestPathSummary
 import io.sirix.rest.crud.RestPathSummaryFixture.Companion.assertError
 import io.sirix.rest.crud.RestPathSummaryFixture.Companion.read
 import io.vertx.core.DeploymentOptions
@@ -101,7 +100,6 @@ class AuthNegativeTest {
         return response.bodyAsJsonObject()!!.getString("access_token")
     }
 
-    @PlannedRestPathSummary
     @Test
     @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
     fun pathSummaryAuthorizesBeforeExistenceOrRevision(vertx: Vertx, testContext: VertxTestContext) {

@@ -5,5 +5,5 @@ section: Changed
   a slot and got a page guard twice, a view of the record it did not read and five wrapper objects.
   It now asks for the page, takes one guard without an object and finds the record there once. JSON
   and XML cursors share the change; no stored byte changes
-  ([JAPI-119](spec/JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record),
+  ([JAPI-121](spec/JAPI-java-api.md#japi-121--a-cursor-holds-the-page-of-its-record),
   [measurements](docs/CURSOR_PAGE_LOOKUP.md)).

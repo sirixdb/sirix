@@ -1,6 +1,8 @@
 package io.sirix.query.scan;
 
+import io.brackit.query.ErrorCode;
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.optimizer.VectorizedScanAnnotation;
@@ -20,6 +22,7 @@ import java.nio.file.Path;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -604,11 +607,14 @@ public final class RegionOnlyPredicateCountTest {
    * on a long-typed value matches nothing), which makes the over-count visible.
    */
   @Test
-  void stringAndNumericLeafOnOneFieldFallsBack() throws Exception {
+  void stringAndNumericLeafOnOneFieldFallsBack() {
+    // Every year is a number: comparing one with a text is an error on each path (QRY-208).
     final String predicate = "$u.year eq \"nineteen\" and $u.year gt 1990 and $u.id lt 10000";
-    assertEquals(0L, count(predicate, false), "record path: " + predicate);
+    assertEquals(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
+        assertThrows(QueryException.class, () -> count(predicate, false), "record path").getCode());
     SirixVectorizedExecutor.resetRegionOnlyCounters();
-    assertEquals(0L, count(predicate, true), "column path: " + predicate);
+    assertEquals(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
+        assertThrows(QueryException.class, () -> count(predicate, true), "column path").getCode());
     assertEquals(0, SirixVectorizedExecutor.regionOnlyPagesServed(),
         "a field with both a string and a numeric leaf is not one column's predicate");
   }

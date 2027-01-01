@@ -54,10 +54,6 @@ public final class CreatePathIndex extends AbstractFunction {
 
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
-    if (args.length != 2 && args.length != 3) {
-      throw new QueryException(new QNm("No valid arguments specified!"));
-    }
-
     final XmlDBNode doc = ((XmlDBNode) args[0]);
     final XmlNodeReadOnlyTrx rtx = doc.getTrx();
     final XmlResourceSession resourceSession = rtx.getResourceSession();
@@ -71,10 +67,6 @@ public final class CreatePathIndex extends AbstractFunction {
     }
 
     final XmlIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
-
-    if (controller == null) {
-      throw new QueryException(new QNm("Document not found: " + ((Str) args[1]).stringValue()));
-    }
 
     final Set<Path<QNm>> paths = new HashSet<>();
     if (args.length > 1 && args[1] != null) {

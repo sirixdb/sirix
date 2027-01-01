@@ -167,13 +167,26 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     headerDirty = true;
   }
 
+  /**
+   * The chunks of a slab. Adding to its length first would leave the int range below the limit of
+   * FMT-237.
+   */
+  static int chunks(final int slabBytes) {
+    return Math.ceilDiv(slabBytes, CHUNK_BYTES);
+  }
+
+  /** The bytes of one chunk of a slab; the last one may be shorter. */
+  static int chunkBytes(final int slabBytes, final int chunk) {
+    return Math.min(CHUNK_BYTES, slabBytes - chunk * CHUNK_BYTES);
+  }
+
   public void write(final ChangeLogSlab slab) {
     final long before = slotsWritten;
     final byte[] bytes = slab.encode();
-    final int chunks = (bytes.length + CHUNK_BYTES - 1) / CHUNK_BYTES;
+    final int chunks = chunks(bytes.length);
     for (int chunk = 0; chunk < chunks; chunk++) {
-      put(slabKey(slab.revision(), chunk),
-          Arrays.copyOfRange(bytes, chunk * CHUNK_BYTES, Math.min(bytes.length, (chunk + 1) * CHUNK_BYTES)));
+      final int from = chunk * CHUNK_BYTES;
+      put(slabKey(slab.revision(), chunk), Arrays.copyOfRange(bytes, from, from + chunkBytes(bytes.length, chunk)));
     }
     final ThreadLocalRandom random = ThreadLocalRandom.current();
     final ByteBuffer extent = ByteBuffer.allocate(24)
@@ -527,7 +540,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
       final ByteBuffer buffer = ByteBuffer.wrap(header);
       final int length = buffer.getInt();
       final int chunks = buffer.getInt();
-      if (length < ChangeLogSlab.MIN_BYTES || chunks != (length + (long) CHUNK_BYTES - 1) / CHUNK_BYTES) {
+      if (length < ChangeLogSlab.MIN_BYTES || chunks != chunks(length)) {
         throw new IllegalStateException("Invalid change-log chunk count");
       }
       byte[] bytes = null;
@@ -537,7 +550,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
         }
         final byte[] part =
             Objects.requireNonNull(read(reader, root, slabKey(revision, chunk)), "Missing change-log chunk");
-        final int expected = Math.min(CHUNK_BYTES, length - chunk * CHUNK_BYTES);
+        final int expected = chunkBytes(length, chunk);
         if (part.length != expected) {
           throw new IllegalStateException("Invalid change-log chunk length");
         }

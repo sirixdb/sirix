@@ -24,8 +24,16 @@ import org.jspecify.annotations.Nullable;
 public final class JsonCASSourceStep extends Walker {
   private final JsonDBStore store;
 
+  /** A document with fewer nodes keeps its scan. */
+  private final int minimumNodes;
+
   public JsonCASSourceStep(final JsonDBStore store) {
+    this(store, AbstractJsonPathWalker.MIN_NODE_NUMBER);
+  }
+
+  JsonCASSourceStep(final JsonDBStore store, final int minimumNodes) {
     this.store = store;
+    this.minimumNodes = minimumNodes;
   }
 
   @Override
@@ -94,6 +102,9 @@ public final class JsonCASSourceStep extends Walker {
     final var session = collection.getDatabase().beginResourceSession(resource.stringValue());
     final Type type = Type.INR;
     final int revision = revisionData.probeRevision(store.implicitRevisions(), session);
+    if (AbstractJsonPathWalker.isSmallerThan(minimumNodes, session, revision)) {
+      return node;
+    }
     final var definition = session.getRtxIndexController(revision).getIndexes().findCASIndex(path, type);
     if (definition.isEmpty() || !definition.get().hasNumericValuesOnly()) {
       return node;
@@ -118,7 +129,7 @@ public final class JsonCASSourceStep extends Walker {
 
   private static @Nullable AST sourceDocument(AST document, final ArrayDeque<QNm> names) {
     while (document.getType() == XQ.DerefExpr && document.getChildCount() == 2
-        && document.getChild(1).getValue() instanceof QNm field) {
+        && document.getChild(1).getType() == XQ.QNm && document.getChild(1).getValue() instanceof QNm field) {
       names.addFirst(field);
       document = document.getChild(0);
     }
@@ -163,8 +174,7 @@ public final class JsonCASSourceStep extends Walker {
       return null;
     }
     final AST field = node.getChild(1);
-    if (field.getType() != XQ.DerefExpr || field.getChildCount() != 2
-        || !(field.getChild(1).getValue() instanceof QNm)) {
+    if (field.getType() != XQ.DerefExpr || field.getChildCount() != 2 || field.getChild(1).getType() != XQ.QNm) {
       return null;
     }
     final AST reference = field.getChild(0);

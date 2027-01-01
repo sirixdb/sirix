@@ -238,6 +238,20 @@ final class ChunkedRegionReadTest {
         AbstractReader.regionProbeBytes(ResourceConfiguration.newBuilder("r")
                                                              .versioningApproach(versioning)
                                                              .maxNumberOfRevisionsToRestore(window)
-                                                             .build()));
+                                                             .build(),
+            false));
+  }
+
+  /** The kinds of the values stand behind the same list, so a read that needs them grows as well. */
+  @ParameterizedTest
+  @Verifies("QRY-208")
+  @CsvSource({"FULL, 32, 2048", "SLIDING_SNAPSHOT, 5, 2048", "INCREMENTAL, 32, 2264"})
+  void theFirstReadForTheKindsGrowsToo(final VersioningType versioning, final int window, final int bytes) {
+    assertEquals(bytes,
+        AbstractReader.regionProbeBytes(ResourceConfiguration.newBuilder("r")
+                                                             .versioningApproach(versioning)
+                                                             .maxNumberOfRevisionsToRestore(window)
+                                                             .build(),
+            true));
   }
 }

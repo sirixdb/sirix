@@ -58,7 +58,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JAPI-119: a read-only cursor holds the page of its record once, whatever happens to the pages it
+ * JAPI-121: a read-only cursor holds the page of its record once, whatever happens to the pages it
  * moves over, and a move that fails or throws leaves it where it was. JAPI-105: a key that no node
  * has is reported as such and moves nothing.
  */
@@ -108,7 +108,7 @@ final class CursorPageGuardTest {
     }
   }
 
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aCursorHoldsThePageOfItsRecordOnceAndNoOther(final Format format, final VersioningType versioning)
@@ -135,7 +135,7 @@ final class CursorPageGuardTest {
     }
   }
 
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aPageThatWentAwayBeforeTheMoveIsLookedUpAgain(final Format format, final VersioningType versioning)
@@ -175,7 +175,7 @@ final class CursorPageGuardTest {
    * its page is held by the cursor, not by whatever its reader read last.
    */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aNewCursorHoldsThePageOfTheDocumentRoot(final Format format, final VersioningType versioning) throws Exception {
@@ -203,7 +203,7 @@ final class CursorPageGuardTest {
     }
   }
 
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aCursorThatIsClosedMoreThanOnceReleasesOnce(final Format format, final VersioningType versioning)
@@ -236,7 +236,7 @@ final class CursorPageGuardTest {
   /**
    * Someone else may still hold an orphaned page: that holder's guard is not the cursor's to take.
    */
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aPageAnotherHolderKeepsAliveLosesNoGuard(final Format format, final VersioningType versioning) throws Exception {
@@ -262,7 +262,7 @@ final class CursorPageGuardTest {
     }
   }
 
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aRecordStaysReadableWhileItsPageIsRetired(final Format format, final VersioningType versioning)
@@ -296,7 +296,7 @@ final class CursorPageGuardTest {
    * needs no page, and moves from it and to it like from and to any other record.
    */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aRecordWithItsValueOnOtherPagesIsReadAsACopy(final Format format, final VersioningType versioning)
@@ -336,7 +336,7 @@ final class CursorPageGuardTest {
 
   /** The same for a member of an object, whose name and links stay on the page of the record. */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aMemberWithItsValueOnOtherPagesIsReadAsACopy(final VersioningType versioning) throws Exception {
@@ -405,7 +405,7 @@ final class CursorPageGuardTest {
   }
 
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aMoveToAKeyWithoutANodeChangesNothing(final Format format, final VersioningType versioning) throws Exception {
@@ -457,7 +457,7 @@ final class CursorPageGuardTest {
    * record lies behind it: whatever a cursor stood on before, it reads those of its own record.
    */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void longTextsAndDeweyIdsAreThoseOfTheRecord(final Format format, final VersioningType versioning) throws Exception {
@@ -572,7 +572,7 @@ final class CursorPageGuardTest {
 
   /** The strings of a page are compressed with the symbol table of that page. */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("the symbol table of the strings of slots")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
@@ -624,7 +624,7 @@ final class CursorPageGuardTest {
   }
 
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("the damage is in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
@@ -662,7 +662,7 @@ final class CursorPageGuardTest {
 
   /** The same for a writer between pages it has changed, whose record is read field by field. */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("the damage is in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
@@ -706,7 +706,7 @@ final class CursorPageGuardTest {
 
   /** A slot that names no byte holds no record. */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("an entry of length zero in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
@@ -733,7 +733,7 @@ final class CursorPageGuardTest {
    * If the record the cursor stands on is damaged as well, the move reports the record it was to
    * reach, and the other failure with it.
    */
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("the damage is in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
@@ -764,7 +764,7 @@ final class CursorPageGuardTest {
    * case stand on strings, which share one view.
    */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("the symbol table of the strings of slots")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
@@ -793,7 +793,7 @@ final class CursorPageGuardTest {
    * out by the move that needs it, from the same page or from another one.
    */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("the compressed chunks of the slots")
   @ParameterizedTest
   @MethodSource("stores")
@@ -863,7 +863,7 @@ final class CursorPageGuardTest {
    * Cursors move over random keys while another thread empties the caches and retires the pages the
    * cursors are about to use: every step between finding a page and holding it is hit at some time.
    */
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void cursorsReadTheirRecordsWhilePagesAreRetired(final Format format, final VersioningType versioning)
@@ -932,7 +932,7 @@ final class CursorPageGuardTest {
   }
 
   /** A move within the held page needs no lookup, whatever the transaction read in between. */
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aMoveWithinTheHeldPageKeepsIt(final Format format, final VersioningType versioning) throws Exception {
@@ -952,7 +952,7 @@ final class CursorPageGuardTest {
   }
 
   /** Going back to where the cursor stands costs nothing: what it has read already is still there. */
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aMoveToTheRecordTheCursorStandsOnReadsNothingAgain(final Format format, final VersioningType versioning)
@@ -984,7 +984,7 @@ final class CursorPageGuardTest {
    * A record whose value lies on overflow pages is read as a detached copy. The cursor holds no page
    * while it stands there; the reader of its transaction holds the page of the last record it read.
    */
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @MethodSource("stores")
   void aCursorOnADetachedRecordReadsItAndHoldsNoPageOfItsOwn(final Format format, final VersioningType versioning)
@@ -1017,7 +1017,7 @@ final class CursorPageGuardTest {
   }
 
   /** A field keeps its name on the page of its node when its value is too large for that page. */
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aFieldWithItsValueOnOverflowPagesIsReadAsAWhole(final VersioningType versioning) throws Exception {
@@ -1080,7 +1080,7 @@ final class CursorPageGuardTest {
 
   /** A slot that is taken but holds no bytes holds no record. */
   @Verifies("JAPI-105")
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("an entry of length zero in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")
@@ -1110,7 +1110,7 @@ final class CursorPageGuardTest {
   /**
    * The record the cursor stands on can be damaged as well; the move still reports its own failure.
    */
-  @Verifies("JAPI-119")
+  @Verifies("JAPI-121")
   @SlottedPages("the damage is in the directory of the slots")
   @ParameterizedTest
   @MethodSource("stores")

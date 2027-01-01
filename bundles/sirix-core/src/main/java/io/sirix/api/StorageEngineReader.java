@@ -1,5 +1,6 @@
 package io.sirix.api;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.hot.reader.HOTReadIntent;
 import io.sirix.index.hot.cache.HOTMiniPageCache.ReadScope;
 import io.sirix.access.trx.node.CommitCredentials;
@@ -171,9 +172,12 @@ public interface StorageEngineReader extends AutoCloseable {
   long getDatabaseId();
 
   /**
-   * Get the resource ID for this transaction.
+   * What stands for the resource in the keys of the process-wide caches: the
+   * {@linkplain ResourceConfiguration#getCacheIdentity() cache identity} the resource had when this
+   * transaction opened. Every cache entry this transaction reads or writes is keyed by it, never by
+   * the persistent {@link ResourceConfiguration#getID()} (TXN-404).
    *
-   * @return the resource ID
+   * @return the cache identity of the resource
    */
   long getResourceId();
 

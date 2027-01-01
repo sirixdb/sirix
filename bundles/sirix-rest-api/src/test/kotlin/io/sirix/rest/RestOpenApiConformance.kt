@@ -205,7 +205,7 @@ internal class RestOpenApiConformance {
 
         @JvmStatic
         fun documentedStatuses(): List<Arguments> = DocumentedOperation.all.flatMap { operation ->
-            (operation.statuses - operation.aheadOfTheServer).map { Arguments.of(operation, it) }
+            operation.statuses.map { Arguments.of(operation, it) }
         }
 
         fun form(members: Map<String, String>): String =
@@ -386,7 +386,7 @@ internal class RestOpenApiConformance {
                 410 to scenario { staleSnapshot { text, snapshot -> send("POST", RESOURCE, windowBody(text, snapshot), "text/plain") } },
                 412 to scenario { val stale = staleToken(); send("POST", RESOURCE, query(APPEND), "text/plain", stale) },
                 428 to scenario { requirePreconditions(); send("POST", RESOURCE, query(APPEND), "text/plain") },
-                500 to scenario { send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", TRUNCATED) },
+                500 to scenario { damageDatabase(); send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", "[2]") },
             ),
             "deleteResource" to mapOf(
                 204 to scenario { send("DELETE", RESOURCE) },
@@ -421,6 +421,9 @@ internal class RestOpenApiConformance {
                 500 to scenario { send("GET", "/db/absent/diff?first-revision=1&second-revision=2") },
             ),
             "getPathSummary" to mapOf(
+                200 to scenario { send("GET", "$RESOURCE/pathSummary?revision=1") },
+                400 to scenario { send("GET", "$RESOURCE/pathSummary?revision=abc") },
+                404 to scenario { send("GET", "/db/absent/pathSummary") },
                 410 to scenario { pruneFirstRevision(); send("GET", "$RESOURCE/pathSummary?revision=1") },
                 500 to scenario { damageDatabase(); send("GET", "$RESOURCE/pathSummary") },
             ),

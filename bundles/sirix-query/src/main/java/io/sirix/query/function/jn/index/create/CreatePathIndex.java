@@ -1,6 +1,7 @@
 package io.sirix.query.function.jn.index.create;
 
 import java.util.Set;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.json.JsonDBItem;
 import io.brackit.query.QueryContext;
@@ -58,10 +59,6 @@ public final class CreatePathIndex extends AbstractFunction {
 
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
-    if (args.length != 2 && args.length != 3) {
-      throw new QueryException(new QNm("No valid arguments specified!"));
-    }
-
     final JsonDBItem document = (JsonDBItem) args[0];
     final JsonNodeReadOnlyTrx rtx = document.getTrx();
     final JsonResourceSession resourceSession = rtx.getResourceSession();
@@ -78,16 +75,12 @@ public final class CreatePathIndex extends AbstractFunction {
     // and storage engine use internally. This ensures indexes are correctly shared and serialized.
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
 
-    if (controller == null) {
-      throw new QueryException(new QNm("Document not found: " + ((Str) args[1]).stringValue()));
-    }
-
     final Set<Path<QNm>> paths = new HashSet<>();
     if (args.length > 1 && args[1] != null) {
       final Iter it = args[1].iterate();
       Item next = it.next();
       while (next != null) {
-        paths.add(Path.parse(((Str) next).stringValue(), io.brackit.query.util.path.PathParser.Type.JSON));
+        paths.add(JsonPathText.parse(((Str) next).stringValue()));
         next = it.next();
       }
     }

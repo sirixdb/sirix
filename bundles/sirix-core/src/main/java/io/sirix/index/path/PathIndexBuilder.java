@@ -5,7 +5,7 @@ import io.sirix.api.visitor.VisitResultType;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
-import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexBuildFinalizer;
 import io.sirix.index.hot.HOTLongBulkIndexLoader;
 import io.sirix.index.hot.HOTLongIndexWriter;
 import io.sirix.index.path.summary.PathSummaryReader;
@@ -34,7 +34,7 @@ public final class PathIndexBuilder {
   /**
    * Bulk loader, non-{@code null} exactly when this builder starts against an empty index tree — the
    * normal "create an index over an already-shredded revision" case. Every entry is collected and the
-   * trie is materialised once in {@link #finish()}.
+   * trie is materialised once in {@link #finish}.
    */
   private final @Nullable HOTLongBulkIndexLoader bulkLoader;
 
@@ -56,7 +56,7 @@ public final class PathIndexBuilder {
       if (matchesIndexedPath(PCR)) {
         processNode(node, PCR);
       }
-    } catch (final PathException | SirixIOException e) {
+    } catch (final PathException e) {
       LOGGER.error(e.getMessage(), e);
     }
     return VisitResultType.CONTINUE;
@@ -87,7 +87,7 @@ public final class PathIndexBuilder {
       } else {
         hotWriter.indexNodeKey(pathNodeKey, nodeKey);
       }
-    } catch (final PathException | SirixIOException e) {
+    } catch (final PathException e) {
       LOGGER.error(e.getMessage(), e);
     }
   }
@@ -134,7 +134,7 @@ public final class PathIndexBuilder {
    * node under the indexed path shares one key, so that was the whole index.
    * </p>
    */
-  private void processNode(final ImmutableNode node, final long PCR) throws SirixIOException {
+  private void processNode(final ImmutableNode node, final long PCR) {
     if (bulkLoader != null) {
       bulkLoader.add(PCR, node.getNodeKey());
     } else {
@@ -145,10 +145,12 @@ public final class PathIndexBuilder {
   /**
    * Materialise everything the traversal collected. Must be called exactly once, after the document
    * traversal that feeds {@link #process} has finished; a no-op unless this builder is bulk-loading.
+   *
+   * @param flushIfDue asked after each complete part of the index, see {@link IndexBuildFinalizer}
    */
-  public void finish() {
+  public void finish(final Runnable flushIfDue) {
     if (bulkLoader != null) {
-      bulkLoader.flush();
+      bulkLoader.flush(flushIfDue);
     }
   }
 

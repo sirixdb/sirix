@@ -296,6 +296,7 @@ sirix-cli -l /tmp/mydb update -r myresource '{"team": "engineering"}' -im as-fir
 sirix-cli -l /tmp/mydb query  -r myresource '$$.name'   # $$ is the document root
 sirix-cli -l /tmp/mydb query  -r myresource -rev 1      # query a previous revision
 sirix-cli -l /tmp/mydb resource-history myresource
+sirix-cli -l /tmp/mydb export history.jsonl             # every revision as text, see docs/EXPORT_IMPORT.md
 ```
 
 For XML, `update -im replace` and `update` without an insertion mode replace the
@@ -387,8 +388,10 @@ a transaction across resources.
 
 `jn:import($database, $resource, $new-version)` is the JSON counterpart of
 `xn:import`: it compares a full new document against the latest stored revision with FMSE,
-applies the tree edit, and commits exactly one new revision. Unchanged nodes retain their
-node keys, and earlier revisions remain available. The database and resource must already exist.
+applies the tree edit, and commits exactly one new revision. A part that occurs exactly once in both versions keeps its node keys, also when it moved or entries were inserted before it, so its history can be followed. In JSON a field name decides first. The
+[import identity rules](spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change)
+define which nodes are retained and where matching is heuristic.
+Earlier revisions remain available. The database and resource must already exist.
 JSON accepts serialized content or a JSON item; a stored JSON string item retains its
 string value rather than being parsed as serialized content. XML accepts serialized XML
 content. Both return the imported document.

@@ -381,6 +381,12 @@ public final class JsonDiffSidecar {
     }
   }
 
+  /** Whether {@code fileName}, an entry of {@code update-operations/}, describes a later revision. */
+  public static boolean isAbove(final String fileName, final int frontierRevision) {
+    final OptionalInt newRevision = sidecarNewRevision(requireNonNull(fileName));
+    return newRevision.isPresent() && newRevision.getAsInt() > frontierRevision;
+  }
+
   /**
    * Whether {@code [from, to)} is a non-empty run of decimal digits.
    */

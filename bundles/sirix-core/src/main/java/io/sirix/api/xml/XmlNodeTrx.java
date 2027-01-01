@@ -142,7 +142,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as first child of the current node. The copy equals its source node by
-   * node, including all white space; nothing is trimmed as it is by an import.
+   * node, including all white space.
    * <p>
    * A source that stands on the document node of an empty document copies nothing: no node is
    * inserted and no error is raised. The cursor then stands on the current node's existing first
@@ -153,13 +153,15 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
    * @throws NullPointerException if {@code rtx} is {@code null}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx copySubtreeAsFirstChild(XmlNodeReadOnlyTrx rtx);
 
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as left sibling of the current node. The copy equals its source node by
-   * node, including all white space; nothing is trimmed as it is by an import.
+   * node, including all white space.
    * <p>
    * A source that stands on the document node of an empty document copies nothing: no node is
    * inserted and no error is raised. The cursor then stands on the current node's existing left
@@ -170,13 +172,15 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
    * @throws NullPointerException if {@code rtx} is {@code null}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx copySubtreeAsLeftSibling(XmlNodeReadOnlyTrx rtx);
 
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as right sibling of the current node. The copy equals its source node by
-   * node, including all white space; nothing is trimmed as it is by an import.
+   * node, including all white space.
    * <p>
    * A source that stands on the document node of an empty document copies nothing: no node is
    * inserted and no error is raised. The cursor then stands on the current node's existing right
@@ -187,27 +191,38 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
    * @throws NullPointerException if {@code rtx} is {@code null}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx copySubtreeAsRightSibling(XmlNodeReadOnlyTrx rtx);
 
   /**
-   * Replace a node with another node or subtree, depending on whether the replaced node is an
-   * {@code element}- or a {@code text-}node.
+   * Replaces the current node and its subtree with the content of {@code reader}, as one change that
+   * no commit splits. The cursor ends on the first new node, including a left text neighbour joined
+   * with the content. Empty content removes the target and leaves the cursor as {@link #remove()}
+   * does.
    *
-   * @param reader an XML reader
+   * @param reader provides the content; if it fails, the transaction must be rolled back
    * @return the transaction instance
+   * @throws IllegalArgumentException if the current node is an attribute or a namespace
+   * @throws IllegalStateException if the document would get a second root element
    * @throws NullPointerException if {@code reader} is {@code null}
-   * @throws SirixException if anything in Sirix fails
+   * @throws SirixException if anything in Sirix fails, or if the current node is the document node
    */
   XmlNodeTrx replaceNode(XMLEventReader reader);
 
   /**
-   * Replace a node with another node or subtree (the subtree rooted at the provided transaction),
-   * depending on whether the replaced node is an {@code element}- or a {@code text-}node.
+   * Replaces the current node and its subtree with a copy of the node {@code rtx} is on and its
+   * subtree, as one change that no commit splits. The cursor ends on the new node; a text that joins
+   * the text before it is that text.
    *
-   * @param rtx a read-only transaction, used to read from
+   * @param rtx the read-only transaction on the node to copy
+   * @throws UnsupportedOperationException if the source is the document node
    * @return the transaction instance
-   * @throws SirixException if anything went wrong
+   * @throws IllegalStateException if the new node cannot stand in the place of the current one, for
+   *         instance as a second root element; nothing is changed then
+   * @throws NullPointerException if {@code rtx} is {@code null}
+   * @throws SirixException if anything went wrong, or if the current node is the document node
    */
   XmlNodeTrx replaceNode(XmlNodeReadOnlyTrx rtx);
 
@@ -236,6 +251,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *         {@code fromKey == currentNodeKey}
    * @throws NullPointerException if {@code nodeToMove} does not exist, that is the node which is
    *         denoted by it's node key {@code fromKey}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx moveSubtreeToRightSibling(long fromKey);
 
@@ -255,6 +272,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *         {@code fromKey == currentNodeKey}
    * @throws NullPointerException if {@code nodeToMove} does not exist, that is the node which is
    *         denoted by it's node key {@code fromKey}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx moveSubtreeToLeftSibling(long fromKey);
 
@@ -335,6 +354,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @throws SirixException if element node couldn't be inserted as first child
    * @throws NullPointerException if {@code name} is {@code null}
    * @return the transaction instance
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx insertElementAsFirstChild(QNm name);
 
@@ -346,6 +367,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @throws SirixException if element node couldn't be inserted as first child
    * @throws NullPointerException if {@code name} is {@code null}
    * @return the transaction instance
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx insertElementAsLeftSibling(QNm name);
 
@@ -357,6 +380,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @throws SirixException if element node couldn't be inserted as right sibling
    * @throws NullPointerException if {@code name} is {@code null}
    * @return the transaction instance
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx insertElementAsRightSibling(QNm name);
 
@@ -447,10 +472,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader);
@@ -463,10 +487,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader, Commit commit);
@@ -478,10 +501,10 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader);
@@ -494,10 +517,10 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader, Commit commit);
@@ -509,10 +532,10 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader);
@@ -525,10 +548,10 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader, Commit commit);
@@ -608,7 +631,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx commit(@Nullable String commitMessage, @Nullable Instant commitTimestamp);
 
   /**
-   * Rollback all modifications of the exclusive write transaction.
+   * Rollback all modifications of the exclusive write transaction. The cursor stays on its node if
+   * the last committed revision has it, and is on the document node otherwise.
    *
    * @throws SirixException if the changes in this revision couldn't be rollbacked
    */
@@ -616,8 +640,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx rollback();
 
   /**
-   * Reverting all changes to the revision defined. This command has to be finalized with a commit. A
-   * revert is always bound to a {@link XmlNodeReadOnlyTrx#moveToDocumentRoot()}.
+   * Reverting all changes to the revision defined. This command has to be finalized with a commit.
+   * Afterwards the cursor stands on the document node.
    *
    * @param revision revert to the revision
    */

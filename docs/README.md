@@ -38,6 +38,7 @@ here, so the index stays a complete map of the directory. A new document needs a
 | [operations.md](operations.md) | Guide | Running SirixDB in production: configuration, memory/JVM tuning, supported environments, and deployment guidance. |
 | [API_COMPATIBILITY.md](API_COMPATIBILITY.md) | Reference | The current REST surface and the caveats it carries, next to the 1.0 baseline that the REST specification owns. |
 | [BACKUP.md](BACKUP.md) | Guide | Backing up and restoring resources: which files to copy, what a copy taken while no writer runs preserves, and what it cannot. |
+| [EXPORT_IMPORT.md](EXPORT_IMPORT.md) | Guide | Moving a JSON history between installations as text: the `export` and `import` commands and their Java API, damage, reading the file without SirixDB, and what is not covered. |
 | [BULK_IMPORT.md](BULK_IMPORT.md) | Guide | The sequential and parallel bulk JSON loaders: API, the configurations they refuse, which index families they maintain in the load's single pass, verification guarantees, tuning knobs, and measured numbers. |
 | [ERASURE_PREPARATION.md](ERASURE_PREPARATION.md) | Guide | How to create a resource that a later erasure feature can work on, why node hashes are off by default, what a resource that keeps them remembers about deleted values, and what erasure still needs. |
 | [NATIVE_IMAGE.md](NATIVE_IMAGE.md) | Guide | The GraalVM toolchain, native benchmark executable and libsirix shared library, with build modes and native-versus-JVM measurements. |
@@ -53,6 +54,8 @@ reports help readers understand and use those contracts.
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
+| [XML_FIDELITY.md](XML_FIDELITY.md) | Reference | What a load keeps of an XML document and what comes back when it is written out, item by item, for every way in and out. |
+| [EXPORT_IMPORT_XML.md](EXPORT_IMPORT_XML.md) | Design | XML databases in the history export and import: the lines, the round trip rules, and what building them takes. Not built. |
 | [STORE_LOAD_FUNCTIONS_SPEC.md](STORE_LOAD_FUNCTIONS_SPEC.md) | Spec | The store, load, replace and drop functions for JSON and XML: behaviour, refusals and the tests that hold them. |
 | [TEMPORAL_FUNCTIONS_SPEC.md](TEMPORAL_FUNCTIONS_SPEC.md) | Spec | The temporal navigation functions (`jn:first`, `jn:last`, `jn:previous`, `jn:next`, `jn:past`, `jn:future`, `jn:all-times`). |
 | [DISK_FORMAT.md](DISK_FORMAT.md) | Reference | The V0 on-disk format: pages, superblock, binary encoding, and the byte-level contract a format version has to keep. |
@@ -69,6 +72,8 @@ reports help readers understand and use those contracts.
 | [ROW_FORM_RUN_SHEET.md](ROW_FORM_RUN_SHEET.md) | Guide | How to time the row form on the laptop: commits, commands, data, what each stage is expected to say. |
 | [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) | Guide | The row form of document pages in plain words, for a reader who knows no database: rows and shapes, a worked example byte by byte, reading, writing, old versions, safety. FMT-260 to FMT-273 are the rules. |
 | [STORAGE_BASE.md](STORAGE_BASE.md) | Report | The second landing of the 1.0 format: value page, data integrity, path summary and fragment checksums joined with the format; decisions, counts against `main`, what costs more, proof that nothing is lost, and what is open. |
+| [JOINED_REPAIRS.md](JOINED_REPAIRS.md) | Report | The five repair branches for 1.0 as one line of commits: what stayed where two met, what was found, the order of the locks, counts against the base, commits per older pull request, choices open to the maintainer. |
+| [RELEASE_FEATURES.md](RELEASE_FEATURES.md) | Report | Backup, export and import, API manifest and path summary on the storage base: parts, counts against the base, mutants, the proof of the backup, choices open to the maintainer, where other branches change the same place. |
 | [FORMAT_PULL_REQUEST.md](FORMAT_PULL_REQUEST.md) | Report | The text for the pull request of the joined 1.0 format: a section per part, contract class, vision check, and what needs the maintainer's decision. |
 | [HOT_LEAF_SECTIONS.md](HOT_LEAF_SECTIONS.md) | Design | The layout of a HOT leaf by example, its limits, and the choices still open. |
 | [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
@@ -151,9 +156,11 @@ proposals alongside the descriptions of implemented designs.
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Reference | How SirixDB is developed and why: the specification as the source of truth, tests derived from requirements, behaviour-only tests, mutation testing, coverage as a diagnostic, work budgets and the benchmark protocol, review against the written intent, and one on-disk format. |
 | [VERIFICATION.md](VERIFICATION.md) | Reference | Every verification layer, the bug class it catches and how to run it: property tests, model-based oracles, invariant harnesses, crash injection, work budgets, mutation testing and static analysis, plus the PR mutation lane. |
 | [formal-verification.md](formal-verification.md) | Reference | The invariant catalog: load-bearing invariants of the engine stated as pre/post-conditions, each with a proof sketch and a pointer to the CI test that discharges it. |
+| [model-checking/](model-checking/README.md) | Report | TLA+ models of the commit protocol, publication, truncation and the background flush, checked against executions of the code; the findings with their failing tests, and what is not covered. Also the [brief](model-checking/modeling-brief.md), the [reports](model-checking/bug-report.md), the [changes](model-checking/changelog.md), the [trace coverage](model-checking/harness/trace-coverage.md) and [what the repairs cost](model-checking/cost/README.md). |
 | [cost-based-optimizer-design.md](cost-based-optimizer-design.md) | Design | Design of the cost-based query optimizer: PathSummary statistics, selectivity and cardinality estimation, predicate pushdown, join ordering. |
 | [QUERY_MEMBERSHIP_OPTIMIZATION.md](QUERY_MEMBERSHIP_OPTIMIZATION.md) | Design | The equality membership rule that plans single-equality semi/anti-joins as a hash lookup: admission conditions, the value-comparison semantics it preserves, its work bound, and the SH1 Q12 evidence. |
 | [LESSONS.md](LESSONS.md) | Reference | The collected lessons from bug write-ups: the broken assumption, what to do next time, and the repository evidence. |
+| [model-checking/reader-page-safety/README.md](model-checking/reader-page-safety/README.md) | Report | TLA+ models of readers against the removal of pages from memory: scenarios, state counts, what is not covered. With the [findings](model-checking/reader-page-safety/bug-report.md), the [plan of the models](model-checking/reader-page-safety/modeling-brief.md), their [traces](model-checking/reader-page-safety/trace-coverage.md) and [changes](model-checking/reader-page-safety/changelog.md). |
 | [postmortems/](postmortems/) | Report | One write-up per bug, with the root cause, why the tests missed it, the failing-before regression and the lesson. Start from [TEMPLATE.md](postmortems/TEMPLATE.md). |
 | [lessons.d/](lessons.d/) | Reference | The lesson fragments a release collects into [LESSONS.md](LESSONS.md), and the convention they follow. |
 | [CI_CORE_HEADROOM.md](CI_CORE_HEADROOM.md) | Report | Core CI timings and the measured plan for keeping the lanes inside their budget. |

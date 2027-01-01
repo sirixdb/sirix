@@ -64,7 +64,7 @@ final class JsonNameIndexBuilder extends AbstractJsonNodeVisitor implements Inde
   }
 
   @Override
-  public void finishIndexBuild() {
-    builder.finish();
+  public void finishIndexBuild(final Runnable flushIfDue) {
+    builder.finish(flushIfDue);
   }
 }

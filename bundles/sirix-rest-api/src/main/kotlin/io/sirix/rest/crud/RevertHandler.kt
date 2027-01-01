@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.api.Database
 import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.Auth
@@ -14,7 +15,6 @@ import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
 
@@ -45,7 +45,7 @@ class RevertHandler(private val location: Path, private val authz: Authorization
         val author = SirixDBUser.create(ctx)
         val dbPath = location.resolve(databaseName)
 
-        val result = withContext(Dispatchers.IO) {
+        val result = withContext(RequestDispatchers.writes) {
             if (!Databases.existsDatabase(dbPath)) throw HttpException(404, "Database not found")
             @Suppress("WHEN_ENUM_CAN_BE_NULL_IN_JAVA")
             val database: Database<*> = when (Databases.getDatabaseType(dbPath)) {
@@ -75,6 +75,8 @@ class RevertHandler(private val location: Path, private val authz: Authorization
                             throw HttpException(410, "Target revision $targetRevision was pruned")
                         }
                         wtx.commit(message as String?)
+                        // TXN-307: a close that fails after the commit does not fail the request.
+                        CommittedWriter.close(wtx)
                         // REST-205: the restoration publishes exactly one surviving resource head.
                         ctx.response().putHeader(
                             HttpHeaders.ETAG,

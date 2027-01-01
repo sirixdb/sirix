@@ -153,7 +153,7 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   /**
    * Optional commit message.
    */
-  private String commitMessage;
+  private @Nullable String commitMessage;
 
   /**
    * Current maximum level of indirect pages in the document index tree.
@@ -168,7 +168,7 @@ public final class RevisionRootPage extends AbstractForwardingPage {
   /**
    * The user, which committed or is probably committing the revision.
    */
-  private User user;
+  private @Nullable User user;
 
   private Instant commitTimestamp;
 
@@ -684,11 +684,13 @@ public final class RevisionRootPage extends AbstractForwardingPage {
     return revision;
   }
 
-  public void setCommitMessage(final String commitMessage) {
+  /** VER-209: a copied root holds the message of the older revision until this replaces it. */
+  public void setCommitMessage(final @Nullable String commitMessage) {
     this.commitMessage = commitMessage;
   }
 
-  public void setUser(final User user) {
+  /** VER-209: a copied root holds the author of the older revision until this replaces it. */
+  public void setUser(final @Nullable User user) {
     this.user = user;
   }
 

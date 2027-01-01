@@ -14,6 +14,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.index.IndexType;
 import io.sirix.index.interval.ValidTimeReadCache;
 import io.sirix.io.StorageType;
@@ -451,7 +452,10 @@ final class SharedCallbackLifetimeTest {
       final AtomicBoolean restored = new AtomicBoolean();
       final Thread truncate = new Thread(() -> {
         try {
-          writer.truncateTo(1);
+          // The running view holds revision 2, so removing it is refused at once (TXN-404).
+          assertThrows(SirixRevisionInUseException.class, () -> writer.truncateTo(1));
+          // Keeping revision 2 is allowed, but waits for the callback like any storage maintenance.
+          writer.truncateTo(2);
           truncated.complete(null);
         } catch (final Throwable failure) {
           truncated.completeExceptionally(failure);
@@ -483,7 +487,7 @@ final class SharedCallbackLifetimeTest {
         committed.get(10, TimeUnit.SECONDS);
         if (!interrupt) {
           truncated.get(10, TimeUnit.SECONDS);
-          assertEquals(1, fixture.first.getMostRecentRevisionNumber());
+          assertEquals(2, fixture.first.getMostRecentRevisionNumber());
         }
         truncate.join(10000);
         assertEquals(interrupt, restored.get());

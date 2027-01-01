@@ -112,10 +112,10 @@ class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [178]
+indexes = [171]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
+checked_at = "96a2471bbcc869ae19f0cceb9fa25e2730996e98"
 justification = """TXN-615 clause 10 / BackupSummary's constructor contract: notBackedUp is
 List.copyOf of the supplied list, so the final Java record accessor cannot return null for
 any constructed summary. This Kotlin-generated platform-type assertion has no reachable
@@ -128,10 +128,10 @@ class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [198]
+indexes = [184]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
+checked_at = "96a2471bbcc869ae19f0cceb9fa25e2730996e98"
 justification = """TXN-615 clause 10 / BackupSummary's constructor contract: notBackedUp is
 List.copyOf of the supplied list, so the final Java record accessor cannot return null for
 any constructed summary. This Kotlin-generated platform-type assertion has no reachable
@@ -192,22 +192,24 @@ class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [100]
+indexes = [93]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
-justification = """TXN-613 CLI reporting: The derivedResources accessor is an immutable, non-null List.copyOf list passed to joinToString. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
+checked_at = "96a2471bbcc869ae19f0cceb9fa25e2730996e98"
+justification = """TXN-613 CLI reporting: The derivedResources accessor is an immutable, non-null List.copyOf list passed to joinToString. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. A local PIT run
+of the whole class executed this exact mutant and reported SURVIVED."""
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [122]
+indexes = [115]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
-justification = """TXN-613 CLI reporting: The derivedResources accessor is an immutable, non-null List.copyOf list passed to forEach. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
+checked_at = "96a2471bbcc869ae19f0cceb9fa25e2730996e98"
+justification = """TXN-613 CLI reporting: The derivedResources accessor is an immutable, non-null List.copyOf list passed to forEach. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. A local PIT run
+of the whole class executed this exact mutant and reported SURVIVED."""
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
@@ -221,6 +223,7 @@ checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
 justification = """TXN-613 CLI reporting: This internal CLI formatter receives only backup/restore summaries: each derived resourceName is Path.getFileName().toString() for an existing resource directory and cannot be null. Null names cannot be supplied through either public command. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
 
 # FMT-216 overflow frame decoders: diagnostic text of a refusal.
+
 [[mutant]]
 class = "io.sirix.page.ByteRunCodec"
 method = "decode"
@@ -331,6 +334,7 @@ path = "bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.ja
 sha256 = "25dd015d2325ec33c46128873c960d8fc57e400bca49613f8645bf90b2bb0c02"
 
 # SirixLZ77Codec Java fallback: loosened extension bounds that refuse the same frames later.
+
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
 method = "decodeCoreSafe"
@@ -412,6 +416,7 @@ same IllegalStateException. Valid frames take identical steps. On a refused fram
 ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # JavaLz4BlockDecoder: copy-strategy boundaries (decision 102's cost-only boundary class).
+
 [[mutant]]
 class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
 method = "decodeHeap"
@@ -648,6 +653,7 @@ because storedLength - position is negative. Ordinary and projection reads there
 IllegalStateException before exposing data, with no decoded-payload reservation."""
 
 # Cost-only or practically unreachable boundaries approved by the maintainer.
+
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "ensureMutableSlotMemory"
@@ -882,6 +888,7 @@ above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # PR #1562: Auth.handle's unused Route return, required so Kotlin 2.5.0 compiles
 # RoutingContext.currentRoute() as Route rather than Route?.
+
 [[mutant]]
 class = "io.sirix.rest.Auth"
 method = "handle"
@@ -1099,19 +1106,20 @@ rewrites the parent key of this kind beside every other field and reads all of t
 
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
-method = "revertTo"
-descriptor = "(I)Lio/sirix/api/NodeTrx;"
+method = "revertInMemory"
+descriptor = "(I)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [133]
+indexes = [104]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+checked_at = "dbf1dab07da9530b08aed35dad359ea595aba111"
 justification = """Document counts. discard() empties what an open count bracket collected and closes the bracket. A
 bracket is open or non-empty only between an operation's begin and end, on the writer's thread.
 Every insert, copy, move, replacement and import ends its bracket in a finally block, so it is
 closed and empty when the operation returns or throws. Only the two removals leave it open when
 they fail half-way, and both then mark the transaction rollback-only in the same catch block.
-revertTo does not end the rollback-only state (TXN-308: a rollback-only writer refuses mutation and
+revertTo, whose work is done in revertInMemory, does not end the
+rollback-only state (TXN-308: a rollback-only writer refuses mutation and
 commit until a successful rollback), so after such a failure every further mutation and commit is
 refused until rollback(), and rollback() discards the count state itself; that discard is killed by
 AbstractNodeTrxImplTest.aHalfDoneRemovalIsDiscarded. On a transaction that is not rollback-only the
@@ -1123,13 +1131,13 @@ A comment at the call site says so."""
 
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
-method = "revertTo"
-descriptor = "(I)Lio/sirix/api/NodeTrx;"
+method = "revertInMemory"
+descriptor = "(I)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [138]
+indexes = [109]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+checked_at = "dbf1dab07da9530b08aed35dad359ea595aba111"
 justification = """Path-summary counts, the second maintenance of the transaction; its bracket opens and closes with
 the document one in beginCountedOperation and endCountedOperation, and the path-summary writer's
 own brackets end in finally blocks. The argument is that of the document counts: every operation
@@ -1142,7 +1150,26 @@ result, error, allocation or record access differs for any call sequence the tra
 The call is kept deliberately as a guard on a data-safety path for a later bracket site that fails
 without marking the transaction rollback-only; a comment at the call site says so."""
 
+# TXN-403: the reader of a writer is taken off the old page transaction before it gets the new one.
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertInMemory"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [75]
+description = "removed call to io/sirix/access/trx/node/InternalNodeReadOnlyTrx::setPageReadTransaction"
+kind = "equivalent"
+checked_at = "7f1250f090d72b4936c686e1e7b3153468b4a8d7"
+justification = """setPageReadTransaction(null) is followed directly by setPageReadTransaction(storageEngineWriter)
+on the same thread. Each call assigns the same fields (engine, node reader, writer, key cache switch and the
+cached keys) and closes nothing; the second overwrites every value of the first and also refreshes the revision
+number, which the first leaves alone. The old engine is closed before both. The first call can only fail when
+the transaction is closed, and then the second fails in the same way. So no result, error, resource or later
+access differs."""
+
 # MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
+
 [[mutant]]
 class = "io.sirix.cache.CompactImagePool"
 method = "blockBytesFor"
@@ -1313,12 +1340,12 @@ state or cost differs on a regular file."""
 [[mutant]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
 method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
 indexes = [65]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "15f5ee2fa37008d3e483afca50f97b12ed66f8d2"
+checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
 justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
@@ -1680,18 +1707,19 @@ codes * width ones, at most 63, which are all the bits sumOfBlock takes from it.
 the difference is one shift and one AND per call, as only the last block can have left == codes."""
 
 # FMT-249: bounds that no input of the contract can reach.
+
 [[mutant]]
 class = "io.sirix.io.filechannel.FileChannelReader"
 method = "readRegionsFromChunk"
 descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/access/ResourceConfiguration;II)Lio/sirix/page/RegionsOnlyPage;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [27]
+indexes = [33]
 description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
+checked_at = "4da52b2b03c4e3a7cc14e87ed2509b32f7866d38"
 justification = """The sum is the least capacity asked of borrow(), which takes the larger one of it and BUFFER_BYTES.
 BUFFER_BYTES is at least 64 KiB for every value of its property. regionProbeBytes() is at most
-256 + 8 * (255 - 4) = 2,264, so 4 + probe is at most 2,268 and 4 - probe is negative: both borrow
+2,048 + 8 * (255 - 4) = 4,056, so 4 + probe is at most 4,060 and 4 - probe is negative: both borrow
 BUFFER_BYTES, the same buffer at the same cost. The limit of the read is set from its own sum."""
 
 [[mutant]]
@@ -2122,6 +2150,7 @@ WritePrecondition.insertionPointUnchanged otherwise, so the request is answered 
 and one conditional jump either way, with no extra step, allocation or read."""
 
 # TXN-705 clause 7: the one process-ending call of the command line (CONV-202's exception).
+
 [[mutant]]
 class = "io.sirix.cli.MainKt$main$1"
 method = "invoke"
@@ -2193,6 +2222,7 @@ steps, no other effect. JsonNetOperationsTest and JsonDiffReplayPropertyTest run
 several groups and orders."""
 
 # VER-208: the one exit of a ranged axis that yields no transaction.
+
 [[mutant]]
 class = "io.sirix.axis.temporal.FutureAxis"
 method = "computeNext"
@@ -2554,6 +2584,7 @@ four bytes as the first word of the packed key tail, the mutant assembles the sa
 one through packedKeyByte; both return the same big-endian int."""
 
 # HOTLeafPage: masked immutability guards, SIMD path choice and heap estimate (pit-cost-boundaries-4).
+
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
 method = "requireAscendingWords"
@@ -2667,7 +2698,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [38]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+checked_at = "8dfae3897c4a4955587315e7056b88fd9838be3c"
 justification = """The comparisons differ only when a payload is exactly as long as the whole slot region. A payload
 lies behind its key length, key and value length inside that region and its length is a u16
 (FMT-210), so no stored or written leaf has such a slot. On a torn read both programs raise a
@@ -2975,10 +3006,10 @@ class = "io.sirix.access.trx.page.NodeStorageEngineReader"
 method = "getSlottedValue"
 descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [79]
+indexes = [67]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "00a5da0d21f7eeb892443c8d01594a4847381b6d"
+checked_at = "8dfae3897c4a4955587315e7056b88fd9838be3c"
 justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
 property sets, and all it guards is one line in the log about a record that a page does not have. The method
 returns null behind it either way."""
@@ -3057,6 +3088,61 @@ checked_at = "4d7c8b6b5d29a8922dc5592c40fdd333ef80ee0c"
 justification = """The source line is `return false`. It stands in a try block with resources, so the compiler
 keeps the constant in a local while it closes them, and PIT sees a variable. The mutant returns the same false
 after the same calls."""
+
+# REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
+
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "isReadAsXml"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [211]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call is the one the compiler emits where the function resumes after its only
+suspension, the lookup of the stored type; only a null check and the return follow it. After a successful lookup
+the call does nothing. After a failed one the original throws, and the coroutine machinery resumes the
+caller with that exception. The mutant returns the Result.Failure object it was resumed with instead,
+and the machinery resumes the caller with Result.success(object), which for the inline class Result is
+that same failure: the caller's own throwOnFailure raises the same exception. Status, body and logged
+cause are equal; GetHandlerFormatTest.aFailedFormatLookupIsLoggedWithItsCause observes them for GET and
+HEAD and passes with the mutant. The report of this commit measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "requireReadable"
+descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [42]
+description = "removed call to io/sirix/api/NodeReadOnlyTrx::close"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call closes the reader opened only to learn whether the revision can be read.
+Both callers are in AbstractHeadHandler.head, inside database.use: closing the database closes the
+session, and that closes every reader still open on it, before the handler answers and also when it
+throws. The branch is taken only for a session that is not an InternalResourceSession; both sessions of
+the engine are one, so no request to the server reaches it. No status, header, body or persisted byte
+differs; the reader is released at the end of the same request instead of a few calls earlier. The
+report of this commit measured SURVIVED over 4 tests."""
+
+# QRY-806: the bounded wait of a query's scope for its running reads.
+
+[[mutant]]
+class = "io.sirix.access.ReadTransactionScope"
+method = "awaitTasks"
+descriptor = "(J)Ljava/util/List;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "adf6fdbc4592e81687c0b7f83aa5166b5e8370e7"
+justification = """QRY-806: the mutant enters the loop once more when exactly zero nanoseconds
+remain. TimeUnit.timedWait does nothing for a timeout of zero: it does not wait, does not leave the
+monitor and does not look at the interrupt flag. The loop then subtracts the time that has passed
+since the start, so it ends as soon as the clock has moved by one nanosecond. The set of running
+tasks cannot change meanwhile, because the monitor is held, so the returned names, the interrupt
+state and what is closed are the same. The path is only reached while a read outlasts its bound."""
 
 [[mutant]]
 class = "io.sirix.page.NodeHistoryFrame"
@@ -4794,7 +4880,239 @@ checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """The offset is the place of a byte times 8 there, so the low three bits are 0 and nothing is shifted either
 way. The offsets behind it, which do not start at a whole byte, are read by another line."""
 
+
+[[mutant]]
+class = "io.sirix.index.vector.hnsw.HnswGraph"
+method = "attach"
+descriptor = "(JILit/unimi/dsi/fastutil/longs/LongArrayList;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [71]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a76cebc7b0cac03adba5ac9eb04a8e81e594d3db"
+justification = """The loop looks for the first link of the host to a vector younger than
+`key`, so the two forms differ only for a link to `key` itself. There is none: the loop is entered only
+after attachToAny returned false for this key, and attachToAny returns true as soon as one of the hosts
+lists the key, because addLink answers true for a link that exists. For every other link `<` and
+`<=` agree, so the same link is passed on, the same lists are written and the same number of links is
+compared, one long comparison each."""
+
+[[mutant]]
+class = "io.sirix.index.vector.hnsw.HnswGraph"
+method = "attachToAny"
+descriptor = "(JILit/unimi/dsi/fastutil/longs/LongArrayList;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [85]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a76cebc7b0cac03adba5ac9eb04a8e81e594d3db"
+justification = """The condition picks the vectors older than `key` from the links of a
+host. The two forms differ only for a link of the host to `key` itself. The line is reached only when
+addLink(host, key) answered false, and addLink answers true at its start if the host lists the
+key already. So no link compared here equals `key`, both forms add the same hosts in the same order, and the
+work is one long comparison per link either way."""
+
+[[mutant]]
+class = "io.sirix.index.vector.hnsw.HnswGraph"
+method = "hasOlderLink"
+descriptor = "(JIJ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [37]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a76cebc7b0cac03adba5ac9eb04a8e81e594d3db"
+justification = """`older` is a link of `key` and the condition asks for one to an older vector.
+The two forms differ only if a vector lists itself. VER-501 forbids it: no list names its owner, which
+HnswGraphDeletionPropertyTest checks after every step. For every other link `<` and `<=` agree, so the
+result, the lists read by hasLink and the number of comparisons are the same."""
+
+[[mutant]]
+class = "io.sirix.index.vector.hnsw.HnswGraph"
+method = "unlink"
+descriptor = "(JI)[J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [92]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a76cebc7b0cac03adba5ac9eb04a8e81e594d3db"
+justification = """`key` is one of the vectors the deleted one was linked with and `nodeKey` the deleted
+one. The two forms differ only if the deleted vector was linked with itself. VER-501 forbids it: no list
+names its owner, which HnswGraphDeletionPropertyTest checks after every step. For every other key `>` and
+`>=` agree, so the same vectors look for a new place, with the same reads and writes."""
+
+# TXN-404: the order of a truncation's announcement and its look at the open readers.
+
+[[mutant]]
+class = "io.sirix.access.trx.node.TruncationFence"
+method = "beginRemoval"
+descriptor = "(I)Lio/sirix/access/trx/node/InternalResourceSession$RevisionRemoval;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [21]
+description = "removed call to java/lang/invoke/VarHandle::fullFence"
+kind = "equivalent"
+checked_at = "ab062d4974f641a9008c9494cd7fc3e8ac86ca40"
+justification = """TXN-404 needs the write of the volatile field admission to precede the reads
+of the reader maps that follow it. The fence states this order, because the Java memory model does
+not promise it for the acquire reads with which ConcurrentHashMap iterates. The runtimes SirixDB
+supports give the same order without it: HotSpot follows a volatile store on x86-64 with a full
+barrier, and on AArch64 it uses STLR, which a later LDAR (its acquire read) cannot overtake. Every
+interleaving therefore has the same outcome with and without the call: the truncation finds the
+registered reader, or the reader finds the changed admission. No result, error or persisted state
+differs, and the call runs once per truncation, never when a reader opens. It stays as the
+documented guarantee for a runtime that orders less."""
+
+# REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
+# QRY-806: the bounded wait of a query's scope for its running reads.
+# REST-501 to REST-504: the path-summary route.
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+method = "read"
+descriptor = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)Lio/vertx/core/buffer/Buffer;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [168, 184]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "59d13ff581a2fcde19880a80fa510f74a2ad555b"
+justification = """The removed call closes the resource session at the end of `session.use`. The block is the
+last expression of `database.use`, and closing the database closes every resource session still open
+on it (LocalDatabase.closeQuiescent) before the handler answers, on the normal exit and on every
+refusal. The body is complete or the exception raised when either close runs, so no status, body,
+revision or stored byte differs, and nothing stays open: the suites check after every request that no
+database does. The report measured SURVIVED over the path-summary suites."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+method = "requestedRevision"
+descriptor = "(Ljava/util/List;)Ljava/lang/Integer;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [70]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """The mutant widens the digit test to `'0' <= it && it <= ':'`, so a colon passes `all`. The
+next call, `toIntOrNull`, refuses a colon in any position and yields null, which is the same null the
+digit test yields, and the same 400 with the same message follows. For every other character the two
+tests agree. No value is accepted that was refused, or the reverse."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+method = "summary"
+descriptor = "(Lio/sirix/api/ResourceSession;Lio/sirix/access/DatabaseType;I)Lio/vertx/core/buffer/Buffer;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [72, 57]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """The removed call closes the path-summary reader at the end of `use`, which closes its storage
+reader. That reader was started through the resource session, which registers it, and closing the
+session closes every registered reader (AbstractResourceSession.closeQuiescent). `summary` is the last
+step inside `session.use`, so the reader is closed before the handler answers either way, and the
+revision it pins is released with it. The rows are already written or the exception raised."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+method = "summary"
+descriptor = "(Lio/sirix/api/ResourceSession;Lio/sirix/access/DatabaseType;I)Lio/vertx/core/buffer/Buffer;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [81]
+description = "removed call to io/sirix/api/StorageEngineReader::close"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """The removed call closes a storage reader that was opened only to prove the revision readable;
+opening it is what raises the refusal. The reader is registered with the resource session, `summary` is
+the last step inside `session.use`, and closing the session closes every registered reader
+(AbstractResourceSession.closeQuiescent) before the handler answers. Status, body and the readers left
+open, none, are the same."""
+
+[[mutant]]
+class = "io.sirix.rest.SirixVerticle$createRouter$2$47"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [11]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "59d13ff581a2fcde19880a80fa510f74a2ad555b"
+justification = """Compiler-generated: the check that resumes the route's authorization step with the exception of
+the call it waited for. The only exception Auth.handle lets out is a failure to load the token's
+authorizations, and the step then ends in the generic 500. Without the check the step goes on to
+`next()`, and PathSummaryHandler finds no user on the context, which Auth stores only after a passed
+check, and fails before it reads anything: the same generic 500. For a name that is also invalid it
+answers the 400 of that name first; REST-503 defines both refusals and no order between them. No
+request is let through and nothing about the resource is disclosed."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler$handle$body$1"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [7]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """Compiler-generated: the check at the first entry of the block given to `withContext`. The
+block has no suspension point, so it is entered once, and its entry carries a failure only when the
+request's coroutine was cancelled before the block was dispatched, which happens when the verticle
+stops. The block then reads and closes what it opened, and `withContext` still ends with the
+cancellation, so the result is discarded and no response differs."""
+
+# REST-226: the scopes of the node delete and the turns of one resource, from the changed-line PIT report.
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractDeleteHandler"
+method = "removeSubtree"
+descriptor = "(Lio/sirix/api/Database;Ljava/lang/String;JLio/vertx/ext/web/RoutingContext;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [100, 116]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The removed call closes the write transaction at the end of its
+`use`, on the normal and on the exceptional exit. The enclosing `use` closes the resource session,
+which rolls back and closes every transaction still open on it
+(AbstractResourceSession.closeQuiescent), with nothing in between. On the normal exit the delete has
+committed, so the rollback discards nothing; on an exceptional exit both closes discard the pending
+change and the same exception reaches the failure handler. Status, headers, revisions and persisted
+bytes are the same, and the writer permit is released before the request answers and before its turn
+passes on."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractDeleteHandler"
+method = "removeSubtree"
+descriptor = "(Lio/sirix/api/Database;Ljava/lang/String;JLio/vertx/ext/web/RoutingContext;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [144, 129]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The removed call closes the resource session at the end of its `use`.
+removeSubtree is the last statement of the `use` that owns the database handle in `delete`, and
+closing the handle closes every session opened through it, and with it the transactions of that
+session (DatabaseHandle.close, resourceStore.close), before the request answers and before its turn
+passes on. DeleteNodeIdValidationTest requires that the handle is closed after every answered delete.
+No status, header, revision or persisted byte differs."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.WriteTurns"
+method = "inTurn"
+descriptor = "(Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [223]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The call rethrows the failure of the block when inTurn is resumed after
+withContext. This state is entered only through the continuation, never by a direct call. Without the
+call inTurn runs the same two cleanups, the unlock and the count of the requests, on its normal path
+and returns the kotlin.Result.Failure it was resumed with. BaseContinuationImpl.resumeWith wraps what
+a frame returns into a Result, and a Result that holds a Failure is a failed one, so the caller is
+resumed with the same exception instance. WriteTurnsTest checks the exception, the free turn and the
+empty map after a failed block."""
+
+# TXN-404: the order of a truncation's announcement and its look at the open readers.
 # FMT-605: the totals of a part of one chunk, read where the chunk is stored.
+
 [[mutant]]
 class = "io.sirix.index.aggregate.TemporalAggregateParts"
 method = "totals"
@@ -4884,6 +5202,23 @@ becomes < 0, which differs only for beyond == 0, a word that ends with the lengt
 start, so the mutant loads the same word and shifts it by 0. The result is the same after one load
 in either form."""
 
+# The net under the writer's teardown (MEM-201), reached only without a rollback.
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "closeOrphanedPage"
+descriptor = "(Lio/sirix/page/interfaces/Page;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [16]
+description = "removed call to io/sirix/page/KeyValueLeafPage::retire"
+kind = "equivalent"
+checked_at = "947f9bb4cddf30a8d4ea943f501af000c940b8d4"
+justification = """close() closes the log first, and the log marks every record page it holds as
+orphaned and closes it. The containers of the local cache come from the log and hold the same pages. So an
+open page that arrives here is guarded by somebody else and already orphaned: retire() sets a mark that is
+set and declines to free. The last release frees the page with or without the call, which
+RecordPageGuardOwnershipTest checks. The call stays for a log whose own teardown failed before the mark."""
+
 [[mutant]]
 class = "io.sirix.index.aggregate.TemporalAggregatePacking"
 method = "fieldAt"
@@ -4911,6 +5246,37 @@ justification = """FMT-605: only a field of no bits starts at the end of its chu
 first < size becomes <=, which differs only there. The mutant then loads the last word of the chunk, and
 the mask of a field of no bits makes it 0, the answer without the load. At this one place the mutant
 makes one extra constant-time step."""
+
+# TXN-504, TXN-707: the ends of three waits, from the changed-line PIT report.
+
+[[mutant]]
+class = "io.sirix.access.trx.page.BoundedParallelPass"
+method = "awaitHelpers"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [36]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+justification = """The comparison ends the wait when no stall time remains. The mutant
+differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: parkNanos(0)
+returns at once, the clock is read again, and the next comparison ends the wait with the same error. A helper that
+leaves in that step ends the pass as complete, which is as right as the error: the stall time is a lower bound of the
+wait (TXN-707 clause 6), and it had not been exceeded."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "acquireAsyncCommitSlot"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [157]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "dbf1dab07da9530b08aed35dad359ea595aba111"
+justification = """The comparison gives a background part up once the time since its last step has reached
+the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time apart, and
+there by one extra constant-time step: one more bounded look, after which it gives up with the same error. The stall
+time is a lower bound of the wait (TXN-707 clause 3)."""
 
 [[mutant]]
 class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
@@ -5048,74 +5414,42 @@ checked_at = "74eef772e2fbfadbee32f24c0dc248fe10fb526f"
 justification = """The only caller, materializeSpilledPage, looks at the same fragment keys of the same reference first and throws for a spill key. Between the two checks nobody changes this list: only combining for a modification does, and the page is read back for a rewrite. So the second check never throws. It stays as a guard of the data file."""
 
 # TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
+
+# TXN-506: the limited wait for the lock of a write transaction.
+
 [[mutant]]
-class = "io.sirix.index.path.summary.PathSummaryWriter"
-method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
+class = "io.sirix.access.trx.node.TransactionExecutionLock"
+method = "await"
+descriptor = "(JZ)Lio/sirix/access/trx/node/TransactionExecutionLock$Admission;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [64]
+indexes = [99]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
-justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
--1 for no child or the key of a child path node from the child lookup, and only path nodes
-below the document root are children: the document root has key 0 and is nobody's child. The
-lookup therefore never returns 0, and both comparisons take the same branch for every input."""
-
-# REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
-[[mutant]]
-class = "io.sirix.rest.crud.ReadResponseKt"
-method = "isReadAsXml"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [211]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
-justification = """The removed call is the one the compiler emits where the function resumes after its only
-suspension, the lookup of the stored type; only a null check and the return follow it. After a successful lookup
-the call does nothing. After a failed one the original throws, and the coroutine machinery resumes the
-caller with that exception. The mutant returns the Result.Failure object it was resumed with instead,
-and the machinery resumes the caller with Result.success(object), which for the inline class Result is
-that same failure: the caller's own throwOnFailure raises the same exception. Status, body and logged
-cause are equal; GetHandlerFormatTest.aFailedFormatLookupIsLoggedWithItsCause observes them for GET and
-HEAD and passes with the mutant. The report of this commit measured SURVIVED."""
+checked_at = "b5be4c7eb5b34918cc880800ba6b1af70dd77f47"
+justification = """The wait ends when no time is left; the mutant ends it only when less than none is left. The two
+differ if the clock shows exactly zero nanoseconds. Then LockSupport.parkNanos(0) returns at once, the
+thread looks at the lock one more time, and the next reading of the clock is later. The thread gets the
+lock if it became free in between, as it would have with a clock that is a nanosecond late. The contract
+gives a longest time to wait and no exact one, so no result, error or state that a caller can rely on
+differs, and the extra look costs one read."""
 
 [[mutant]]
-class = "io.sirix.rest.crud.ReadResponseKt"
-method = "requireReadable"
-descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [42]
-description = "removed call to io/sirix/api/NodeReadOnlyTrx::close"
-kind = "equivalent"
-checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
-justification = """The removed call closes the reader opened only to learn whether the revision can be read.
-Both callers are in AbstractHeadHandler.head, inside database.use: closing the database closes the
-session, and that closes every reader still open on it, before the handler answers and also when it
-throws. The branch is taken only for a session that is not an InternalResourceSession; both sessions of
-the engine are one, so no request to the server reaches it. No status, header, body or persisted byte
-differs; the reader is released at the end of the same request instead of a few calls earlier. The
-report of this commit measured SURVIVED over 4 tests."""
-
-# QRY-806: the bounded wait of a query's scope for its running reads.
-[[mutant]]
-class = "io.sirix.access.ReadTransactionScope"
-method = "awaitTasks"
-descriptor = "(J)Ljava/util/List;"
+class = "io.sirix.access.trx.node.TransactionExecutionLock"
+method = "takeFromPaused"
+descriptor = "(J)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [23]
+indexes = [11]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "adf6fdbc4592e81687c0b7f83aa5166b5e8370e7"
-justification = """QRY-806: the mutant enters the loop once more when exactly zero nanoseconds
-remain. TimeUnit.timedWait does nothing for a timeout of zero: it does not wait, does not leave the
-monitor and does not look at the interrupt flag. The loop then subtracts the time that has passed
-since the start, so it ends as soon as the clock has moved by one nanosecond. The set of running
-tasks cannot change meanwhile, because the monitor is held, so the returned names, the interrupt
-state and what is closed are the same. The path is only reached while a read outlasts its bound."""
+checked_at = "b5be4c7eb5b34918cc880800ba6b1af70dd77f47"
+justification = """The mutant lets a close that already waits take a free lock here, where the original takes it one
+call later in takeTurn. The saved holder is then NOBODY, so endClose() gives the lock back as unlock()
+does, and the saved depth is never read. Only the order can differ, if another thread waits too and
+announced itself first: the close then takes the free lock before it. The two waited at the same time and
+TXN-506 gives neither a right to be first; clause 3 orders a waiting close only against changes that begin
+later, and those still wait. The other thread keeps its announcement and is next. The lock is taken by the
+same compare-and-set, so two threads never hold it."""
 
-# FMT-249: the last number of a source that ends with it.
 [[mutant]]
 class = "io.sirix.node.MemorySegmentBytesIn"
 method = "readUnsignedLong"
@@ -5149,3 +5483,333 @@ leave the position behind it and allocate nothing. Within CONV-201's boundary-st
 decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
 extra step there is a loop over at most eight bytes that are already in the same cache line or its
 neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.json.JsonHashingMutation"
+method = "addToParent"
+descriptor = "(JLit/unimi/dsi/fastutil/longs/LongArrayList;Ljava/lang/Runnable;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [108]
+description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
+kind = "equivalent"
+checked_at = "0be1113fd58992951f29c60ca09314861b87ffae"
+justification = """TXN-709: the hash of a container after an import. The node comes from
+prepareRecordForModification in the same method. It is either the writer's node bound to the page, which has
+stored the count and the hash at once and for which persistRecord returns without a change, or the object
+that already stands in the records of the page, which persistRecord puts into the same place again. The
+record of a container does not grow past the inline limit, so no other storage of it depends on the call."""
+
+[[mutant]]
+class = "io.sirix.query.scan.ScanResult$GroupByResult"
+method = "slotOf"
+descriptor = "([BII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [52]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "118e6711bf2c6df997658bace9ae2be46d0bae60"
+justification = """QRY-206: the probe goes 31 slots back in place of 31 slots on. The number of slots is a power of two and
+31 is odd, so both directions visit every slot once before they repeat one. Every look-up, insert, merge and
+copy into a larger table goes through this method, so all of them walk the same way, and the chains have the same
+lengths on average. Only the order of the slots differs, which no result gives a meaning to."""
+
+# QRY-940: lines of the index routes that PIT reports as SURVIVED.
+
+[[mutant]]
+class = "io.sirix.query.compiler.expression.IndexExpr"
+method = "isAscending"
+descriptor = "(Ljava/util/List;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [24]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c956cad518396e6e87c605f3c2e7ccde84d519da"
+justification = """The two differ for two equal DeweyIDs next to each other only. An answer holds a node once: the
+node keys of a lookup are distinct, and so are the elements that they select, because an element has one
+array. A DeweyID names one node of a revision, so no two of them are equal."""
+
+[[mutant]]
+class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASStep"
+method = "lookup"
+descriptor = "(Lio/brackit/query/compiler/AST;Lio/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker$Source;Lio/sirix/query/compiler/optimizer/walker/json/JsonCASStep$Comparison;Lio/sirix/query/compiler/optimizer/walker/json/JsonCASStep$Comparison;)Lio/brackit/query/compiler/AST;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [90]
+description = "replaced return value with null for io/sirix/query/compiler/optimizer/walker/json/JsonCASStep::lookup"
+kind = "equivalent"
+checked_at = "c956cad518396e6e87c605f3c2e7ccde84d519da"
+justification = """The only callers are the two returns of visit. If the node was replaced, the tree already holds the lookup and
+its properties are set before this line; Walker.walkInternal starts again at the same child for the lookup and goes
+on with the next one for null, and isBelowIndex refuses every change below a lookup. If the node was declined, null
+ends the walk below it: a chain of steps from a document and comparisons of steps with literals, in which
+no filter can stand."""
+
+[[mutant]]
+class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASStep"
+method = "visit"
+descriptor = "(Lio/brackit/query/compiler/AST;)Lio/brackit/query/compiler/AST;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [167]
+description = "replaced return value with null for io/sirix/query/compiler/optimizer/walker/json/JsonCASStep::visit"
+kind = "equivalent"
+checked_at = "c956cad518396e6e87c605f3c2e7ccde84d519da"
+justification = """The caller is Walker.walkInternal. If visit replaced the node, the tree already holds the lookup. With
+the lookup as result the walk starts again at the same child, which is the lookup now, and changes nothing in it:
+isBelowIndex refuses everything below. With null the walk goes on with the next child. If visit declined the
+node, rewrite returned it unchanged and null ends the walk below it: a chain of steps from a document and two
+comparisons of steps from the context item with literals, in which no filter can stand."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "acquireFlushPermitUntilProgressStalls"
+descriptor = "(Z)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [116]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ab29bcc3e4130e188cb701ecfd5d997e97bcdba2"
+justification = """The comparison ends the wait for a flush once the time since its last progress has
+reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
+apart, and there by one extra constant-time step: one more poll interval, after which it
+writes the flush or gives it up with the same error.
+The stall time is a lower bound of the wait (TXN-504)."""
+
+[[mutant]]
+class = "io.sirix.index.hot.BoundedParallelSort"
+method = "first"
+descriptor = "(IILit/unimi/dsi/fastutil/ints/IntComparator;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c5f26748e69c170633f5fc01fe8f86e19066a841"
+justification = """The method returns the first of two values in a total order, after one comparison. The mutant returns the
+other one only if the order holds the two for equal. The range is then split by a value that every comparison
+treats as it treats the first, so each comparison, each exchange and the place of the split are the same."""
+
+[[mutant]]
+class = "io.sirix.index.hot.BoundedParallelSort"
+method = "last"
+descriptor = "(IILit/unimi/dsi/fastutil/ints/IntComparator;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c5f26748e69c170633f5fc01fe8f86e19066a841"
+justification = """The method returns the last of two values in a total order, after one comparison. The mutant returns the
+other one only if the order holds the two for equal. The range is then split by a value that every comparison
+treats as it treats the first, so each comparison, each exchange and the place of the split are the same."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$1"
+method = "readSlotKindsOfChunkedBody"
+descriptor = "(Lio/sirix/page/SlotKindsScratch;Lio/sirix/node/BytesIn;I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "896fd097b765fea985187ad8df20174f416776d6"
+justification = """The two differ only if the source ends exactly behind the fixed head of the META frame. The original reads the
+head and has no byte left: SlotKindsScratch.read sets the kinds to unknown, and decodePrefix refuses an input of no
+bytes, so they stay unknown. The mutant sets them to unknown at once. The position of the source is not used again
+by the read of a cut image, and a whole body is never that short."""
+
+[[mutant]]
+class = "io.sirix.query.compiler.expression.TextComparisonExpr"
+method = "anyDiffer"
+descriptor = "(Lio/brackit/query/QueryContext;Lio/brackit/query/jdm/Sequence;Lio/brackit/query/jdm/Sequence;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [53]
+description = "replaced boolean return with true for io/sirix/query/compiler/expression/TextComparisonExpr::anyDiffer"
+kind = "equivalent"
+checked_at = "896fd097b765fea985187ad8df20174f416776d6"
+justification = """The line is `return true`. Because of the finally block the compiler keeps the constant in a local variable, so PIT
+does not see that it replaces true with true."""
+
+[[mutant]]
+class = "io.sirix.query.compiler.expression.TextComparisonExpr"
+method = "anyDiffer"
+descriptor = "(Lio/brackit/query/QueryContext;Lio/brackit/query/jdm/Sequence;Lio/brackit/query/jdm/Sequence;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [99]
+description = "replaced boolean return with false for io/sirix/query/compiler/expression/TextComparisonExpr::anyDiffer"
+kind = "equivalent"
+checked_at = "896fd097b765fea985187ad8df20174f416776d6"
+justification = """The line is `return false`. Because of the finally block the compiler keeps the constant in a local variable, so PIT
+does not see that it replaces false with false."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.EditScript"
+method = "placeChildren"
+descriptor = "(IIJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [67]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1a07c2c7e94d2b8d58dc0e659f7490ed96a74de7"
+justification = """Compares the partners of two children of one new node, which are positions of stored nodes. The
+constructor refuses a matching in which a stored node is the partner of two new nodes, so the two positions
+are never equal, and that is the one case in which `<` and `<=` differ."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.EditScript"
+method = "findIncreasingSubsequence"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [77]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1a07c2c7e94d2b8d58dc0e659f7490ed96a74de7"
+justification = """Compares two entries of `staying`, one of them earlier in the list than the other. The list holds the
+partners of the children of one new node, and the constructor refuses a matching in which a stored node is
+the partner of two new nodes. No value is in the list twice, so the two are never equal, and that is the one
+case in which `<` and `<=` differ."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.SimilarPairs"
+method = "better"
+descriptor = "(III)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [45]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3167b8ef1075f879e2982060fc6c015c91b2e0b2"
+justification = """JAPI-309: the changed < comparison is the document-order tie break first < second. selectBest visits each touched item once and compares it only with previously retained items, so first and second are distinct. Equality is unreachable. The branch, work, allocations and resulting partner are identical for every admitted tree."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.SimilarPairs"
+method = "propose"
+descriptor = "(II)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [139]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3167b8ef1075f879e2982060fc6c015c91b2e0b2"
+justification = """JAPI-309: candidate packs a nonempty posting range length and its starting position. Different words have disjoint nonempty ranges, hence distinct starts and distinct packed values even when lengths agree. No candidate equals the saved rarest; the initial Long.MAX_VALUE cannot encode a range of an int-sized array. Thus < and <= make the same choice with identical work and allocation."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.SimilarPairs"
+method = "propose"
+descriptor = "(II)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [176]
+description = "Replaced Shift Right with Shift Left"
+kind = "equivalent"
+checked_at = "3167b8ef1075f879e2982060fc6c015c91b2e0b2"
+justification = """JAPI-309: this fallback scores exactly one word over one posting range. Shifting left before narrowing makes its weight 1 instead of either 1 or 4. Every candidate score is scaled by the same positive constant; better compares normalized scores by cross multiplication and document order, so its order is unchanged. The exact similarity and threshold are recomputed from bags, independently of these proposal scores. Bags cap each node at 4096 words, preventing overflow in either form. Both forms traverse the same range and candidates, with identical work and allocation."""
+
+# JAPI-320: the readers of XML documents. Settings that repeat a lock, and two calls without effect.
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders$PrologScan"
+method = "isUndecided"
+descriptor = "(I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: the boundary is the space. The next operand asks for
+isWhitespace(character), which is true for a space, so the answer is false whether the
+comparison lets the space through or not. Every other character is on the same side of
+< and <=. No result, refusal or read differs; one comparison more is made for a space
+that callers have mostly skipped before. XmlDocumentReadersTest reads spaces before and
+inside comments and processing instructions and counts what is taken from the source."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+method = "factory"
+descriptor = "(Lio/sirix/service/xml/shredder/DocumentTypeDeclarations;)Ljavax/xml/stream/XMLInputFactory;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [11]
+description = "removed call to javax/xml/stream/XMLInputFactory::setProperty"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: the call sets
+IS_SUPPORTING_EXTERNAL_ENTITIES to true, the value that a factory of
+XMLInputFactory.newDefaultFactory() already has (read from the property on JDK 25).
+StAX leaves the default open, and without support the parser would leave a reference to
+an external entity out in silence, so the code states it. No result, refusal,
+connection or allocation differs. XmlDocumentTypeTest refuses such references by name."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+method = "factory"
+descriptor = "(Lio/sirix/service/xml/shredder/DocumentTypeDeclarations;)Ljavax/xml/stream/XMLInputFactory;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [27]
+description = "removed call to javax/xml/stream/XMLInputFactory::setProperty"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: a second lock behind two that hold. The
+property restricts which protocols an external subset or an external parameter entity
+may use. DocumentTypeDeclarations has refused a document that refers to such an entity
+before this factory is made, unless the caller asked to load without the external
+definitions; the parser ignores the external subset of a standalone document by its own
+property; and the resolver of the factory answers every external entity itself, with a
+refusal in content and with an empty stream for a parameter entity, before a protocol is
+looked at. No document reaches the check, so no result, refusal, connection or cost
+differs. XmlDocumentTypeTest and XmlDocumentTypeQueryTest
+run all of these with a file and a server that must not be asked."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+method = "plainFactory"
+descriptor = "()Ljavax/xml/stream/XMLInputFactory;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [11]
+description = "removed call to javax/xml/stream/XMLInputFactory::setProperty"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: only a document in which
+PrologScan found no document type declaration reaches this factory, and the scan leaves
+every byte it cannot judge to the other one (all encodings in XmlDocumentTypeTest). The
+setting decides how a declaration is treated, and there is none. Reading a document
+of 1,000 elements allocates 30,464 bytes with the setting on and off (JDK 25, without a
+top compilation tier). It stays as a second lock."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+method = "plainFactory"
+descriptor = "()Ljavax/xml/stream/XMLInputFactory;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [18]
+description = "removed call to javax/xml/stream/XMLInputFactory::setProperty"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: an external entity exists only by a
+declaration, and only a document in which PrologScan found no document type declaration
+reaches this factory. A reference to an entity is refused as undeclared either way.
+Reading a document of 1,000 elements allocates 30,464 bytes with the setting on and off
+(JDK 25, without a top compilation tier). It stays as a second lock."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.DocumentTypeDeclarations$EndOfDeclarations"
+method = "fillInStackTrace"
+descriptor = "()Ljava/lang/Throwable;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [4]
+description = "replaced return value with null for io/sirix/service/xml/shredder/DocumentTypeDeclarations$EndOfDeclarations::fillInStackTrace"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: the only caller of
+fillInStackTrace() is the constructor of Throwable, which ignores what it returns. The
+override exists so that no stack is walked, and the mutant does not walk one either. The
+exception is caught in DocumentTypeDeclarations.read and never handed on."""
+
+[[mutant]]
+class = "io.sirix.query.node.XmlDocumentParser"
+method = "parse"
+descriptor = "(Lio/brackit/query/node/parser/NodeSubtreeHandler;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [34, 25]
+description = "removed call to javax/xml/stream/XMLStreamReader::close"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: the reader is that of the JDK, or DeclaredContentReader,
+which hands close() to it. XMLStreamReaderImpl.close() sets one private flag that is
+read only if the reader is given a new source, which nobody can do here, and by the
+contract of StAX it does not close the source. The reader is garbage behind the call. No
+result, refusal, open file or allocation differs. The call keeps the contract of the
+interface."""
+
+# FMT-605: the totals of a part of one chunk, read where the chunk is stored.
