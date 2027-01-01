@@ -44,6 +44,8 @@ public final class RepeatedNames {
 
   private static final AtomicLong MEMBERS_READ = new AtomicLong();
 
+  private static final int ARRAY_MEMBER = NodeKind.OBJECT_NAMED_ARRAY.getId();
+
   private static final long NULL_KEY = Fixed.NULL_NODE_KEY.getStandardProperty();
 
   /** So many objects can be filled in turns without reading their members again. */
@@ -275,44 +277,66 @@ public final class RepeatedNames {
   private int follow(final long start, final boolean right, final long wantedPath,
       final @Nullable LongOpenHashSet all) {
     long key = start;
+    long read = 0;
+    // What stays the same for many members is kept beside the loop: each of them costs four reads.
+    KeyValueLeafPage changedPage = null;
+    KeyValueLeafPage completePage = null;
+    long wordOfSlots = -1L;
+    long inChanged = 0L;
+    long inComplete = 0L;
+    int kindOfFields = -1;
+    int pathField = -1;
+    int nextField = -1;
+    int fieldCount = 0;
+    int result = ABSENT;
     do {
-      if (key >> Constants.NDP_NODE_COUNT_EXPONENT != pageOfLog
-          && !takePage(key >> Constants.NDP_NODE_COUNT_EXPONENT)) {
-        return OUT_OF_REACH;
+      if (key >> 6 != wordOfSlots) {
+        final long pageKey = key >> Constants.NDP_NODE_COUNT_EXPONENT;
+        if (pageKey != pageOfLog && !takePage(pageKey)) {
+          result = OUT_OF_REACH;
+          break;
+        }
+        wordOfSlots = key >> 6;
+        changedPage = requireNonNull(changed);
+        completePage = requireNonNull(complete);
+        final int word = StorageEngineReader.recordPageOffset(key) >>> 6;
+        inChanged = changedPage.getInlineRecords(word);
+        inComplete = completePage.getInlineRecords(word);
       }
       final int slot = StorageEngineReader.recordPageOffset(key);
-      KeyValueLeafPage page = requireNonNull(changed);
+      // The changed half of a page need not hold the records that did not change.
+      KeyValueLeafPage page = requireNonNull(changedPage);
+      boolean inline = (inChanged >>> key & 1L) != 0;
       DataRecord record = page.getRecord(slot);
-      long base = -1L;
-      if (record == null) {
-        base = page.getInlineRecordBase(slot);
-        if (base < 0) {
-          // The changed half of a page need not hold the records that did not change.
-          page = requireNonNull(complete);
-          record = page.getRecord(slot);
-          base = record == null
-              ? page.getInlineRecordBase(slot)
-              : -1L;
-        }
+      if (record == null && !inline) {
+        page = requireNonNull(completePage);
+        inline = (inComplete >>> key & 1L) != 0;
+        record = page.getRecord(slot);
       }
       final int kindId;
       final long pathKey;
       final long next;
-      if (base >= 0) {
+      if (record == null && inline) {
         // The kind and the places of the first seven fields, which all named records have: one read.
         final MemorySegment bytes = page.getSlottedPage();
+        final int base = page.getInlineRecordStart(slot);
         final long head = bytes.get(LE.LONG, base);
         kindId = (int) head & 0xFF;
-        final int pathField = NodeFieldLayout.pathNodeKeyFieldIndexForKind(kindId);
-        final int nextField = right
-            ? NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId)
-            : NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId);
-        if (pathField < 0 || nextField < 0) {
-          return OUT_OF_REACH;
+        if (kindId != kindOfFields) {
+          kindOfFields = kindId;
+          pathField = NodeFieldLayout.pathNodeKeyFieldIndexForKind(kindId);
+          nextField = right
+              ? NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId)
+              : NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId);
+          fieldCount = NodeFieldLayout.fieldCountForKind(kindId);
         }
-        final long fields = base + 1 + NodeFieldLayout.fieldCountForKind(kindId);
-        pathKey = DeltaVarIntCodec.decodeDeltaFromSegment(bytes, fields + placeOf(head, pathField), key);
-        next = DeltaVarIntCodec.decodeDeltaFromSegment(bytes, fields + placeOf(head, nextField), key);
+        if (pathField < 0 || nextField < 0) {
+          result = OUT_OF_REACH;
+          break;
+        }
+        final int fields = base + 1 + fieldCount;
+        pathKey = DeltaVarIntCodec.decodeNearKeyFromSegment(bytes, fields + placeOf(head, pathField), key);
+        next = DeltaVarIntCodec.decodeNearKeyFromSegment(bytes, fields + placeOf(head, nextField), key);
       } else if (record == null && page.getSlotNodeKindId(slot) != 0) {
         // A long value has its record next to the page, which is in memory as well.
         kindId = page.getSlotNodeKindId(slot);
@@ -323,7 +347,8 @@ public final class RepeatedNames {
           record = storage.getRecord(key, IndexType.DOCUMENT, -1);
         }
         if (!(record instanceof final StructNode member) || !(record instanceof final NameNode name)) {
-          return OUT_OF_REACH;
+          result = OUT_OF_REACH;
+          break;
         }
         kindId = member.getKind().getId();
         pathKey = name.getPathNodeKey();
@@ -331,21 +356,24 @@ public final class RepeatedNames {
             ? member.getRightSiblingKey()
             : member.getLeftSiblingKey();
       }
-      membersRead++;
-      final long namePath = kindId == NodeKind.OBJECT_NAMED_ARRAY.getId()
+      read++;
+      final long namePath = kindId == ARRAY_MEMBER
           ? classOfArray(pathKey)
           : pathKey;
       if (namePath == NULL_KEY) {
-        return OUT_OF_REACH;
+        result = OUT_OF_REACH;
+        break;
       }
       if (all != null) {
         all.add(namePath);
       } else if (namePath == wantedPath) {
-        return PRESENT;
+        result = PRESENT;
+        break;
       }
       key = next;
     } while (key != NULL_KEY);
-    return ABSENT;
+    membersRead += read;
+    return result;
   }
 
   /** Take both halves of a page of the document, if this transaction has changed it. */

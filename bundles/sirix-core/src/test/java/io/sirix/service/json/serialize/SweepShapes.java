@@ -21,16 +21,15 @@ import java.util.List;
  */
 final class SweepShapes {
 
-  private static final Path SHAPES_FILE =
-      Paths.get("src", "test", "resources", "json", "correctnessSweepShapes.json");
+  private static final Path SHAPES_FILE = Paths.get("src", "test", "resources", "json", "correctnessSweepShapes.json");
 
   /** A test shape: a human-readable name plus the raw JSON document to exercise. */
   record Shape(String name, String json) {
   }
 
   /**
-   * Mapper for exact round-trip comparison: big-integer/big-decimal modes keep exact values for
-   * the numeric-edge shapes (2^53, 2^64, 2^128, 30+-digit integers, 40-digit decimals), so
+   * Mapper for exact round-trip comparison: big-integer/big-decimal modes keep exact values for the
+   * numeric-edge shapes (2^53, 2^64, 2^128, 30+-digit integers, 40-digit decimals), so
    * {@code JsonNode.equals} enforces int-vs-float typing and value-exact numeric equality. It reads
    * nothing but JSON, so an unescaped control character in the output is a failure.
    */
@@ -53,6 +52,5 @@ final class SweepShapes {
     return shapes;
   }
 
-  private SweepShapes() {
-  }
+  private SweepShapes() {}
 }

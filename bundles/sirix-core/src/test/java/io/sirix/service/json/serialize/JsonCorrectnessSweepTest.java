@@ -21,33 +21,34 @@ import java.util.List;
 /**
  * Adversarial correctness sweep for {@link JsonSerializer}.
  *
- * <p>The {@code 83} shapes live in {@code src/test/resources/json/correctnessSweepShapes.json} (a
- * JSON array of {@code {name, json}}) so the exact bytes — including escaped control characters, NUL,
+ * <p>
+ * The {@code 83} shapes live in {@code src/test/resources/json/correctnessSweepShapes.json} (a JSON
+ * array of {@code {name, json}}) so the exact bytes — including escaped control characters, NUL,
  * astral surrogate pairs, BOM, bidi marks and big-number literals — are preserved verbatim rather
  * than re-transcribed into Java string literals. Each shape is shredded into a fresh hash-enabled
  * resource and then put through three families of checks; failures are COLLECTED (never fail-fast)
  * and reported together at the end:
  *
  * <ol>
- *   <li><b>(A) round-trip fidelity</b> — serialize with NO metadata
- *       ({@code new JsonSerializer.Builder(manager, writer).build()}), parse the original input and
- *       the serialized output with Jackson and assert they are semantically equal (objects compared
- *       key-order-insensitively, arrays order-sensitively, numbers by exact value). The mapper uses
- *       {@code USE_BIG_INTEGER_FOR_INTS} + {@code USE_BIG_DECIMAL_FOR_FLOATS} so the 2^53 / 2^64 /
- *       2^128 / 30-plus-digit-integer and 40-digit-decimal shapes are compared without silent double
- *       rounding. It takes nothing but JSON, so an unescaped control character in the output is a
- *       failure. On mismatch the JSON Pointer
- *       path of the first divergence plus expected-vs-actual is recorded.</li>
- *   <li><b>(B) metadata validity</b> — serialize with {@code withMetaData(true)} AND with
- *       {@code withNodeKeyAndChildCountMetaData(true)}, at {@code maxLevel} in
- *       {@code {1, 2, 3, Integer.MAX_VALUE}} plus one {@code maxChildren(2)} run in each mode, and
- *       assert each output parses as valid JSON via {@code org.json} (a strict structural parser
- *       distinct from Jackson). On failure the parser error and a ~120-char snippet around the
- *       offending offset are recorded.</li>
- *   <li><b>(C) exceptions</b> — any throwable raised during shred/serialize is recorded.</li>
+ * <li><b>(A) round-trip fidelity</b> — serialize with NO metadata
+ * ({@code new JsonSerializer.Builder(manager, writer).build()}), parse the original input and the
+ * serialized output with Jackson and assert they are semantically equal (objects compared
+ * key-order-insensitively, arrays order-sensitively, numbers by exact value). The mapper uses
+ * {@code USE_BIG_INTEGER_FOR_INTS} + {@code USE_BIG_DECIMAL_FOR_FLOATS} so the 2^53 / 2^64 / 2^128
+ * / 30-plus-digit-integer and 40-digit-decimal shapes are compared without silent double rounding.
+ * It takes nothing but JSON, so an unescaped control character in the output is a failure. On
+ * mismatch the JSON Pointer path of the first divergence plus expected-vs-actual is recorded.</li>
+ * <li><b>(B) metadata validity</b> — serialize with {@code withMetaData(true)} AND with
+ * {@code withNodeKeyAndChildCountMetaData(true)}, at {@code maxLevel} in
+ * {@code {1, 2, 3, Integer.MAX_VALUE}} plus one {@code maxChildren(2)} run in each mode, and assert
+ * each output parses as valid JSON via {@code org.json} (a strict structural parser distinct from
+ * Jackson). On failure the parser error and a ~120-char snippet around the offending offset are
+ * recorded.</li>
+ * <li><b>(C) exceptions</b> — any throwable raised during shred/serialize is recorded.</li>
  * </ol>
  *
- * <p>This is the regression guard for the alpha11 serializer defect where an object-valued key's
+ * <p>
+ * This is the regression guard for the alpha11 serializer defect where an object-valued key's
  * children were emitted as bare {@code {..},{..}} (missing the {@code [ ]} array wrapper) under
  * {@code withMetaData=nodeKeyAndChildCount}, producing invalid JSON for object-shaped resources.
  */
@@ -99,7 +100,9 @@ public final class JsonCorrectnessSweepTest {
 
     final List<MetaMode> metaModes = new ArrayList<>();
     for (final boolean nkcc : new boolean[] {true, false}) {
-      final String base = nkcc ? "nodeKeyAndChildCount" : "metaData";
+      final String base = nkcc
+          ? "nodeKeyAndChildCount"
+          : "metaData";
       for (final int level : new int[] {1, 2, 3, Integer.MAX_VALUE}) {
         metaModes.add(new MetaMode(base + " maxLevel=" + levelLabel(level), nkcc, level, NO_CHILD_CAP));
       }
@@ -147,12 +150,11 @@ public final class JsonCorrectnessSweepTest {
           final JsonNode actual = exactMapper.readTree(out);
           if (!expected.equals(actual)) {
             final String path = firstDiff(expected, actual, "");
-            failures.add(new Failure(shape.name(), shape.json(), "no-metadata round-trip",
-                "roundtrip-mismatch", clip(path, 480)));
+            failures.add(new Failure(shape.name(), shape.json(), "no-metadata round-trip", "roundtrip-mismatch",
+                clip(path, 480)));
           }
         } catch (final Throwable t) {
-          failures.add(new Failure(shape.name(), shape.json(), "no-metadata round-trip", "exception",
-              describe(t)));
+          failures.add(new Failure(shape.name(), shape.json(), "no-metadata round-trip", "exception", describe(t)));
         }
 
         // ── (B) metadata validity ────────────────────────────────────────────────────────────────
@@ -203,8 +205,8 @@ public final class JsonCorrectnessSweepTest {
 
     // ── report ─────────────────────────────────────────────────────────────────────────────────
     System.out.println("==== JsonCorrectnessSweep ====");
-    System.out.println("totalShapes=" + shapes.size() + "  approxAssertions=" + totalAssertions
-        + "  failures=" + failures.size());
+    System.out.println(
+        "totalShapes=" + shapes.size() + "  approxAssertions=" + totalAssertions + "  failures=" + failures.size());
     for (final Failure f : failures) {
       System.out.println(f);
     }
@@ -220,18 +222,24 @@ public final class JsonCorrectnessSweepTest {
   // ── helpers ────────────────────────────────────────────────────────────────────────────────────
 
   private static String levelLabel(final int level) {
-    return level == Integer.MAX_VALUE ? "MAX" : Integer.toString(level);
+    return level == Integer.MAX_VALUE
+        ? "MAX"
+        : Integer.toString(level);
   }
 
   private static String safe(final String s) {
-    return s == null ? "null" : s;
+    return s == null
+        ? "null"
+        : s;
   }
 
   private static String clip(final String s, final int max) {
     if (s == null) {
       return "null";
     }
-    return s.length() <= max ? s : s.substring(0, max) + "…";
+    return s.length() <= max
+        ? s
+        : s.substring(0, max) + "…";
   }
 
   private static String describe(final Throwable t) {
@@ -247,11 +255,14 @@ public final class JsonCorrectnessSweepTest {
   /**
    * Walks two semantically-unequal trees in parallel and returns the JSON Pointer path of the first
    * divergence together with the expected vs actual values there. Object members are matched by name
-   * (order-insensitive); array elements by index (order-sensitive) — mirroring {@link JsonNode#equals}.
+   * (order-insensitive); array elements by index (order-sensitive) — mirroring
+   * {@link JsonNode#equals}.
    */
   private static String firstDiff(final JsonNode expected, final JsonNode actual, final String ptr) {
     if (expected.equals(actual)) {
-      return ptr.isEmpty() ? "<no structural diff but .equals() returned false>" : "(equal at " + ptr + ")";
+      return ptr.isEmpty()
+          ? "<no structural diff but .equals() returned false>"
+          : "(equal at " + ptr + ")";
     }
     if (expected.isObject() && actual.isObject()) {
       final Iterator<String> names = expected.fieldNames();
@@ -291,8 +302,10 @@ public final class JsonCorrectnessSweepTest {
       return ptr + "  arrays differ";
     }
     // Leaf (or kind) mismatch.
-    return (ptr.isEmpty() ? "<root>" : ptr) + "  expected=" + abbrev(expected) + " (" + expected.getNodeType()
-        + ")  actual=" + abbrev(actual) + " (" + actual.getNodeType() + ")";
+    return (ptr.isEmpty()
+        ? "<root>"
+        : ptr) + "  expected=" + abbrev(expected) + " (" + expected.getNodeType() + ")  actual=" + abbrev(actual) + " ("
+        + actual.getNodeType() + ")";
   }
 
   private static String esc(final String name) {
@@ -302,7 +315,9 @@ public final class JsonCorrectnessSweepTest {
 
   private static String abbrev(final JsonNode n) {
     final String s = n.toString().replace('\n', ' ').replace('\r', ' ');
-    return s.length() <= 60 ? s : s.substring(0, 60) + "…";
+    return s.length() <= 60
+        ? s
+        : s.substring(0, 60) + "…";
   }
 
   /** Returns ~120 chars of {@code out} centred on the character offset named in an org.json error. */

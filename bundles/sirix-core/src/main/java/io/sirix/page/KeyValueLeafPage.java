@@ -3544,16 +3544,27 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Where the record of a slot starts in {@link #getSlottedPage()}, or -1 if it is not stored there.
-   * A reader of several fields of a record takes this once instead of one lookup for each field.
+   * Which of 64 neighbouring slots have their record in {@link #getSlottedPage()}. A reader of many
+   * records takes this once for all of them.
    *
-   * @param slotNumber the slot index (0-1023)
+   * @param word the slots from {@code 64 * word} on, 0-15
+   * @return a bit for each slot, the lowest one for the first slot
    */
-  public long getInlineRecordBase(final int slotNumber) {
+  public long getInlineRecords(final int word) {
     final MemorySegment page = slottedPage;
-    return page == null || !PageLayout.isSlotPopulated(page, slotNumber)
-        ? -1L
-        : PageLayout.HEAP_START + heapOffsetOf(page, slotNumber);
+    return page == null
+        ? 0L
+        : PageLayout.getBitmapWord(page, word);
+  }
+
+  /**
+   * Where the record of a slot starts in {@link #getSlottedPage()}. A reader of several fields of a
+   * record takes this once instead of one lookup for each field.
+   *
+   * @param slotNumber a slot that {@link #getInlineRecords} has a bit for
+   */
+  public int getInlineRecordStart(final int slotNumber) {
+    return PageLayout.HEAP_START + heapOffsetOf(slottedPage, slotNumber);
   }
 
   /**
