@@ -3134,8 +3134,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             recordSuccessfulFlushPermitAcquire(waitStart, rotationAcquire);
             return true;
           }
-          if (!SNAPSHOT_APPEND_EXECUTOR.waitsBehindAWorkingThread(asyncSnapshotWriteTask)
-              || System.nanoTime() - asyncFlushProgressNanos >= asyncFlushStallNanos()) {
+          if (!SNAPSHOT_APPEND_EXECUTOR.waitsBehindAWorkingThread(asyncSnapshotWriteTask)) {
             writeUnstartedSnapshot();
           }
           lookNanos = ASYNC_FLUSH_PROGRESS_POLL_NANOS;
@@ -3144,6 +3143,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         }
         final long lastProgress = asyncFlushProgressNanos;
         if (lastProgress == 0L || System.nanoTime() - lastProgress >= asyncFlushStallNanos()) {
+          // The threads in front of a flush that is still in the queue stand still.
+          writeUnstartedSnapshot();
           // The worker may have released between the timed acquire and the deadline check. This
           // allocation-free final probe avoids poisoning a flush that completed on that boundary.
           if (flushPermit.tryAcquire()) {
