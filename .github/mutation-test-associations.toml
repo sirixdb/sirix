@@ -1024,6 +1024,8 @@ tests = [
   "io.sirix.query.scan.WhereConditionTest",
   "io.sirix.query.scan.WhereConditionWorkBudgetTest",
     "io.sirix.query.ReissuedRevisionAnswersTest",
+    "io.sirix.query.scan.RepeatedNamesEntryPointsTest",
+    "io.sirix.query.scan.RepeatedNamesTest",
 ]
 
 # QRY-206/207: the group table and the refusals of a route are observed through queries.
@@ -1722,7 +1724,7 @@ tests = [
 
 [[association]]
 class = "io.sirix.query.json.JsonDBObject"
-tests = ["io.sirix.query.scan.StoredItemPositionTest", "io.sirix.query.json.ItemsOfSeveralRevisionsTest", "io.sirix.query.scan.RepeatedNamesTest"]
+tests = ["io.sirix.query.scan.StoredItemPositionTest", "io.sirix.query.json.ItemsOfSeveralRevisionsTest", "io.sirix.query.scan.RepeatedNamesTest", "io.sirix.query.budget.MemberInsertByQueryWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.query.json.AbstractJsonDBArray"

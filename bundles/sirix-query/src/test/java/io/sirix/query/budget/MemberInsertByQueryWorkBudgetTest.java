@@ -100,6 +100,13 @@ final class MemberInsertByQueryWorkBudgetTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"1", "\"t\"", "[1,{\"x\":2}]", "{\"x\":[3]}", "[]", "{}"})
+  void theMemberHasItsValue(final String value) {
+    run("insert json {\"n7\":" + value + "} into jn:doc('d','r')[0]");
+    assertEquals(value, run("jn:doc('d','r')[0].n7"));
+  }
+
   /**
    * What the query has looked up is right for the query only: a second member still gets the flag.
    */

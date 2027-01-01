@@ -86,6 +86,8 @@ final class RepeatedNamesTest {
           none       | ARRAYS  | count(for $r in D.d[] where $r.a gt 1 return $r)                           | 0
           PROJECTION | NUMBERS | sum(for $r in D[] return $r.a)                                             | 5
           PROJECTION | NUMBERS | count(for $r in D[] where $r.a eq 2 return $r)                             | 0
+          CAS        | NUMBERS | sum(for $r in D[] where $r.a eq 2 return $r.b)                             | 0
+          CAS        | NUMBERS | sum(for $r in D[] where $r.a eq 4 return $r.b)                             | 5
           PATH       | ARRAYS  | D.d[].a                                                                    | 1
           NAME       | ARRAYS  | D.d[].a                                                                    | 1
           """)
@@ -194,6 +196,8 @@ final class RepeatedNamesTest {
   private static IndexDef definition(final String index) {
     return switch (index) {
       case "PATH" -> IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON);
+      case "CAS" -> IndexDefs.createCASIdxDef(false, Type.INR, Set.of(parse("/[]/a", PathParser.Type.JSON)), 0,
+          IndexDef.DbType.JSON);
       case "NAME" -> IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON);
       default -> IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
           List.of(parse("/[]/a", PathParser.Type.JSON), parse("/[]/b", PathParser.Type.JSON)),
