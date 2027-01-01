@@ -926,14 +926,17 @@ public final class JsonPartitioner {
 
     /**
      * One past the last byte of an actual record, ignoring element separators; {@code -1} until the
-     * first. This is where the records array's content really ends: closing the last partition at the
-     * array's {@code ]} instead would leave a trailing comma inside the body, and the lenient reader
-     * turns {@code [1,2,3,]} into a fourth, null element.
+     * first. This is where the records array's content really ends.
      */
     private long lastRecordEnd = -1L;
 
-    /** Whether content appeared after the records array closed — data no partition covers. */
-    private boolean contentAfterRecordsArray;
+    /**
+     * Whether something stands in front of a root array or behind it — data no partition covers — or
+     * there is a comma without a record in front of or behind it. A cut drops the comma it is made at,
+     * so the reader of a partition cannot be the one to refuse it (TXN-922).
+     */
+    private boolean contentAroundRootArray;
+    private boolean surplusComma;
 
     /** Whether the records array has closed — trailing bytes are not content. */
     private boolean recordsArrayClosed;
@@ -1006,11 +1009,11 @@ public final class JsonPartitioner {
     @SuppressWarnings("java:S3776")
     private void acceptArrayElement(final byte b, final long offset, final JsonStructureScanner scanner) {
       if (recordsArrayClosed) {
-        if (scanner.isContent()) {
+        if (scanner.isContent() || b == ',') {
           // Bytes past the records array belong to no partition. For a nested array that is the
           // wrapper's other members, which this layout deliberately does not ingest; for a root array
           // it means the file holds more than the one array the caller asserted, and finish() refuses.
-          contentAfterRecordsArray = true;
+          contentAroundRootArray = true;
         }
         return;
       }
@@ -1021,13 +1024,14 @@ public final class JsonPartitioner {
             && (activateAtContentStart < 0L || offset + 1 == activateAtContentStart);
         if (opensRecordsArray) {
           currentStart = offset + 1;
+        } else if (scanner.isContent() || b == ',') {
+          contentAroundRootArray = true;
         }
         return;
       }
       if (scanner.isStructural() && b == ']' && scanner.depthBefore() == recordsArrayDepth
           && scanner.depth() == recordsArrayDepth - 1) {
-        // End at the last record, not at the ']': anything between them is a trailing separator, and
-        // leaving it inside the body makes the lenient reader see one more, null, element.
+        surplusComma |= !pendingRecord && recordCount > 0;
         contentEnd = lastRecordEnd >= 0L
             ? lastRecordEnd
             : offset;
@@ -1035,6 +1039,7 @@ public final class JsonPartitioner {
         return;
       }
       if (scanner.isStructural() && b == ',' && scanner.depth() == recordsArrayDepth) {
+        surplusComma |= !pendingRecord;
         recordsInCurrent++;
         recordCount++;
         pendingRecord = false;
@@ -1105,10 +1110,13 @@ public final class JsonPartitioner {
      * @param format the layout the caller asserted
      */
     private void requireCoverage(final Path file, final Format format) {
-      if (contentAfterRecordsArray && format == Format.ARRAY) {
-        throw new SirixIOException("'" + file + "' has content after its root array closes, so the " + format
-            + " layout would ingest only the first array and silently drop the rest. Use " + Format.AUTO
+      if (contentAroundRootArray && format == Format.ARRAY) {
+        throw new SirixIOException("'" + file + "' has content before its root array opens or after it closes, so the "
+            + format + " layout would ingest only the first array and silently drop the rest. Use " + Format.AUTO
             + " to detect the layout from the data.");
+      }
+      if (surplusComma) {
+        throw new SirixIOException("'" + file + "' is no JSON: its records array has a comma without a record");
       }
     }
 

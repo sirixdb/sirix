@@ -473,7 +473,7 @@ final class FusedSliceAndScan implements AutoCloseable {
       throw new IllegalArgumentException("maxMembersPerChunk must be positive: " + maxMembersPerChunk);
     }
     this.in = in;
-    this.chunkByteBudget = Math.max(1024, chunkByteBudget);
+    this.chunkByteBudget = Math.max(1, chunkByteBudget);
     this.maxMembersPerChunk = maxMembersPerChunk;
     this.memberNodes = trackMemberNodes
         ? new LongArrayList(1024)
@@ -647,9 +647,17 @@ final class FusedSliceAndScan implements AutoCloseable {
             flushSegmentUpTo(position);
             position++;
             segmentStart = position;
-            return nodes > 0
-                ? finishChunk(true)
-                : null;
+            requireOnlyBlanksLeft();
+            if (nodes > 0) {
+              return finishChunk(true);
+            }
+            // No builder reads this text. It is that of an empty array, or there is a comma or a colon in it.
+            for (int i = 0; i < chunkLength; i++) {
+              if (!isBlank(chunkBuffer.byteAt(i))) {
+                throw new IOException("a separator without a value in JSON input");
+              }
+            }
+            return null;
           }
           depth--;
           position++;
@@ -718,25 +726,50 @@ final class FusedSliceAndScan implements AutoCloseable {
     return finishChunk(isFinal);
   }
 
+  /**
+   * Takes what separates this chunk from the next one, or ends the array. No builder sees these
+   * bytes, so they are checked here; everything in a chunk is checked by its builder (TXN-922).
+   */
   private boolean peekArrayCloses() throws IOException {
+    boolean isSeparated = false;
     while (true) {
       if (position == limit && !fill()) {
         throw new IllegalStateException("input ended inside the top-level array");
       }
       final byte c = readBuffer[position];
-      if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',') {
+      if (isBlank(c) || (c == ',' && !isSeparated)) {
+        isSeparated |= c == ',';
         position++;
         segmentStart = position;
         continue;
       }
-      if (c == ']') {
+      if (isSeparated == (c == ']')) {
+        throw new IOException("unexpected byte " + c + " between two elements of the top-level array in JSON input");
+      }
+      if (!isSeparated) {
         arrayClosed = true;
         position++;
         segmentStart = position;
-        return true;
+        requireOnlyBlanksLeft();
       }
-      return false;
+      return !isSeparated;
     }
+  }
+
+  /** The array has ended: the input is one document, so nothing may follow. */
+  private void requireOnlyBlanksLeft() throws IOException {
+    while (position < limit || fill()) {
+      final byte c = readBuffer[position];
+      if (!isBlank(c)) {
+        throw new IOException("unexpected byte " + c + " behind the top-level array in JSON input");
+      }
+      position++;
+      segmentStart = position;
+    }
+  }
+
+  private static boolean isBlank(final byte c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
   }
 
   // ==== chunk buffer (bulk segment copies) =====================================================

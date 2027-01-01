@@ -67,22 +67,6 @@ still serves its aggregates, filters and groups: `sum(for $r in D[] return $r.a)
 The default is a path summary. Leaving every such resource to the scan would take the fast path from documents that have no
 repeated name ([REPEATED_NAMES.md](REPEATED_NAMES.md#a-resource-without-a-path-summary)).
 
-### Parallel bulk import accepts some malformed JSON
-
-`ParallelBulkJsonImporter` (`BasicJsonDBStore.createParallel`) looks for the structure of a document and does not check
-its grammar completely. It stores these documents, which every other import refuses:
-
-| Input | Stored |
-|---|---|
-| `[{"a":}]` | `[{}]` |
-| `[1][2]`, `[1]x`, `[[1]]]` | the first array; the rest is dropped |
-| `[1,,2]`, `[1,]`, `[,1]`, `[{"id":1,}]` | without the surplus comma |
-| `[1 2]`, `[{"a":1 "b":2}]` | as if the comma were there |
-| `[01]`, `[1.]` | `[1]` |
-
-A valid document is stored as on every other route. Input of unknown origin belongs to another import route, or is
-checked before.
-
 ## Platform
 
 - **Windows + MEMORY_MAPPED storage: interrupted-first-commit recovery cannot re-initialize in

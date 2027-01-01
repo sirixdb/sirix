@@ -23,6 +23,7 @@ package io.sirix.access.trx.node.json;
 
 import io.sirix.access.trx.node.NodeRevisions;
 import io.sirix.cache.PageGuard;
+import io.sirix.service.json.JsonText;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import io.sirix.utils.Utf8;
 import com.fasterxml.jackson.core.JsonParser;
@@ -390,7 +391,7 @@ final class JsonNodeTrxImpl extends
     requireNonNull(reader);
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootJsonToken, () -> {
-      final var peekedJsonToken = reader.peek();
+      final var peekedJsonToken = JsonText.strict(reader).peek();
       if (peekedJsonToken != JsonToken.BEGIN_OBJECT && peekedJsonToken != JsonToken.BEGIN_ARRAY) {
         throw new SirixUsageException("JSON to insert must begin with an array or object.");
       }

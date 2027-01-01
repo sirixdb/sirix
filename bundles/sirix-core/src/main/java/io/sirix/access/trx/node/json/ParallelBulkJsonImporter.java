@@ -3,6 +3,7 @@
  */
 package io.sirix.access.trx.node.json;
 
+import com.google.gson.stream.JsonReader;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.RecordToRevisionsIndex;
@@ -40,6 +41,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -105,6 +107,9 @@ import org.jspecify.annotations.Nullable;
  * protocol.
  */
 public final class ParallelBulkJsonImporter {
+
+  /** U+FEFF in UTF-8. */
+  private static final byte[] BYTE_ORDER_MARK = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
 
   private static final long NULL_KEY = Fixed.NULL_NODE_KEY.getStandardProperty();
   private static final QNm ARRAY_PATH_QNM = new QNm("__array__");
@@ -513,12 +518,18 @@ public final class ParallelBulkJsonImporter {
     }
     final ProjectionBulkLoad[] projectionLoads = refuseUnsupportedShape(impl);
     try {
-      final PushbackInputStream stream = new PushbackInputStream(input, 1);
+      final PushbackInputStream stream = new PushbackInputStream(input, BYTE_ORDER_MARK.length);
+      skipByteOrderMark(stream);
       if (!nextIsArray(stream)) {
         // Not a top-level array: nothing to parallelize — the sequential assembler is the
         // general path for every other shape. Its own record sink notifies the projection
         // listener, which feeds any armed load exactly as it does for a sequential import.
-        BulkJsonTreeAssembler.assemble(wtx, Utf8.reader(stream));
+        if (impl.getResourceSession().getResourceConfig().storeNodeHistory()) {
+          // The assembler keeps no node history. The ordinary load does, and takes the same texts (TXN-922).
+          wtx.insertSubtreeAsFirstChild(new JsonReader(Utf8.reader(stream)), JsonNodeTrx.Commit.NO);
+        } else {
+          BulkJsonTreeAssembler.assemble(wtx, new BulkJsonScanner(Utf8.reader(stream)));
+        }
         return;
       }
       new ParallelBulkJsonImporter(impl, chunkCharBudget, projectionLoads).run(stream, Math.max(1, parallelism));
@@ -588,6 +599,15 @@ public final class ParallelBulkJsonImporter {
       loads[count++] = load;
     }
     return loads;
+  }
+
+  /** Skips one byte order mark in front of the input (TXN-922). */
+  private static void skipByteOrderMark(final PushbackInputStream stream) throws IOException {
+    final byte[] first = new byte[BYTE_ORDER_MARK.length];
+    final int count = stream.readNBytes(first, 0, first.length);
+    if (!Arrays.equals(first, BYTE_ORDER_MARK)) {
+      stream.unread(first, 0, count);
+    }
   }
 
   /** Peeks past leading whitespace; pushes the decisive byte back either way. */
@@ -1051,9 +1071,8 @@ public final class ParallelBulkJsonImporter {
       // refill buffer, so decode never needs a chunk-sized char[] and the worker still avoids a
       // String or full-chunk copy.
       final BulkJsonTreeAssembler building = new BulkJsonTreeAssembler(builder, null, buildPathSummary,
-          new BulkJsonScanner(Utf8.reader(chunkBytes.prepareRead(chunkByteLength)),
-              BulkJsonScanner.defaultBufferChars(), sharedNames),
-          firstKey, true, rootArrayKey, rootArrayPcr, leftBoundaryKey, trailingSiblingKey);
+          BulkJsonScanner.ofElements(Utf8.reader(chunkBytes.prepareRead(chunkByteLength)), sharedNames), firstKey, true,
+          rootArrayKey, rootArrayPcr, leftBoundaryKey, trailingSiblingKey);
       building.prefillPcrMemo(memoSnapshot);
       if (builder.pathStatsBatch() != null) {
         building.collectPathStatsInto(builder.pathStatsBatch());

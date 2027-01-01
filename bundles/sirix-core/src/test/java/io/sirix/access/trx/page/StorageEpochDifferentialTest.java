@@ -35,11 +35,13 @@ import io.sirix.page.interfaces.Page;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.page.ChunkedBodyConfig;
 import io.sirix.page.ValuePage;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -184,6 +186,9 @@ final class StorageEpochDifferentialTest {
         }
       }
       snapshots.add(read(session, rows, context));
+      // A number for an overflow page, which is longer than an import takes (TXN-922).
+      assertTrue(writer.moveTo(rows.get(1200).key()), context);
+      writer.insertObjectRecordAsLastChild("huge", new NumberValue(new BigInteger("1234567890".repeat(400))));
       for (int op = 0; op < 96; op++) {
         final int index = random.nextInt(rows.size());
         final Row row = rows.get(index);
@@ -329,11 +334,7 @@ final class StorageEpochDifferentialTest {
   }
 
   private static String object(final Row row) {
-    return "{\"code\":\"" + row.code() + "\",\"v\":\"" + row.value() + "\",\"id\":" + row.id() + ",\"flag\":true"
-        + (row.id() == 1200
-            ? ",\"huge\":" + "1234567890".repeat(400)
-            : "")
-        + "}";
+    return "{\"code\":\"" + row.code() + "\",\"v\":\"" + row.value() + "\",\"id\":" + row.id() + ",\"flag\":true}";
   }
 
   private static String value(final Random random, final int ordinal) {

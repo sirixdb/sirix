@@ -1,5 +1,7 @@
 package io.sirix.rest
 
+import io.sirix.access.trx.node.json.JsonImportRoutesPropertyTest
+import io.sirix.access.trx.node.json.Rfc8259
 import io.sirix.spec.Verifies
 import io.vertx.core.Handler
 import io.vertx.core.buffer.Buffer
@@ -85,7 +87,7 @@ class JsonBodyParserTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = [WHOLE, NUMBERS, "12.50", "\"é\"", "null", "", " [1] ", "1 2"])
+    @ValueSource(strings = [WHOLE, NUMBERS, " [1] ", "{}\n"])
     @Verifies("TXN-921")
     fun theCutsAndThePausesDoNotMatter(text: String) {
         val bytes = text.toByteArray()
@@ -99,7 +101,9 @@ class JsonBodyParserTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["[1", "{\"a\"", "[1}", "\"a", "tru", "[1.]", "[NaN]", "[\u0001]", "{a:1}"])
+    @ValueSource(strings = ["[1", "{\"a\"", "[1}", "\"a", "tru", "[1.]", "[NaN]", "[\u0001]", "{a:1}", "12.50", "\"é\"", "null",
+        " ", "1 2", "[1][2]", "{}1", "[1]]",
+        "[{\"a\":}]", "{\"a\":1,}", "[1e99999999999]"])
     @Verifies("TXN-921")
     fun aDamagedBodyFailsOnceAndDoesNotEnd(text: String) {
         val bytes = text.toByteArray()
@@ -108,6 +112,21 @@ class JsonBodyParserTest {
             assertInstanceOf(IllegalArgumentException::class.java, seen.last())
             assertEquals(1, seen.count { it is Throwable })
             assertTrue(END !in seen)
+        }
+    }
+
+    /** Every text that another import refuses is refused here as well, and every other one is taken. */
+    @Test
+    @Verifies("TXN-922")
+    fun aBodyIsTakenAsEveryOtherImportTakesIt() {
+        for (text in JsonImportRoutesPropertyTest.texts()) {
+            val bytes = text.toByteArray()
+            if (text.contains("\\uD800")) continue // half a pair is JSON; the store refuses it
+            val isJson = Rfc8259.read(bytes) != null
+            val sizes = if (bytes.size < 60) 1..maxOf(1, bytes.size) else listOf(7, 4096, bytes.size)
+            for (size in sizes) {
+                assertEquals(isJson, events(bytes, size).last() == END, "$size: ${text.take(80)}")
+            }
         }
     }
 
