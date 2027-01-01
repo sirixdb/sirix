@@ -102,9 +102,18 @@ final class BulkLoadCrashTest {
     final long bytesLeft = bytesOf(store);
     try (final var database = Databases.openJsonDatabase(store);
         final var session = database.beginResourceSession(RESOURCE)) {
-      assertEquals(newest, session.getMostRecentRevisionNumber(), "no part of the load is a revision");
-      try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertFalse(reader.hasFirstChild(), "nothing of the load is visible");
+      final int last = session.getMostRecentRevisionNumber();
+      if (trigger.equals("time")) {
+        // The timer runs from the start of the transaction, and may commit before the load begins.
+        assertTrue(last >= newest, "the committed revision is kept");
+      } else {
+        assertEquals(newest, last, "no part of the load is a revision");
+      }
+      for (int revision = newest; revision <= last; revision++) {
+        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+          assertFalse(reader.hasFirstChild(), "nothing of the load is visible in revision " + revision);
+          assertEquals(0L, reader.getMaxNodeKey(), "no node of the load is counted in revision " + revision);
+        }
       }
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
         load(parallel, writer, new StringReader("[1,2,3]"));

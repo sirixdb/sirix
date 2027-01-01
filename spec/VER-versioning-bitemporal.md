@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 revision numbering, timestamps, point-in-time reads, tombstones, versioning equivalence and revert. Complete valid-time query semantics remain P1; VER-401 fixes their boundary with transaction time.
+P0 revision numbering, timestamps, point-in-time reads, tombstones, versioning equivalence and revert, and what a vector index finds in each revision. Complete valid-time query semantics remain P1; VER-401 fixes their boundary with transaction time.
 
 ## Requirements
 
@@ -53,7 +53,7 @@ Negative or future revision requests MUST fail rather than clamp to a different 
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java):`createStorageEngineWriter`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`incrementAndGetMaxNodeKeyInDocumentIndex`, `reserveKeyRangeInDocumentIndex`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`revertTo`
-- **Verified by:** [NodeKeyAfterRevertConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterRevertConformanceTest.java) (JSON and XML, every versioning strategy, revert then commit, revert and insert in one commit, several reverts before one commit, cold reopen, a multi-page bulk insert in the commit of a revert, structural diff across the revert); [NodeKeyAfterRevertPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterRevertPropertyTest.java) (seeded histories of insert, remove, update, commit, revert and rollback against a model) **Planned:** the same property for XML; truncate followed by a revert; a frontier assertion in the history copy of FMT-402.
+- **Verified by:** [NodeKeyAfterRevertConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterRevertConformanceTest.java) (JSON and XML, every versioning strategy, revert then commit, revert and insert in one commit, several reverts before one commit, cold reopen, a multi-page bulk insert in the commit of a revert, structural diff across the revert); [NodeKeyAfterRevertPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterRevertPropertyTest.java) (seeded histories of insert, remove, update, commit, revert and rollback against a model); [NodeKeyAfterTruncateAndRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterTruncateAndRevertTest.java) (truncate followed by a revert and an insertion, every versioning strategy) **Planned:** the property for XML; a frontier assertion in the history copy of FMT-402.
 - **Evidence class:** code+test (local execution; not yet passed in a default CI lane)
 - **Gap/note:** The behaviour exists at this baseline and the mapped tests pass locally; they fail when the writer takes its frontier from the reverted-to revision. The requirement itself awaits the maintainer's decision. No reader verifies the monotonic frontier when it opens a revision. What a node's history and the temporal axes report across a revert is [VER-207](#ver-207--node-history-across-reverts) and [VER-208](#ver-208--temporal-axes-across-reverts).
 
@@ -368,7 +368,7 @@ Revert MUST stage retained historical state for a new commit and preserve interv
 - **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
 - **Verified by:** [FragmentChainRulesTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/FragmentChainRulesTest.java) (count and order of every stored fragment list of record pages and HOT leaves for the four versioning types and restore windows 1, 2, 3, 8 and 32, and every revision against a FULL-versioned store: I3, I4, I5); [WholeFormatHistoryDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/WholeFormatHistoryDifferentialTest.java) (random histories with windows 1, 3 and 8 and every index kind)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Written down for issue 1395: the stored size of a parent page (FMT-230) and the heap of a cached one depend on the length of these lists, and FMT-229 leaves their order to the writer. Not a new rule; it states what the four types do. Known and not changed here: under INCREMENTAL a full dump of a record page does not shorten the list, so entries behind it are stored although no read needs them.
+- **Gap/note:** Written down for issue 1395: the stored size of a parent page (FMT-230) and the heap of a cached one depend on the length of these lists, and FMT-229 leaves their order to the writer. Not a new rule; it states what the four types do. Known and not changed here: under INCREMENTAL a full dump of a record page does not shorten the list, so entries behind it are stored although no read needs them. The page stores one checksum for each listed fragment (FMT-249), so the length of its checksum list follows the same rules.
 
 The older fragments a stored child reference lists (FMT-228) MUST be fragments of the same page,
 ordered from the newest to the oldest. No listed fragment MUST have a revision above the one
@@ -405,7 +405,7 @@ store enumerates owner links.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`olderFragmentKeys`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`requireWithinRestoreWindow`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getRecordPageFragmentRegions`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`MAX_OLDER_FRAGMENTS`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`getRevisionRoots`
-- **Verified by:** [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java); [AsyncFlushOwnedFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushOwnedFragmentChainTest.java)
+- **Verified by:** [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java); [AsyncFlushOwnedFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushOwnedFragmentChainTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** The tests write through the core API. Creating a resource is the only way to set the window. The REST server and the MCP server open resources with the window they were created with, and have no test of their own for it.
 
@@ -426,7 +426,8 @@ older fragment, under every versioning type.
 
 A record page that names more older fragments than its window admits cannot be trusted to be
 complete. Under INCREMENTAL and SLIDING_SNAPSHOT, reading it and writing to it MUST fail with an error
-that names the page and the window. The fragments MUST NOT be combined. The one exception is a page
+that names the page and the window, in whichever form (FMT-260) the fragments are stored. The fragments
+MUST NOT be combined. The one exception is a page
 whose newest fragment holds a record in every one of its 1,024 slots: that fragment alone is the page,
 older ones are not needed, and it is read and written as usual.
 
@@ -549,10 +550,128 @@ the error MUST name the layout. Temporal functions then use the scan.
 The behaviour, work budgets and allocation bounds of JSON resources MUST NOT change. An XML resource
 without a VALIDTIME index MUST NOT do more work per node than before.
 
+### VER-501 — A vector index finds every vector that is not deleted
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HnswGraph.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/hnsw/HnswGraph.java):`delete`, `attach`; [JsonVectorIndexImpl.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/json/JsonVectorIndexImpl.java):`deleteVector`
+- **Verified by:** [HnswGraphDeletionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphDeletionPropertyTest.java); [VectorIndexHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexHistoryPropertyTest.java); [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java); [VectorIndexStoredGraphTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexStoredGraphTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The vectors of an index written before this requirement by a development version are not relinked; such an index has to be built again. A document node that is removed does not remove its vector: the application deletes it.
+
+A search looks at the vectors of the selected revision. If `efSearch` is at least the number of
+vectors that are not deleted there, the answer MUST be exact: the `k` nearest of them, or all if there
+are fewer, nearest first. A deleted vector MUST NOT be in any answer. This MUST hold after every
+sequence of insertions, deletions, commits, rollbacks and reverts, whatever was deleted before: the
+first vector, the entry point, a whole cluster, or all. An older revision MUST keep its answers.
+Deleting a deleted vector MUST change nothing.
+
+The rule that carries this, for each layer of the graph:
+
+- Every vector but the oldest has a *mutual* link with an older one: each of the two lists the other.
+  Older means a smaller node key; keys grow with each insertion. So the mutual links hold all vectors
+  of the layer together.
+- A deleted vector is no part of the graph. It lists nobody, and nobody is reached through it. The
+  entry point is a vector that is not deleted, on the highest layer that has one.
+- No list names a vector twice or its owner.
+- No list is longer than its bound, `M` links and `2 M` on layer 0. `M` MUST be at least 2, because a
+  shorter list cannot hold the vectors together; a smaller one is refused with an
+  `IllegalArgumentException`.
+
+The rule needs nothing that is not stored already; the persisted form is unchanged.
+
+### VER-502 — A revision without the vector index finds nothing
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getPageReference`; [PageBackedVectorStore.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/PageBackedVectorStore.java):`loadMetadata`
+- **Verified by:** [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java):`aRevisionWithoutTheIndexFindsNothing`, `anIndexThatWasNotCreatedRefusesChanges`
+- **Evidence class:** code+test
+- **Gap/note:** None.
+
+A search in a revision that does not have the index yet MUST answer with an empty result, whether the
+revision has no vector index at all or has others, and whether it is asked through a committed
+revision or through the write transaction. Inserting into or deleting from an index that was not created
+MUST fail with an `IllegalStateException` that names it.
+
+### VER-503 — Recall of the vector index
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HnswGraph.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/hnsw/HnswGraph.java)
+- **Verified by:** [VectorIndexRecallAfterChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexRecallAfterChangesTest.java); [HnswGraphLinkChoicePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphLinkChoicePropertyTest.java)
+- **Evidence class:** code+test (fixed seeds, compared with a search of all vectors)
+- **Gap/note:** Measured beyond the promise, for 5,000 vectors with `efSearch` 50, 100 and 200: 0.83, 0.95 and 0.99 for evenly spread vectors of 128 dimensions; 0.99, 1.00 and 1.00 for 32 dimensions; 1.00 for clusters.
+
+*Recall* is the share of the ten nearest vectors that a search for ten returns, on average over the
+queries. With the default parameters (`M` 16, `efConstruction` 200, `efSearch` 50) it MUST be at least
+0.95 for an index of up to 1,000 vectors, and with `efSearch` 100 for one of up to 2,000. The vectors have
+2 to 128 dimensions and are spread evenly or in clusters that are inserted in mixed order; the distance is
+`L2`, `COSINE`, or, from 8 dimensions on, `INNER_PRODUCT`. This MUST hold
+
+- after inserting,
+- after deleting 10, 50 and 90 percent,
+- after deleting everything and inserting again,
+- after replacing every vector,
+- when the changes are spread over many commits, and in each of the older revisions,
+- with `efSearch` 100, when each vector is in the index five times.
+
+Deletions MUST NOT wear an index out: for 1,500 vectors of 32 dimensions, spread evenly or in clusters, the
+recall after deleting 90 percent MUST be at most 0.005 below that of a new index of the vectors left.
+
+The recall rests on the choice of the links. A new vector MUST be linked, on each of its layers, with as
+many of the `efConstruction` nearest that the search for its place finds as its list holds. They are
+taken in this order: first, from the nearest on, each that is not nearer to one taken before than to the
+new vector; then the others, from the nearest on. Only if none of these can link back, one that can
+is linked too, in place of one of them if the list is full.
+
+The search is approximate, and these cases are outside the promise. More and higher-dimensional random
+vectors lower the recall. A group of vectors that is as large as `efSearch`, such as copies of one
+vector or a cluster inserted in one go, and lies far from the others can be missed as a whole, because
+the search fills up with another such group. `INNER_PRODUCT` below 8 dimensions prefers the same few long
+vectors for most queries. A larger `efSearch` raises the recall in all of them, up to the exact answer
+of VER-501.
+
+### VER-504 — Work of the vector index does not grow with the vectors deleted before
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HnswGraph.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/hnsw/HnswGraph.java):`searchLayer`, `delete`; [PageBackedVectorStore.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/PageBackedVectorStore.java); [ReadOnlyPageBackedVectorStore.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/ReadOnlyPageBackedVectorStore.java)
+- **Verified by:** [VectorIndexWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/VectorIndexWorkBudgetTest.java)
+- **Evidence class:** code+test (counted reads and changes)
+- **Gap/note:** A deletion repairs the links around the vector, so it costs more than setting its flag did.
+
+Let `L` be the number of vectors on a layer that are not deleted and `B` the bound of the lists there.
+
+- A search MUST read at most `L` lists on a layer and at most `B` vectors for each of them. An insertion
+  MUST do no more to find the place of the new vector. So the vectors deleted before cannot make either
+  slower than `L * B` per layer; links left over to a deleted vector are read, not followed, and are
+  the first to go when a list is full.
+- A search MUST walk through every layer above the lowest one, the highest first, and MUST start on each
+  layer from the nearest vector it found on the one above. So where every tenth vector of a row is on the
+  second layer, a search for one of them follows about ten links on the lowest layer, however long the row
+  is.
+- A search MUST stop on a layer as soon as the nearest vector whose list it has not read is farther than
+  each of the `ef` nearest it has found. So with `ef` 1 the list of the answer is the last one it reads
+  when it is asked for a stored vector.
+- A deletion MUST NOT search. It MUST touch only the lists of the deleted vector and of those it was
+  linked with, unless one of them finds no older vector there that has room; then it walks through older
+  vectors to the nearest that has. With the default parameters, deleting all of 1,000 vectors MUST on
+  average read at most 100 vectors to compare and change at most 100 lists for each.
+- A listed vector MUST NOT give way to another that is as far. So on a layer that holds more than `B`
+  copies of one vector and nothing else, an insertion of a further copy changes at most two lists: its
+  own and the one that links back. A search among copies MUST read at most `ef` lists on the lowest
+  layer.
+- The stores MUST ask the storage engine once for a vector whose properties are read in a row.
+
 ## Deferred work
 
 - VER-201/204: remaining timestamp evidence and implementation gaps are recorded under each requirement above; historical import follows FMT-402.
-- VER-303: automatic retention scheduling and physical reclamation remain deferred designs. Explicit truncate now has the decided fail-fast reader protection in TXN-404.
+- VER-303: automatic retention scheduling and physical reclamation remain deferred designs. Explicit truncate has the fail-fast reader protection of TXN-404.
 - VER-206: see TXN-311 for the outstanding conditional checks.
 - VER-207: XML records no node history; recording it in `XmlNodeTrxImpl` needs no format change. `sdb:item-history` without a stored list returns the newest state in the revision it reads at, not in the revision that wrote it, as it did before VER-207.
 - VER-208: a past axis inside a gap could take the next revision to open from a stored history.
@@ -565,16 +684,16 @@ without a VALIDTIME index MUST NOT do more work per node than before.
 | VER-101 | [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java); [JsonMultiRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonMultiRevisionTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** RevisionTimelineConformance: model commit/empty commit/rollback/revert/truncate with every versioning strategy. | partial |
 | VER-102 | [JsonModelBasedOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonModelBasedOracleTest.java); [JsonIdentityHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonIdentityHistoryTest.java); [JsonRoundTripPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonRoundTripPropertyTest.java) **Planned:** HistoricalIdentityConformance: same-type changes, type changes, removal, revert and cold reopen; compare serialized values and per-node history independently. | partial |
 | VER-103 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java):`readersAndTransactionsPreserveSparseTimeline`; [BoundedRevisionLookupTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/BoundedRevisionLookupTest.java) | partial |
-| VER-104 | [NodeKeyAfterRevertConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterRevertConformanceTest.java); [NodeKeyAfterRevertPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterRevertPropertyTest.java) | proposed |
+| VER-104 | [NodeKeyAfterRevertConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterRevertConformanceTest.java); [NodeKeyAfterRevertPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterRevertPropertyTest.java); [NodeKeyAfterTruncateAndRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeKeyAfterTruncateAndRevertTest.java) | proposed |
 | VER-201 | [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java); [CommitTimestampsTest.java](../bundles/sirix-core/src/test/java/io/sirix/utils/CommitTimestampsTest.java); [PathSummaryReaderTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryReaderTest.java) (exact historical/current path-summary timestamps for JSON/XML and all supported backends); [CommitTimestampProbeAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CommitTimestampProbeAllocationBudgetTest.java); [RevisionIndexIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexIntegrationTest.java) [CommitTimestampOutputTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampOutputTest.java) executes all JSON serializers and XML metadata outputs; the owning [REST](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CommitTimestampOutputTest.kt), [MCP](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/CommitTimestampOutputTest.java), and [query](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/CommitTimestampOutputTest.java) tests execute public timestamp outputs for whole-second, millisecond and microsecond fixtures. **Planned:** tail-log recovery at microsecond precision. | partial |
 | VER-202 | See [VER-202 verification and gaps](#ver-202--point-in-time-floor) above. | partial |
 | VER-203 | See [VER-203 verification and gaps](#ver-203--ceiling-bounded-point-in-time-lookup) above. | partial |
 | VER-204 | [RevisionIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexTest.java) **Planned:** StrictTimestampLookupConformance: constant/regressing live clocks; imported equal/decreasing/increasing sequences and cascades; exact/between-timestamp floor lookup for adjusted times, separate original metadata queries, search threshold/tail/cold-rebuild and both overloads; independent strict-sequence oracle with the stated four-revision example. | designed |
 | VER-205 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`restoresJsonAndXmlAndPreservesHistoryAfterColdReopen` **Planned:** HistoryMetadataConformance: range/limit/invalid bounds, author/message escaping, microsecond-separated timestamps and tombstones; adjusted imports expose original and effective timestamps separately after cold reopen and backup/restore; timestamp-only history matches effective full-history values. | partial |
-| VER-209 | See [VER-209 verification](#ver-209--commit-metadata-belongs-to-its-own-revision). | partial |
-| VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
 | VER-207 | See [VER-207 verification](#ver-207--node-history-across-reverts). | proposed |
 | VER-208 | See [VER-208 verification](#ver-208--temporal-axes-across-reverts). | partial |
+| VER-209 | See [VER-209 verification](#ver-209--commit-metadata-belongs-to-its-own-revision). | partial |
+| VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
 | VER-301 | See [VER-301 verification and gaps](#ver-301--versioning-strategy-equivalence) above. | partial |
 | VER-302 | See [VER-302 verification](#ver-302--restore-window-is-not-retention) above. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |
@@ -585,3 +704,7 @@ without a VALIDTIME index MUST NOT do more work per node than before.
 | VER-401 | [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java); [ValidTimeIndexScanDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeIndexScanDifferentialTest.java) | partial |
 | VER-402 | See [VER-402 verification](#ver-402--xml-valid-time-records). | partial |
 | VER-403 | See [VER-403 verification](#ver-403--xml-valid-time-index). | proposed |
+| VER-501 | [HnswGraphDeletionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphDeletionPropertyTest.java); [VectorIndexHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexHistoryPropertyTest.java); [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java); [VectorIndexStoredGraphTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexStoredGraphTest.java) | partial |
+| VER-502 | [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java) | partial |
+| VER-503 | [VectorIndexRecallAfterChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexRecallAfterChangesTest.java); [HnswGraphLinkChoicePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphLinkChoicePropertyTest.java) | partial |
+| VER-504 | [VectorIndexWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/VectorIndexWorkBudgetTest.java) | partial |
