@@ -114,9 +114,7 @@ public final class CASKeySerializer implements HOTKeySerializer<CASValue> {
    * <p>
    * The stored VALUE is {@link InstantKeyCodec}'s fixed-width binary instant, whose byte order IS
    * chronological order, so {@link #isByteOrderPreserving} reports {@code true} for them and range
-   * queries take the bounded cursor. That was not always so — see the history block below, which
-   * records what an earlier lexical encoding got wrong and what any replacement must preserve. Note
-   * that an id is still emphatically NOT a claim of byte-orderability: the two questions are
+   * queries take the bounded cursor. An id is not a claim of byte-orderability: the two questions are
    * separate, and {@code xs:duration} carries no id and is not byte-ordered.
    * </p>
    */
@@ -124,26 +122,9 @@ public final class CASKeySerializer implements HOTKeySerializer<CASValue> {
   private static final short TYPE_DATE = 9;
   private static final short TYPE_TIME = 10;
 
-  // HISTORY, kept because the failure modes below are easy to reintroduce. An EARLIER binary instant
-  // codec on this branch had all of the defects listed here; the current InstantKeyCodec does not,
-  // and CASKeySerializerEdgeCaseTest.Instants asserts the two properties that matter (distinct values
-  // keep distinct keys, and byte order agrees with brackit's compareTo) rather than trusting this
-  // note. Do NOT read the list below as a description of the shipped encoder — it is a description of
-  // what an instant encoding must avoid. Measured against brackit's own comparison semantics, the
-  // earlier attempt failed as follows:
-  // * xs:date — canonicalizing to UTC moves the offset into a time-of-day that xs:date cannot
-  // hold (brackit's Date.getHours() is always 0), so the residue is dropped and
-  // xs:date("2020-01-01+02:00") encoded to the SAME 10 bytes as xs:date("2019-12-31Z"),
-  // which compareTo reports as different values.
-  // * xs:time — the reference-date comparison (1972-12-31) carries a ±1-day rollover that
-  // xs:time cannot hold (Time.getDay() is always 0), so byte order came out INVERTED against
-  // compareTo for any non-UTC offset.
-  // * mixed timezoned/untimezoned values collided, and brackit orders that pair inconsistently
-  // (it reports "less" in BOTH directions), so no byte encoding can agree with it.
-  // Colliding keys are the fatal part: two distinct values sharing one CAS key merge their posting
-  // lists, which corrupts equality lookups and deletes, not just ranges — strictly worse than a
-  // mis-ordered range, which costs only the range. Any future change to InstantKeyCodec must keep
-  // the codec INJECTIVE first and order-preserving second, in that priority.
+  // Two distinct values that share one key merge their posting lists, which corrupts equality lookups
+  // and deletes, not just ranges. A change to InstantKeyCodec keeps it injective first and
+  // order-preserving second; CASKeySerializerEdgeCaseTest.Instants asserts both.
 
   private static final short TYPE_OTHER = 0;
 
@@ -885,6 +866,22 @@ public final class CASKeySerializer implements HOTKeySerializer<CASValue> {
       return false;
     }
     return (policyOf(type) & BYTE_ORDERED) != 0;
+  }
+
+  /**
+   * Whether equal values of {@code type} always have one key, so that a single seek finds them all.
+   *
+   * <p>
+   * A part of a date is stored as its text, and {@code 2020} and {@code 2020Z} are one year: a value
+   * without a timezone is one in UTC. An equality search of these types compares the values.
+   * </p>
+   *
+   * @param type the index's content type
+   * @return {@code false} iff equal values can have several keys
+   */
+  public static boolean hasOneKeyPerValue(final Type type) {
+    return !(type.instanceOf(Type.GYE) || type.instanceOf(Type.GYM) || type.instanceOf(Type.GMON)
+        || type.instanceOf(Type.GMD) || type.instanceOf(Type.GDAY));
   }
 
   public static boolean isLexicalFamily(final Type type) {

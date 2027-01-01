@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-942](QRY-query-execution.md#qry-942--an-index-of-moments-and-durations-answers-what-the-values-answer). A CAS
+  index of dates, times, parts of dates or durations finds what the values say, with UTC for a missing timezone.
+- Amend [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) clause 2. The
+  question for uncommitted changes makes the report, too.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction
   that has truncated refuses every change and every commit, and its timed commit passes.
 - Amend [TXN-506](TXN-transactions-durability.md#txn-506--a-close-waits-for-the-change-in-progress) with clause 7. A close,

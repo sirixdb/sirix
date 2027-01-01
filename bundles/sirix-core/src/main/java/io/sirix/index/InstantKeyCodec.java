@@ -6,6 +6,7 @@ package io.sirix.index;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.AbstractTimeInstant;
 import io.brackit.query.atomic.Atomic;
+import io.brackit.query.atomic.DTD;
 import io.brackit.query.atomic.Date;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.Time;
@@ -21,40 +22,18 @@ import static java.util.Objects.requireNonNull;
  * {@code xs:time}: it reduces a value to the absolute instant it denotes, so every HOT index
  * consumer agrees on representation and a byte-ordered scan orders them chronologically.
  *
- * <h2>Encode the ABSOLUTE INSTANT, never the calendar components</h2>
+ * <h2>A key is a moment in UTC</h2>
  * <p>
- * The value is reduced to the point on the timeline it denotes and that is what gets written, so
- * unsigned byte order is chronological order and two spellings of the same instant produce the same
- * key (which is what {@code eq} means for these types). An earlier version of this class
- * canonicalized to UTC and then read the components back off the ORIGINAL type, which silently
- * discarded whatever the canonicalization had shifted:
- *
- * <ul>
- * <li><b>{@code xs:date}</b> — an offset shift lands in a time-of-day an {@code xs:date} cannot
- * carry ({@code Date.getHours()} is always {@code 0}), so it was dropped and
- * {@code 2020-01-01+02:00} produced BYTE-IDENTICAL keys to {@code 2019-12-31Z} — two DIFFERENT
- * instants sharing one index entry.</li>
- * <li><b>{@code xs:time}</b> — comparison attaches the reference date {@code 1972-12-31}, whose
- * ±1-day rollover an {@code xs:time} cannot hold ({@code Time.getDay()} is always {@code 0}), so
- * byte order came out INVERTED for any non-UTC offset.</li>
- * </ul>
+ * The value is reduced to the point on the timeline it denotes, and that is what is written.
+ * Unsigned byte order is chronological order, and two spellings of one moment have one key, which
+ * is what {@code eq} means for these types. A value without a timezone is one in the implicit
+ * timezone, which is UTC. An {@code xs:date} denotes the start of its day, an {@code xs:time} a
+ * moment of the reference date {@code 1972-12-31}; the key keeps the time of day of the one and the
+ * day of the other, because {@code 2020-01-01+02:00} and {@code 2019-12-31Z} are two values.
  *
  * <p>
- * Both are fixed by canonicalizing through a {@link DateTime} — which has room for every component
- * — and encoding that. A collision is the fatal failure mode: a CAS key is the index entry's
- * identity, so two DISTINCT values sharing one key merge their posting lists and corrupt equality
- * lookups and deletes, not just ranges. Two spellings of the SAME instant sharing a key is the
- * opposite — it is the required behaviour, and it is why {@code "12:00:00Z"} and
- * {@code "14:00:00+02:00"} match one another.
- *
- *
- * <h2>Untimezoned values</h2>
- * <p>
- * A value without a timezone is interpreted in the implicit one (UTC here), so it encodes to the
- * same instant as its {@code Z} spelling and the two share a key. That matches {@code eq} under a
- * UTC implicit timezone. Note brackit's own {@code compareTo} instead applies a has-timezone
- * tiebreak and answers "less" in BOTH directions for such a pair, i.e. it is not a total order
- * there; no encoding can reproduce that, and reproducing it is not desirable.
+ * A year of the types fits in two bytes, the year of their moment in UTC need not. The year 32768
+ * is written as the thirteenth month of 32767, which stands behind all others.
  *
  * @author Johannes Lichtenberger
  */
@@ -89,6 +68,10 @@ public final class InstantKeyCodec {
   private static final byte TIME_REFERENCE_MONTH = 12;
   private static final byte TIME_REFERENCE_DAY = 31;
 
+  private static final int MINUTES_PER_DAY = 24 * 60;
+
+  private static final int MAX_TIMEZONE_MINUTES = 14 * 60;
+
   /**
    * Encode {@code value} into {@code dest} at {@code offset}, as the absolute instant it denotes.
    *
@@ -104,16 +87,49 @@ public final class InstantKeyCodec {
     requireNonNull(dest, "dest");
     Objects.checkFromIndexSize(offset, BYTES, dest.length);
 
-    final DateTime utc = toUtcInstant(asTimeInstant(value, type));
-    final int signFlippedYear = (utc.getYear() ^ 0x8000) & 0xFFFF;
+    final AbstractTimeInstant instant = asTimeInstant(value, type);
+    int year = instant.getYear();
+    int month = instant.getMonth();
+    int day = instant.getDay();
+    if (instant instanceof Time) {
+      year = TIME_REFERENCE_YEAR;
+      month = TIME_REFERENCE_MONTH;
+      day = TIME_REFERENCE_DAY;
+    }
+    int minutes = instant.getHours() * 60 + instant.getMinutes();
+    final DTD timezone = instant.getTimezone();
+    if (timezone != null) {
+      final int zoneMinutes = timezone.getHours() * 60 + timezone.getMinutes();
+      minutes += timezone.isNegative()
+          ? zoneMinutes
+          : -zoneMinutes;
+    }
+    if (minutes < 0 || minutes >= MINUTES_PER_DAY) {
+      day += Math.floorDiv(minutes, MINUTES_PER_DAY);
+      minutes = Math.floorMod(minutes, MINUTES_PER_DAY);
+      if (day < 1) {
+        if (--month < 1) {
+          month = 12;
+          year--;
+        }
+        day += daysInMonth(year, month);
+      } else if (day > daysInMonth(year, month)) {
+        day -= daysInMonth(year, month);
+        if (++month > 12 && year < Short.MAX_VALUE) {
+          month = 1;
+          year++;
+        }
+      }
+    }
+    final int signFlippedYear = (year ^ 0x8000) & 0xFFFF;
+    final int micros = instant.getMicros();
     int pos = offset;
     dest[pos++] = (byte) (signFlippedYear >>> 8);
     dest[pos++] = (byte) signFlippedYear;
-    dest[pos++] = utc.getMonth();
-    dest[pos++] = utc.getDay();
-    dest[pos++] = utc.getHours();
-    dest[pos++] = utc.getMinutes();
-    final int micros = utc.getMicros();
+    dest[pos++] = (byte) month;
+    dest[pos++] = (byte) day;
+    dest[pos++] = (byte) (minutes / 60);
+    dest[pos++] = (byte) (minutes % 60);
     dest[pos++] = (byte) (micros >>> 24);
     dest[pos++] = (byte) (micros >>> 16);
     dest[pos++] = (byte) (micros >>> 8);
@@ -128,38 +144,26 @@ public final class InstantKeyCodec {
     return out;
   }
 
-  /**
-   * Reduce any instant to the UTC point on the timeline it denotes, WITHOUT routing through the
-   * original type — that is the step whose omission dropped the offset shift for {@code xs:date} (no
-   * time-of-day) and {@code xs:time} (no date). A {@link DateTime} has room for every component, so
-   * nothing is lost, and an absent timezone means the implicit one (UTC).
-   */
-  private static DateTime toUtcInstant(final AbstractTimeInstant instant) {
-    final DateTime asDateTime;
-    if (instant instanceof DateTime dateTime) {
-      asDateTime = dateTime;
-    } else if (instant instanceof Date) {
-      // An xs:date denotes midnight on that day in its own timezone.
-      asDateTime = new DateTime(instant.getYear(), instant.getMonth(), instant.getDay(), (byte) 0, (byte) 0, 0,
-          instant.getTimezone());
-    } else {
-      // An xs:time is compared against the reference date, which is what carries the ±1-day
-      // rollover a timezone conversion can produce.
-      asDateTime = new DateTime(TIME_REFERENCE_YEAR, TIME_REFERENCE_MONTH, TIME_REFERENCE_DAY, instant.getHours(),
-          instant.getMinutes(), instant.getMicros(), instant.getTimezone());
-    }
-    if (asDateTime.getTimezone() == null) {
-      // Already in the implicit timezone; canonicalize() would have nothing to normalize away.
-      return asDateTime;
-    }
-    return (DateTime) asDateTime.canonicalize();
+  private static int daysInMonth(final int year, final int month) {
+    return switch (month) {
+      case 2 -> year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+          ? 29
+          : 28;
+      case 4, 6, 9, 11 -> 30;
+      default -> 31;
+    };
   }
 
   /**
-   * Recover the typed instant from stored lexical bytes, so comparisons are chronological.
+   * Decode a key to a value of the type that is the same moment.
    *
-   * @param bytes buffer holding the UTF-8 lexical form
-   * @param offset offset of the lexical form
+   * <p>
+   * The spelling of the stored value is not part of the key. A date or a time gets a timezone that
+   * puts the moment on the start of a day or on the reference date; without it the value would be
+   * another one.
+   *
+   * @param bytes buffer holding the key
+   * @param offset offset of the encoded moment
    * @param length its length in bytes
    * @param type the declared content type, which selects the returned atomic's class
    * @return the decoded value
@@ -171,18 +175,64 @@ public final class InstantKeyCodec {
     }
     Objects.checkFromIndexSize(offset, BYTES, bytes.length);
 
-    final short year = (short) ((((bytes[offset] & 0xFF) << 8) | (bytes[offset + 1] & 0xFF)) ^ 0x8000);
-    final DateTime dateTime = new DateTime(year, bytes[offset + 2], bytes[offset + 3], bytes[offset + 4],
-        bytes[offset + 5], ((bytes[offset + 6] & 0xFF) << 24) | ((bytes[offset + 7] & 0xFF) << 16)
-            | ((bytes[offset + 8] & 0xFF) << 8) | (bytes[offset + 9] & 0xFF),
-        AbstractTimeInstant.UTC_TIMEZONE);
+    final int year = (short) ((((bytes[offset] & 0xFF) << 8) | (bytes[offset + 1] & 0xFF)) ^ 0x8000);
+    final int month = bytes[offset + 2];
+    final int day = bytes[offset + 3];
+    final int minutes = bytes[offset + 4] * 60 + bytes[offset + 5];
+    final int micros = ((bytes[offset + 6] & 0xFF) << 24) | ((bytes[offset + 7] & 0xFF) << 16)
+        | ((bytes[offset + 8] & 0xFF) << 8) | (bytes[offset + 9] & 0xFF);
     if (type != null && type.instanceOf(Type.DATE)) {
-      return new Date(dateTime);
+      return dateAt(year, month, day, minutes);
     }
     if (type != null && type.instanceOf(Type.TIME)) {
-      return new Time(dateTime);
+      return timeAt(month, day, minutes, micros);
     }
-    return dateTime;
+    return new DateTime((short) year, (byte) month, (byte) day, (byte) (minutes / 60), (byte) (minutes % 60), micros,
+        AbstractTimeInstant.UTC_TIMEZONE);
+  }
+
+  /** The date whose day starts the given minutes after the start of a day in UTC. */
+  private static Date dateAt(final int year, final int month, final int day, final int minutes) {
+    if (minutes <= MAX_TIMEZONE_MINUTES) {
+      return new Date((short) year, (byte) month, (byte) day, timezone(-minutes));
+    }
+    // The next day started there; it is the same month, the next one or that of the next year.
+    final boolean sameMonth = day < daysInMonth(year, month);
+    final boolean sameYear = sameMonth || month < 12;
+    return new Date((short) (sameYear
+        ? year
+        : year + 1),
+        (byte) (sameMonth
+            ? month
+            : sameYear
+                ? month + 1
+                : 1),
+        (byte) (sameMonth
+            ? day + 1
+            : 1),
+        timezone(MINUTES_PER_DAY - minutes));
+  }
+
+  /** The time of the reference date that is the given moment of it or of a day beside it in UTC. */
+  private static Time timeAt(final int month, final int day, final int minutes, final int micros) {
+    final int zoneMinutes;
+    if (day == TIME_REFERENCE_DAY) {
+      zoneMinutes = 0;
+    } else if (month == TIME_REFERENCE_MONTH) {
+      zoneMinutes = MINUTES_PER_DAY - minutes;
+    } else {
+      zoneMinutes = -(minutes + 1);
+    }
+    final int local = Math.floorMod(minutes + zoneMinutes, MINUTES_PER_DAY);
+    return new Time((byte) (local / 60), (byte) (local % 60), micros, timezone(zoneMinutes));
+  }
+
+  private static DTD timezone(final int minutes) {
+    if (minutes == 0) {
+      return AbstractTimeInstant.UTC_TIMEZONE;
+    }
+    final int magnitude = Math.abs(minutes);
+    return new DTD(minutes < 0, 0, (byte) (magnitude / 60), (byte) (magnitude % 60), 0);
   }
 
   /**

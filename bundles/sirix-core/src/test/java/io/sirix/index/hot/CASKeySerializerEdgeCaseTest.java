@@ -22,9 +22,12 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -540,6 +543,47 @@ final class CASKeySerializerEdgeCaseTest {
       // the probe. InstantKeyCodec documents that it coerces a raw Str, and this is what pins it.
       assertArrayEquals(key(new DateTime("2020-01-01T12:00:00Z"), Type.DATI),
           key(new Str("2020-01-01T12:00:00Z"), Type.DATI));
+    }
+
+    @Test
+    @DisplayName("keys agree with the values in equality and order, and decode to an equal value")
+    void keysAgreeWithTheValues() {
+      final String[] days = {"2020-02-28", "2020-02-29", "2020-03-01", "2019-12-31", "2020-01-01", "2020-04-30",
+          "2020-05-01", "1900-02-28", "1900-03-01", "32767-12-31", "-32767-01-01"};
+      final String[] times = {"00:00:00", "24:00:00", "00:30:00.25", "09:59:59.999999", "13:00:00", "23:59:59"};
+      final String[] zones = {"", "Z", "+14:00", "-14:00", "+00:30", "-00:30", "-10:00", "+09:45"};
+      final List<Atomic> dateTimes = new ArrayList<>();
+      final List<Atomic> dates = new ArrayList<>();
+      final List<Atomic> timesOfDay = new ArrayList<>();
+      for (final String zone : zones) {
+        for (final String day : days) {
+          dates.add(new Date(day + zone));
+          for (final String time : times) {
+            dateTimes.add(new DateTime((day.equals("32767-12-31") && time.startsWith("24")
+                ? "32767-12-30"
+                : day) + "T" + time + zone));
+          }
+        }
+        for (final String time : times) {
+          timesOfDay.add(new Time(time + zone));
+        }
+      }
+      assertKeysAgree(dateTimes, Type.DATI);
+      assertKeysAgree(dates, Type.DATE);
+      assertKeysAgree(timesOfDay, Type.TIME);
+    }
+
+    private void assertKeysAgree(final List<Atomic> values, final Type type) {
+      for (final Atomic first : values) {
+        final byte[] firstKey = key(first, type);
+        final Atomic decoded = CASKeySerializer.INSTANCE.deserialize(firstKey, 0, firstKey.length).getAtomicValue();
+        assertEquals(first.type(), decoded.type());
+        assertEquals(0, first.atomicCmp(decoded), first + " was decoded to " + decoded);
+        for (final Atomic second : values) {
+          assertEquals(Integer.signum(first.atomicCmp(second)),
+              Integer.signum(Arrays.compareUnsigned(firstKey, key(second, type))), first + " and " + second);
+        }
+      }
     }
   }
 

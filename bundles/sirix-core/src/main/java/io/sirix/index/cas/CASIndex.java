@@ -636,12 +636,11 @@ public interface CASIndex<B, L extends ChangeListener, R extends NodeReadOnlyTrx
         ? Set.of()
         : filter.getPCRs();
 
-    if (filter != null && filter.getKey() != null
-        && (requiresValueResidual(filter.getKey(), indexDef.getContentType())
-            || (isDecimalType(indexDef.getContentType())
-                && (filter.getMode() != SearchMode.EQUAL || pcrsRequested.size() != 1))
-            || (!CASKeySerializer.isByteOrderPreserving(indexDef.getContentType())
-                && (filter.getMode() != SearchMode.EQUAL || pcrsRequested.size() != 1)))) {
+    if (filter != null && filter.getKey() != null && (requiresValueResidual(filter.getKey(), indexDef.getContentType())
+        || (isDecimalType(indexDef.getContentType())
+            && (filter.getMode() != SearchMode.EQUAL || pcrsRequested.size() != 1))
+        || (!CASKeySerializer.isByteOrderPreserving(indexDef.getContentType()) && (filter.getMode() != SearchMode.EQUAL
+            || pcrsRequested.size() != 1 || !CASKeySerializer.hasOneKeyPerValue(indexDef.getContentType()))))) {
       return openComparisonWithResidual(storageEngineReader, reader, indexDef, filter, pcrsRequested);
     }
 

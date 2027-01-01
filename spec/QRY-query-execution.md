@@ -1230,13 +1230,31 @@ target ends in such a step, the optimizer MUST NOT replace the target as a whole
 sequence. It MAY look up the record or the array. The target of `insert` and `append` is a value, and a lookup MAY
 give it.
 
+### QRY-942 — An index of moments and durations answers what the values answer
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [InstantKeyCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/InstantKeyCodec.java):`encode`, `decode`; [CASKeySerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/CASKeySerializer.java):`hasOneKeyPerValue`; [CASIndex.java](../bundles/sirix-core/src/main/java/io/sirix/index/cas/CASIndex.java)
+- **Verified by:** [CASMomentDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/index/CASMomentDifferentialTest.java); [CASKeySerializerEdgeCaseTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/CASKeySerializerEdgeCaseTest.java):`keysAgreeWithTheValues`
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. An equality search of a part of a date, and a range of durations, read the whole index; keys that could be searched would change the format.
+
+A CAS index whose type is a date, a time, a part of a date (`xs:gYear` and its relatives) or a duration MUST find
+exactly the nodes whose values satisfy the comparison, for one path, for several and for the whole index.
+
+1. Dates and times are compared as moments. A value without a timezone is one in UTC (XPath 3.1, implicit timezone, as
+   this engine defines it). `2020` and `2020Z` are one value, and so are `2020-01-01T00:00:00` and
+   `2019-12-31T23:00:00-01:00`.
+2. Durations of one length are one value, whatever they are written like, and a duration of length zero has no sign.
+3. Every value of the type can be stored in an indexed field, also one whose moment lies in another year in UTC than the
+   type can hold.
+
 ## Requirements — updates of JSON documents
 
 ### QRY-950 — The updates of a query make one change
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`writerOn`; [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBItem.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`applyUpdates`
-- **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java); [SirixQueryContextFailedApplyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/SirixQueryContextFailedApplyTest.java)
+- **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java); [JsonUpdatesModelTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesModelTest.java) (random updates against a model); [SirixQueryContextFailedApplyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/SirixQueryContextFailedApplyTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. Clause 3 awaits the maintainer's review. The other way would be to let one of the two revisions win, which is what happened before and lost the updates of the other one without a word.
 
@@ -1340,7 +1358,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
 | QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexFormsTest`; `IndexKeysTest`; `IndexRouteWorkBudgetTest` | partial |
 | QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
-| QRY-950 | `JsonUpdatesTest`; `SirixQueryContextFailedApplyTest` | partial |
+| QRY-942 | `CASMomentDifferentialTest`; `CASKeySerializerEdgeCaseTest.keysAgreeWithTheValues` | partial |
+| QRY-950 | `JsonUpdatesTest`; `JsonUpdatesModelTest`; `SirixQueryContextFailedApplyTest` | partial |
 | QRY-951 | `StoredItemIdentityTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java

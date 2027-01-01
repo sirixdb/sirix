@@ -356,7 +356,7 @@ depend on `Type.ordinal()` (`CASKeySerializer`'s `getTypeId` and policy table).
 | 5 | INTEGER and subtypes | 8 | saturating conversion to `long`, `^ SIGN_FLIP`, big-endian (`#encodeAtomicOrderPreserving` ("case TYPE_INTEGER"), `#encodeIntegerOrderPreserving`, `#saturatingLong`) |
 | 6 | burned | — | intentionally unused (`#BURNED_TYPE_ID`) |
 | 7 | DECIMAL | 8 + bounded suffix + 1 | double prefix, normalized exact suffix, sign-dependent terminator; suffix budget owned by [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks) |
-| 8, 9, 10 | DATETIME, DATE, TIME | 10 | `InstantKeyCodec`: year `^0x8000` (u16 BE), month, day, hours, minutes, micros (u32 BE), after UTC canonicalization; untimezoned = UTC (`idx/InstantKeyCodec.java` class Javadoc, `#BYTES`, `#encode`) |
+| 8, 9, 10 | DATETIME, DATE, TIME | 10 | `InstantKeyCodec`: year `^0x8000` (u16 BE), month, day, hours, minutes, micros (u32 BE), of the moment in UTC; untimezoned = UTC; the year 32768, which the field cannot hold, is month 13 of 32767 (`idx/InstantKeyCodec.java` class Javadoc, `#BYTES`, `#encode`) |
 
 Double encoding (`hot/CASKeySerializer.java#encodeNumericOrderPreserving`): non-numeric atomics are parsed with `Double.parseDouble` (failure →
 0.0); `-0.0` becomes `+0.0`; NaN becomes `0xFFFF_FFFF_FFFF_FFFF`, above `+∞`; otherwise
@@ -413,6 +413,7 @@ Byte order equals key order within each serializer, except:
 | CAS decimals that map to the same double | "WITHIN one double … the suffix decides, and that is not value order" (`CASKeySerializer.encodeDecimalOrderPreserving`) | all ordered decimal bounds expand outside their equal-double buckets through `CASIndex.residualScanBound`, followed by exact original numeric comparisons (§4.4.3); uncapped single-PCR equality keeps its exact seek |
 | CAS integers outside `long` | saturate to `Long.MIN_VALUE`/`MAX_VALUE` (`hot/CASKeySerializer.java#saturatingLong`, `#encodeIntegerOrderPreserving`) | `narrowsNumeric` |
 | CAS floats | narrowed through `float` (`hot/CASKeySerializer.java#encodeNumericOrderPreserving`) | `narrowsNumeric` returns true when `(double)(float)d != d` |
+| CAS parts of dates (`xs:gYear` and its relatives) | stored as text, and a value without a timezone equals the one with `Z` | `CASKeySerializer.hasOneKeyPerValue` sends their equality searches to the comparison of values |
 | CAS keys of different type ids | the type id is not part of `CASValue.compareTo` (`idx/redblacktree/keyvalue/CASValue.java#compareTo`) | range scans only use a byte range when `isByteOrderPreserving(type)` (`idx/cas/CASIndex.java#openHOTIndexWithRangeFilter`, `#openHOTIndexWithFilter`) |
 | Bounded NAME keys | stored buckets need not preserve original-name order or identity | the NAME candidate-bucket contract in §2.3.2 |
 | NAME Unicode strings containing supplementary code points | UTF-8 byte order can differ from the UTF-16 order used by `QNm.cmp` | the NAME facade uses EQUAL or filtered full scans; direct cursors follow §2.3.2 |
