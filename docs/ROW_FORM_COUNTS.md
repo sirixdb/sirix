@@ -27,6 +27,19 @@ Not dearer any more: Supply History 1 Q4 warm (+0.5 % on 31 December) is 7 % bel
 
 The [first queries of a process](ROW_FORM_BUILD.md#the-first-query-of-a-process) were not counted again; on 31 December the first was 1 % below main and those after 12 runs 6 to 12 % below.
 
+## What is dearer than in the joined format
+
+Counted at `29f3ed63d`, the row form on the joined format of 31 December without the joined repairs, and not again for the joined state.
+
+- **Warm queries of ClickBench:** 13 of the 43 take 1 to 4 % more instructions in every count, by the mean and by the least of the runs: Q4, Q10, Q13, Q19, Q20, Q21, Q23, Q27, Q36, Q37, Q38, Q41 and Q42; Q36 is the highest (1.02 to 1.03 by the mean, 1.04 to 1.05 by the
+  least). The sum is 0.8 to 0.9 % higher. Against main only Q36 is above 1 %. JSONBench (1.003 in sum) and Supply History 1 (0.97) have no such query.
+- Where it goes, for Q20 from one profiled process of each arm, runs 3 to 6, the thread of the query alone: 10.80 to 11.19 million. The collector, which walks the compiled methods, takes 0.19 of it, other native code 0.07 and the code of the JDK 0.22; the code of SirixDB and
+  Brackit takes 0.15 less. That is one process, not a proof of the cause.
+- **Cold queries:** first-level misses 1.04 times those of the joined format for ClickBench and JSONBench, with 0.84 and 0.91 of the instructions. Supply History 1 Q8 allocates 1.28 times as much.
+- **First-level misses of single reads**, all with fewer instructions: `record-kept` at a random key under FULL 11.37 to 12.77; `descendant` on one page of ClickBench in a write transaction 4.57 to 4.70.
+- **The first commit of a process that makes slotted pages**, 1.4 times the instructions, paid once ([numbers](#commits-of-1-200-and-20000-records)).
+- No read, axis, commit or load took more instructions than in the joined format in the tables of that state ([as they were](https://github.com/sirixdb/sirix/blob/d44ca1df9/docs/ROW_FORM_COUNTS.md)).
+
 ## Sizes of whole stores
 
 | Store | Main | Before | Now | Now / main |
@@ -475,3 +488,26 @@ count. Code of the first compiler tier, so that it does not depend on when the s
 | generated contracts | commit of a change of every tenth record | 46.56 / 40.9 | 20.36 / 32.1 | -56.3 % |
 | generated contracts | load | 60.62 / 136.0 | 54.96 / 147.8 | -9.3 % |
 | fields of their own | load | 62.51 / 167.0 | 59.99 / 173.9 | -4.0 % |
+
+### Commits of 1, 200 and 20,000 records
+
+One transaction sets that many numbers, drawn at random from the whole store, and commits. Each cell is for one commit: millions of instructions / thousands of first-level misses / KB allocated / bytes added to the store. Counted at `29f3ed63d`, the row form on the joined format without the joined repairs, and not again for the joined state; first compiler tier, each
+form in a store of its own. For one record 40 commits after 400, for 200 records 6 after 12, for 20,000 records 3 after 6: whole windows of the sliding snapshot, for every third commit carries the records that leave the window and writes 5 to 18 times the bytes of the
+others.
+
+| Data | Records | Main | Joined format | This branch | Instructions against joined | against main |
+|---|---:|---:|---:|---:|---:|---:|
+| generated contracts | 1 | 82.5 / 206 / 1,192 / 13,021 | 84.0 / 203 / 1,177 / 13,021 | 49.8 / 153 / 1,056 / 8,376 | 0.59 | 0.60 |
+| generated contracts | 200 | 4,619 / 4,578 / 16,252 / 274,264 | 4,769 / 4,829 / 15,898 / 274,264 | 2,238 / 3,364 / 5,022 / 213,400 | 0.47 | 0.48 |
+| generated contracts | 20,000 | 10,118 / 24,803 / 128,814 / 398,688 | 10,260 / 23,687 / 102,530 / 398,688 | 8,660 / 20,326 / 63,691 / 371,702 | 0.84 | 0.86 |
+| JSONBench | 1 | 91.2 / 222 / 1,586 / 19,760 | 93.4 / 222 / 1,567 / 19,760 | 57.4 / 176 / 1,423 / 12,619 | 0.61 | 0.63 |
+| JSONBench | 200 | 5,820 / 7,127 / 19,617 / 831,467 | 5,976 / 7,051 / 19,192 / 831,467 | 3,023 / 5,544 / 6,261 / 451,428 | 0.51 | 0.52 |
+| JSONBench | 20,000 | 15,644 / 32,830 / 141,681 / 1,831,928 | 15,988 / 31,164 / 115,247 / 1,831,928 | 10,502 / 25,454 / 67,898 / 1,110,653 | 0.66 | 0.67 |
+
+On the generated contracts the commit that carries writes as many bytes as in the joined format (866,918 and 867,032), for its pages stay slotted; the two others write a quarter less.
+
+**The first commits of a process.** The third commit of 20,000 records in a fresh process, with both compilers, takes 5.24 thousand million instructions on the generated contracts, 3.76 in the joined format: it is the first that makes slotted pages, so their code is still interpreted
+there. The first three commits together take 9.87 against 10.47, and the compilers 93 against 64 in this one count of each. By a recording of the compilations the second compiler works 19.7 seconds against 20.8, so nothing says that the whole of it grows. It is paid once in a
+process.
+
+The small change of the table above is another one (a smaller store and fewer pages on the way to the root), so the two do not compare with each other.
