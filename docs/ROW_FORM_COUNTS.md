@@ -3,7 +3,7 @@
 This is the table for the timing on a quiet machine ([Timing it](ROW_FORM_BUILD.md#timing-it)): what each operation costs in counts, so that a time which
 disagrees with its count can be looked at first. Counted on 1 January for the joined state: page kinds 22 and 23 on top of the joined format, the storage base and the joined repairs.
 
-- **Main** is `aa29328a9`. This branch was counted at `085304aa6`; the merges behind it changed caches after a truncation, the flush of a writer, and XML, and none of the code that is counted here.
+- **Main** is `aa29328a9`. This branch was counted at `085304aa6`; the merges behind it changed caches after a truncation, the flush of a writer, XML, the check of a commit that is tried again and the refusal of updates that came too late, and none of the code that is counted here. The cold reads of all 60 queries were counted again at `f71ee4032`.
 - **Rows** is this branch with row pages, **slotted** this branch with pages that keep their slots.
 - A cell is instructions / L1 data misses for one operation, in compiled code (callgrind; the first cache for data has 48 KB in 12 ways). Below 1.00 is cheaper than main.
 - 441 of the 442 ratios of reads and axes are below 1.00. The one above is `time` on the page that the cursor holds.

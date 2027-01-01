@@ -1967,6 +1967,23 @@ What it showed about the tools:
 - Some tests ask for a property that the build sets (`-Dsirix.codecBakeoff.probeInterval=1` for the identity of stores that were spilled). They are not in a run of PIT, and were run by hand.
 - A name of a class that does not exist is no fault for PIT. `KeyValueLeafTest.java` holds `KeyValueLeafPageTest`, and a list with the name of the file left the whole class without a test.
 
+### The lines written for the joined state
+
+The common reads of pages, the leaf limit of four chunks and the question for arrays were written on 1 January, on top of the joined state. Their lines had 302 mutants in the first run, and 241 were found.
+The other 61 were looked at one by one and asked again in two more runs, each with the tests that the lane of a pull request would take. Now each is found, is in code that is gone, or has an entry. New entries are for:
+
+- `HOTTrieReader.loadPathsTogether`, `NodeStorageEngineReader.readPathSummaryWithNames`, `ArrayPaths.isUnder`: a boundary that one number reaches, for which both programs do the same.
+- `SirixVectorizedExecutor.projectionOfSelection`: whether a read-ahead starts that is off, and that decides no answer.
+
+Entries whose line moved with the merges point to it again (`ResourceShapes.read`, `RowFormChoice.takesRows`, `collectColumns`), and two that had a second one for the same place are gone.
+
+What the work showed about the code:
+
+- The stored counts of a field do not know that a record holds an array there. The route asks for that before it uses them, and no test would have noticed without the question: the record would have been counted as one without the
+  field. `JsonBenchShapeServingTest` holds it now, and the same for a sum and the first column of an index.
+- When one of several pages that were read together cannot be given to a cache, the others have to be closed. They were, but the test did not look.
+- Needless code, now gone: pages that are read together were checked twice for a closed reader and for the list of older fragments, and were handed on in a second list.
+
 ## Timing it
 
 ```

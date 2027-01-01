@@ -1646,6 +1646,10 @@ class = "io.sirix.page.OlderFragmentChecksums"
 tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest"]
 
 [[association]]
+class = "io.sirix.page.RowFormChoice"
+tests = ["io.sirix.page.RowFormWriterConformanceTest", "io.sirix.page.RowsWithoutASharedShapeConformanceTest", "io.sirix.page.RowFormWriterPropertyTest"]
+
+[[association]]
 class = "io.sirix.page.RegionsOnlyPage"
 tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest"]
 
