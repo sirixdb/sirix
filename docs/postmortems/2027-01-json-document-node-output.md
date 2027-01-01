@@ -8,8 +8,8 @@
 - **Root cause:** The printer of the query library knows objects, arrays and atomic values. The document node is none of
   them. `JsonDBSerializer` had a case of its own for it at the top level and gave constructed values to that printer.
 - **Why tests missed it:** `JsonDBDocumentTest` covered the one serializer that had the case, at the top level.
-- **Fix:** Every serializer gives the printer the value of the document instead of its node. Constructed objects, arrays
-  and sequences are shown to it through a view that does the same for their members; nothing is copied.
+- **Fix:** Every serializer gives the printer the value of the document instead of its node. Constructed objects
+  and arrays are shown to it through a view that does the same for their members; nothing is copied.
 - **Cost:** A constructed value is printed through one view for each depth, which all values of a result share. Stored
   values and the rows of the column writer do not go through a view.
 - **Regression test:** `JsonDocumentNodeOutputTest` compares the output with that of the value itself, for every

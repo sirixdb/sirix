@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,6 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  */
 @DisplayName("HOT Option B Phase 5")
 class HOTOptionBPhase5Test {
+
+  @RegisterExtension
+  final LeafPages leaves = new LeafPages();
 
   @BeforeAll
   static void initAllocator() {
@@ -46,7 +50,7 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("default leaf has empty owned bits")
     void defaultEmpty() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       assertEquals(0, leaf.getAncestorOwnedBits().length);
       assertEquals(0, leaf.getAncestorOwnedValues().length);
     }
@@ -54,7 +58,7 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("setAncestorOwnedBits stores + retrieves")
     void setAndGet() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       leaf.setAncestorOwnedBits(new int[] {1, 5, 80}, new byte[] {0, 1, 1});
       assertArrayEquals(new int[] {1, 5, 80}, leaf.getAncestorOwnedBits());
       assertArrayEquals(new byte[] {0, 1, 1}, leaf.getAncestorOwnedValues());
@@ -63,7 +67,7 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("checkOwnedBitsAgainstKey returns -1 when key matches all owned values")
     void checkMatching() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       // Owned: bit 0 = 1 (MSB of byte 0), bit 7 = 1 (LSB of byte 0).
       leaf.setAncestorOwnedBits(new int[] {0, 7}, new byte[] {1, 1});
       // Key 0x81 = 10000001 → bit 0 = 1, bit 7 = 1. Matches.
@@ -73,7 +77,7 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("checkOwnedBitsAgainstKey returns first offending bit")
     void checkOffending() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       leaf.setAncestorOwnedBits(new int[] {0, 7}, new byte[] {1, 1});
       // Key 0x80 = 10000000 → bit 0 = 1, bit 7 = 0. Bit 7 offends.
       assertEquals(7, leaf.checkOwnedBitsAgainstKey(hexBytes("80")));
@@ -82,7 +86,7 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("setAncestorOwnedBits rejects unsorted input")
     void rejectsUnsorted() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       assertThrows(IllegalArgumentException.class,
           () -> leaf.setAncestorOwnedBits(new int[] {5, 2}, new byte[] {0, 1}));
     }
@@ -90,14 +94,14 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("setAncestorOwnedBits rejects mismatched lengths")
     void rejectsMismatchedLengths() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       assertThrows(IllegalArgumentException.class, () -> leaf.setAncestorOwnedBits(new int[] {5}, new byte[] {0, 1}));
     }
 
     @Test
     @DisplayName("checkOwnedBitsAgainstKey is no-op for empty owned bits")
     void emptyOwnedBitsAcceptsAll() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       assertEquals(-1, leaf.checkOwnedBitsAgainstKey(hexBytes("80")));
       assertEquals(-1, leaf.checkOwnedBitsAgainstKey(hexBytes("ff")));
     }
@@ -105,7 +109,7 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("Phase 7b — mergeWithNodeRefsStrict accepts compliant key")
     void strictMergeCompliant() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       // Owned: byte 0 bit 0 must be 1.
       leaf.setAncestorOwnedBits(new int[] {0}, new byte[] {1});
       final byte[] key = hexBytes("8000abcd");
@@ -116,7 +120,7 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("Phase 7b — mergeWithNodeRefsStrict rejects offending key")
     void strictMergeOffending() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       leaf.setAncestorOwnedBits(new int[] {0}, new byte[] {1});
       // Key 0x00... has bit 0 = 0, owned says 1 → offending at absBit 0.
       final byte[] key = hexBytes("0000abcd");
@@ -129,7 +133,7 @@ class HOTOptionBPhase5Test {
     @Test
     @DisplayName("Phase 7b — mergeWithNodeRefsStrict empty-owned behaves like regular merge")
     void strictMergeNoOwnedBits() {
-      final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+      final HOTLeafPage leaf = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
       final byte[] key = hexBytes("12345678");
       final byte[] value = hexBytes("aabbccdd");
       assertEquals(1, leaf.mergeWithNodeRefsStrict(key, key.length, value, value.length));

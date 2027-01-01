@@ -6088,3 +6088,17 @@ justification = """The comparison ends the wait for a place in the queue of the 
 remains. The mutant differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: the
 semaphore is asked once more without a wait, and the next comparison ends the wait with the same answer. A place that is free in
 that step is as right as none: the stall time is a lower bound of the wait (TXN-708 clause 4)."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeReadOnlyTrx"
+method = "moveToSingleton"
+descriptor = "(JLio/sirix/access/trx/page/NodeStorageEngineReader;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [164]
+description = "replaced boolean return with true for io/sirix/access/trx/node/AbstractNodeReadOnlyTrx::moveToSingleton"
+kind = "equivalent"
+checked_at = "b04963bf9d54bf450d9fb9533b24ce917207d5b6"
+justification = """The line returns what the slow way gives for a slot that holds an overflow descriptor. The slow way still runs,
+only its answer is replaced. It reads the same slot of the same revision: a descriptor with its companion gives
+true, and one without it is refused with an exception (KeyValueLeafPage.isFusedOverflowDescriptor). It never
+gives false there."""

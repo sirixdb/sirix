@@ -6,6 +6,7 @@ import io.sirix.utils.Utf8;
 import io.sirix.query.function.jn.JNFun;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrays;
+import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -75,7 +76,7 @@ public final class IndexExpr implements Expr {
   private static final SequenceType INTEGER_REVISION_TYPE = new SequenceType(AtomicType.INT, Cardinality.ZeroOrOne);
 
   /** In place of a position: the node itself is the item. */
-  private static final int THE_NODE = Integer.MAX_VALUE;
+  static final int THE_NODE = Integer.MAX_VALUE;
 
   private final String databaseName;
 
@@ -179,8 +180,9 @@ public final class IndexExpr implements Expr {
     final int position = endsWithName
         ? THE_NODE
         : steps.position(last);
-    // The elements of an array have no names: several of them have one parent.
-    final boolean areMembers = endsWithName || (last > 0 && steps.isName(last - 1));
+    // The elements of an array have no names: several of them have one parent. Elements are not the
+    // first step, because a lookup has a step with a name behind or before them.
+    final boolean areMembers = endsWithName || steps.isName(last - 1);
     final Item[] items = itemsOf(nodes(controller, actual, rtx, steps, arrayLengths), areMembers, position, rtx,
         collection, arrayLengths);
     if (items != null) {
@@ -439,12 +441,12 @@ public final class IndexExpr implements Expr {
    * <p>
    * If the nodes are members, all of their name and path are among them, so an object that has the
    * name twice is the parent of two. It costs no memory to see this: once a node is read, its parent
-   * takes its place in {@code keys}.
+   * takes its place in {@code keys}. Parents that ascend are not sorted: no two of them are equal.
    *
    * @param areMembers whether the nodes are members whose names may be repeated
    * @return the items, or null if two of the members have one parent
    */
-  private static Item @Nullable [] itemsOf(final LongArrayList keys, final boolean areMembers, final int position,
+  static Item @Nullable [] itemsOf(final LongArrayList keys, final boolean areMembers, final int position,
       final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection,
       final @Nullable Long2IntOpenHashMap arrayLengths) {
     final int size = keys.size();
@@ -524,9 +526,7 @@ public final class IndexExpr implements Expr {
       if (order != null) {
         order.add(rtx.getDeweyID());
       }
-      if (size == items.length) {
-        items = Arrays.copyOf(items, size + (size >> 1) + 1);
-      }
+      items = ObjectArrays.grow(items, size + 1);
       items[size++] = JsonItemFactory.INSTANCE.getSequence(rtx, itemTrx, collection);
     }
 

@@ -28,6 +28,8 @@ import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -127,6 +129,35 @@ final class ProjectionCatalogRevisionTest {
     }
 
     assertEquals(0, ProjectionIndexCatalog.dataCacheSize());
+  }
+
+  /**
+   * A reader can decode a projection while a truncation runs: after it has published the next
+   * incarnation and before it has cleared the caches. What was decoded for the incarnation before
+   * must not serve then.
+   */
+  @Test
+  void aProjectionOfAnotherIncarnationIsDecodedAgain() {
+    commitProjection();
+    final var decoded = ProjectionIndexCatalog.load(session, 2, DEFINITION);
+    assertSame(decoded, ProjectionIndexCatalog.load(session, 2, DEFINITION));
+    final long incarnation = session.getResourceConfig().getIncarnationId();
+    final JsonResourceSession truncated = (JsonResourceSession) Proxy.newProxyInstance(getClass().getClassLoader(),
+        new Class<?>[] {JsonResourceSession.class, InternalResourceSession.class},
+        (proxy, method, arguments) -> method.getName().equals("getIncarnationId")
+            ? Long.valueOf(incarnation + 1)
+            : method.invoke(session, arguments));
+
+    assertNotSame(decoded, ProjectionIndexCatalog.load(truncated, 2, DEFINITION));
+  }
+
+  @Test
+  void theRowsOfAProjectionAreCountedFromItsDescriptors() {
+    final String resource = session.getResourceConfig().getResource().toString();
+    final String[] records = {"east", "records", "[]"};
+    assertEquals(-1, ProjectionIndexCatalog.countRowsFromDescriptors(session, resource, 1, records), "no projection");
+    commitProjection();
+    assertEquals(2, ProjectionIndexCatalog.countRowsFromDescriptors(session, resource, 2, records));
   }
 
   private void commitProjection() {

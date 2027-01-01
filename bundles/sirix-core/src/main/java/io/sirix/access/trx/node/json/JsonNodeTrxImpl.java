@@ -746,7 +746,7 @@ final class JsonNodeTrxImpl extends
         if (checkParentNode == CheckParentNode.YES) {
           final NodeKind parentKind = getParentKind();
           if (parentKind != NodeKind.ARRAY && parentKind != NodeKind.OBJECT_NAMED_ARRAY) {
-            throw new IllegalStateException("Current parent node must be an array node.");
+            throw new SirixUsageException("The node has no siblings in an array.");
           }
         }
         yield skipRootToken;
@@ -759,7 +759,7 @@ final class JsonNodeTrxImpl extends
       final InputShape inputShape) {
     if (nodeKind != NodeKind.JSON_DOCUMENT && nodeKind != NodeKind.ARRAY && nodeKind != NodeKind.OBJECT
         && nodeKind != NodeKind.OBJECT_NAMED_OBJECT && nodeKind != NodeKind.OBJECT_NAMED_ARRAY) {
-      throw new IllegalStateException("Current node must either be the document root, an array or an object key.");
+      throw new SirixUsageException("Inserting a child requires the document root, an array or an object.");
     }
     if (inputShape.isObject()) {
       if (nodeKind == NodeKind.OBJECT || nodeKind == NodeKind.OBJECT_NAMED_OBJECT) {
@@ -767,7 +767,7 @@ final class JsonNodeTrxImpl extends
       }
     } else if (inputShape.isArray()) {
       if (nodeKind != NodeKind.ARRAY && nodeKind != NodeKind.JSON_DOCUMENT && nodeKind != NodeKind.OBJECT_NAMED_ARRAY) {
-        throw new IllegalStateException("Current node in storage must be an array node.");
+        throw new SirixUsageException("An object takes the members of an object only.");
       }
     }
     return skipRootToken;

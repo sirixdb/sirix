@@ -192,6 +192,25 @@ final class IndexRouteWorkBudgetTest {
     assertEquals(moves, work.calls(IndexRouteWorkBudgetTest::isMove));
   }
 
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"PATH", "NAME"})
+  @DisplayName("one object with a repeated name does not send the others to a scan")
+  void aRepeatedNameIsNoReasonToScan(final String index) {
+    create(index, false);
+    try (var database = Databases.openJsonDatabase(directory.resolve("d"));
+        var session = database.beginResourceSession("r");
+        var writer = session.beginNodeTrx()) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"id\":1,\"id\":2}"), JsonNodeTrx.Commit.NO);
+      writer.commit();
+    }
+    final Work work = work("count(D[].id)");
+    assertEquals(Integer.toString(RECORDS + 1), work.answer);
+    assertEquals(1, work.cursors.size(), "cursors");
+    assertFalse(work.isFirstClosed, "the items of the answer read with the cursor of the lookup");
+  }
+
   @Test
   @DisplayName("one result has no order, so its DeweyID is not read; more have")
   void oneResultNeedsNoOrder() {

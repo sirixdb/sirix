@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -63,6 +64,10 @@ final class StoreTruncatedElsewhereTest {
         assertEquals(List.of(1, 2, 3, 4, 5), newestRecords(session));
       }
     }
+    // A writer claims this once its log of the latest records is full, which takes more commits.
+    durabilityOf(here, configuration[0]).advance(5);
+    final var metadataBefore = StorageType.CACHE_REPOSITORY.get(filesOf(here).resolve(IOStorage.FILENAME));
+    assertFalse(metadataBefore.asMap().isEmpty());
     replace(here, elsewhere);
 
     final List<Instant> expected;
@@ -81,7 +86,9 @@ final class StoreTruncatedElsewhereTest {
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(here);
         JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
-      assertTrue(durableRevision(here, configuration[0]) < 3, "nothing vouches for records written elsewhere");
+      assertEquals(-1, durabilityOf(here, configuration[0]).highestDurable(),
+          "nothing vouches for records written elsewhere");
+      assertTrue(metadataBefore.asMap().isEmpty(), "what nobody can ask for any more is released");
       assertEquals(List.of(1, 2, 7, 8, 9), newestRecords(session));
       assertEquals(expected, timestamps(session));
       for (int revision = 1; revision <= 5; revision++) {
@@ -92,14 +99,18 @@ final class StoreTruncatedElsewhereTest {
     }
   }
 
-  private static long durableRevision(final Path database, final ResourceConfiguration configuration) {
-    final Path revisions = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
-                                   .resolve(RESOURCE)
-                                   .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-                                   .resolve(IOStorage.REVISIONS_FILENAME);
+  /** The directory with the data and the revisions of the resource. */
+  private static Path filesOf(final Path database) {
+    return database.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
+                   .resolve(RESOURCE)
+                   .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath());
+  }
+
+  private static RevisionRecordDurability durabilityOf(final Path database, final ResourceConfiguration configuration) {
+    final Path revisions = filesOf(database).resolve(IOStorage.REVISIONS_FILENAME);
     assertTrue(Files.exists(revisions));
     return RevisionRecordDurability.forFile(revisions, configuration.resourceUuid.getMostSignificantBits(),
-        configuration.resourceUuid.getLeastSignificantBits()).highestDurable();
+        configuration.resourceUuid.getLeastSignificantBits());
   }
 
   /** The number that each revision put first. */
