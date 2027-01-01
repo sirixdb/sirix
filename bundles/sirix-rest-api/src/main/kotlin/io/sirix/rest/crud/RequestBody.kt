@@ -37,11 +37,11 @@ private fun isSyntaxError(failure: Throwable): Boolean =
         failure is EOFException && failure.stackTrace.firstOrNull()?.className == JsonReader::class.java.name
 
 /**
- * Reads [events] behind the root element the import took: a second one, or any other content an XML
- * document cannot hold there, is a syntax error the parser reports only when it is asked for it.
+ * Reads any [events] still left by the import, which may already have consumed END_DOCUMENT.
+ * A second root or other illegal trailing content must be reported by the parser.
  */
 internal fun requireDocumentEnd(events: XMLEventReader) {
-    while (!events.nextEvent().isEndDocument) {
+    while (events.peek() != null && !events.nextEvent().isEndDocument) {
         // Comments, processing instructions and white space may follow the root element.
     }
 }

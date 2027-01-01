@@ -1479,7 +1479,7 @@ tests = ["io.sirix.query.function.ServerFileAccessTest"]
 # REST-203, REST-223, REST-226 to REST-229, JAPI-320: tested through live requests or direct serializer calls.
 [[association]]
 class = "io.sirix.rest.crud.RequestBodyKt"
-tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.crud.SmallFaultsHttpTest"]
+tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.crud.SmallFaultsHttpTest", "io.sirix.rest.crud.xml.XmlContentRestTest"]
 
 # REST-203, REST-223, REST-226 to REST-229, JAPI-320: tested through live requests or direct serializer calls.
 [[association]]

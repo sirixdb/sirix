@@ -68,6 +68,22 @@ class XmlContentRestTest {
     @ParameterizedTest
     @EnumSource(Route::class)
     @Verifies("REST-227")
+    @Verifies("REST-231")
+    fun aCompleteDocumentWithAnEpilogIsAcceptedAndAnExtraRootIsRefused(route: Route) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val created = DescendantCountRestSupport.create(client, port, directory, route, true, DB, "doc", "", INDENTED)
+            assertTrue(created.statusCode() in 200..201, created.bodyAsString())
+            assertEquals(XmlContent.of(INDENTED), stored("doc"))
+            val before = DescendantCountRestSupport.snapshot(directory, true, DB, "doc")
+            val refused = DescendantCountRestSupport.create(client, port, directory, route, true, DB, "doc", "", "$INDENTED<other/>")
+            assertEquals(400, refused.statusCode(), refused.bodyAsString())
+            assertEquals(before, DescendantCountRestSupport.snapshot(directory, true, DB, "doc"))
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Route::class)
+    @Verifies("REST-227")
     fun theParameterLeavesOutTextOfWhiteSpaceOnly(route: Route) = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             for ((name, query, expected) in listOf(
