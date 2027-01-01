@@ -264,8 +264,9 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
       while (groupEnd < count && compareKeys(order[groupStart], order[groupEnd]) == 0) {
         groupEnd++;
       }
-      if (groupEnd - groupStart > runScratch.length) {
-        runScratch = new char[Math.max(runScratch.length << 1, groupEnd - groupStart)];
+      final int entriesOfChunk = groupEnd - groupStart;
+      if (entriesOfChunk > runScratch.length) {
+        runScratch = new char[NodeReferencesSerializer.ChunkAccumulator.roomFor(entriesOfChunk)];
         payloadScratch = new byte[NodeReferencesSerializer.chunkBufferLength(runScratch.length)];
       }
       entries.add(toEntry(order, groupStart, groupEnd, runScratch, payloadScratch));

@@ -112,6 +112,27 @@ final class NamePageCopyForWriteTest {
     assertEquals(1, copy.getCount(copyOnlyKey, NodeKind.ELEMENT, writer));
   }
 
+  /** A new page has an empty dictionary for the names of attributes and of object fields, which are one in the store. */
+  @Test
+  void namesOfAttributesAndOfObjectFieldsAreOneDictionary() {
+    final int offset = NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET;
+    final StorageEngineWriter writer = mock(StorageEngineWriter.class);
+    when(writer.hasTrxIntentLog()).thenReturn(true);
+    final NamePage attributes = new NamePage();
+    assertEquals(LiveNameKeys.NONE, attributes.getLiveEntryNodeKeysToSerialize(offset));
+    final NamePage fields = new NamePage();
+    fields.setName("field", NodeKind.OBJECT_NAMED_STRING, writer);
+    final LiveNameKeys ofFields = fields.getLiveEntryNodeKeysToSerialize(offset);
+    assertEquals(1, ofFields.count());
+    for (final String name : new String[] {"one", "two", "three"}) {
+      attributes.setName(name, NodeKind.ATTRIBUTE, writer);
+      fields.setName(name, NodeKind.ATTRIBUTE, writer);
+    }
+    final LiveNameKeys ofAttributes = attributes.getLiveEntryNodeKeysToSerialize(offset);
+    assertEquals(3, ofAttributes.count());
+    assertEquals(ofFields.union(ofAttributes), fields.getLiveEntryNodeKeysToSerialize(offset));
+  }
+
   @Test
   void nullHistoricalPageFailsBeforeAnyCopyCanBePublished() {
     assertThrows(NullPointerException.class, () -> NamePage.copyForWrite(null));

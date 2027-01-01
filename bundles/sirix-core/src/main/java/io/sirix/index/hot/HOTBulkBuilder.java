@@ -359,7 +359,7 @@ public final class HOTBulkBuilder {
       int bytes = 0;
       for (int i = lo; i <= hi; i++) {
         final byte[] value = values[i];
-        if (value.length > 0 && PackedGaps.isLong(value[0])) {
+        if (PackedGaps.isLong(value[0])) {
           bytes += PackedGaps.weight(value, value.length);
           if (bytes > HOTLeafPage.DEFAULT_SIZE) {
             return false;

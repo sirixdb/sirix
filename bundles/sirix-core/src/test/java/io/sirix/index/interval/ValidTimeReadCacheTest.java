@@ -65,6 +65,25 @@ final class ValidTimeReadCacheTest {
     }
   }
 
+  @Test
+  void aWriterReadsItsOwnPostingsAndNoCachedMask() {
+    final Path databasePath = directory.resolve("masks");
+    Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
+    try (var database = Databases.openJsonDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder("rows").storageType(StorageType.FILE_CHANNEL).build());
+      try (var session = database.beginResourceSession("rows"); var writer = session.beginNodeTrx()) {
+        for (int reference = 1; reference <= 2; reference++) {
+          ValidTimeIntervalIndexFactory.createWriterTree(writer.getStorageEngineWriter(), 0, new IntervalDomain())
+                                       .insert(reference, 10, 20);
+          final var reader = HOTIndexReader.create(writer.getStorageEngineWriter(), ValidTimeKeySerializer.INSTANCE,
+              IndexType.VALIDTIME, 0);
+          assertEquals((2L << reference) - 2,
+              new HotOrderedStore(ValidTimeKey.STORE_LOWER, null, reader).chunkMask(16, 10, 0).word(0));
+        }
+      }
+    }
+  }
+
   private static PostingMask lowerMask(final JsonResourceSession session, final int revision) {
     try (var transaction = session.beginNodeReadOnlyTrx(revision)) {
       final StorageEngineReader storage = transaction.getStorageEngineReader();

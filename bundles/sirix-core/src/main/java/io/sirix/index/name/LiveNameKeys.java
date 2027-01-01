@@ -1,5 +1,7 @@
 package io.sirix.index.name;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
@@ -7,7 +9,7 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * The node keys of the live names of a dictionary as the name page stores them (FMT-269): ascending
+ * The node keys of the live names of a dictionary as the name page stores them (FMT-270): ascending
  * numbers as packed gaps. An instance holds the stored bytes and never changes, so that a later
  * revision of the page takes it over as it is.
  *
@@ -66,8 +68,10 @@ public final class LiveNameKeys {
       final int width = width(keys, from, inBlock, least);
       stored[position++] = (byte) width;
       position = writeVarint(stored, position, least);
-      for (int i = 0; i < inBlock && width > 0; i++) {
-        writePacked(stored, position, (long) i * width, keys[from + i + 1] - keys[from + i] - least, width);
+      if (width != 0) {
+        for (int i = 0; i < inBlock; i++) {
+          writePacked(stored, position, (long) i * width, keys[from + i + 1] - keys[from + i] - least, width);
+        }
       }
       position += packedBytes(inBlock, width);
     }
@@ -94,6 +98,18 @@ public final class LiveNameKeys {
       throw malformed((stored.length - cursor.position) + " bytes behind the last key");
     }
     return keys;
+  }
+
+  /** The keys of both lists. */
+  public LiveNameKeys union(final LiveNameKeys other) {
+    final LongOpenHashSet keys = new LongOpenHashSet((int) (count() + other.count()));
+    for (final Cursor cursor = cursor(); cursor.next();) {
+      keys.add(cursor.key);
+    }
+    for (final Cursor cursor = other.cursor(); cursor.next();) {
+      keys.add(cursor.key);
+    }
+    return of(keys.toLongArray());
   }
 
   /** The stored bytes. A caller does not change them. */
@@ -146,25 +162,26 @@ public final class LiveNameKeys {
     }
 
     /**
-     * Steps over all keys, and reads only the heads of their blocks.
+     * Steps over all keys, and reads only the heads of their blocks. To read each key would double the cost of opening a
+     * dictionary.
      *
      * @return false if the greatest gaps that the blocks can have lead out of the domain, so that only the keys can say
      *         whether the list is right
      */
-    private boolean passesAllBlocks() {
-      if (!next()) {
-        return true;
-      }
-      long room = Long.MAX_VALUE - key;
-      while (left > 0) {
-        left--;
-        block();
-        left -= inBlock - 1;
-        final long greatest = least + (1L << width) - 1;
-        if (greatest < 0 || greatest > room / inBlock) {
-          return false;
+    boolean passesAllBlocks() {
+      if (next()) {
+        long room = Long.MAX_VALUE - key;
+        while (left > 0) {
+          left--;
+          block();
+          left -= inBlock - 1;
+          // Above the domain it is negative, which is more than any room.
+          final long greatest = least + (1L << width) - 1;
+          if (Long.compareUnsigned(greatest, room / inBlock) > 0) {
+            return false;
+          }
+          room -= greatest * inBlock;
         }
-        room -= greatest * inBlock;
       }
       return true;
     }
@@ -195,7 +212,7 @@ public final class LiveNameKeys {
       index++;
       key += gap;
       // Each part is at least 0, so a sum that leaves the domain is negative.
-      if (gap < 0 || key < 0) {
+      if ((gap | key) < 0) {
         throw malformed("a gap of " + gap + " in front of key " + key);
       }
       return true;
@@ -228,15 +245,16 @@ public final class LiveNameKeys {
     }
 
     private void word() {
-      final int at = packed + (bit >>> 3);
-      final int shift = bit & 7;
-      if (at <= stored.length - Long.BYTES && shift + width <= Long.SIZE) {
+      // The last eight bytes serve for the numbers at the end as well: bits behind them are never read.
+      final int at = Math.min(packed + (bit >>> 3), stored.length - Long.BYTES);
+      final int shift = bit - (at - packed) * Byte.SIZE;
+      inWord = (Long.SIZE - shift) / width;
+      if (at >= 0 && inWord != 0) {
         word = (long) LONG.get(stored, at) >>> shift;
-        inWord = (Long.SIZE - shift) / width;
       } else {
-        // The last bytes of the list, or one number with bits in nine bytes.
-        inWord = Math.max(1, Math.min(Long.SIZE - Byte.SIZE, (stored.length - at) * Byte.SIZE - shift) / width);
-        word = readPacked(stored, at, shift, inWord * width);
+        // A list of less than eight bytes, or a number with bits in nine bytes.
+        inWord = 1;
+        word = readPacked(stored, packed + (bit >>> 3), bit & 7, width);
       }
       bit += inWord * width;
     }
@@ -295,15 +313,13 @@ public final class LiveNameKeys {
     }
   }
 
-  /** Reads up to 63 bits byte by byte. */
+  /** Reads up to 63 bits byte by byte. The bits above them are not defined. */
   private static long readPacked(final byte[] source, final int at, final int shift, final int width) {
-    long value = 0;
-    for (int read = -shift, next = at; read < width; read += Byte.SIZE, next++) {
-      value |= read < 0
-          ? (source[next] & 0xFFL) >>> -read
-          : (source[next] & 0xFFL) << read;
+    long value = (source[at] & 0xFFL) >>> shift;
+    for (int read = Byte.SIZE - shift, next = at + 1; read < width; read += Byte.SIZE, next++) {
+      value |= (source[next] & 0xFFL) << read;
     }
-    return value & (1L << width) - 1;
+    return value;
   }
 
   private static int varintBytes(final long value) {

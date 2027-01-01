@@ -21,6 +21,8 @@ import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -84,6 +86,33 @@ final class LiveNameKeysConformanceTest {
     assertEquals(2 + 1 + 2 + 2, LiveNameKeys.of(many).stored().length, "two bytes for 128 equal gaps");
   }
 
+  @Test
+  @DisplayName("lists are equal if their bytes are")
+  void equality() {
+    final LiveNameKeys list = LiveNameKeys.of(new long[] {1, 3, 5, 9});
+    assertEquals(list, LiveNameKeys.of(new long[] {9, 5, 3, 1}));
+    assertNotEquals(list, LiveNameKeys.of(new long[] {1, 3, 5, 10}));
+    assertNotEquals(list, "04" + "01" + "0202" + "20");
+    assertEquals(Arrays.hashCode(list.stored()), list.hashCode());
+  }
+
+  private static String messageOf(final String bytes) {
+    return assertThrows(IllegalArgumentException.class, () -> LiveNameKeys.read(HEX.parseHex(bytes))).getMessage();
+  }
+
+  @Property(tries = 300)
+  @Label("the union of two lists has the keys of both")
+  void union(@ForAll @Size(max = 300) final Set<@From("someKeys") Long> one,
+      @ForAll @Size(max = 300) final Set<@From("someKeys") Long> other) {
+    final TreeSet<Long> both = new TreeSet<>(one);
+    both.addAll(other);
+    assertArrayEquals(array(both), keys(LiveNameKeys.of(array(one)).union(LiveNameKeys.of(array(other)))));
+  }
+
+  private static long[] array(final Set<Long> keys) {
+    return keys.stream().mapToLong(Long::longValue).toArray();
+  }
+
   @Provide
   Arbitrary<Long> someKeys() {
     return Arbitraries.oneOf(Arbitraries.longs().between(0, 300), Arbitraries.longs().between(0, 1L << 40),
@@ -102,14 +131,13 @@ final class LiveNameKeysConformanceTest {
       @ForAll final int at, @ForAll final byte value) {
     final byte[] damaged = LiveNameKeys.of(set.stream().mapToLong(Long::longValue).toArray()).stored().clone();
     damaged[Math.floorMod(at, damaged.length)] = value;
-    final LiveNameKeys read;
+    final long[] keys;
     try {
-      read = LiveNameKeys.read(damaged);
+      keys = keys(LiveNameKeys.read(damaged));
     } catch (final IllegalArgumentException refused) {
       assertTrue(refused.getMessage().startsWith("Malformed list of live names: "), refused::getMessage);
       return;
     }
-    final long[] keys = keys(read);
     for (int i = 0; i < keys.length; i++) {
       assertTrue(keys[i] > (i == 0
           ? -1
@@ -128,6 +156,42 @@ final class LiveNameKeysConformanceTest {
     final var refused = assertThrows(IllegalArgumentException.class,
         () -> LiveNameKeys.read(HEX.parseHex(bytes.replace(" ", ""))), what);
     assertTrue(refused.getMessage().startsWith("Malformed list of live names: "), refused::getMessage);
+  }
+
+  @ParameterizedTest(name = "FMT-270: {0} is refused: {1}")
+  @CsvSource({"0000ff, 2 bytes behind the last key", "0401, 3 keys are missing", "8201010001, 1 keys are missing",
+      "04010202, 3 gaps of width 2 in 0 bytes", "040b3f01ff, 3 gaps of width 63 in 1 bytes",
+      "82010100010701, 1 gaps of width 7 in 0 bytes", "0401020020, a least gap of 0", "040102, it ends in a number",
+      "8400, a number that is not in its shortest form", "ffffffffffffffffff01, a number of more than 9 bytes",
+      "02ffffffffffffffff7f0001, a gap of 1 in front of key -9223372036854775808",
+      "02ffffffffffffffff7f01ffffffffffffffff7f01, a gap of -9223372036854775808 in front of key -1"})
+  void aRefusalSaysWhatIsWrong(final String bytes, final String what) {
+    assertEquals("Malformed list of live names: " + what, messageOf(bytes));
+  }
+
+  /** To read each key would cost as much as to walk over them, which the reader of the names does anyway. */
+  @Test
+  @DisplayName("a list is checked by the heads of its blocks as long as their greatest gaps stay in the domain")
+  void theHeadsOfTheBlocksAreEnough() {
+    final long limit = Long.MAX_VALUE;
+    assertTrue(LiveNameKeys.NONE.cursor().passesAllBlocks());
+    assertTrue(LiveNameKeys.of(new long[] {limit}).cursor().passesAllBlocks());
+    assertTrue(LiveNameKeys.of(new long[] {0, limit}).cursor().passesAllBlocks());
+    // Gaps of 2 and 3, so that both could be 3: that is enough for the limit, but one more needs a look at the keys.
+    assertTrue(LiveNameKeys.of(new long[] {limit - 6, limit - 4, limit - 1}).cursor().passesAllBlocks());
+    assertFalse(LiveNameKeys.of(new long[] {limit - 5, limit - 3, limit}).cursor().passesAllBlocks());
+    assertRoundTrip(limit - 5, limit - 3, limit);
+    // Width 63 has gaps above the domain.
+    assertFalse(LiveNameKeys.of(new long[] {0, 1, limit}).cursor().passesAllBlocks());
+
+    final long[] twoBlocks = new long[130];
+    Arrays.setAll(twoBlocks, key -> 5 + 3L * key);
+    twoBlocks[129] = limit;
+    final byte[] list = LiveNameKeys.of(twoBlocks).stored();
+    assertTrue(LiveNameKeys.read(list).cursor().passesAllBlocks());
+    assertEquals(5, list[2], "the first key");
+    list[2]++;
+    assertThrows(IllegalArgumentException.class, () -> LiveNameKeys.read(list), "the last key is above the limit");
   }
 
   @Test

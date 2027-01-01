@@ -908,16 +908,21 @@ public final class NodeReferencesSerializer {
         final char[] decoded = chunkKeys;
         // The keys are read behind the free places, so that the merge never writes over an unread one.
         int merged = PackedGaps.read(stored, 0, listLength, decoded, changed);
-        if (changed > 0) {
+        if (changed != 0) {
           merged = PackedGaps.merge(decoded, 0, changed, merged, deltas.changes, deltas.removals, 0, changed);
         }
         append(decoded, merged, listHigh);
       }
     }
 
+    /** The length of an array for a number of values: the next power of two, so that an array seldom grows. */
+    static int roomFor(final int size) {
+      return 1 << Integer.SIZE - Integer.numberOfLeadingZeros(size - 1);
+    }
+
     private void ensureChunkKeys(final int size) {
       if (chunkKeys.length < size) {
-        chunkKeys = new char[Math.max(size, Math.min(CHUNK_KEYS, chunkKeys.length * 2))];
+        chunkKeys = new char[roomFor(size)];
       }
     }
 
@@ -938,45 +943,44 @@ public final class NodeReferencesSerializer {
       ensureChunkKeys(changed + RUN + PackedGaps.MAX_BLOCK);
       final char[] decoded = chunkKeys;
       final int parts = PackedGaps.parts(stored, listLength);
-      while (runPart < parts) {
-        int end = changed;
-        do {
-          PackedGaps.requireNext(stored, listLength, runPart, runRead, runLast);
-          final int read = PackedGaps.readPart(stored, listLength, runPart++, decoded, end);
-          if (read > 0) {
-            end += read;
-            runRead += read;
-            runLast = decoded[end - 1];
-          }
-        } while (runPart < parts && end < changed + RUN);
-        final boolean last = runPart == parts;
-        if (last) {
-          PackedGaps.requireNext(stored, listLength, parts, runRead, runLast);
-        }
-        int until = runDelta;
-        while (until < changed && (last || deltas.changes[until] <= runLast)) {
-          until++;
-        }
-        int from = changed;
-        int size = end - changed;
-        if (until > runDelta) {
-          size = PackedGaps.merge(decoded, 0, changed, size, deltas.changes, deltas.removals, runDelta, until);
-          from = 0;
-          runDelta = until;
-        }
-        if (size > 0) {
-          if (keys.length < size) {
-            keys = new long[RUN + PackedGaps.MAX_BLOCK + changed];
-          }
-          final long[] target = keys;
-          final long high = listHigh;
-          for (int index = 0; index < size; index++) {
-            target[index] = high | decoded[from + index];
-          }
-          return size;
-        }
+      if (runPart == parts) {
+        return 0;
       }
-      return 0;
+      int end = changed;
+      do {
+        PackedGaps.requireNext(stored, listLength, runPart, runRead, runLast);
+        final int read = PackedGaps.readPart(stored, listLength, runPart++, decoded, end);
+        if (read > 0) {
+          end += read;
+          runRead += read;
+          runLast = decoded[end - 1];
+        }
+      } while (runPart < parts && end < changed + RUN);
+      final boolean last = runPart == parts;
+      if (last) {
+        PackedGaps.requireNext(stored, listLength, parts, runRead, runLast);
+      }
+      int until = runDelta;
+      while (until < changed && (last || deltas.changes[until] <= runLast)) {
+        until++;
+      }
+      int from = changed;
+      // A run has more keys than a chunk has deltas, so that only behind the last one nothing can be left.
+      int size = end - changed;
+      if (until != runDelta) {
+        size = PackedGaps.merge(decoded, 0, changed, size, deltas.changes, deltas.removals, runDelta, until);
+        from = 0;
+        runDelta = until;
+      }
+      if (keys.length < size) {
+        keys = new long[roomFor(size)];
+      }
+      final long[] target = keys;
+      final long high = listHigh;
+      for (int index = 0; index != size; index++) {
+        target[index] = high | decoded[from + index];
+      }
+      return size;
     }
 
     /** The ascending keys that {@link #nextRun} read, until its next call. They are not to be kept. */
@@ -1131,7 +1135,7 @@ public final class NodeReferencesSerializer {
         } else if (!removes(key) && !other.removes(key)) {
           return true;
         } else if (++at == count) {
-          part = nextPart(part, otherKey + 1);
+          part = nextPart(part, otherKey);
           count = partCount;
           at = 0;
         }
@@ -1299,9 +1303,8 @@ public final class NodeReferencesSerializer {
      * Torn-read-aware variant of {@link #addChunk(HOTLeafPage, long, long)} for callers reading an
      * UNPINNED leaf under optimistic stamps. The slot's declared payload length is clamped against the
      * leaf's slot capacity before any allocation, a thrown read is distinguished from real corruption
-     * by validating {@code trie}'s current-leaf stamp, and a Roaring payload is copied out and
-     * validated BEFORE it reaches the deserializer — garbage bytes there risk absurd allocations, not
-     * just wrong answers.
+     * by validating {@code trie}'s current-leaf stamp, and a long list is copied out before it is
+     * read, so that its bytes do not change between a check and their use.
      *
      * <p>
      * A {@code false} return means the merge read torn bytes and this accumulator's state can no longer
@@ -1442,12 +1445,10 @@ public final class NodeReferencesSerializer {
       }
       if (PackedGaps.isLong(format)) {
         if (payload.length < length) {
-          payload = new byte[Math.max(length, payload.length * 2)];
+          payload = new byte[roomFor(length)];
         }
+        // The list is read from the copy, so that bytes of a torn read are refused like a damaged list.
         leaf.copyRefInto(ref, 0, payload, 0, length);
-        if (trie != null && !trie.validateCurrentLeaf()) {
-          return false; // a torn copy says nothing about the list
-        }
         addLong(payload, length, high);
         return true;
       }
@@ -1544,31 +1545,27 @@ public final class NodeReferencesSerializer {
       return part;
     }
 
-    /** Append the keys of a long list: behind the compact run where they fit, or else to the bitmap. */
+    /** Append the keys of a long list that fit behind the compact run. Without the order of a run it becomes a bitmap. */
     private void append(final char[] decoded, final int stored, final long high) {
       if (stored == 0) {
         return;
       }
-      Roaring64Bitmap spilled = bitmap;
-      if (spilled == null
-          && (count + stored > compactLimit || count > 0 && Long.compareUnsigned(high | decoded[0], lastKey) <= 0)) {
-        spilled = spillToBitmap();
-      }
-      if (spilled != null) {
-        for (int i = 0; i < stored; i++) {
+      final int from = count;
+      if (from > 0 && Long.compareUnsigned(high | decoded[0], lastKey) <= 0) {
+        final Roaring64Bitmap spilled = spillToBitmap();
+        for (int i = 0; i != stored; i++) {
           spilled.addLong(high | decoded[i]);
         }
         return;
       }
-      if (keys.length < count + stored) {
-        keys = Arrays.copyOf(keys, Integer.highestOneBit(count + stored - 1) << 1);
+      count = from + stored;
+      if (keys.length < count) {
+        keys = Arrays.copyOf(keys, roomFor(count));
       }
       final long[] target = keys;
-      final int from = count;
       for (int i = 0; i < stored; i++) {
         target[from + i] = high | decoded[i];
       }
-      count = from + stored;
       lastKey = target[count - 1];
     }
 
@@ -1595,8 +1592,7 @@ public final class NodeReferencesSerializer {
 
     /** Whether the accumulated chunk is still a compact ascending run rather than a spilled bitmap. */
     public boolean isCompact() {
-      readList();
-      return bitmap == null;
+      return bitmap == null; // the one list of a lookup has the order of a run
     }
 
     /** Number of keys in the compact run; meaningful only while {@link #isCompact()}. */

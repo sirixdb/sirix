@@ -158,7 +158,7 @@ allocated 816 → 144, 1,176 → 144, 4,776 → 144.
 
 A writer appends each change of a long list as a delta, as before, and packs the list again at the sixteenth.
 It then decodes only the block that a change falls into; the bytes of the others are copied. Where the new gap fits into the width of the block, the block is
-not decoded either: the numbers behind the change are shifted.
+not decoded either: the numbers behind the change are shifted. This is done for up to 64 changed keys at once; to unite two long lists, both are read and written anew.
 
 | One key, mean over whole cycles of 16 | Instructions | Allocated | Cache misses |
 |---|---:|---:|---:|
@@ -204,6 +204,10 @@ Nanoseconds on a shared machine with four cores, so only a check that no count m
   corpus, and gave the same keys as the engine for 1,000 random lists.
 - **Damaged bytes.** Every field of both forms is changed to values outside its limits, each length is cut, and random bytes are changed: the list is refused with the name of what
   is wrong, or it is another list that is well formed. Such a list can only come from a writer, because the checksum of the page is compared before.
+- **Byte for byte.** A model made from the rules of FMT-269 (which block is kept, packed again, joined with its neighbour or cut, and when the list is a bitmap) gives
+  the bytes that the writer has to write, for random blocks of every size, also such as only another writer would store.
+- **Found on the way.** Uniting two long lists with thousands of new keys could write behind the end of the buffer and fail with an exception; nothing wrong was stored. The
+  cause was the room kept for the directory, which grew with the number of changes while the buffer did not. The test that unites two random chunks of any length failed before.
 - **Limits.**
 
 | Case | What is stored |

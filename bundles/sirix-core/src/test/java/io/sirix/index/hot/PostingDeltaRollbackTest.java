@@ -19,6 +19,7 @@ import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import io.sirix.index.hot.page.HOTLeafPage;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -34,9 +35,12 @@ import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class PostingDeltaRollbackTest {
+  private static final ValidTimeKey LIST = new ValidTimeKey((byte) 0, 1, 2);
+
   @TempDir
   Path directory;
 
@@ -255,6 +259,136 @@ final class PostingDeltaRollbackTest {
         assertArrayEquals(keys(expected), requireNonNull(writer.get(key, SearchMode.EQUAL)).toSortedArray());
       }
     }
+  }
+
+  @FunctionalInterface
+  private interface ListTest {
+    void run(HOTIndexWriter<ValidTimeKey> writer, Set<Long> expected, JsonNodeTrx trx);
+  }
+
+  /** One store with one writer, whose bound for deltas counts {@code hotChunkBytes}, and one list. */
+  private void withList(final int hotChunkBytes, final int count, final int gap,
+      final ListTest test) {
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(directory)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(directory)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource").storeDiffs(false).build());
+      try (JsonResourceSession session = database.beginResourceSession("resource");
+          JsonNodeTrx trx = session.beginNodeTrx()) {
+        final HOTIndexWriter<ValidTimeKey> writer = HOTIndexWriter.create(trx.getStorageEngineWriter(),
+            ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, 0, hotChunkBytes, PostingDeltas.FOLD_BOUND);
+        final HOTBulkIndexLoader<ValidTimeKey> loader = writer.createBulkLoader();
+        final Set<Long> expected = new TreeSet<>();
+        for (long posting = 0; posting < count * (long) gap; posting += gap) {
+          loader.add(LIST, posting);
+          expected.add(posting);
+        }
+        loader.flush();
+        test.run(writer, expected, trx);
+      }
+    }
+  }
+
+  @Test
+  @Verifies("FMT-269")
+  void aListThatCountsTheBoundIsHotAndIsFoldedToASidePage() {
+    withList(59 + 2 * 99, 99, 15, (writer, expected, trx) -> {
+      for (int i = 0; i < PostingDeltas.FOLD_BOUND / 2; i++) {
+        add(writer, LIST, expected, 15L * i + 1);
+        assertInline(writer, LIST, 99, "a delta");
+        assertTrue(writer.remove(LIST, 15L * i));
+        expected.remove(15L * i);
+      }
+      assertEquals(99, expected.size());
+      baseMarker(writer, LIST);
+      assertArrayEquals(keys(expected), requireNonNull(writer.get(LIST, SearchMode.EQUAL)).toSortedArray());
+    });
+  }
+
+  /**
+   * The bound is that of the writer, not of the store: a list on a side page may be below the bound of the next writer. It
+   * is changed on its page until it reaches that bound, and deltas that wait for it still count.
+   */
+  @Test
+  @Verifies("FMT-269")
+  void aListOnASidePageBelowTheBoundGetsDeltasOnceItReachesIt() {
+    withList(200, 80, 15, (writer, expected, trx) -> {
+      for (int i = 0; i < PostingDeltas.FOLD_BOUND; i++) {
+        add(writer, LIST, expected, 15L * i + 1);
+      }
+      baseMarker(writer, LIST);
+      final HOTIndexWriter<ValidTimeKey> next = HOTIndexWriter.create(trx.getStorageEngineWriter(),
+          ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, 0);
+      final long deltas = HOTIndexWriter.postingDeltaWrites();
+      for (int i = 0; i < 3; i++) {
+        add(next, LIST, expected, 15L * i + 2);
+        add(next, LIST, expected, 15L * i + 1);
+      }
+      assertEquals(99, expected.size());
+      assertEquals(deltas, HOTIndexWriter.postingDeltaWrites(), "changes of the page");
+      add(next, LIST, expected, 2_000);
+      assertEquals(deltas + 1, HOTIndexWriter.postingDeltaWrites(), "a delta beside the page");
+      assertArrayEquals(keys(expected), requireNonNull(next.get(LIST, SearchMode.EQUAL)).toSortedArray());
+    });
+  }
+
+  @Test
+  @Verifies("FMT-269")
+  void deltasBesideAListBelowTheBoundStillCount() {
+    withList(200, 80, 15, (writer, expected, trx) -> {
+      for (int i = 0; i < PostingDeltas.FOLD_BOUND; i++) {
+        add(writer, LIST, expected, 15L * i + 1);
+      }
+      baseMarker(writer, LIST);
+      add(writer, LIST, expected, 2_000);
+      final HOTIndexWriter<ValidTimeKey> next = HOTIndexWriter.create(trx.getStorageEngineWriter(),
+          ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, 0);
+      final long deltas = HOTIndexWriter.postingDeltaWrites();
+      add(next, LIST, expected, 2_000);
+      assertEquals(deltas, HOTIndexWriter.postingDeltaWrites(), "it is there");
+      assertTrue(next.remove(LIST, 2_000));
+      expected.remove(2_000L);
+      assertEquals(deltas + 1, HOTIndexWriter.postingDeltaWrites());
+      assertArrayEquals(keys(expected), requireNonNull(next.get(LIST, SearchMode.EQUAL)).toSortedArray());
+    });
+  }
+
+  @Test
+  void aKeyAboveAllOthersIsFoundAgainAfterItCame() {
+    withList(PostingDeltas.HOT_CHUNK_BYTES, 200, 15, (writer, expected, trx) -> {
+      add(writer, LIST, expected, 5_000);
+      add(writer, LIST, expected, 5_000);
+      assertInline(writer, LIST, 200, "deltas");
+      assertTrue(writer.remove(LIST, 5_000));
+      expected.remove(5_000L);
+      assertArrayEquals(keys(expected), requireNonNull(writer.get(LIST, SearchMode.EQUAL)).toSortedArray());
+    });
+  }
+
+  @ParameterizedTest(name = "a damaged list of {0} keys gets no deltas")
+  @ValueSource(ints = {40, 400})
+  @Verifies("FMT-269")
+  void aDamagedListGetsNoDeltas(final int count) {
+    withList(PostingDeltas.HOT_CHUNK_BYTES, count, 15, (writer, expected, trx) -> {
+      final byte[] composite = new byte[ValidTimeKeySerializer.KEY_BYTES + Integer.BYTES];
+      ValidTimeKeySerializer.INSTANCE.serialize(LIST, composite, 0);
+      final HOTLeafPage leaf = requireNonNull(writer.acquireLeafForRead(composite, composite.length));
+      try {
+        final int index = leaf.findEntry(composite);
+        final byte[] damaged = leaf.copyStoredValue(index);
+        // The second key twice, or the second block where the first one begins. The last key stays as it is.
+        System.arraycopy(damaged, count == 40
+            ? 10
+            : 5, damaged, count == 40
+                ? 18
+                : 9, count == 40
+                    ? 8
+                    : 2);
+        assertTrue(leaf.updateValue(index, damaged));
+      } finally {
+        writer.releaseLeafReadGuard(leaf, null);
+      }
+      assertThrows(IllegalArgumentException.class, () -> writer.indexNodeKey(LIST, 15L * count));
+    });
   }
 
   private static void add(final HOTIndexWriter<ValidTimeKey> writer, final ValidTimeKey key, final Set<Long> expected,

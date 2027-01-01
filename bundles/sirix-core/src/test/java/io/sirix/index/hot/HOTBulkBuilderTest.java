@@ -591,6 +591,51 @@ final class HOTBulkBuilderTest {
     }
   }
 
+  /** A list of {@code count} keys behind each other, which takes few bytes and counts two for each key. */
+  private static byte[] listOf(final int count) {
+    final char[] keys = new char[count];
+    for (int key = 0; key < count; key++) {
+      keys[key] = (char) key;
+    }
+    final byte[] buffer = new byte[NodeReferencesSerializer.chunkBufferLength(count)];
+    return Arrays.copyOf(buffer, NodeReferencesSerializer.serializeChunk(keys, count, buffer));
+  }
+
+  @Test
+  @Verifies("FMT-269")
+  @DisplayName("long lists that count exactly a leaf share it, and one key more needs a second leaf")
+  void listsThatCountExactlyALeafShareIt() {
+    for (int more = 0; more < 2; more++) {
+      final List<HOTBulkBuilder.Entry> entries = new ArrayList<>();
+      for (int index = 0; index < 8; index++) {
+        // 4 * (59 + 2 * 4066) + 4 * (59 + 2 * 4067) = 65,536
+        entries.add(new HOTBulkBuilder.Entry(new byte[] {(byte) index}, listOf(4_066 + index % 2 + (index == 0
+            ? more
+            : 0))));
+      }
+      final HOTBulkBuilder.BuildResult result =
+          HOTBulkBuilder.build(entries, 1, IndexType.CAS, new AtomicLong()::getAndIncrement);
+      try {
+        assertEquals(1 + more, result.leafCount());
+      } finally {
+        closeLeaves(result.rootPage());
+      }
+    }
+  }
+
+  @Test
+  @Verifies("FMT-269")
+  @DisplayName("leaves of long lists hang on one indirect page as long as it has room")
+  void leavesOfLongListsHangOnOneIndirectPage() {
+    final HOTBulkBuilder.BuildResult result = build(IndexType.CAS, listOf(4_000), 256);
+    try {
+      assertEquals(32, result.leafCount());
+      assertEquals(1, result.indirectCount());
+    } finally {
+      closeLeaves(result.rootPage());
+    }
+  }
+
   private static HOTBulkBuilder.BuildResult build(final IndexType type, final byte[] value, final int count) {
     final List<HOTBulkBuilder.Entry> entries = new ArrayList<>(count);
     for (int index = 0; index < count; index++) {

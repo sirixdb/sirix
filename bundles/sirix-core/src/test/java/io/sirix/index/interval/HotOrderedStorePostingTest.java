@@ -15,6 +15,7 @@ import io.sirix.index.hot.HOTIndexWriter;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,12 +26,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** The selective RI-tree shortcuts must see the same postings as the logical HOT scan. */
 @Isolated
@@ -98,6 +102,50 @@ final class HotOrderedStorePostingTest {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
         JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
       assertRevisions(session, List.of(new Snapshot(left, right)));
+    }
+  }
+
+  @Test
+  void anIndexThatHasNothingYetHasNoPostings() {
+    withStores((reader, trx) -> {
+      final HotOrderedStore store = new HotOrderedStore(LEFT.store(), null, reader);
+      assertNull(store.chunk(FORK, ENDPOINT, 0));
+      assertEquals(0, store.chunkMask(FORK, ENDPOINT, 0).word(0));
+      assertFalse(store.hasReferences(FORK, ENDPOINT));
+      assertFalse(store.intersects(FORK, ENDPOINT, new HotOrderedStore(RIGHT.store(), null, reader), FORK, ENDPOINT));
+    });
+  }
+
+  /** One for the question and one for each chunk that is looked up in the other store. */
+  @Test
+  void aComparisonCountsItsLookups() {
+    assumeTrue(HotOrderedStore.scanDiagnosticsEnabled());
+    withStores((reader, trx) -> {
+      final HOTIndexWriter<ValidTimeKey> writer = HOTIndexWriter.create(trx.getStorageEngineWriter(),
+          ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, 0);
+      for (int key = 0; key < 200; key++) {
+        writer.indexNodeKey(LEFT, 3L * key);
+        writer.indexNodeKey(LEFT, (1L << 16) + 3L * key);
+        writer.indexNodeKey(RIGHT, 3L * key + 1);
+      }
+      final HotOrderedStore store = new HotOrderedStore(LEFT.store(), null, reader);
+      final HotOrderedStore other = new HotOrderedStore(RIGHT.store(), null, reader);
+      final long before = HotOrderedStore.postingLookups();
+      assertFalse(store.intersects(FORK, ENDPOINT, other, FORK, ENDPOINT));
+      assertEquals(before + 3, HotOrderedStore.postingLookups());
+    });
+  }
+
+  private void withStores(final BiConsumer<HOTIndexReader<ValidTimeKey>, JsonNodeTrx> test) {
+    final Path databasePath = directory.resolve("db");
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(databasePath)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeDiffs(false).build()));
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx trx = session.beginNodeTrx()) {
+        test.accept(HOTIndexReader.create(trx.getStorageEngineWriter(), ValidTimeKeySerializer.INSTANCE,
+            IndexType.VALIDTIME, 0), trx);
+      }
     }
   }
 

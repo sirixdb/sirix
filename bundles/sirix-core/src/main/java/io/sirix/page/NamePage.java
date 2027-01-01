@@ -485,13 +485,7 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     if (b == null) {
       return keys;
     }
-    final LiveNameKeys others = b.liveEntryNodeKeys();
-    if (keys.count() != 0 && others.count() != 0) {
-      throw new IllegalStateException("a resource has names of attributes and of object fields");
-    }
-    return keys.count() != 0
-        ? keys
-        : others;
+    return keys.union(b.liveEntryNodeKeys());
   }
 
   /**

@@ -80,7 +80,7 @@ final class LongPostingListAllocationBudgetTest {
 
   /** What a walk over an index does with a chunk: take it from its leaf with a change, count it, compare it, read it. */
   @ParameterizedTest(name = "a lookup of {0} keys, {1} apart")
-  @CsvSource({"65, 900", "1000, 60", "10000, 6", "30000, 2"})
+  @CsvSource({"65, 900", "1000, 60", "1023, 60", "1025, 60", "10000, 6", "30000, 2"})
   void lookupsAllocateNothing(final int count, final int gap) throws Exception {
     final long[] keys = new long[count];
     final long[] others = new long[count];
@@ -109,6 +109,13 @@ final class LongPostingListAllocationBudgetTest {
                 other.reset();
                 other.addChunk(leaf, leaf.valueRef(1), 0);
                 found += lookup.size();
+                lookup.reset();
+                lookup.addChunk(leaf, leaf.valueRef(0), 0);
+                lookup.applyDelta(leaf, leaf.valueRef(2), 0, removal, null);
+                found += lookup.compactCount();
+                lookup.reset();
+                lookup.addChunk(leaf, leaf.valueRef(0), 0);
+                lookup.applyDelta(leaf, leaf.valueRef(2), 0, removal, null);
                 found += lookup.intersects(other)
                     ? 1
                     : 0;
@@ -124,7 +131,7 @@ final class LongPostingListAllocationBudgetTest {
 
             @Override
             public void verify(final int operations, final long result) {
-              assertEquals(2L * (count - 1) * operations, result, "one key is removed and none is shared");
+              assertEquals(3L * (count - 1) * operations, result, "one key is removed and none is shared");
             }
           });
     } finally {
