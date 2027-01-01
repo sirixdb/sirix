@@ -185,8 +185,15 @@ final class LiveWriterArrayFieldPropertyTest {
             ((Int64) committed.executeAggregate(fixture.context, records, "count", "missing")).longValue());
         assertEquals(1L, ((Int64) committed.executeAggregate(fixture.context, other, "count", "a")).longValue());
         assertEquals(3L, ((Int64) committed.executeAggregate(fixture.context, records, "count", "a")).longValue());
-        assertEquals(0L, ((Int64) committed.executeAggregate(fixture.context, new String[] {"absent", "[]"}, "sum",
-            "a")).longValue());
+        final String[] absent = {"absent", "[]"};
+        assertEquals(0L, ((Int64) committed.executeAggregate(fixture.context, absent, "sum", "a")).longValue());
+        // A missing source has a supported empty answer even when a predicate cannot anchor a scan.
+        final PredicateNode allRecords = new PredicateNode.AlwaysTrue();
+        assertEquals("0", fixture.run(fixture.generic, null,
+            "count(for $r in $doc.absent[] where true() return $r)"));
+        assertEquals(0L, ((Int64) committed.executePredicateCount(fixture.context, absent, allRecords)).longValue());
+        assertNull(committed.executePredicateCount(fixture.context, records, allRecords),
+            "a present source without a predicate field must leave the count to the document");
       } finally {
         committed.close();
       }
