@@ -293,6 +293,13 @@ final class BackgroundCommitFixture implements AutoCloseable {
     return (Semaphore) field.get(wtx);
   }
 
+  /** Lets the calls of the writer wait for {@code commit}. */
+  void setBackgroundCommit(final BackgroundCommit commit) throws ReflectiveOperationException {
+    final var field = AbstractNodeTrxImpl.class.getDeclaredField("backgroundCommit");
+    field.setAccessible(true);
+    field.set(wtx, commit);
+  }
+
   /** Waits until nothing holds the async slot, without an operation of the transaction. */
   void awaitBackgroundEnd() throws ReflectiveOperationException, InterruptedException {
     final Semaphore slot = slot();

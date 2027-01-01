@@ -37,8 +37,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 
 /** Who runs the background part of a pipelined commit, and how far it may go (TXN-707). */
 @Isolated
@@ -105,6 +107,29 @@ final class BackgroundCommitTest {
     assertFalse(left.isRunning());
     assertFalse(left.isFinished());
     assertFalse(left.claim(), "a part that was started is not started again");
+  }
+
+  @Test
+  void aPartIsAbandonedIfItsThreadHasEndedInsideIt() throws InterruptedException {
+    final BackgroundCommit commit = commit(new AtomicInteger());
+    assertFalse(commit.isAbandoned(), "no thread has started it");
+    assertTrue(commit.claim());
+    assertFalse(commit.isAbandoned(), "its thread runs");
+    commit.finish();
+    assertFalse(commit.isAbandoned(), "it has finished");
+
+    for (final boolean finishes : new boolean[] {true, false}) {
+      final BackgroundCommit left = commit(new AtomicInteger());
+      final Thread worker = new Thread(() -> {
+        left.claim();
+        if (finishes) {
+          left.finish();
+        }
+      });
+      worker.start();
+      worker.join();
+      assertEquals(!finishes, left.isAbandoned());
+    }
   }
 
   /** The thread that started the part is gone and left no trace: neither a failure nor the slot. */
@@ -174,6 +199,41 @@ final class BackgroundCommitTest {
       store.insertUntilPipelined(1);
       final Semaphore slot = store.slot();
       slot.acquire();
+      final AtomicReference<Throwable> failure = new AtomicReference<>();
+      final Thread waiting = new Thread(() -> store.wtx.awaitPendingAsyncCommit());
+      waiting.setUncaughtExceptionHandler((_, reported) -> failure.set(reported));
+      waiting.start();
+      while (waiting.isAlive() && waiting.getState() != Thread.State.TIMED_WAITING) {
+        Thread.onSpinWait();
+      }
+      slot.release();
+      waiting.join();
+      assertNull(failure.get());
+      store.insertUntilPipelined(2);
+      store.wtx.awaitPendingAsyncCommit();
+      store.assertPublished(3);
+    }
+  }
+
+  /**
+   * The part ends between two looks of the waiting call at it, and has not given its slot back yet.
+   * It is not taken for one that lost its thread, which would end the writer after a commit that is
+   * well.
+   */
+  @ParameterizedTest
+  @EnumSource(Flavor.class)
+  void aPartThatEndsWhileACallLooksAtItIsWaitedFor(final Flavor flavor) throws Exception {
+    try (BackgroundCommitFixture store = new BackgroundCommitFixture(flavor, VersioningType.INCREMENTAL, 3)) {
+      store.insertUntilPipelined(1);
+      final Semaphore slot = store.slot();
+      slot.acquire();
+      final BackgroundCommit ending = spy(commit(new AtomicInteger()));
+      assertTrue(ending.claim());
+      doAnswer(_ -> {
+        ending.finish();
+        return false; // the answer from before the end
+      }).doCallRealMethod().when(ending).isFinished();
+      store.setBackgroundCommit(ending);
       final AtomicReference<Throwable> failure = new AtomicReference<>();
       final Thread waiting = new Thread(() -> store.wtx.awaitPendingAsyncCommit());
       waiting.setUncaughtExceptionHandler((_, reported) -> failure.set(reported));

@@ -1783,7 +1783,8 @@ The *background part* of a pipelined commit is everything that another thread do
    came is kept for the caller and does not reach the commit.
 3. **A part that has started.** The caller waits while the part goes from one step to the next: before the hardening, the
    hardening, what follows the commit point. It gives a step at most the stall time, and a thread
-   that has ended gets none. Then the outcome is the one that the reached step allows: before the hardening
+   that has ended inside the part gets none. A part that finishes at any moment of the wait MUST NOT be taken for one
+   whose thread has ended. Then the outcome is the one that the reached step allows: before the hardening
    starts the commit is known not to have happened (TXN-305) and the part MUST NOT harden it later; from there to the commit point the
    outcome is unknown, the resource is fenced (TXN-705) and the part MUST NOT publish the revision later;
    behind the commit point the revision is durable (TXN-307), and the call reports that its

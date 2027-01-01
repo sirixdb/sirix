@@ -132,6 +132,16 @@ final class BackgroundCommit implements Runnable {
   }
 
   /**
+   * Whether the thread that started the part has ended inside it. This is one question, as the part
+   * may finish at any time: what a thread did before its end is seen by whoever sees that it has
+   * ended.
+   */
+  boolean isAbandoned() {
+    final Thread thread = runner;
+    return thread != null && !thread.isAlive() && !finished;
+  }
+
+  /**
    * Goes on to the hardening.
    *
    * @return {@code false} if the part was given up; it then must not harden

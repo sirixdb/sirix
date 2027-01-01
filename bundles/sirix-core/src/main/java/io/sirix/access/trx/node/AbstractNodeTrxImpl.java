@@ -982,12 +982,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           // The slot is free in a moment, or taken by the page writes of a commit on another thread.
           pending = null;
         }
-        if (pending != null && !pending.isRunning()) {
-          // Its thread has ended. Either it gave the slot back just before, or nobody will.
-          if (!asyncCommitPermit.tryAcquire()) {
-            giveUpBackgroundCommit(pending, "its thread has ended");
-            retireAbandonedBackgroundCommit(pending);
-          }
+        if (pending != null && pending.isAbandoned()) {
+          // Nobody gives the slot back.
+          giveUpBackgroundCommit(pending, "its thread has ended");
+          retireAbandonedBackgroundCommit(pending);
           return;
         }
         final BackgroundCommit.@Nullable Step reached = pending == null

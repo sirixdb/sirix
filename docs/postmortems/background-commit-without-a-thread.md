@@ -29,4 +29,9 @@
     after every case. Until then the tests looked only at the open files.
   - A refused task that the calling thread then could not finish was reported with that failure itself unless a
     durability barrier had failed. TXN-705 clause 2 asks for the unknown outcome in both cases.
+- A third fault of the repair, found by a test that failed once in some hundred runs under load: the waiting call asked first
+  whether the part had finished and then whether it was running. A part that finished in between, with its slot still
+  taken, answered no to both, and a commit that was durable and published ended its writer with "its thread has ended".
+  It is one question now, `BackgroundCommit.isAbandoned`, and `aPartThatEndsWhileACallLooksAtItIsWaitedFor` lets the part end
+  between two looks.
 - Lesson: see [the lessons](../LESSONS.md), "A wait for another thread".
