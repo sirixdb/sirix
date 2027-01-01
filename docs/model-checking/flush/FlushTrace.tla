@@ -18,12 +18,12 @@ E(event, B) == l <= Len(Log) /\ Log[l].event.name = event /\ l' = l + 1 /\ B /\ 
 Observed ==
   \/ E("AcquireStart", Is("AcquireStart", AcquireStart))
   \/ E("CoordinatorFails", Is("Submit", Submit /\ f' = "cancel"))
-  \/ E("CoordinatorDies", CoordinatorDies /\ act' = "CoordinatorDies")
   \/ E("Claim", Is("Claim", Claim))
   \/ E("Join", Is("Join", Join /\ ~failed'))
   \/ E("JoinFails", Is("Join", Join /\ failed'))
   \/ E("SerializerDies", Is("SerializerDies", SerializerDies))
   \/ E("OtherStarts", Is("OtherStarts", OtherStarts))
+  \/ E("CoordinatorDies", CoordinatorDies /\ act' = "CoordinatorDies")
   \/ E("Reported", (Is("TimeOut", TimeOut) \/ Is("Cancel", Cancel) \/ Is("GivePermitBack", GivePermitBack)
                     \/ (f = "end" /\ UNCHANGED vars /\ act' = "-")))
   \/ E("Stands", Stand /\ act' = "Stand")

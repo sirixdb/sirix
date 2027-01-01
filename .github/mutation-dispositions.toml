@@ -1314,16 +1314,15 @@ the contract admits. The legal short read the loop does admit resumes at the off
 and completes the record, so it does not reach the mutated return either. No result, error, persisted
 state or cost differs on a regular file."""
 
-# TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
 [[mutant]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
 method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
 indexes = [65]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "15f5ee2fa37008d3e483afca50f97b12ed66f8d2"
+checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
 justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
@@ -3812,6 +3811,103 @@ MAX_COLLISION_TREE_DEPTH, and a node at depth d has a root of height d + 1 at le
 number of steps are the same."""
 
 [[mutant]]
+class = "io.sirix.diff.algorithm.fmse.EditScript"
+method = "placeChildren"
+descriptor = "(IIJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [67]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1a07c2c7e94d2b8d58dc0e659f7490ed96a74de7"
+justification = """Compares the partners of two children of one new node, which are positions of stored nodes. The
+constructor refuses a matching in which a stored node is the partner of two new nodes, so the two positions
+are never equal, and that is the one case in which `<` and `<=` differ."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.EditScript"
+method = "findIncreasingSubsequence"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [77]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1a07c2c7e94d2b8d58dc0e659f7490ed96a74de7"
+justification = """Compares two entries of `staying`, one of them earlier in the list than the other. The list holds the
+partners of the children of one new node, and the constructor refuses a matching in which a stored node is
+the partner of two new nodes. No value is in the list twice, so the two are never equal, and that is the one
+case in which `<` and `<=` differ."""
+
+[[mutant]]
+class = "io.sirix.query.function.xml.diff.XmlDiffScript"
+method = "replaceRootElement"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [68]
+description = "removed call to it/unimi/dsi/fastutil/longs/Long2IntOpenHashMap::defaultReturnValue"
+kind = "equivalent"
+checked_at = "44b3facf8329e2ada4ad4e317d1d24b34a0e90b7"
+justification = """QRY-901: oldPositions contains every old document child, including oldRoot.
+Removing the -1 default changes only a lookup of a new child absent from those old children.
+The full diff reports every such child as INSERTED or REPLACEDNEW (a moved-up descendant also
+changes parent), so inserted.contains(node) or replaced.containsKey(node) already prevents it
+from staying. Removing top-level tuples does not remove these sets. Both script directions
+therefore retain exactly the same neighbours and emit the same operations, node identities,
+errors and persisted content. Under CONV-201's single-boundary constant-step exception, the
+missing-key boundary can evaluate the constant-time staying eligibility predicate once more:
+with default 0 rather than -1, the side comparison and insertion/replacement membership checks
+can run before refusing that child. No additional child traversal, allocation or IO results;
+the key-to-position map still makes the document-child walk linear. Existing XmlDiffScriptTest
+replays insertions on either side of a replaced root, retained neighbours, moves across the root
+and both revision directions against the independently stored target revision."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PermissionCheckingQuery"
+method = "serialize"
+descriptor = "(Lio/brackit/query/QueryContext;Ljava/io/PrintWriter;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [116, 101]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "fc3bf318d53b5d6857302713d1dabd3f9e583861"
+justification = """The removed call closes the serializer after its result is written. `close` is the empty default method
+of Brackit's `Serializer`; neither `StringSerializer` nor the final class `SirixStringSerializer` overrides it, and
+`serialize` flushes the writer itself. The call therefore writes, releases and refuses nothing, and leaving it out
+changes neither the output nor an error nor the work beyond one empty call."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.SimilarPairs"
+method = "better"
+descriptor = "(III)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [45]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3167b8ef1075f879e2982060fc6c015c91b2e0b2"
+justification = """JAPI-309: the changed < comparison is the document-order tie break first < second. selectBest visits each touched item once and compares it only with previously retained items, so first and second are distinct. Equality is unreachable. The branch, work, allocations and resulting partner are identical for every admitted tree."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.SimilarPairs"
+method = "propose"
+descriptor = "(II)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [139]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3167b8ef1075f879e2982060fc6c015c91b2e0b2"
+justification = """JAPI-309: candidate packs a nonempty posting range length and its starting position. Different words have disjoint nonempty ranges, hence distinct starts and distinct packed values even when lengths agree. No candidate equals the saved rarest; the initial Long.MAX_VALUE cannot encode a range of an int-sized array. Thus < and <= make the same choice with identical work and allocation."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.SimilarPairs"
+method = "propose"
+descriptor = "(II)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [176]
+description = "Replaced Shift Right with Shift Left"
+kind = "equivalent"
+checked_at = "3167b8ef1075f879e2982060fc6c015c91b2e0b2"
+justification = """JAPI-309: this fallback scores exactly one word over one posting range. Shifting left before narrowing makes its weight 1 instead of either 1 or 4. Every candidate score is scaled by the same positive constant; better compares normalized scores by cross multiplication and document order, so its order is unchanged. The exact similarity and threshold are recomputed from bags, independently of these proposal scores. Bags cap each node at 4096 words, preventing overflow in either form. Both forms traverse the same range and candidates, with identical work and allocation."""
+
+[[mutant]]
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"
 method = "collectIdentitySubtree"
 descriptor = "(JLit/unimi/dsi/fastutil/longs/LongOpenHashSet;Lit/unimi/dsi/fastutil/longs/LongOpenHashSet;)J"
@@ -3880,7 +3976,7 @@ reaches the guard with a zero final division. The two comparisons execute the sa
 same encoding and refusal operations, with identical persisted bytes, work and allocation. The
 protected helper is internal to the two node transaction implementations."""
 
-# REST-226: the scopes of the node delete and the turns of one resource, from the changed-line PIT report.
+# REST-228: the scopes of the node delete and the turns of one resource, from the changed-line PIT report.
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractDeleteHandler"
 method = "removeSubtree"
@@ -4071,19 +4167,6 @@ the mask of a field of no bits makes it 0, the answer without the load. At this 
 makes one extra constant-time step."""
 
 # TXN-504, TXN-707: the ends of three waits, from the changed-line PIT report.
-[[mutant]]
-class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
-method = "acquireFlushPermitUntilProgressStalls"
-descriptor = "(Z)Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [105]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "653a858b36c66e71875fde3a6f9a7b27251fa7d3"
-justification = """The comparison ends the wait for a flush once the time since its last progress has
-reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
-apart, and there by one extra constant-time step: one more poll interval, after which it gives up with the same error.
-The stall time is a lower bound of the wait (TXN-504)."""
 
 [[mutant]]
 class = "io.sirix.access.trx.page.BoundedParallelPass"
@@ -4099,6 +4182,20 @@ differs for a single input, a remaining time of exactly 0 ns, and there by one e
 returns at once, the clock is read again, and the next comparison ends the wait with the same error. A helper that
 leaves in that step ends the pass as complete, which is as right as the error: the stall time is a lower bound of the
 wait (TXN-707 clause 6), and it had not been exceeded."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter$SnapshotAppendExecutor"
+method = "acquireOccupiedAdmission"
+descriptor = "(JJJ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [93]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1515be59ef4056f6981c811b4709135ea7b9f84c"
+justification = """The comparison ends the wait for a place in the queue of the flushes when nothing of the stall time
+remains. The mutant differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: the
+semaphore is asked once more without a wait, and the next comparison ends the wait with the same answer. A place that is free in
+that step is as right as none: the stall time is a lower bound of the wait (TXN-708 clause 4)."""
 
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
@@ -4169,21 +4266,6 @@ writer stores one: every change adds at its start and takes the same away at its
 endpoint without a difference is absent, so the differences of a part add up to 0 and it has no
 endpoint or two at least. For such bytes from elsewhere the answer and the refusals are the same, and
 the mutant allocates one row that it does not read, once for the part."""
-
-# TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
-[[mutant]]
-class = "io.sirix.index.path.summary.PathSummaryWriter"
-method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [64]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
-justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
--1 for no child or the key of a child path node from the child lookup, and only path nodes
-below the document root are children: the document root has key 0 and is nobody's child. The
-lookup therefore never returns 0, and both comparisons take the same branch for every input."""
 
 # REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
 [[mutant]]
@@ -4272,6 +4354,21 @@ leave the position behind it and allocate nothing. Within CONV-201's boundary-st
 decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
 extra step there is a loop over at most eight bytes that are already in the same cache line or its
 neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "acquireFlushPermitUntilProgressStalls"
+descriptor = "(Z)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [116]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ab29bcc3e4130e188cb701ecfd5d997e97bcdba2"
+justification = """The comparison ends the wait for a flush once the time since its last progress has
+reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
+apart, and there by one extra constant-time step: one more poll interval, after which it
+writes the flush or gives it up with the same error.
+The stall time is a lower bound of the wait (TXN-504)."""
 
 [[mutant]]
 class = "io.sirix.index.hot.BoundedParallelSort"

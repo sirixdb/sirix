@@ -8,5 +8,6 @@ section: Fixed
   as it has left ([write-up](docs/postmortems/flush-waits-for-a-lost-serializer.md)).
 - **A background flush whose writing thread is lost before it starts no longer fails after two minutes.** The call that waits for the
   flush writes it itself ([write-up](docs/postmortems/flush-writer-lost-before-its-start.md)).
-- **A writer no longer fails because other writers hold every place for a background flush.** If no thread works on the flushes that hold
-  the places, the writer writes its own flush without one ([write-up](docs/postmortems/flush-places-held-by-idle-writers.md)).
+- **A writer no longer fails for the lost flushes of other writers.** They kept every place in the queue of the
+  flushes while their writers stood idle, and another writer waited two minutes for a place and failed. It now writes its
+  flush itself.

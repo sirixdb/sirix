@@ -494,7 +494,7 @@ class MultipartResourceUploadTest {
         val before = stagedUploads()
         val response = post("", Part("doc", "<kept/> \n<!--done--><?done ok?>\n", "application/xml"))
         assertEquals(201, response.statusCode(), response.bodyAsString())
-        assertEquals(1 to "<kept/>", DescendantCountRestSupport.snapshot(directory, true, DB, "doc"))
+        assertEquals(1 to "<kept/><!--done--><?done ok?>", DescendantCountRestSupport.snapshot(directory, true, DB, "doc"))
         assertUploadsReleased(before)
     }
 

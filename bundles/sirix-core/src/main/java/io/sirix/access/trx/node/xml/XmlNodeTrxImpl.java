@@ -40,6 +40,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.PostOrderAxis;
+import io.sirix.exception.SecondRootElementException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
@@ -73,11 +74,14 @@ import io.sirix.utils.XMLToken;
 import io.sirix.utils.XmlNameResolver;
 import io.sirix.node.BytesOut;
 import io.sirix.node.Bytes;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.jspecify.annotations.Nullable;
 
 import javax.xml.stream.XMLEventReader;
 import java.time.Duration;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import io.sirix.access.trx.node.TransactionExecutionLock;
 
 import static io.sirix.utils.Preconditions.checkArgument;
@@ -126,6 +130,19 @@ final class XmlNodeTrxImpl extends
    * Determines if text values should be compressed or not.
    */
   private final boolean useTextCompression;
+
+  /**
+   * While a node is replaced, the key of the node behind it, whose text stays apart until the content
+   * is in place. Otherwise the key of no node.
+   */
+  private long separateTextKey = Fixed.NULL_NODE_KEY.getStandardProperty();
+
+  /**
+   * Not {@code null} while an edit script runs, which may hold the old and the new root element, and
+   * names with prefixes of both documents on one element, until it ends. Holds the keys of the
+   * elements whose names have to be checked then.
+   */
+  private @Nullable LongOpenHashSet namedByEditScript;
 
   /**
    * Flag to decide whether to store child count.
@@ -449,6 +466,13 @@ final class XmlNodeTrxImpl extends
         final long originalParentKey = toMove.getParentKey();
         final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
         final long formerRightSiblingKey = toMove.getRightSiblingKey();
+        // JAPI-304: an element that comes from below another one comes from below the root element.
+        if (namedByEditScript == null && node.getKind() == NodeKind.ELEMENT
+            && getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()
+            && originalParentKey != Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+          throw new SecondRootElementException(
+              "The document already has a root element, a second one cannot be moved there!");
+        }
         if (getRightSiblingKey() != fromKey) {
           indexController.validateStructuralChange();
         }
@@ -797,6 +821,71 @@ final class XmlNodeTrxImpl extends
     return pathNodeKey;
   }
 
+  /**
+   * JAPI-304: refuses an element below the document node when the document has a root element. Asked
+   * before the change is accounted for, and only for a place below the document node: an element
+   * below another node costs one comparison. The cursor stays where it is.
+   */
+  private void refuseSecondRootElement() {
+    if (namedByEditScript != null) {
+      return;
+    }
+    final long nodeKey = getNodeKey();
+    moveToDocumentRoot();
+    final boolean rootElement = moveToElement(moveToFirstChild());
+    moveTo(nodeKey);
+    if (rootElement) {
+      throw new SecondRootElementException("The document already has a root element, a second one cannot be inserted!");
+    }
+  }
+
+  /**
+   * Moves to the first element among the current node and the siblings behind it.
+   *
+   * @param node whether there is a current node to start with
+   */
+  private boolean moveToElement(final boolean node) {
+    boolean found = node;
+    while (found && getKind() != NodeKind.ELEMENT) {
+      found = moveToRightSibling();
+    }
+    return found;
+  }
+
+  @Override
+  public XmlNodeTrx applyEditScript(final Runnable script) {
+    requireNonNull(script);
+    if (lock != null) {
+      lock.lock();
+    }
+    try {
+      beginAtomicOperation();
+      final LongOpenHashSet named = new LongOpenHashSet();
+      namedByEditScript = named;
+      try {
+        script.run();
+        for (final LongIterator keys = named.iterator(); keys.hasNext();) {
+          validateNamesOfElement(keys.nextLong());
+        }
+        moveToDocumentRoot();
+        if (moveToElement(moveToFirstChild()) && moveToElement(moveToRightSibling())) {
+          throw new SecondRootElementException("The edit script left a second root element!");
+        }
+      } catch (final RuntimeException | Error failure) {
+        markRollbackOnly(failure);
+        throw failure;
+      } finally {
+        namedByEditScript = null;
+        endAtomicOperation();
+      }
+      return this;
+    } finally {
+      if (lock != null) {
+        lock.unlock();
+      }
+    }
+  }
+
   @Override
   public XmlNodeTrx insertElementAsFirstChild(final QNm name) {
     checkNodeName(name);
@@ -809,6 +898,9 @@ final class XmlNodeTrxImpl extends
       final NodeKind kind = getKind();
       if (kind != NodeKind.ELEMENT && kind != NodeKind.XML_DOCUMENT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode!");
+      }
+      if (kind == NodeKind.XML_DOCUMENT) {
+        refuseSecondRootElement();
       }
 
       accountMutation();
@@ -853,11 +945,14 @@ final class XmlNodeTrxImpl extends
         throw new SirixUsageException(
             "Insert is not allowed if current node is not an StructuralNode (either Text or Element)!");
       }
+      final long parentKey = getParentKey();
+      if (parentKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        refuseSecondRootElement();
+      }
       accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
 
       final long key = currentNode.getNodeKey();
-      final long parentKey = currentNode.getParentKey();
       final long leftSibKey = currentNode.getLeftSiblingKey();
       final long rightSibKey = currentNode.getNodeKey();
       final long siblingPathNodeKey = nodeReadOnlyTrx.getPathNodeKey();
@@ -895,11 +990,14 @@ final class XmlNodeTrxImpl extends
         throw new SirixUsageException(
             "Insert is not allowed if current node is not an StructuralNode (either Text or Element)!");
       }
+      final long parentKey = getParentKey();
+      if (parentKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        refuseSecondRootElement();
+      }
       accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
 
       final long key = currentNode.getNodeKey();
-      final long parentKey = currentNode.getParentKey();
       final long leftSibKey = currentNode.getNodeKey();
       final long rightSibKey = currentNode.getRightSiblingKey();
       final long siblingPathNodeKey = nodeReadOnlyTrx.getPathNodeKey();
@@ -952,6 +1050,60 @@ final class XmlNodeTrxImpl extends
     return insertSubtree(reader, InsertPosition.AS_LEFT_SIBLING, commit);
   }
 
+  @Override
+  public long beginContentInsertion(final InsertPosition position) {
+    requireNonNull(position);
+    if (lock != null) {
+      lock.lock();
+    }
+    try {
+      final long boundary = switch (position) {
+        case AS_FIRST_CHILD -> getFirstChildKey();
+        case AS_LEFT_SIBLING -> getNodeKey();
+        case AS_RIGHT_SIBLING -> getRightSiblingKey();
+        default -> throw new IllegalArgumentException("Unsupported XML insertion position");
+      };
+      final long cursor = getNodeKey();
+      final boolean text = moveTo(boundary) && getKind() == NodeKind.TEXT;
+      moveTo(cursor);
+      if (!text) {
+        return Long.MIN_VALUE;
+      }
+      beginAtomicOperation();
+      final long previous = separateTextKey;
+      separateTextKey = boundary;
+      return previous;
+    } finally {
+      if (lock != null) {
+        lock.unlock();
+      }
+    }
+  }
+
+  @Override
+  public void endContentInsertion(final long previousBoundary, final long mutationSequence, final boolean success) {
+    if (previousBoundary == Long.MIN_VALUE) {
+      return;
+    }
+    try {
+      if (success) {
+        final long cursor = getNodeKey();
+        if (separateTextKey != previousBoundary) {
+          joinWithLeftText(separateTextKey);
+        }
+        moveTo(cursor);
+      } else if (getMutationSequence() != mutationSequence) {
+        markRollbackOnly(new IllegalStateException("XML content insertion failed"));
+      }
+    } catch (final RuntimeException | Error failure) {
+      markRollbackOnly(failure);
+      throw failure;
+    } finally {
+      separateTextKey = previousBoundary;
+      endAtomicOperation();
+    }
+  }
+
   private XmlNodeTrx insertSubtree(final XMLEventReader reader, final InsertPosition insertionPosition,
       final Commit commit) {
     requireNonNull(reader);
@@ -964,7 +1116,8 @@ final class XmlNodeTrxImpl extends
     boolean mutationStarted = false;
     try {
       checkMutationAccess();
-      validateCopyPosition(NodeKind.ELEMENT, insertionPosition);
+      // What the content holds is not known yet: JAPI-304 is checked where its element is inserted.
+      validateStructuralInsertPosition(getKind(), insertionPosition);
       accountMutation();
       // Maintained per insert where a revision can be published before the pass below would run,
       // as the JSON import does and for the same reason (see maintainsPerInsert()).
@@ -979,21 +1132,34 @@ final class XmlNodeTrxImpl extends
         nodeHashing.setAutoCommit(true);
       }
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
-      final long nodeKey = currentNode.getNodeKey();
+      final boolean countFromLeft = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
+      final long leftKey = currentNode.getLeftSiblingKey();
+      final boolean hasLeft = leftKey != Fixed.NULL_NODE_KEY.getStandardProperty();
+      final long nodeKey = countFromLeft
+          ? (hasLeft
+              ? leftKey
+              : currentNode.getParentKey())
+          : currentNode.getNodeKey();
+      final InsertPosition countPosition = countFromLeft
+          ? (hasLeft
+              ? InsertPosition.AS_RIGHT_SIBLING
+              : InsertPosition.AS_FIRST_CHILD)
+          : insertionPosition;
       final XmlShredder shredder = new XmlShredder.Builder(this, reader, insertionPosition).build();
+      final long importedRoot;
       // The path nodes the import creates report their count deltas together (TXN-901).
       beginCountedOperation();
       try {
         shredder.call();
+        // The shredder ends on the first node of the content.
+        importedRoot = getNodeKey();
+        xmlHashing().finishImport();
+        if (countImported) {
+          moveTo(nodeKey);
+          storeImportedCounts(countPosition, frontier);
+        }
       } finally {
         endCountedOperation();
-      }
-      // The shredder ends on the root of the imported subtree, behind its leading comments and PIs.
-      final long importedRoot = getNodeKey();
-      xmlHashing().finishImport();
-      moveTo(nodeKey);
-      if (countImported) {
-        storeImportedCounts(insertionPosition, frontier);
       }
       moveTo(importedRoot);
 
@@ -1023,11 +1189,9 @@ final class XmlNodeTrxImpl extends
    * (keys above {@code frontier}) and reports the sum to their parent's chain once.
    */
   private void storeImportedCounts(final InsertPosition insertionPosition, final long frontier) {
-    final boolean leftwards = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
     boolean found = switch (insertionPosition) {
       case AS_FIRST_CHILD -> moveToFirstChild();
       case AS_RIGHT_SIBLING -> moveToRightSibling();
-      case AS_LEFT_SIBLING -> moveToLeftSibling();
       default -> false;
     };
     long parentKey = Fixed.NULL_NODE_KEY.getStandardProperty();
@@ -1035,9 +1199,7 @@ final class XmlNodeTrxImpl extends
     while (found && getNodeKey() > frontier) {
       parentKey = getParentKey();
       counted += storeImportedSubtreeCounts();
-      found = leftwards
-          ? moveToLeftSibling()
-          : moveToRightSibling();
+      found = moveToRightSibling();
     }
     countMaintenance.add(storageEngineWriter, parentKey, counted);
   }
@@ -1223,7 +1385,7 @@ final class XmlNodeTrxImpl extends
       final long rightSibKey = currentNode.getFirstChildKey();
 
       // Update value in case of adjacent text nodes.
-      if (!UpdateList.isTextNormalizationDeferred() && hasNode(rightSibKey)) {
+      if (!UpdateList.isTextNormalizationDeferred() && rightSibKey != separateTextKey && hasNode(rightSibKey)) {
         moveTo(rightSibKey);
         if (getKind() == NodeKind.TEXT) {
           final String mergedText = value + getValue();
@@ -1284,7 +1446,7 @@ final class XmlNodeTrxImpl extends
       if (!UpdateList.isTextNormalizationDeferred()) {
         final StringBuilder builder = new StringBuilder(value.length() + 16);
         builder.append(value);
-        if (currentNodeKind == NodeKind.TEXT) {
+        if (currentNodeKind == NodeKind.TEXT && rightSibKey != separateTextKey) {
           builder.append(getValue());
         }
 
@@ -1372,7 +1534,7 @@ final class XmlNodeTrxImpl extends
           setValue(currentValue);
           return this;
         }
-        if (hasNode(rightSibKey)) {
+        if (rightSibKey != separateTextKey && hasNode(rightSibKey)) {
           moveTo(rightSibKey);
           if (getKind() == NodeKind.TEXT) {
             final StringBuilder valueBuilder = new StringBuilder(currentValue.length() + 16);
@@ -1494,6 +1656,9 @@ final class XmlNodeTrxImpl extends
       }
 
       accountMutation();
+      if (namedByEditScript != null && !prefixOf(name).isEmpty()) {
+        namedByEditScript.add(getNodeKey());
+      }
 
       /*
        * Update value in case of the same attribute name is found but the attribute to insert has a
@@ -1592,6 +1757,9 @@ final class XmlNodeTrxImpl extends
       }
       moveTo(elementKey);
       accountMutation();
+      if (namedByEditScript != null) {
+        namedByEditScript.add(elementKey);
+      }
 
       final long pathNodeKey = buildPathSummary
           ? pathSummaryWriter.getPathNodeKey(name, NodeKind.NAMESPACE)
@@ -1692,6 +1860,11 @@ final class XmlNodeTrxImpl extends
         moveToParent();
       } else {
         final StructNode node = nodeReadOnlyTrx.getStructuralNode();
+        // JAPI-317: read before the removal. A change of this node leaves the cursor on the record the
+        // writer reuses, and the removal binds that object to other nodes.
+        final long rightSiblingKey = node.getRightSiblingKey();
+        final long leftSiblingKey = node.getLeftSiblingKey();
+        final long parentKey = node.getParentKey();
 
         // for (final var descendantAxis = new DescendantAxis(getPathSummary()); descendantAxis.hasNext(); )
         // {
@@ -1761,16 +1934,12 @@ final class XmlNodeTrxImpl extends
         // bracket closes, after this cursor placement; there the cursor ends on a sibling of the
         // removed node or on the new node, never on a record the outer close stores.
         endCountedOperation();
-        nodeReadOnlyTrx.setCurrentNode(xmlNode);
 
-        // Set current node (don't remove the moveTo(long) inside the if-clause which is needed
-        // because of text merges.
-        if (nodeReadOnlyTrx.hasRightSibling() && moveTo(node.getRightSiblingKey())) {
-          // Do nothing.
-        } else if (node.hasLeftSibling()) {
-          moveTo(node.getLeftSiblingKey());
-        } else {
-          moveTo(node.getParentKey());
+        // A right sibling can be gone: a text that was merged into the left one.
+        if (rightSiblingKey == Fixed.NULL_NODE_KEY.getStandardProperty() || !moveTo(rightSiblingKey)) {
+          moveTo(leftSiblingKey == Fixed.NULL_NODE_KEY.getStandardProperty()
+              ? parentKey
+              : leftSiblingKey);
         }
       }
 
@@ -1819,6 +1988,10 @@ final class XmlNodeTrxImpl extends
    * {@link #removeName()} before dictionary release.
    */
   private void removeValue() throws SirixIOException {
+    if (!indexController.hasAnyPrimitiveIndex()
+        && (pathSummaryWriter == null || !pathSummaryWriter.isPathStatisticsEnabled())) {
+      return;
+    }
     final NodeKind kind = getKind();
     final ValueNode valueNode;
     if (kind == NodeKind.TEXT || kind == NodeKind.COMMENT || kind == NodeKind.PROCESSING_INSTRUCTION) {
@@ -1941,6 +2114,18 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  /** {@link QNm#equals} leaves the prefix out, but the prefix is stored and serialized. */
+  private static boolean isSameName(final QNm first, final QNm second) {
+    return first.equals(second) && prefixOf(first).equals(prefixOf(second));
+  }
+
+  private static String prefixOf(final QNm name) {
+    final String prefix = name.getPrefix();
+    return prefix == null
+        ? ""
+        : prefix;
+  }
+
   // Sonar S3776: runs for every node that is renamed and is kept as one compiled unit.
   // Splitting it changes what the compiler inlines there.
   @SuppressWarnings("java:S3776")
@@ -1964,12 +2149,19 @@ final class XmlNodeTrxImpl extends
           checkNodeName(name);
         }
         final QNm oldName = getName();
-        final boolean bindingChanged =
-            !oldName.getPrefix().equals(name.getPrefix()) || !oldName.getNamespaceURI().equals(name.getNamespaceURI());
-        if (!oldName.equals(name) || bindingChanged) {
+        if (!isSameName(oldName, name)) {
+          final boolean bindingChanged =
+              !prefixOf(oldName).equals(prefixOf(name)) || !oldName.getNamespaceURI().equals(name.getNamespaceURI());
           if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
               || (currentKind == NodeKind.ELEMENT && bindingChanged)) {
-            validateOwnedName(name, currentKind);
+            if (namedByEditScript == null) {
+              validateOwnedName(name, currentKind);
+            } else {
+              // JAPI-310: until an edit script ends, an element may have names of both documents.
+              namedByEditScript.add(currentKind == NodeKind.ELEMENT
+                  ? getNodeKey()
+                  : getParentKey());
+            }
           }
           if (currentKind == NodeKind.ELEMENT) {
             indexController.validateStructuralChange();
@@ -2299,13 +2491,16 @@ final class XmlNodeTrxImpl extends
 
   private boolean mergeAdjacentTexts(final NodeKind kind, final long leftKey, final long rightKey) {
     if (UpdateList.isTextNormalizationDeferred() || kind == NodeKind.TEXT
-        || leftKey == Fixed.NULL_NODE_KEY.getStandardProperty() || rightKey == Fixed.NULL_NODE_KEY.getStandardProperty()
-        || !moveTo(rightKey) || getKind() != NodeKind.TEXT || !moveTo(leftKey) || getKind() != NodeKind.TEXT) {
+        || leftKey == Fixed.NULL_NODE_KEY.getStandardProperty() || rightKey == separateTextKey
+        || rightKey == Fixed.NULL_NODE_KEY.getStandardProperty() || !moveTo(rightKey) || getKind() != NodeKind.TEXT
+        || !moveTo(leftKey) || getKind() != NodeKind.TEXT) {
       return false;
     }
     final StringBuilder builder = new StringBuilder(getValue());
     moveTo(rightKey);
     builder.append(getValue());
+    // The right text ends here: its value leaves the indexes and the path statistics with it.
+    removeValue();
     moveTo(leftKey);
     // setValue() may commit on its own: here that would publish a removed subtree that is still
     // linked, and close the writer this removal goes on with.
@@ -2405,12 +2600,17 @@ final class XmlNodeTrxImpl extends
       if (!rtx.moveTo(trx.getNodeKey())) {
         throw new IllegalStateException("Copy source node does not exist in the source revision");
       }
-      if (rtx.getKind() == NodeKind.XML_DOCUMENT) {
-        rtx.moveToFirstChild();
-      }
       if (!(rtx.isStructuralNode())) {
         throw new IllegalStateException(
             "Node to insert must be a structural node (Text, PI, Comment, Document root or Element)!");
+      }
+      // A document node stands for all of its children.
+      final boolean wholeDocument = rtx.getKind() == NodeKind.XML_DOCUMENT;
+      if (wholeDocument && !rtx.moveToFirstChild()) {
+        return;
+      }
+      if (wholeDocument) {
+        refuseSecondRootElementOf(rtx, insert);
       }
 
       validateCopyPosition(rtx.getKind(), insert);
@@ -2425,6 +2625,9 @@ final class XmlNodeTrxImpl extends
         beginCountedOperation();
         try {
           copyNode(rtx, insert);
+          while (wholeDocument && rtx.moveToRightSibling()) {
+            copyNode(rtx, InsertPosition.AS_RIGHT_SIBLING);
+          }
         } finally {
           endCountedOperation();
         }
@@ -2442,20 +2645,46 @@ final class XmlNodeTrxImpl extends
       return;
     }
     if (sourceKind == NodeKind.ELEMENT && insert != InsertPosition.AS_FIRST_CHILD
-        && (getKind() == NodeKind.XML_DOCUMENT || getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
-      throw new IllegalStateException("Subtree can not be inserted as sibling of document root or the root-element!");
+        && getKind() == NodeKind.XML_DOCUMENT) {
+      throw new IllegalStateException("Subtree can not be inserted as sibling of document root!");
     }
     validateStructuralInsertPosition(getKind(), insert);
+    if (sourceKind == NodeKind.ELEMENT && (insert == InsertPosition.AS_FIRST_CHILD
+        ? getKind() == NodeKind.XML_DOCUMENT
+        : getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
+      refuseSecondRootElement();
+    }
     if (sourceKind == NodeKind.TEXT && insert == InsertPosition.AS_FIRST_CHILD && getKind() != NodeKind.ELEMENT) {
       throw new SirixUsageException("Inserting text as first child requires an element!");
     }
   }
 
   /**
-   * Copies the subtree the source cursor stands on, node by node (JAPI-303). The import parser must
-   * not take part: it trims texts and drops empty ones, as an import needs and a copy must not. The
-   * two cursors walk in step, so the walk keeps no state per level and a deep subtree needs no deep
-   * stack.
+   * JAPI-304: refuses a whole document before its first node is copied, when it has a root element
+   * and this one has it too. The source cursor stays where it is.
+   *
+   * @param rtx the source, on the first node below its document node
+   * @param insert where to insert the nodes relative to this transaction's cursor
+   */
+  private void refuseSecondRootElementOf(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert) {
+    if (getKind() != NodeKind.XML_DOCUMENT && (insert == InsertPosition.AS_FIRST_CHILD
+        || getParentKey() != Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
+      return;
+    }
+    final long firstKey = rtx.getNodeKey();
+    boolean element = rtx.getKind() == NodeKind.ELEMENT;
+    while (!element && rtx.moveToRightSibling()) {
+      element = rtx.getKind() == NodeKind.ELEMENT;
+    }
+    rtx.moveTo(firstKey);
+    if (element) {
+      refuseSecondRootElement();
+    }
+  }
+
+  /**
+   * Copies the subtree the source cursor stands on, node by node (JAPI-303). The two cursors walk in
+   * step, so the walk keeps no state per level and a deep subtree needs no deep stack.
    *
    * @param rtx the source, on the root of the subtree
    * @param insert where to insert the root relative to this transaction's cursor
@@ -2501,9 +2730,7 @@ final class XmlNodeTrxImpl extends
       case PROCESSING_INSTRUCTION -> pi(rtx.getName().getLocalName(), rtx.getValue(), insert);
       case COMMENT -> comment(rtx.getValue(), insert);
       // $CASES-OMITTED$
-      default -> {
-        // The document node of an empty document: there is nothing to copy.
-      }
+      default -> throw new IllegalStateException("No node below a document node: " + rtx.getKind());
     }
   }
 
@@ -2530,135 +2757,62 @@ final class XmlNodeTrxImpl extends
   }
 
   @Override
-  public XmlNodeTrx replaceNode(final XMLEventReader reader) {
-    requireNonNull(reader);
+  public XmlNodeTrx replaceCurrentNode(final @Nullable NodeKind kind, final Consumer<InsertPosition> content) {
+    requireNonNull(content);
     if (lock != null) {
       lock.lock();
     }
 
     try {
       checkMutationAccess();
-      final NodeKind currentKind = getKind();
-      if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE
-          && currentKind != NodeKind.XML_DOCUMENT) {
-        final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
+      requireReplaceableBy(kind);
+      accountMutation();
 
-        final InsertPosition pos;
-        final long anchorNodeKey;
-        if (currentNode.hasLeftSibling()) {
-          if (currentNode.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
-            throw new IllegalStateException("Subtree can not be inserted as sibling of the root-element!");
-          }
-          anchorNodeKey = getLeftSiblingKey();
-          pos = InsertPosition.AS_RIGHT_SIBLING;
-        } else {
-          anchorNodeKey = getParentKey();
-          pos = InsertPosition.AS_FIRST_CHILD;
-        }
-
-        accountMutation();
-        // Compound operation: insert + remove must not be split by an auto-commit (#1062) —
-        // a mid-replace commit would durably persist both the old and the new subtree, and
-        // wipe the update-operation maps between the two steps.
+      final boolean attached = isAttributeOrNamespace(getKind());
+      final long rightKey = attached
+          ? Fixed.NULL_NODE_KEY.getStandardProperty()
+          : getRightSiblingKey();
+      final boolean behindSibling = !attached && hasLeftSibling();
+      final long anchorKey = behindSibling
+          ? getLeftSiblingKey()
+          : getParentKey();
+      final long firstKey;
+      // JAPI-314: between the removal and the insertion the document lacks a node, at its top level
+      // the root element. No commit may publish that, and after a failure nothing but a rollback may
+      // follow.
+      beginAtomicOperation();
+      try {
         beginCompoundOperation();
+        // Neither the removal nor the content may join the text behind the replaced node: the content
+        // stands in front of it.
+        separateTextKey = rightKey;
         try {
-          insertAndThenRemove(reader, pos, anchorNodeKey);
-        } catch (final RuntimeException | Error failure) {
-          markRollbackOnly(failure);
-          throw failure;
+          remove();
+          moveTo(anchorKey);
+          final String leftText = behindSibling && getKind() == NodeKind.TEXT
+              ? getValue()
+              : null;
+          content.accept(behindSibling
+              ? InsertPosition.AS_RIGHT_SIBLING
+              : InsertPosition.AS_FIRST_CHILD);
+          firstKey = attached
+              ? getNodeKey()
+              : firstReplacingNode(anchorKey, behindSibling, leftText);
+          joinWithLeftText(rightKey);
         } finally {
+          separateTextKey = Fixed.NULL_NODE_KEY.getStandardProperty();
           endCompoundOperation();
         }
-        return this;
-      } else {
-        throw new IllegalArgumentException(
-            "Replacing a document, attribute or namespace with an XML stream is not supported.");
-      }
-    } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
-    }
-  }
-
-  private void insertAndThenRemove(final XMLEventReader reader, InsertPosition pos, long anchorNodeKey) {
-    long formerNodeKey = getNodeKey();
-    insert(reader, pos, anchorNodeKey);
-    moveTo(formerNodeKey);
-    remove();
-  }
-
-  private void insert(final XMLEventReader reader, InsertPosition pos, long anchorNodeKey) {
-    moveTo(anchorNodeKey);
-    final XmlShredder shredder = new XmlShredder.Builder(this, reader, pos).build();
-    shredder.call();
-  }
-
-  @Override
-  protected XmlNodeTrx self() {
-    return this;
-  }
-
-  @SuppressWarnings("resource")
-  @Override
-  public XmlNodeTrx replaceNode(final XmlNodeReadOnlyTrx rtx) {
-    requireNonNull(rtx);
-    if (lock != null) {
-      lock.lock();
-    }
-
-    try {
-      checkMutationAccess();
-      /*
-       * #text1 <emptyElement/> #text2 | <emptyElement/> #text <emptyElement/>
-       *
-       * Replace 2nd node each time => with text node
-       */
-      // Compound operation: each branch chains remove + insert (or vice versa) and must not be
-      // split by an auto-commit (#1062) — a mid-replace commit would durably persist a tree with
-      // the target removed but its replacement not yet inserted.
-      beginCompoundOperation();
-      try {
-        // $CASES-OMITTED$
-        switch (rtx.getKind()) {
-          case ELEMENT, TEXT, COMMENT, PROCESSING_INSTRUCTION -> {
-            checkCurrentNode();
-            // Validate the copy position before either replacement order can change the target.
-            final long replacedKey = getNodeKey();
-            try {
-              if (hasLeftSibling()) {
-                moveToLeftSibling();
-                validateCopyPosition(rtx.getKind(), InsertPosition.AS_RIGHT_SIBLING);
-              } else {
-                moveToParent();
-                validateCopyPosition(rtx.getKind(), InsertPosition.AS_FIRST_CHILD);
-              }
-            } finally {
-              moveTo(replacedKey);
-            }
-            if (isText()) {
-              removeAndThenInsert(rtx);
-            } else {
-              insertAndThenRemove(rtx);
-            }
-          }
-          case ATTRIBUTE -> {
-            replaceAttributeInternal(rtx.getName(), rtx.getValue());
-          }
-          case NAMESPACE -> {
-            if (getKind() != NodeKind.NAMESPACE) {
-              throw new IllegalStateException("Current node must be a namespace node!");
-            }
-            final QNm name = rtx.getName();
-            checkName(name);
-            validateOwnedName(name, NodeKind.NAMESPACE);
-            remove();
-            insertNamespace(name);
-          }
-          default -> throw new UnsupportedOperationException("Node type not supported!");
-        }
+      } catch (final RuntimeException | Error failure) {
+        markRollbackOnly(failure);
+        throw failure;
       } finally {
-        endCompoundOperation();
+        endAtomicOperation();
+      }
+
+      if (!moveTo(firstKey)) {
+        // The text behind the replaced node, which has joined the one in front of it.
+        moveTo(anchorKey);
       }
       return this;
     } finally {
@@ -2675,13 +2829,11 @@ final class XmlNodeTrxImpl extends
     }
     try {
       checkMutationAccess();
-      beginCompoundOperation();
-      try {
-        replaceAttributeInternal(name, value);
-      } finally {
-        endCompoundOperation();
-      }
-      return this;
+      requireReplaceableBy(NodeKind.ATTRIBUTE);
+      checkNodeName(name);
+      checkXmlCharacters(requireNonNull(value));
+      validateOwnedName(name, NodeKind.ATTRIBUTE);
+      return replaceCurrentNode(NodeKind.ATTRIBUTE, _ -> insertAttribute(name, value));
     } finally {
       if (lock != null) {
         lock.unlock();
@@ -2689,15 +2841,21 @@ final class XmlNodeTrxImpl extends
     }
   }
 
-  private void replaceAttributeInternal(final QNm name, final String value) {
-    if (getKind() != NodeKind.ATTRIBUTE) {
-      throw new IllegalStateException("Current node must be an attribute node!");
+  private XmlNodeTrx replaceNamespace(final QNm name) {
+    if (lock != null) {
+      lock.lock();
     }
-    checkNodeName(name);
-    checkXmlCharacters(requireNonNull(value));
-    validateOwnedName(name, NodeKind.ATTRIBUTE);
-    remove();
-    insertAttribute(name, value);
+    try {
+      checkMutationAccess();
+      requireReplaceableBy(NodeKind.NAMESPACE);
+      checkName(name);
+      validateOwnedName(name, NodeKind.NAMESPACE);
+      return replaceCurrentNode(NodeKind.NAMESPACE, _ -> insertNamespace(name));
+    } finally {
+      if (lock != null) {
+        lock.unlock();
+      }
+    }
   }
 
   /** Check expanded attribute names and prefix bindings of the same XML start tag. */
@@ -2746,6 +2904,27 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  /**
+   * JAPI-310: checks all names of one element against each other when an edit script has ended. Each
+   * attribute and each declaration is compared with every other name, the element's own included, so
+   * the element needs no check of its own. An element that the script removed has no names.
+   */
+  private void validateNamesOfElement(final long elementKey) {
+    if (!moveTo(elementKey)) {
+      return;
+    }
+    for (int i = 0, count = getAttributeCount(); i < count; i++) {
+      moveToAttribute(i);
+      validateOwnedName(getName(), NodeKind.ATTRIBUTE);
+      moveTo(elementKey);
+    }
+    for (int i = 0, count = getNamespaceCount(); i < count; i++) {
+      moveToNamespace(i);
+      validateOwnedName(getName(), NodeKind.NAMESPACE);
+      moveTo(elementKey);
+    }
+  }
+
   private boolean samePrefix(final String prefix) {
     final int prefixKey = getPrefixKey();
     return prefixKey == -1
@@ -2754,58 +2933,124 @@ final class XmlNodeTrxImpl extends
   }
 
   private boolean conflictsWithCurrentBinding(final QNm name) {
-    return samePrefix(name.getPrefix()) && !name.getNamespaceURI().equals(getNamespaceURI());
+    if (!samePrefix(name.getPrefix())) {
+      return false;
+    }
+    // An element without a namespace has no URI, and the declaration xmlns="" on it an empty one.
+    final String boundTo = getNamespaceURI();
+    return boundTo == null
+        ? !name.getNamespaceURI().isEmpty()
+        : !name.getNamespaceURI().equals(boundTo);
   }
 
   /**
-   * Check current node type (must be a structural node).
+   * Refuses, before anything changes, a replacement that cannot be stored (JAPI-314).
+   *
+   * @param kind the kind of the replacing node, or {@code null} if it is not known yet
    */
-  private void checkCurrentNode() {
-    final NodeKind currentKind = getKind();
-    if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
-        || currentKind == NodeKind.XML_DOCUMENT) {
-      throw new IllegalStateException("Current node must be a structural node with a parent!");
+  private void requireReplaceableBy(final @Nullable NodeKind kind) {
+    final NodeKind current = getKind();
+    if (current == NodeKind.XML_DOCUMENT) {
+      throw new SirixUsageException("Document root can not be replaced.");
+    }
+    if (isAttributeOrNamespace(current)) {
+      if (kind != current) {
+        throw new IllegalStateException("Current node must be a structural node!");
+      }
+      return;
+    }
+    if (kind == null) {
+      return;
+    }
+    if (isAttributeOrNamespace(kind) || kind == NodeKind.XML_DOCUMENT) {
+      throw new IllegalStateException("Current node can not be replaced by a node of kind " + kind + "!");
+    }
+    if (getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+      if (kind == NodeKind.ELEMENT && current != NodeKind.ELEMENT) {
+        refuseSecondRootElement();
+      }
+      if (kind == NodeKind.TEXT && !hasLeftSibling()) {
+        throw new IllegalStateException("A document can not start with a text!");
+      }
     }
   }
 
-  private void removeAndThenInsert(final XmlNodeReadOnlyTrx rtx) {
-    assert rtx != null;
-    final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
-    long key;
-    if (currentNode.hasLeftSibling()) {
-      final long nodeKey = currentNode.getLeftSiblingKey();
-      remove();
-      moveTo(nodeKey);
-      key = copySubtreeAsRightSibling(rtx).getNodeKey();
+  private static boolean isAttributeOrNamespace(final NodeKind kind) {
+    return kind == NodeKind.ATTRIBUTE || kind == NodeKind.NAMESPACE;
+  }
+
+  /**
+   * The first node of a content just inserted: the left neighbour if a text of the content joined it,
+   * else the node behind it.
+   */
+  private long firstReplacingNode(final long anchorKey, final boolean behindSibling, final @Nullable String leftText) {
+    moveTo(anchorKey);
+    if (leftText != null && !leftText.equals(getValue())) {
+      return anchorKey;
+    }
+    if (behindSibling) {
+      moveToRightSibling();
     } else {
-      final long nodeKey = currentNode.getParentKey();
+      moveToFirstChild();
+    }
+    return getNodeKey();
+  }
+
+  /** Makes one text of the text behind a replaced node and a text that stands before it now. */
+  private void joinWithLeftText(final long textKey) {
+    if (UpdateList.isTextNormalizationDeferred() || textKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      return;
+    }
+    moveTo(textKey);
+    if (getKind() != NodeKind.TEXT || !hasLeftSibling()) {
+      return;
+    }
+    final String text = getValue();
+    final long leftKey = getLeftSiblingKey();
+    moveTo(leftKey);
+    if (getKind() == NodeKind.TEXT) {
+      final String joined = getValue() + text;
+      moveTo(textKey);
+      if (nodeHashing.isBulkInsert() && !nodeHashing.isAutoCommit()) {
+        countMaintenance.add(storageEngineWriter, getParentKey(), -1);
+      }
       remove();
-      moveTo(nodeKey);
-      key = copySubtreeAsFirstChild(rtx).getNodeKey();
+      moveTo(leftKey);
+      setValue(joined);
     }
-    moveTo(key);
   }
 
-  private void insertAndThenRemove(final XmlNodeReadOnlyTrx rtx) {
-    assert rtx != null;
-    final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
-    long key;
-    if (currentNode.hasLeftSibling()) {
-      moveToLeftSibling();
-      key = copySubtreeAsRightSibling(rtx).getNodeKey();
-    } else {
-      moveToParent();
-      key = copySubtreeAsFirstChild(rtx).getNodeKey();
-      moveTo(key);
+  @Override
+  public XmlNodeTrx replaceNode(final XMLEventReader reader) {
+    requireNonNull(reader);
+    if (isAttributeOrNamespace(getKind())) {
+      throw new IllegalArgumentException("Not supported for attributes / namespaces.");
     }
-
-    removeOldNode(currentNode, key);
+    return replaceCurrentNode(null, position -> new XmlShredder.Builder(this, reader, position).build().call());
   }
 
-  private void removeOldNode(final StructNode node, final long key) {
-    moveTo(node.getNodeKey());
-    remove();
-    moveTo(key);
+  @Override
+  protected XmlNodeTrx self() {
+    return this;
+  }
+
+  @Override
+  public XmlNodeTrx replaceNode(final XmlNodeReadOnlyTrx rtx) {
+    requireNonNull(rtx);
+    final NodeKind kind = rtx.getKind();
+    return switch (kind) {
+      case ELEMENT, TEXT, COMMENT, PROCESSING_INSTRUCTION -> replaceCurrentNode(kind, position -> {
+        if (position == InsertPosition.AS_FIRST_CHILD) {
+          copySubtreeAsFirstChild(rtx);
+        } else {
+          copySubtreeAsRightSibling(rtx);
+        }
+      });
+      case ATTRIBUTE -> replaceAttribute(rtx.getName(), rtx.getValue());
+      case NAMESPACE -> replaceNamespace(rtx.getName());
+      // $CASES-OMITTED$
+      default -> throw new UnsupportedOperationException("Node type not supported!");
+    };
   }
 
   /**

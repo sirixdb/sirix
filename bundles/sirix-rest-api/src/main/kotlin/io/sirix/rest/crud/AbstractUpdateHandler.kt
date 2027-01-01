@@ -23,19 +23,19 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
 
-        val body = textOf(ctx.body().buffer()!!)
+        val document = ctx.body().buffer()!!
 
         // A non-numeric nodeId must be a client error — toLongOrNull silently degraded
         // "?nodeId=abc" to "no nodeId", redirecting the update to the document root.
         val nodeIdAsLong = nodeId?.let { requireLongParam("nodeId", it) }
 
-        update(databaseName, resource, nodeIdAsLong, insertionMode, body, ctx)
+        update(databaseName, resource, nodeIdAsLong, insertionMode, document, ctx)
 
         return ctx.currentRoute()!!
     }
 
     /** TXN-921: `asString` would store U+FFFD in the place of bytes that are not UTF-8. */
-    private fun textOf(body: Buffer): String =
+    protected fun textOf(body: Buffer): String =
         try {
             Utf8.decode(body.bytes)
         } catch (e: CharacterCodingException) {
@@ -47,7 +47,7 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         resPathName: String,
         nodeId: Long?,
         insertionMode: String?,
-        resFileToStore: String,
+        document: Buffer,
         ctx: RoutingContext
     )
 

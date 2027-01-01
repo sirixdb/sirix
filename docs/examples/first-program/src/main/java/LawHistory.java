@@ -13,10 +13,11 @@ import java.time.Instant;
 /** Stores a short law as XML, changes one sentence, and reads what the law said before. */
 public final class LawHistory {
 
+  /** A line ends with a backslash so that the law has no white space between its elements: a load would keep it. */
   private static final String LAW = """
-      <law>
-        <section n="1">Shops close at 20:00.</section>
-        <section n="2">The fine is 50 euros.</section>
+      <law>\
+      <section n="1">Shops close at 20:00.</section>\
+      <section n="2">The fine is 50 euros.</section>\
       </law>""";
 
   public static void main(final String[] args) throws IOException {

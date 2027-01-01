@@ -19,7 +19,7 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
-/** REST-226 clause 5: the turns of the updates and deletes of one resource. */
+/** REST-228 clause 5: the turns of the updates and deletes of one resource. */
 @Tag("offline")
 @Timeout(30)
 class WriteTurnsTest {
@@ -27,7 +27,7 @@ class WriteTurnsTest {
     private val other = Path.of("database", "other")
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun requestsForOneResourceRunOneAfterTheOtherInTheOrderTheyCame() = runBlocking {
         val first = Holder(resource)
         val holding = launch { first.run() }
@@ -53,7 +53,7 @@ class WriteTurnsTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun aRequestWaitsWhileAnEarlierOneRuns() = runBlocking {
         val first = Holder(resource)
         val running = launch { first.run() }
@@ -69,7 +69,7 @@ class WriteTurnsTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun aFailedOrCancelledRequestPassesItsTurnOn() = runBlocking {
         val first = Holder(resource)
         val running = launch { first.run() }

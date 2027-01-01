@@ -32,7 +32,6 @@ import io.sirix.utils.ReplayWorkDiagnostics;
 import io.sirix.HftBoundaryTelemetry;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.User;
 import io.sirix.access.trx.node.CommitCredentials;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.InternalResourceSession;
@@ -149,7 +148,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
@@ -2579,7 +2577,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     boolean permitTransferred = false;
     boolean admissionArmed = false;
     boolean admissionTransferred = false;
-    boolean withoutPlace = false;
     try {
       // CRITICAL double-check: error may have been set by background thread
       // between our latch check above and the acquire completing.
@@ -2610,19 +2607,20 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           ? System.nanoTime()
           : 0L;
       try {
-        withoutPlace = !SNAPSHOT_APPEND_EXECUTOR.acquireAdmissionUntilProgressStalls(asyncFlushStallNanos());
+        // Without a place in the queue, execute() below writes the flush on this thread (TXN-708, clause
+        // 4).
+        if (SNAPSHOT_APPEND_EXECUTOR.acquireAdmissionUntilProgressStalls(asyncFlushStallNanos())) {
+          try {
+            asyncSnapshotWriteTask.armAdmission();
+          } catch (final Throwable failure) {
+            SNAPSHOT_APPEND_EXECUTOR.releaseUnassignedAdmission();
+            throw failure;
+          }
+          admissionArmed = true;
+        }
       } catch (final InterruptedException interrupted) {
         Thread.currentThread().interrupt();
         throw new SirixIOException("Interrupted while waiting for snapshot append admission", interrupted);
-      }
-      if (!withoutPlace) {
-        try {
-          asyncSnapshotWriteTask.armAdmission();
-        } catch (final Throwable failure) {
-          SNAPSHOT_APPEND_EXECUTOR.releaseUnassignedAdmission();
-          throw failure;
-        }
-        admissionArmed = true;
       }
       final long admissionWaitNanos = HFT_TELEMETRY_ENABLED
           ? Math.max(0L, System.nanoTime() - admissionWaitStart)
@@ -2695,11 +2693,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         if (HFT_TELEMETRY_ENABLED) {
           hftActiveEpochSubmittedNanos = System.nanoTime();
         }
-        if (withoutPlace) {
-          runAsyncSnapshotWriteTask();
-        } else {
-          SNAPSHOT_APPEND_EXECUTOR.execute(asyncSnapshotWriteTask);
-        }
+        SNAPSHOT_APPEND_EXECUTOR.execute(asyncSnapshotWriteTask);
         HftBoundaryTelemetry.asyncSubmission();
         permitTransferred = true;
         admissionTransferred = true;
@@ -2736,9 +2730,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       }
       if (admissionArmed && !admissionTransferred) {
         SNAPSHOT_APPEND_EXECUTOR.releaseTaskAdmission(asyncSnapshotWriteTask);
-      }
-      if (withoutPlace) {
-        SNAPSHOT_APPEND_EXECUTOR.releaseTurnWithoutPlace();
       }
     }
   }
@@ -3885,12 +3876,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
      */
     private final AtomicInteger atWork = new AtomicInteger();
 
-    /** The most flushes that are written at one time. */
-    private final int parallelism;
-
-    /** Writers that write their flush themselves because others hold every place. */
-    private final AtomicInteger writersWithoutPlace = new AtomicInteger();
-
     private SnapshotAppendExecutor(final int parallelism, final int queueCapacity) {
       super(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
           new ArrayBlockingQueue<>(Math.addExact(parallelism, queueCapacity)), runnable -> {
@@ -3906,50 +3891,41 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             return thread;
           }, new AbortPolicy());
       admissions = new Semaphore(parallelism + queueCapacity, true);
-      this.parallelism = parallelism;
     }
 
     /**
-     * Takes a place in the queue. A writer that finds none waits for the threads at work. It does not
-     * depend on them: if none is at work at two looks, or none has advanced for the stall time, it
-     * writes its flush itself. {@code spec: TXN-708} clause 6
+     * Waits for a place in the queue as long as a thread of the pool may give one back.
+     * {@code spec: TXN-708} clause 4
      *
-     * @param stallTimeoutNanos the stall time
-     * @return {@code true} with a place; {@code false} if the caller writes its flush without one and
-     *         then calls {@link #releaseTurnWithoutPlace()}
-     * @throws InterruptedException if the thread is interrupted
+     * @param stallTimeoutNanos how long to wait without any progress while threads are at work
+     * @return whether the caller has a place; without one it writes its flush itself
      */
     boolean acquireAdmissionUntilProgressStalls(final long stallTimeoutNanos) throws InterruptedException {
       if (stallTimeoutNanos <= 0L) {
         throw new IllegalArgumentException("stallTimeoutNanos must be positive");
       }
-      // Without a wait, and behind those who wait already.
-      return admissions.tryAcquire(0L, TimeUnit.NANOSECONDS) || awaitAdmission(stallTimeoutNanos);
+      final long observedProgress = progress.get();
+      final long stallStart = System.nanoTime();
+      return admissions.tryAcquire(Math.min(stallTimeoutNanos, ASYNC_FLUSH_LOOK_NANOS), TimeUnit.NANOSECONDS)
+          || acquireOccupiedAdmission(stallTimeoutNanos, observedProgress, stallStart);
     }
 
-    private boolean awaitAdmission(final long stallTimeoutNanos) throws InterruptedException {
-      long observedProgress = progress.get();
-      long stallStart = System.nanoTime();
-      boolean atRest = false;
+    /**
+     * The places are taken. If at two looks in a row no thread of the pool is at work and none has
+     * finished in between, writers hold them that lost their flushes, and nobody has to give one back.
+     */
+    private boolean acquireOccupiedAdmission(final long stallTimeoutNanos, final long progressBefore,
+        final long waitStart) throws InterruptedException {
+      long observedProgress = progressBefore;
+      long stallStart = waitStart;
+      boolean idle = false;
+      long finished = 0L;
       for (;;) {
-        final long elapsed = System.nanoTime() - stallStart;
-        final long remaining = stallTimeoutNanos - elapsed;
-        if (remaining <= 0L) {
-          // Also beyond the limit: those who are at work stand still.
-          writersWithoutPlace.getAndIncrement();
-          return false;
-        }
-        // Each look gives up the turn among those who wait, so behind a thread at work they are rare.
-        final long lookNanos = isAtWork()
-            ? ASYNC_FLUSH_PROGRESS_POLL_NANOS
-            : ASYNC_FLUSH_LOOK_NANOS;
-        if (admissions.tryAcquire(Math.min(remaining, lookNanos), TimeUnit.NANOSECONDS)) {
-          return true;
-        }
-        // Twice in a row: a healthy thread may be between two flushes at one look.
-        final boolean atRestBefore = atRest;
-        atRest = !isAtWork();
-        if (atRest && atRestBefore && takeTurnWithoutPlace()) {
+        final boolean idleBefore = idle;
+        final long finishedBefore = finished;
+        finished = getCompletedTaskCount();
+        idle = !isAtWork();
+        if (idle && idleBefore && finished == finishedBefore) {
           return false;
         }
         final long currentProgress = progress.get();
@@ -3957,16 +3933,29 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           observedProgress = currentProgress;
           stallStart = System.nanoTime();
         }
+        final long remaining = stallTimeoutNanos - (System.nanoTime() - stallStart);
+        if (remaining <= 0L) {
+          return false;
+        }
+        // Each look gives up the turn among the waiting writers, so a pool at work is looked at less often.
+        final long untilNextLook = idle
+            ? ASYNC_FLUSH_LOOK_NANOS
+            : ASYNC_FLUSH_PROGRESS_POLL_NANOS;
+        if (admissions.tryAcquire(Math.min(remaining, untilNextLook), TimeUnit.NANOSECONDS)) {
+          return true;
+        }
       }
     }
 
+    /** Hands the task to the pool, or runs it on the calling thread if it has no place in the queue. */
     @Override
     public void execute(final Runnable command) {
       if (!(command instanceof final AdmittedSnapshotAppendTask task)) {
-        throw new IllegalArgumentException("snapshot append executor accepts admitted tasks only");
+        throw new IllegalArgumentException("snapshot append executor accepts snapshot append tasks only");
       }
       if (!task.ownsAdmission()) {
-        throw new IllegalStateException("snapshot append task has no admission");
+        task.run();
+        return;
       }
       super.execute(command);
     }
@@ -3996,23 +3985,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
     boolean isAtWork() {
       return atWork.get() != 0;
-    }
-
-    private boolean takeTurnWithoutPlace() {
-      for (;;) {
-        final int writers = writersWithoutPlace.get();
-        if (writers >= parallelism) {
-          return false;
-        }
-        if (writersWithoutPlace.compareAndSet(writers, writers + 1)) {
-          return true;
-        }
-      }
-    }
-
-    void releaseTurnWithoutPlace() {
-      writersWithoutPlace.getAndDecrement();
-      signalProgress();
     }
 
     void releaseUnassignedAdmission() {
@@ -4728,8 +4700,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         uberPage.addFeatures(StoreFeatures.CONDITIONAL_WRITE_METADATA_FEATURES);
       }
 
-      setUserIfPresent();
-      setCommitMessageAndTimestampIfRequired(commitMessage, commitTimestamp);
+      assignCommitMetadata(commitMessage, commitTimestamp);
 
       // PIPELINING: Serialize pages WHILE previous fsync may still be running.
       // This overlaps CPU work (serialization) with IO work (fsync).
@@ -4966,12 +4937,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
-  private void setCommitMessageAndTimestampIfRequired(@Nullable String commitMessage,
-      @Nullable Instant commitTimestamp) {
-    if (commitMessage != null) {
-      newRevisionRootPage.setCommitMessage(commitMessage);
-    }
-
+  /**
+   * VER-209: describes this commit in its revision root. The root starts as a copy of an older one,
+   * so the author and the message are assigned even when they are absent; what is not assigned here
+   * is a statement about the older revision.
+   */
+  private void assignCommitMetadata(final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
+    newRevisionRootPage.setUser(storageEngineReader.resourceSession.getUser().orElse(null));
+    newRevisionRootPage.setCommitMessage(commitMessage);
     newRevisionRootPage.assignCommitTimestampMicros(commitTimestamp);
     storageEngineReader.resourceSession.prepareRevisionIndexForCommit(newRevisionRootPage.getRevision());
     final PageReference rootReference = storageEngineReader.getUberPage().getRevisionRootReference();
@@ -5599,11 +5572,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
-  }
-
-  private void setUserIfPresent() {
-    final Optional<User> optionalUser = storageEngineReader.resourceSession.getUser();
-    optionalUser.ifPresent(newRevisionRootPage::setUser);
   }
 
   @Override

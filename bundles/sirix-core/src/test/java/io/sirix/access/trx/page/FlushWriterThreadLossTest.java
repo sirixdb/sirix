@@ -40,11 +40,13 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -134,117 +136,6 @@ final class FlushWriterThreadLossTest {
         commit(session);
       }
     }
-  }
-
-  /**
-   * Writers that lost the threads of their flushes and do nothing more hold every place in the queue.
-   * Another writer does not depend on them: it commits, and they commit after it.
-   */
-  @ParameterizedTest
-  @EnumSource(VersioningType.class)
-  void aWriterCommitsWhileIdleWritersHoldEveryPlace(final VersioningType versioning, @TempDir final Path root)
-      throws Exception {
-    replaceThreads("every-one-dies");
-    final List<AutoCloseable> open = new ArrayList<>();
-    final List<JsonResourceSession> sessions = new ArrayList<>();
-    final List<JsonNodeTrx> idle = new ArrayList<>();
-    try {
-      for (int writer = 0; writer <= admissions; writer++) {
-        final Path store = create(Files.createDirectory(root.resolve("writer-" + writer)), versioning);
-        final var database = FaultedStore.open(store, Flavor.JSON);
-        open.addFirst(database);
-        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE);
-        open.addFirst(session);
-        sessions.add(session);
-      }
-      final JsonResourceSession other = sessions.removeLast();
-      for (final JsonResourceSession session : sessions) {
-        final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
-        open.addFirst(writer);
-        FlushSerializerFailureTest.insert(writer, FIRST_FLUSH_VALUES);
-        idle.add(writer);
-      }
-      assertEquals(0, executor.availableAdmissions(), "the idle writers hold every place");
-
-      commit(other);
-
-      assertEquals(0, executor.availableAdmissions(), "the flushes of the idle writers are theirs");
-      for (int writer = 0; writer < idle.size(); writer++) {
-        idle.get(writer).commit();
-        FlushSerializerFailureTest.assertValues(sessions.get(writer), FIRST_FLUSH_VALUES);
-      }
-    } finally {
-      for (final AutoCloseable resource : open) {
-        resource.close();
-      }
-    }
-  }
-
-  /**
-   * Every thread of the pool stands still in the flush of another writer, and every place is taken. A
-   * writer waits for the stall time, and then it writes its flushes itself and does not fail.
-   */
-  @Test
-  void aWriterCommitsBehindThreadsThatStandStillWithEveryPlaceTaken(@TempDir final Path root) throws Exception {
-    final List<Boolean> writtenByThePool = commitWithEveryPlaceTaken(root, "500", _ -> {
-    });
-    assertFalse(writtenByThePool.isEmpty());
-    assertFalse(writtenByThePool.contains(true), "no thread of the pool was free");
-  }
-
-  /**
-   * While a thread of the pool advances, a writer without a place waits for one and adds no thread.
-   */
-  @Test
-  void aWriterWithoutAPlaceLeavesItsFlushToThreadsThatAdvance(@TempDir final Path root) throws Exception {
-    final List<Boolean> writtenByThePool = commitWithEveryPlaceTaken(root, "600", release -> {
-      for (int step = 0; step < 15; step++) {
-        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100L));
-        executor.signalProgress();
-      }
-      release.countDown();
-    });
-    assertFalse(writtenByThePool.isEmpty());
-    assertFalse(writtenByThePool.contains(false), "the writer wrote a flush that only waited for a place");
-  }
-
-  /**
-   * Commits with flushes while every thread of the pool is at work for somebody else and every place
-   * is taken.
-   *
-   * @param meanwhile runs on a thread of its own; counting down ends the other work
-   * @return for each flush whether a thread of the pool wrote it
-   */
-  private List<Boolean> commitWithEveryPlaceTaken(final Path root, final String stallTime,
-      final Consumer<CountDownLatch> meanwhile) throws Exception {
-    final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
-    final List<Boolean> writtenByThePool = new CopyOnWriteArrayList<>();
-    final CountDownLatch release = new CountDownLatch(1);
-    System.setProperty(STALL_TIME, stallTime);
-    try (final var database = FaultedStore.open(store, Flavor.JSON);
-        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
-      for (int place = 0; place < admissions; place++) {
-        occupyAPlace(() -> awaitUninterrupted(release));
-      }
-      NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
-        if ("write".equals(site)) {
-          writtenByThePool.add(NodeStorageEngineWriter.isSnapshotAppendWorkerThread());
-        }
-      };
-      final Thread other = new Thread(() -> meanwhile.accept(release), "other-writers");
-      other.setDaemon(true);
-      other.start();
-      try (final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
-        FlushSerializerFailureTest.insert(writer, LOST_VALUES);
-        writer.commit();
-      }
-      FlushSerializerFailureTest.assertValues(session, LOST_VALUES);
-    } finally {
-      NodeStorageEngineWriter.asyncFlushFaultHook = null;
-      release.countDown();
-      System.clearProperty(STALL_TIME);
-    }
-    return writtenByThePool;
   }
 
   /**
@@ -379,6 +270,199 @@ final class FlushWriterThreadLossTest {
   }
 
   /**
+   * Idle writers keep the places of their lost flushes until they go on. Another writer needs none of
+   * them, whether the pool has lost its threads for good or has new ones.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aWriterDoesNotFailForThePlacesOfLostFlushes(final boolean poolRecovers, @TempDir final Path root)
+      throws Exception {
+    final Path healthyStore = create(Files.createDirectory(root.resolve("healthy")), VersioningType.SLIDING_SNAPSHOT);
+    final List<AutoCloseable> open = new ArrayList<>();
+    final List<JsonResourceSession> idleSessions = new ArrayList<>();
+    final List<JsonNodeTrx> idle = new ArrayList<>();
+    replaceThreads("every-one-dies");
+    try {
+      while (executor.availableAdmissions() > 0) {
+        final Path store =
+            create(Files.createDirectory(root.resolve("idle-" + idle.size())), VersioningType.SLIDING_SNAPSHOT);
+        final var database = FaultedStore.open(store, Flavor.JSON);
+        open.add(database);
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE);
+        open.add(session);
+        idleSessions.add(session);
+        final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
+        open.add(writer);
+        idle.add(writer);
+        FlushSerializerFailureTest.insert(writer, FIRST_FLUSH_VALUES);
+      }
+      assertEquals(admissions, idle.size(), "each idle writer holds one place");
+      if (poolRecovers) {
+        executor.getQueue().clear();
+        replaceThreads(healthy);
+      }
+      try (final var database = FaultedStore.open(healthyStore, Flavor.JSON);
+          final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+        commit(session);
+      }
+      assertEquals(0, executor.availableAdmissions(), "the idle writers still have their places");
+      for (int i = 0; i < idle.size(); i++) {
+        idle.get(i).commit();
+        FlushSerializerFailureTest.assertValues(idleSessions.get(i), FIRST_FLUSH_VALUES);
+      }
+    } finally {
+      for (final AutoCloseable resource : open.reversed()) {
+        resource.close();
+      }
+    }
+  }
+
+  /**
+   * Every place is taken by threads at work that stand still and by the work behind them. The writer
+   * waits the stall time for one, since the pool may go on, and then writes its flush itself.
+   */
+  @Test
+  void aWriterWithoutAPlaceOutlastsThreadsThatStandStill(@TempDir final Path root) throws Exception {
+    final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
+    final long stallMillis = 700L;
+    final List<Boolean> writtenByThePool = new CopyOnWriteArrayList<>();
+    final CountDownLatch release = new CountDownLatch(1);
+    System.setProperty(STALL_TIME, Long.toString(stallMillis));
+    try (final var database = FaultedStore.open(store, Flavor.JSON);
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+      occupyThePool(admissions, release);
+      NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
+        if ("write".equals(site)) {
+          writtenByThePool.add(NodeStorageEngineWriter.isSnapshotAppendWorkerThread());
+        }
+      };
+      final long start = System.nanoTime();
+      try (final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        FlushSerializerFailureTest.insert(writer, FIRST_FLUSH_VALUES);
+        writer.commit();
+      }
+      assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(stallMillis),
+          "the writer took the place of threads that were at work");
+      assertEquals(List.of(false), writtenByThePool);
+      FlushSerializerFailureTest.assertValues(session, FIRST_FLUSH_VALUES);
+    } finally {
+      System.clearProperty(STALL_TIME);
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+      release.countDown();
+      awaitEveryPlace();
+    }
+  }
+
+  /**
+   * A failure in a flush that its writer writes itself ends the transaction as one in the pool does.
+   */
+  @Test
+  void aFailedFlushWithoutAPlaceIsReported(@TempDir final Path root) throws Exception {
+    final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
+    for (int i = 0; i < admissions; i++) {
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5L)));
+    }
+    final IllegalStateException injected = new IllegalStateException("injected: the write fails");
+    try (final var database = FaultedStore.open(store, Flavor.JSON);
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+      final int before = session.getMostRecentRevisionNumber();
+      NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
+        if ("before-flush".equals(site)) {
+          throw injected;
+        }
+      };
+      final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
+      Throwable reported = assertThrows(RuntimeException.class, () -> {
+        FlushSerializerFailureTest.insert(writer, LOST_VALUES);
+        writer.commit();
+      });
+      while (reported.getCause() != null) {
+        reported = reported.getCause();
+      }
+      assertSame(injected, reported);
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+      writer.rollback();
+      writer.close();
+      assertEquals(before, session.getMostRecentRevisionNumber(), "nothing was committed");
+      FlushSerializerFailureTest.assertValues(session, 0);
+      commit(session);
+    } finally {
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+      for (int i = 0; i < admissions; i++) {
+        executor.releaseUnassignedAdmission();
+      }
+    }
+  }
+
+  /**
+   * The places are shared, so a writer that fails to start its flush leaves none taken. Here its task
+   * has one already, which nothing but a fault of the writer itself can bring about.
+   */
+  @Test
+  void aFlushThatCannotStartLeavesNoPlaceTaken(@TempDir final Path root) throws Exception {
+    final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
+    final AtomicReference<AdmittedSnapshotAppendTask> armed = new AtomicReference<>();
+    NodeStorageEngineWriter.asyncFlushFaultHook = (flushing, site) -> {
+      if ("prepare".equals(site) && armed.get() == null) {
+        armed.set(taskOf(flushing));
+        armed.get().armAdmission();
+      }
+    };
+    try (final var database = FaultedStore.open(store, Flavor.JSON);
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+      final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
+      assertThrows(RuntimeException.class, () -> FlushSerializerFailureTest.insert(writer, LOST_VALUES));
+      assertTrue(armed.get().releaseAdmission(), "the place that the task had is its own still");
+      assertEquals(admissions, executor.availableAdmissions());
+      writer.rollback();
+      writer.close();
+      commit(session);
+    } finally {
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+      while (executor.availableAdmissions() < admissions) {
+        executor.releaseUnassignedAdmission();
+      }
+    }
+  }
+
+  private static AdmittedSnapshotAppendTask taskOf(final NodeStorageEngineWriter writer) {
+    try {
+      final Field field = NodeStorageEngineWriter.class.getDeclaredField("asyncSnapshotWriteTask");
+      field.setAccessible(true);
+      return (AdmittedSnapshotAppendTask) field.get(writer);
+    } catch (final ReflectiveOperationException absent) {
+      throw new IllegalStateException(absent);
+    }
+  }
+
+  /**
+   * Gives every thread of the pool work that lasts until {@code release}, and queues the rest of it.
+   */
+  private void occupyThePool(final int tasks, final CountDownLatch release) throws InterruptedException {
+    final CountDownLatch busy = new CountDownLatch(threads);
+    for (int i = 0; i < tasks; i++) {
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5L)));
+      final var work = new AdmittedSnapshotAppendTask() {
+        @Override
+        public void run() {
+          busy.countDown();
+          awaitUninterrupted(release);
+        }
+      };
+      work.armAdmission();
+      executor.execute(work);
+    }
+    assertTrue(busy.await(10L, TimeUnit.SECONDS));
+  }
+
+  private void awaitEveryPlace() {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L);
+    while (executor.availableAdmissions() < admissions && System.nanoTime() < deadline) {
+      LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1L));
+    }
+  }
+
+  /**
    * Commits with flushes while every thread of the pool is at work for somebody else.
    *
    * @param whenTheFirstFlushWaits told when the first flush is in the queue; counting down ends the
@@ -390,16 +474,9 @@ final class FlushWriterThreadLossTest {
     final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
     final List<Boolean> writtenByThePool = new CopyOnWriteArrayList<>();
     final CountDownLatch release = new CountDownLatch(1);
-    final CountDownLatch busy = new CountDownLatch(threads);
     try (final var database = FaultedStore.open(store, Flavor.JSON);
         final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
-      for (int thread = 0; thread < threads; thread++) {
-        occupyAPlace(() -> {
-          busy.countDown();
-          awaitUninterrupted(release);
-        });
-      }
-      assertTrue(busy.await(10L, TimeUnit.SECONDS));
+      occupyThePool(threads, release);
       NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
         if ("write".equals(site)) {
           writtenByThePool.add(NodeStorageEngineWriter.isSnapshotAppendWorkerThread());
@@ -417,19 +494,6 @@ final class FlushWriterThreadLossTest {
       release.countDown();
     }
     return writtenByThePool;
-  }
-
-  /** Gives the pool work of somebody else. */
-  private void occupyAPlace(final Runnable work) throws InterruptedException {
-    assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5L)));
-    final var task = new AdmittedSnapshotAppendTask() {
-      @Override
-      public void run() {
-        work.run();
-      }
-    };
-    task.armAdmission();
-    executor.execute(task);
   }
 
   private static void awaitUninterrupted(final CountDownLatch latch) {

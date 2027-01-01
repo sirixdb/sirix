@@ -3,7 +3,7 @@
 (* serializers, with threads that fail to start or die, and rollback or close afterwards.            *)
 (* Code: NodeStorageEngineWriter (startAsyncFlushOwned, cancelEnqueuedAsyncSnapshotWrite,            *)
 (* executeSnapshotWrite, serializeSnapshotWindowAsync, acquireFlushPermitUntilProgressStalls,        *)
-(* writeUnstartedSnapshot, awaitCurrentAsyncFlush, rollback, close), AbstractResourceSession.closeWriteTransaction.          *)
+(* writeAbandonedSnapshot, awaitCurrentAsyncFlush, rollback, close), AbstractResourceSession.closeWriteTransaction.          *)
 EXTENDS Integers, TLC
 
 CONSTANTS

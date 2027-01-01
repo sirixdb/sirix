@@ -2,27 +2,26 @@ package io.sirix.access.trx.page;
 
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@Verifies("TXN-708")
 final class SnapshotAppendBackpressureTest {
 
   /**
@@ -31,9 +30,6 @@ final class SnapshotAppendBackpressureTest {
    * ignored the progress would return that much sooner than the assertion allows.
    */
   private static final long PROGRESS_DELAY_MILLIS = 150L;
-
-  /** More than any writer waits here. */
-  private static final long WAIT_NANOS = TimeUnit.SECONDS.toNanos(30);
 
   @Test
   void aSaturatedAppendExecutorBackpressuresWithoutCallerExecution() throws Exception {
@@ -155,89 +151,126 @@ final class SnapshotAppendBackpressureTest {
     }
   }
 
-  /**
-   * Every place is taken and no thread of the pool works: as many writers as the pool has threads go
-   * on without a place.
-   */
-  @ParameterizedTest
-  @ValueSource(ints = {1, 2})
-  void writersWithoutAPlaceGoOnInTheNumberOfThreadsOfThePool(final int parallelism) throws Exception {
-    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
-        NodeStorageEngineWriter.createSnapshotAppendExecutor(parallelism, 1);
-    final long stallTimeoutNanos = TimeUnit.SECONDS.toNanos(60);
-    try (final ExecutorService next = Executors.newSingleThreadExecutor()) {
-      while (executor.availableAdmissions() > 0) {
-        assertTrue(executor.acquireAdmissionUntilProgressStalls(stallTimeoutNanos));
-      }
-      for (int writer = 0; writer < parallelism; writer++) {
-        assertFalse(executor.acquireAdmissionUntilProgressStalls(stallTimeoutNanos));
-      }
-      final Future<Boolean> waiting =
-          next.submit(() -> executor.acquireAdmissionUntilProgressStalls(stallTimeoutNanos));
-      try {
-        assertThrows(TimeoutException.class, () -> waiting.get(1, TimeUnit.SECONDS), "one writer more than threads");
-      } finally {
-        executor.releaseTurnWithoutPlace();
-      }
-      assertFalse(waiting.get(10, TimeUnit.SECONDS));
-    } finally {
-      executor.shutdownNow();
-    }
-  }
-
-  /**
-   * A place that is free goes to the writer that asks, also when another one goes on without a place.
-   */
+  /** Places that were taken and never handed to the pool stand for those of lost flushes. */
   @Test
-  void aFreePlaceIsTakenBeforeAWriterGoesOnWithout() throws Exception {
+  @Verifies("TXN-708")
+  void placesThatNoThreadGivesBackAreNotWaitedFor() throws Exception {
     final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
         NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
     try {
-      assertTrue(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
-      assertTrue(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
-      assertFalse(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
-      executor.releaseUnassignedAdmission();
-      assertTrue(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      final long start = System.nanoTime();
+      assertFalse(executor.acquireAdmissionUntilProgressStalls(TimeUnit.MINUTES.toNanos(2)));
+      final long elapsed = System.nanoTime() - start;
+      assertTrue(elapsed >= TimeUnit.MILLISECONDS.toNanos(95), "one look does not tell a lost thread from a slow one");
+      assertTrue(elapsed < TimeUnit.SECONDS.toNanos(30), "waited " + TimeUnit.NANOSECONDS.toMillis(elapsed) + " ms");
+      assertEquals(0, executor.availableAdmissions(), "the places belong to the others still");
     } finally {
       executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
     }
   }
 
   /**
-   * Behind a thread that works, the places go to the writers in the order in which they came. Each
-   * round frees a place 200 milliseconds after the first writer came and 100 after the second. The
-   * machine may stop a writer at a bad moment, so a few rounds may end otherwise.
+   * A writer that finds the places taken and no thread at work looks again 50 milliseconds later, and
+   * then writes its flush itself. Every flush pays for these waits as long as the places are lost.
+   * The test counts the waits that the writer asks for, not the time that they take.
    */
   @Test
-  void placesGoToTheWritersInTheirOrder() throws Exception {
+  @Verifies("TXN-708")
+  void anIdlePoolIsLookedAtAgainAfterFiftyMilliseconds() throws Exception {
     final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
         NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
-    final CountDownLatch release = new CountDownLatch(1);
-    int inOrder = 0;
-    try (final ExecutorService writers = Executors.newFixedThreadPool(2)) {
-      submit(executor, task(() -> await(release)));
-      assertTrue(executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
-      for (int round = 0; round < 20; round++) {
-        final Future<Boolean> first = writers.submit(() -> executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
-        Thread.sleep(100L);
-        final Future<Boolean> second = writers.submit(() -> executor.acquireAdmissionUntilProgressStalls(WAIT_NANOS));
-        Thread.sleep(100L);
-        executor.releaseUnassignedAdmission();
-        while (!first.isDone() && !second.isDone()) {
-          Thread.onSpinWait();
+    final List<Long> waits = new ArrayList<>();
+    try {
+      final Field places = NodeStorageEngineWriter.SnapshotAppendExecutor.class.getDeclaredField("admissions");
+      places.setAccessible(true);
+      places.set(executor, new Semaphore(0, true) {
+        @Override
+        public boolean tryAcquire(final long timeout, final TimeUnit unit) {
+          waits.add(unit.toMillis(timeout));
+          return false;
         }
-        if (first.isDone()) {
-          inOrder++;
-        }
-        executor.releaseUnassignedAdmission();
-        assertTrue(first.get(10, TimeUnit.SECONDS));
-        assertTrue(second.get(10, TimeUnit.SECONDS));
-      }
+      });
+      assertFalse(executor.acquireAdmissionUntilProgressStalls(TimeUnit.MINUTES.toNanos(2)));
+      assertEquals(List.of(50L, 50L), waits);
     } finally {
-      release.countDown();
       executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
     }
-    assertTrue(inOrder >= 16, "rounds in which the first writer got the place, of 20: " + inOrder);
+  }
+
+  /**
+   * A pool that finishes short tasks is at work, though a look finds none running. The machine may
+   * stop the thread that submits them for longer than two looks, so one of ten rounds has to succeed.
+   */
+  @Test
+  @Verifies("TXN-708")
+  void aPoolThatFinishesTasksBetweenTheLooksIsWaitedFor() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      boolean acquired = false;
+      for (int round = 0; round < 10 && !acquired; round++) {
+        final Thread others = new Thread(() -> {
+          for (int i = 0; i < 30; i++) {
+            final TestTask task = task(() -> {
+            });
+            // The place of this task is one of the two; it is given back below.
+            task.armAdmission();
+            task.keepsAdmission = true;
+            executor.execute(task);
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+          }
+          executor.releaseUnassignedAdmission();
+        }, "snapshot-append-others");
+        others.start();
+        acquired = executor.acquireAdmissionUntilProgressStalls(TimeUnit.MINUTES.toNanos(2));
+        others.join(10_000L);
+        if (!acquired) {
+          assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+        }
+      }
+      assertTrue(acquired, "given up while the pool finished one task after the other");
+    } finally {
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  @Verifies("TXN-708")
+  void aTaskWithoutAPlaceRunsOnItsCaller() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      final AtomicReference<Thread> executionThread = new AtomicReference<>();
+      executor.execute(task(() -> executionThread.set(Thread.currentThread())));
+      assertSame(Thread.currentThread(), executionThread.get());
+      assertEquals(2, executor.availableAdmissions());
+      executor.shutdown();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+      assertEquals(0L, executor.getCompletedTaskCount(), "the pool never saw it");
+    } finally {
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  void aStallTimeIsPositive() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      assertThrows(IllegalArgumentException.class, () -> executor.acquireAdmissionUntilProgressStalls(0L));
+      assertEquals(2, executor.availableAdmissions());
+    } finally {
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
   }
 
   @Test
@@ -419,8 +452,15 @@ final class SnapshotAppendBackpressureTest {
   private static class TestTask extends NodeStorageEngineWriter.AdmittedSnapshotAppendTask {
     private final Runnable action;
 
+    private boolean keepsAdmission;
+
     private TestTask(final Runnable action) {
       this.action = action;
+    }
+
+    @Override
+    boolean executorReleasesAdmission() {
+      return !keepsAdmission;
     }
 
     @Override
