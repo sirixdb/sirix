@@ -137,9 +137,9 @@ public final class FMSEImport {
 
   /**
    * Compares an XML document with the newest revision of {@code target} and commits the edits that
-   * turn one into the other as exactly one revision. If that fails, nothing is committed and no write
-   * transaction stays open. The call fails only if the revision is not stored or its commit has an
-   * unknown outcome (JAPI-310, rule 6).
+   * turn one into the other as exactly one revision. No write transaction stays open after a failure.
+   * The call fails only if the revision is not stored or its commit has an unknown outcome (JAPI-310,
+   * rule 6); an unknown outcome does not prove that nothing was committed.
    *
    * @param target the session of the resource; stays open
    * @param document the new document; stays open
