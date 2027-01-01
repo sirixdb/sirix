@@ -95,6 +95,51 @@ final class OverflowDescriptorsOfAPageTest {
     }
   }
 
+  @Test
+  @DisplayName("a cursor that stands on a neighbour goes to the member with the long value")
+  void aCursorGoesToALongValue() {
+    final Path file = directory.resolve("cursor");
+    final String text = "y".repeat(200_000);
+    final BigInteger digits = BigInteger.ONE.shiftLeft(1_000_000);
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(file)));
+    try (var database = Databases.openJsonDatabase(file)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("r").build()));
+      try (var session = database.beginResourceSession("r")) {
+        final long small;
+        final long longText;
+        final long longNumber;
+        try (var writer = session.beginNodeTrx()) {
+          writer.insertObjectAsFirstChild();
+          final long object = writer.getNodeKey();
+          writer.insertObjectRecordAsFirstChild("digits", new NumberValue(digits));
+          longNumber = writer.getNodeKey();
+          writer.moveTo(object);
+          writer.insertObjectRecordAsFirstChild("long", new StringValue(text));
+          longText = writer.getNodeKey();
+          writer.moveTo(object);
+          writer.insertObjectRecordAsFirstChild("small", new StringValue("s"));
+          small = writer.getNodeKey();
+          writer.commit();
+        }
+        try (var reader = session.beginNodeReadOnlyTrx()) {
+          for (int round = 0; round < 2; round++) {
+            assertTrue(reader.moveTo(small));
+            assertEquals("s", reader.getValue());
+            assertTrue(reader.moveTo(longText));
+            assertEquals(longText, reader.getNodeKey());
+            assertEquals("long", reader.getName().getLocalName());
+            assertEquals(text, reader.getValue());
+            assertTrue(reader.moveTo(small));
+            assertEquals(small, reader.getNodeKey());
+            assertTrue(reader.moveTo(longNumber));
+            assertEquals(longNumber, reader.getNodeKey());
+            assertEquals(digits, reader.getNumberValue());
+          }
+        }
+      }
+    }
+  }
+
   private static Number number(final int i) {
     return switch (i % 5) {
       case 0 -> i;

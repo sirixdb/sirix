@@ -4348,3 +4348,29 @@ kind = "equivalent"
 checked_at = "896fd097b765fea985187ad8df20174f416776d6"
 justification = """The line is `return false`. Because of the finally block the compiler keeps the constant in a local variable, so PIT
 does not see that it replaces false with false."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.SharedTrxKey"
+method = "hashCode"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [11]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "e953038188a8122cad8053878b9b463460366146"
+justification = """A hash has to be the same for equal keys and to spread different ones. With the revision subtracted
+instead of added both hold as before: the values are those of the addition mirrored, so as many keys share each
+of them. SharedTrxKeyTest bounds that number."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.SharedTrxKey"
+method = "hashCode"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [15]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "e953038188a8122cad8053878b9b463460366146"
+justification = """A hash has to be the same for equal keys and to spread different ones. With the identity of the history subtracted
+instead of added both hold as before: the values are those of the addition mirrored, so as many keys share each
+of them. SharedTrxKeyTest bounds that number."""

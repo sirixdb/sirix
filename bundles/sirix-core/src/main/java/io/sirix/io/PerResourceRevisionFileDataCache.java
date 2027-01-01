@@ -5,6 +5,8 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Policy;
 import com.github.benmanes.caffeine.cache.stats.CacheStats;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -154,6 +156,13 @@ public final class PerResourceRevisionFileDataCache implements AsyncCache<Intege
 
   private final class PerResourceAsMapView
       extends AbstractForwardingConcurrentMap<Integer, CompletableFuture<RevisionFileData>> {
+
+    @Override
+    public @Nullable CompletableFuture<RevisionFileData> get(final Object key) {
+      return key instanceof final Integer revision
+          ? global.asMap().get(keyOf(revision))
+          : null;
+    }
 
     @Override
     public boolean isEmpty() {
@@ -316,11 +325,6 @@ public final class PerResourceRevisionFileDataCache implements AsyncCache<Intege
    * sites — we do not mutate it.
    */
   private abstract static class AbstractForwardingConcurrentMap<K, V> implements ConcurrentMap<K, V> {
-
-    @Override
-    public V get(Object key) {
-      return null;
-    }
 
     @Override
     public boolean containsKey(Object key) {
