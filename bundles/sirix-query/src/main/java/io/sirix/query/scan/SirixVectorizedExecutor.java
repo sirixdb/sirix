@@ -1835,8 +1835,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   /**
    * Read with one transaction what a query over a committed revision asks before its first answer:
-   * the scopes and the name keys of all compared fields, whether the root is an array, and the
-   * names that an object may have twice.
+   * the scopes and the name keys of all compared fields, whether the root is an array, and the names
+   * that an object may have twice.
    */
   private void readComparedShapes(final String[] sourcePath, final PredicateNode whole) {
     final LinkedHashSet<String> fields = new LinkedHashSet<>();
