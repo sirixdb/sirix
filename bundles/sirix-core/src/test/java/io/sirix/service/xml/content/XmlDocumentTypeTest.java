@@ -104,7 +104,11 @@ final class XmlDocumentTypeTest {
         try (final XmlNodeTrx writer = session.beginNodeTrx()) {
           writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<other/>"));
         }
-        new FMSEImport().importNewVersion(session, document, null, options);
+        final FMSEImport load = new FMSEImport();
+        assertEquals(2, load.importNewVersion(session, document, null, options), "the revision of the document");
+        if (options.equals(XmlLoadOptions.DEFAULT)) {
+          assertEquals(3, load.importNewVersion(session, document, null), "without options");
+        }
       }
     }
   }
