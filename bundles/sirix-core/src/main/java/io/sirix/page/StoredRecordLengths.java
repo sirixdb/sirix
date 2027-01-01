@@ -28,6 +28,15 @@ final class StoredRecordLengths {
   private static final byte NUMBER = 2;
   private static final byte KEYS = 3;
 
+  /**
+   * What tells a usual payload, see {@link #unusual}: bits of its first two bytes, and above them bits of
+   * the number of bytes that follow.
+   */
+  private static final long VALUE_BITS = 0xFF00L << 16 | (long) ~0x3F << 32;
+  private static final long KEYS_BITS = 0xFFFFL << 16 | (long) ~0 << 32;
+  private static final long ENDS_BEFORE_IT_STARTS = Long.MIN_VALUE;
+  private static final long NUMBER_BITS = ENDS_BEFORE_IT_STARTS | (long) NumberTypeTag.BIG_INTEGER << 16;
+
   /** Nine groups of seven bits stay below the sign of a long. */
   private static final int MAX_VARINT_BYTES = 9;
 
@@ -111,91 +120,132 @@ final class StoredRecordLengths {
   }
 
   /**
-   * Check the records without DeweyIDs that a decode has just put together, one behind the other. The
-   * arrays of the decode say where each one is, so this takes one load of the page for a record.
+   * What the check compares in each record of a template.
+   *
+   * @param templates the templates of the page: kind, number of offsets, offsets; that number is the one
+   *        of the kind
+   * @param template where the template starts
+   * @return the offset of the payload in the record, and
+   *         above it the bits that {@link #unusual} looks at
+   */
+  static long plan(final byte[] templates, final int template) {
+    final int kindId = templates[template] & 0xFF;
+    final byte form = FORM[kindId];
+    if (form == NOTHING) {
+      return ENDS_BEFORE_IT_STARTS;
+    }
+    final int payload = FIELDS[kindId] + (templates[template + 2 + PAYLOAD[kindId]] & 0xFF);
+    return payload | (form == VALUE
+        ? VALUE_BITS
+        : form == KEYS
+            ? KEYS_BITS
+            : NUMBER_BITS);
+  }
+
+  /**
+   * Check the records that a decode has just put together, one behind the other. The arrays of the decode
+   * say where each one is, so this takes one load of the page for a record, and one more for a DeweyID.
    *
    * @param page the page with its directory and these records
    * @param firstBase the offset of the first of them in {@code page}
-   * @param templates the templates of the page: kind, number of offsets, offsets
-   * @param templateOffsets where each template starts
+   * @param plans the {@link #plan} of each template of the page
    * @param templateIds the template of each record, by rank
    * @param lengths the bytes of each record in the page, by rank
    * @param from the rank of the first record
    * @param to the rank behind the last one
+   * @param deweyIds whether a DeweyID and its length follow each record
    * @param pageKey the key of the page, for the refusal
-   * @return the number of records that needed more than the one load
+   * @return the number of records that needed the full check
    * @throws SirixIOException if a length goes beyond its record
    */
-  static int requireInDecoded(final MemorySegment page, final long firstBase, final byte[] templates,
-      final int[] templateOffsets, final byte[] templateIds, final int[] lengths, final int from, final int to,
+  static int requireInDecoded(final MemorySegment page, final long firstBase, final long[] plans,
+      final byte[] templateIds, final int[] lengths, final int from, final int to, final boolean deweyIds,
       final long pageKey) {
     final long lastWord = page.byteSize() - Long.BYTES;
     long end = firstBase;
     int longer = 0;
     for (int entry = from; entry < to; entry++) {
-      final long base = end;
+      final long plan = plans[templateIds[entry] & 0xFF];
+      final long payload = end + (plan & 0xFFFF);
       end += lengths[entry];
-      final int template = templateOffsets[templateIds[entry] & 0xFF];
-      final int kindId = templates[template] & 0xFF;
-      final byte form = FORM[kindId];
-      if (form == NOTHING) {
-        continue;
+      if (payload <= lastWord) {
+        final long word = page.get(LE.LONG, payload);
+        int rest = (int) (end - payload) - 2;
+        if (deweyIds) {
+          rest -= PageLayout.DEWEY_ID_TRAILER_SIZE + Short.toUnsignedInt(
+              page.get(ValueLayout.JAVA_SHORT_UNALIGNED, end - PageLayout.DEWEY_ID_TRAILER_SIZE));
+        }
+        if (!unusual(word, rest, plan) || fit(word, rest, plan)) {
+          continue;
+        }
       }
-      final long payload = base + FIELDS[kindId] + (templates[template + 2 + PAYLOAD[kindId]] & 0xFF);
-      if (payload >= end || payload > lastWord
-          || !fits(page.get(LE.LONG, payload), (int) (end - payload), form)) {
-        longer++;
-        requireInRecord(page, base, (int) (end - base), kindId, false,
-            (pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotOfRank(page, entry));
-      }
+      longer++;
+      requireInSlot(page, slotOfRank(page, entry), deweyIds, pageKey);
     }
     return longer;
-  }
-
-  /**
-   * Whether a payload is intact, by its first eight bytes. They answer it for nearly every record.
-   *
-   * @param word the first eight bytes, and what follows a shorter payload
-   * @param bytes the length of the payload, at least 1
-   * @param form what the payload starts with
-   * @return false if the payload needs the full check
-   */
-  private static boolean fits(final long word, final int bytes, final byte form) {
-    if (form == VALUE) {
-      // A flag, then the length as a zigzag number: an even one is not negative.
-      if ((word & 0x8000) == 0) {
-        return (word & 0x100) == 0 && 2 + ((int) (word >>> 9) & 0x3F) <= bytes;
-      }
-      return (word & 0x80_0100) == 0 && 3 + (((int) (word >>> 9) & 0x3F) | ((int) (word >>> 10) & 0x1FC0)) <= bytes;
-    }
-    if (form == NUMBER) {
-      final int tag = (int) word & 0xFF;
-      return (tag != NumberTypeTag.BIG_INTEGER && tag != NumberTypeTag.BIG_DECIMAL)
-          || ((word & 0x8000) == 0 && 2 + ((int) (word >>> 8) & 0x7F) <= bytes);
-    }
-    if (bytes > Long.BYTES) {
-      return false;
-    }
-    // A list of attributes and an empty one of namespaces: as many numbers end here as the two have.
-    final int unused = (Long.BYTES - bytes) << 3;
-    final long keys = word << unused;
-    return (word & 0x81) == 0 && keys >>> 56 == 0
-        && Long.bitCount(~keys & 0x8080_8080_8080_8080L & (-1L << unused)) == (((int) word >>> 1) & 0x3F) + 2;
   }
 
   /** The slot of a record by its rank. */
   private static int slotOfRank(final MemorySegment page, final int rank) {
     int index = 0;
-    int before = 0;
+    int within = rank;
     long word = PageLayout.getBitmapWord(page, 0);
-    for (int records = Long.bitCount(word); before + records <= rank; records = Long.bitCount(word)) {
-      before += records;
+    for (int records = Long.bitCount(word); within >= records; records = Long.bitCount(word)) {
+      within -= records;
       word = PageLayout.getBitmapWord(page, ++index);
     }
-    for (; before < rank; before++) {
-      word &= word - 1;
+    return (index << 6) + Long.numberOfTrailingZeros(Long.expand(1L << within, word));
+  }
+
+  /**
+   * Whether a payload is anything but the usual one: a value of fewer than 64 bytes that ends where its
+   * record ends, an element without attributes and namespaces, a number without a length.
+   *
+   * @param word the first eight bytes of the payload, and what follows a shorter one
+   * @param rest the bytes of the payload behind the first two
+   * @param plan the plan of the record's template
+   * @return false if each length of the payload is right
+   */
+  static boolean unusual(final long word, final int rest, final long plan) {
+    // A value of n bytes has the zigzag number 2 * n as its second byte, a list of no keys has 0.
+    return ((((int) word ^ (rest << 9)) & ((int) plan >>> 16)) | (rest & (int) (plan >>> 32))) != 0;
+  }
+
+  /**
+   * Whether the lengths of a payload stay inside its record, by its first eight bytes.
+   *
+   * @param word the first eight bytes of the payload, and what follows a shorter one
+   * @param rest the bytes of the payload behind the first two
+   * @param plan the plan of the record's template
+   * @return false if the record needs the full check
+   */
+  static boolean fit(final long word, final int rest, final long plan) {
+    final long bits = plan & ~0xFFFFL;
+    if (bits == VALUE_BITS) {
+      // A flag, then the length as a zigzag number: an even one is not negative.
+      if ((word & 0x8000) == 0) {
+        return (word & 0x100) == 0 && ((int) (word >>> 9) & 0x3F) <= rest;
+      }
+      return (word & 0x80_0100) == 0 && (((int) (word >>> 9) & 0x3F) | ((int) (word >>> 10) & 0x1FC0)) < rest;
     }
-    return (index << 6) + Long.numberOfTrailingZeros(word);
+    if (bits == NUMBER_BITS) {
+      final int tag = (int) word & 0xFF;
+      return tag != NumberTypeTag.BIG_INTEGER && tag != NumberTypeTag.BIG_DECIMAL
+          ? rest >= -1
+          : (word & 0x8000) == 0 && ((int) (word >>> 8) & 0x7F) <= rest;
+    }
+    if (bits == ENDS_BEFORE_IT_STARTS) {
+      return rest >= -2;
+    }
+    if (rest < 0 || rest > Long.BYTES - 2) {
+      return false;
+    }
+    // A list of attributes and an empty one of namespaces: as many numbers end here as the two have.
+    final int unused = (Long.BYTES - 2 - rest) << 3;
+    final long keys = word << unused;
+    // The last byte is the empty list only if the byte in front of it does not go on into it.
+    return (word & 0x81) == 0 && keys >>> 55 == 0
+        && Long.bitCount(~keys & 0x8080_8080_8080_8080L & (-1L << unused)) == (((int) word >>> 1) & 0x3F) + 2;
   }
 
   /**

@@ -553,13 +553,10 @@ public enum PageKind {
       final byte[] zeroHashBitmap;
       final boolean hashElisionActive;
       final long[] parentKeyValues;
-      final byte[] parentKeyWidths;
       final boolean parentKeyColumnActive;
       final long[] rightSibKeyValues;
-      final byte[] rightSibKeyWidths;
       final boolean rightSibColumnActive;
       final long[] leftSibKeyValues;
-      final byte[] leftSibKeyWidths;
       final boolean leftSibColumnActive;
       final byte[] pathNodeKeyColumnBytes; // raw PathNodeKeyRegion payload (bitmap-indexed)
       final int pathNodeKeyColumnLen; // valid bytes of the payload, which is read into a larger scratch
@@ -613,13 +610,10 @@ public enum PageKind {
           zeroHashBitmap = null;
           hashElisionActive = false;
           parentKeyValues = null;
-          parentKeyWidths = null;
           parentKeyColumnActive = false;
           rightSibKeyValues = null;
-          rightSibKeyWidths = null;
           rightSibColumnActive = false;
           leftSibKeyValues = null;
-          leftSibKeyWidths = null;
           leftSibColumnActive = false;
           pathNodeKeyColumnBytes = null;
           pathNodeKeyColumnLen = 0;
@@ -1011,10 +1005,8 @@ public enum PageKind {
             if (decoded != populatedCount) {
               throw new SirixIOException("parentKey column covers " + decoded + " slots, page has " + populatedCount);
             }
-            parentKeyWidths = SLOT_PARENT_KEY_WIDTH_SCRATCH.get();
           } else {
             parentKeyValues = null;
-            parentKeyWidths = null;
           }
 
           // The two sibling columns, in the order the writer staged them and behind the same length
@@ -1022,21 +1014,17 @@ public enum PageKind {
           // restarts its override walk at slot 0, so a per-slot decode would be quadratic on the page.
           if (rightSibColumnActive) {
             rightSibKeyValues = SLOT_RIGHT_SIB_READ_SCRATCH.get();
-            rightSibKeyWidths = SLOT_RIGHT_SIB_READ_WIDTH_SCRATCH.get();
             blobPos = readStructuralKeyColumn(metadataStaging, blobPos, maxRightSibColBytes, populatedCount,
                 slotNodeKeys, rightSibKeyValues, "right-sibling");
           } else {
             rightSibKeyValues = null;
-            rightSibKeyWidths = null;
           }
           if (leftSibColumnActive) {
             leftSibKeyValues = SLOT_LEFT_SIB_READ_SCRATCH.get();
-            leftSibKeyWidths = SLOT_LEFT_SIB_READ_WIDTH_SCRATCH.get();
             blobPos = readStructuralKeyColumn(metadataStaging, blobPos, maxLeftSibColBytes, populatedCount,
                 slotNodeKeys, leftSibKeyValues, "left-sibling");
           } else {
             leftSibKeyValues = null;
-            leftSibKeyWidths = null;
           }
 
           // Read pathNodeKey column when active. Layout: int length prefix + payload.
@@ -1206,13 +1194,13 @@ public enum PageKind {
           final SlottedPageDecodeState deriver = decodeState;
           deriver.bindTemplates(compactDir, slotTemplateIds, templatePool, templateOffsets, inMemDataLengths);
           deriver.bindHashElision(hashElisionActive, zeroHashBitmap);
-          deriver.bindParentKeyColumn(parentKeyColumnActive, parentKeyValues, parentKeyWidths);
-          deriver.bindSiblingKeyColumns(rightSibColumnActive, rightSibKeyValues, rightSibKeyWidths, leftSibColumnActive,
-              leftSibKeyValues, leftSibKeyWidths);
+          deriver.bindParentKeyColumn(parentKeyColumnActive, parentKeyValues);
+          deriver.bindSiblingKeyColumns(rightSibColumnActive, rightSibKeyValues, leftSibColumnActive, leftSibKeyValues);
           deriver.bindPathNodeKeyColumn(pathNodeKeyColumnActive, pathNodeKeyColumnBytes, pathNodeKeyWidths);
           deriver.bindValueElision(valueElisionActive, valueElidedCount, valueElidedSlots, valueElidedWidths, valueOffs,
               valueWidths);
           deriver.bindNameKeyElision(nameKeyElisionActive, nameKeyElidedWidthsPacked, nameKeyOffs, nameKeyWidths);
+          deriver.planTemplates(templateCount, PageLayout.areDeweyIDsStored(headerBitmapBytes));
           // The lengths themselves are derived once the regions are in hand, a few statements below:
           // an elided slot's heap width is the width of the value its region holds.
           inMemHeapSize = 0;
@@ -1230,13 +1218,10 @@ public enum PageKind {
         zeroHashBitmap = null;
         hashElisionActive = false;
         parentKeyValues = null;
-        parentKeyWidths = null;
         parentKeyColumnActive = false;
         rightSibKeyValues = null;
-        rightSibKeyWidths = null;
         rightSibColumnActive = false;
         leftSibKeyValues = null;
-        leftSibKeyWidths = null;
         leftSibColumnActive = false;
         pathNodeKeyColumnBytes = null;
         pathNodeKeyColumnLen = 0;
@@ -1541,7 +1526,7 @@ public enum PageKind {
         }
         if (!lazyChunks) {
           // The records are complete. A page that is expanded lazily does this for each chunk.
-          if (offsetTableDedup && templateCount > 0 && !PageLayout.areDeweyIDsStored(slottedPage)) {
+          if (offsetTableDedup && templateCount > 0) {
             decodeState.requireLengths(slottedPage, PageLayout.HEAP_START, 0, populatedCount, recordPageKey);
           } else {
             StoredRecordLengths.requireInPage(slottedPage, recordPageKey);
@@ -1651,8 +1636,8 @@ public enum PageKind {
           // region table this page was just given.
           attachLazyChunks(page, slottedPage, recordPageKey, populatedCount, templateCount, templatePoolBytes,
               compactDir, slotTemplateIds, templatePool, templateOffsets, inMemDataLengths, hashElisionActive,
-              zeroHashBitmap, parentKeyColumnActive, parentKeyValues, parentKeyWidths, rightSibColumnActive,
-              rightSibKeyValues, rightSibKeyWidths, leftSibColumnActive, leftSibKeyValues, leftSibKeyWidths,
+              zeroHashBitmap, parentKeyColumnActive, parentKeyValues, rightSibColumnActive, rightSibKeyValues,
+              leftSibColumnActive, leftSibKeyValues,
               pathNodeKeyColumnActive, pathNodeKeyColumnBytes, pathNodeKeyColumnLen, pathNodeKeyWidths,
               valueElisionActive, valueElidedCount, valueElidedSlots, valueElidedTypes, valueElidedWidths,
               valueElidedAbsIdx, valueOffs, valueWidths, nameKeyElisionActive, nameKeyOffs, nameKeyWidths, slotOfEntry,
@@ -1710,9 +1695,8 @@ public enum PageKind {
         final long recordPageKey, final int populatedCount, final int templateCount, final int templatePoolBytes,
         final int[] compactDir, final byte[] slotTemplateIds, final byte[] templatePool, final int[] templateOffsets,
         final int[] inMemDataLengths, final boolean hashElisionActive, final byte[] zeroHashBitmap,
-        final boolean parentKeyColumnActive, final long[] parentKeyValues, final byte[] parentKeyWidths,
-        final boolean rightSibColumnActive, final long[] rightSibKeyValues, final byte[] rightSibKeyWidths,
-        final boolean leftSibColumnActive, final long[] leftSibKeyValues, final byte[] leftSibKeyWidths,
+        final boolean parentKeyColumnActive, final long[] parentKeyValues, final boolean rightSibColumnActive,
+        final long[] rightSibKeyValues, final boolean leftSibColumnActive, final long[] leftSibKeyValues,
         final boolean pathNodeKeyColumnActive, final byte[] pathNodeKeyColumnBytes, final int pathNodeKeyColumnLen,
         final byte[] pathNodeKeyWidths, final boolean valueElisionActive, final int valueElidedCount,
         final short[] valueElidedSlots, final byte[] valueElidedTypes, final int[] valueElidedWidths,
@@ -1728,7 +1712,7 @@ public enum PageKind {
         state = null;
         injector = null;
       } else {
-        state = new SlottedPageDecodeState();
+        state = new SlottedPageDecodeState(templateCount);
         state.bindTemplates(Arrays.copyOf(compactDir, populatedCount), Arrays.copyOf(slotTemplateIds, populatedCount),
             Arrays.copyOf(templatePool, templatePoolBytes), Arrays.copyOf(templateOffsets, templateCount + 1),
             Arrays.copyOf(inMemDataLengths, populatedCount));
@@ -1737,21 +1721,12 @@ public enum PageKind {
             : null);
         state.bindParentKeyColumn(parentKeyColumnActive, parentKeyColumnActive
             ? Arrays.copyOf(parentKeyValues, populatedCount)
-            : null,
-            parentKeyColumnActive
-                ? Arrays.copyOf(parentKeyWidths, populatedCount)
-                : null);
+            : null);
         state.bindSiblingKeyColumns(rightSibColumnActive, rightSibColumnActive
             ? Arrays.copyOf(rightSibKeyValues, populatedCount)
             : null,
-            rightSibColumnActive
-                ? Arrays.copyOf(rightSibKeyWidths, populatedCount)
-                : null,
             leftSibColumnActive, leftSibColumnActive
                 ? Arrays.copyOf(leftSibKeyValues, populatedCount)
-                : null,
-            leftSibColumnActive
-                ? Arrays.copyOf(leftSibKeyWidths, populatedCount)
                 : null);
         state.bindPathNodeKeyColumn(pathNodeKeyColumnActive, pathNodeKeyColumnActive
             ? Arrays.copyOf(pathNodeKeyColumnBytes, pathNodeKeyColumnLen)
@@ -1786,6 +1761,7 @@ public enum PageKind {
         // The packed widths section feeds the length derivation, which is done: expansion never
         // reads it.
         state.bindNameKeyElision(nameKeyElisionActive, null, nkOffs, nkWidths);
+        state.planTemplates(templateCount, PageLayout.areDeweyIDsStored(slottedPage));
         if (nameKeyElisionActive || valueElisionActive) {
           injector = (seg, regions, fromEntry, toEntry, fromSlot, toSlot) -> {
             if (regions == null) {
@@ -8086,17 +8062,9 @@ public enum PageKind {
   private static final ThreadLocal<long[]> SLOT_LEFT_SIB_READ_SCRATCH =
       ThreadLocal.withInitial(() -> new long[PageLayout.SLOT_COUNT]);
 
-  /** Reader-side per-entry right-sibling widths the expansion reinjects. */
-  private static final ThreadLocal<byte[]> SLOT_RIGHT_SIB_READ_WIDTH_SCRATCH =
-      ThreadLocal.withInitial(() -> new byte[PageLayout.SLOT_COUNT]);
-
   /** Reader-side staging for one {@link StructuralKeyColumnCodec} column's encoded bytes. */
   private static final ThreadLocal<byte[]> STRUCTURAL_COLUMN_READ_SCRATCH =
       ThreadLocal.withInitial(() -> new byte[StructuralKeyColumnCodec.maxEncodedSize(PageLayout.SLOT_COUNT)]);
-
-  /** Reader-side per-entry left-sibling widths the expansion reinjects. */
-  private static final ThreadLocal<byte[]> SLOT_LEFT_SIB_READ_WIDTH_SCRATCH =
-      ThreadLocal.withInitial(() -> new byte[PageLayout.SLOT_COUNT]);
 
   /**
    * A structural column's encode destination, grown to what the codec can need for this page.
@@ -9711,8 +9679,10 @@ public enum PageKind {
    * Shared per-entry in-memory length derivation; see {@link SlottedPageDecodeState}. Bound per page,
    * reused across pages so the derivation itself never allocates.
    */
+  private static final int MAX_TEMPLATES = 1 << Byte.SIZE;
+
   private static final ThreadLocal<SlottedPageDecodeState> SLOTTED_PAGE_DECODE_STATE =
-      ThreadLocal.withInitial(SlottedPageDecodeState::new);
+      ThreadLocal.withInitial(() -> new SlottedPageDecodeState(MAX_TEMPLATES));
 
   /**
    * Body-section staging carrier; see {@link BodySections}. One per writer thread, rebound per page.
@@ -9746,6 +9716,18 @@ public enum PageKind {
     /** Receives each entry's in-memory data length. */
     private int[] inMemDataLengths;
 
+    /**
+     * What the template of a record says about it, once for each template of the page. Two bytes: the
+     * kind. One byte each: the bytes that its offset table and its keys in columns add to a record, then
+     * the widths of its parent, right-sibling, left-sibling and path key where a column holds them.
+     */
+    private final long[] templateShapes;
+    /** One byte each, {@link #NO_FIELD} if the kind has none: where a template's hash and those keys start. */
+    private final long[] templatePlaces;
+    /** What the check of the lengths inside a record compares, see {@link StoredRecordLengths#plan}. */
+    private final long[] lengthPlans;
+    private boolean deweyIdsStored;
+
     private boolean hashElisionActive;
     /** Entry-indexed: bit set when the writer dropped an all-zero hash. */
     private byte[] zeroHashBitmap;
@@ -9753,18 +9735,13 @@ public enum PageKind {
     private boolean parentKeyColumnActive;
     /** Decoded parentKey per entry, re-encoded as a delta against the slot's node key on expansion. */
     private long[] parentKeyValues;
-    /** Receives the parentKey varint width the expansion pass has to reinject. */
-    private byte[] parentKeyWidths;
 
     private boolean rightSibColumnActive;
     /** Decoded right-sibling key per entry, re-encoded as a delta against the node key on expansion. */
     private long[] rightSibKeyValues;
-    /** Receives the right-sibling varint width the expansion pass has to reinject. */
-    private byte[] rightSibKeyWidths;
 
     private boolean leftSibColumnActive;
     private long[] leftSibKeyValues;
-    private byte[] leftSibKeyWidths;
 
     private boolean pathNodeKeyColumnActive;
     /** Raw {@link PathNodeKeyRegion} payload, slot-bitmap indexed. */
@@ -9806,27 +9783,102 @@ public enum PageKind {
       this.inMemDataLengths = inMemDataLengths;
     }
 
+    /** The place of a field that a kind does not have. No field starts so far into a record. */
+    private static final int NO_FIELD = 0xFF;
+
+    SlottedPageDecodeState(final int templates) {
+      templateShapes = new long[templates];
+      templatePlaces = new long[templates];
+      lengthPlans = new long[templates];
+    }
+
+    /**
+     * Derive once for each template what every one of its records would derive again. The columns have to
+     * be bound.
+     *
+     * @param templateCount the number of templates of the page
+     * @param deweyIdsStored whether a DeweyID and its length follow each record
+     * @throws SirixIOException if a template is not one of a record with a field table (FMT-253)
+     */
+    void planTemplates(final int templateCount, final boolean deweyIdsStored) {
+      this.deweyIdsStored = deweyIdsStored;
+      for (int template = 0; template < templateCount; template++) {
+        final int kindId = OffsetTableTemplatePool.templateKindId(templatePool, templateOffsets, template);
+        final int fields = OffsetTableTemplatePool.templateFieldCount(templatePool, templateOffsets, template);
+        requireTemplate(template, kindId, fields);
+        final int parentField = NodeFieldLayout.parentKeyFieldIndexForKind(kindId);
+        final int rightField = NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId);
+        final int leftField = NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId);
+        final int pathField = NodeFieldLayout.pathNodeKeyFieldIndexForKind(kindId);
+        final int parent = parentKeyColumnActive
+            ? structuralKeyWidth(template, fields, parentField)
+            : 0;
+        final int right = rightSibColumnActive
+            ? structuralKeyWidth(template, fields, rightField)
+            : 0;
+        final int left = leftSibColumnActive
+            ? structuralKeyWidth(template, fields, leftField)
+            : 0;
+        final int path = pathNodeKeyColumnActive
+            ? structuralKeyWidth(template, fields, pathField)
+            : 0;
+        final long added = fields - 1L + parent + right + left;
+        templateShapes[template] = kindId | (added & 0xFF) << 16 | (long) parent << 24 | (long) right << 32
+            | (long) left << 40 | (long) path << 48;
+        templatePlaces[template] = place(template, fields, NodeFieldLayout.hashFieldIndexForKind(kindId))
+            | place(template, fields, rightField) << 8 | place(template, fields, leftField) << 16
+            | place(template, fields, pathField) << 24;
+        lengthPlans[template] = StoredRecordLengths.plan(templatePool, templateOffsets[template]);
+      }
+      // No record has this kind, so one that names a template the page does not have is refused.
+      Arrays.fill(templateShapes, templateCount, templateShapes.length, 0xFFFFL);
+    }
+
+    private void requireTemplate(final int template, final int kindId, final int fields) {
+      if (fields == 0 || fields != NodeFieldLayout.fieldCountForKind(kindId)) {
+        throw new SirixIOException("template " + template + " has " + fields + " fields, kind " + kindId + " has "
+            + NodeFieldLayout.fieldCountForKind(kindId));
+      }
+      int before = 0;
+      for (int field = 0; field < fields; field++) {
+        final int offset = OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, template, field);
+        if (offset < before || (field == 0 && offset != 0)) {
+          throw new SirixIOException("template " + template + " of kind " + kindId + " has offset " + offset
+              + " for field " + field + " behind offset " + before);
+        }
+        before = offset;
+      }
+    }
+
+    private long place(final int template, final int fields, final int field) {
+      return field < 0 || field >= fields
+          ? NO_FIELD
+          : OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, template, field);
+    }
+
+    /** Check the lengths inside a run of entries (FMT-246), the first of which starts at {@code firstBase}. */
+    void requireLengths(final MemorySegment slottedPage, final long firstBase, final int from, final int to,
+        final long pageKey) {
+      StoredRecordLengths.requireInDecoded(slottedPage, firstBase, lengthPlans, slotTemplateIds, inMemDataLengths,
+          from, to, deweyIdsStored, pageKey);
+    }
+
     void bindHashElision(final boolean hashElisionActive, final byte[] zeroHashBitmap) {
       this.hashElisionActive = hashElisionActive;
       this.zeroHashBitmap = zeroHashBitmap;
     }
 
-    void bindParentKeyColumn(final boolean parentKeyColumnActive, final long[] parentKeyValues,
-        final byte[] parentKeyWidths) {
+    void bindParentKeyColumn(final boolean parentKeyColumnActive, final long[] parentKeyValues) {
       this.parentKeyColumnActive = parentKeyColumnActive;
       this.parentKeyValues = parentKeyValues;
-      this.parentKeyWidths = parentKeyWidths;
     }
 
     void bindSiblingKeyColumns(final boolean rightSibColumnActive, final long[] rightSibKeyValues,
-        final byte[] rightSibKeyWidths, final boolean leftSibColumnActive, final long[] leftSibKeyValues,
-        final byte[] leftSibKeyWidths) {
+        final boolean leftSibColumnActive, final long[] leftSibKeyValues) {
       this.rightSibColumnActive = rightSibColumnActive;
       this.rightSibKeyValues = rightSibKeyValues;
-      this.rightSibKeyWidths = rightSibKeyWidths;
       this.leftSibColumnActive = leftSibColumnActive;
       this.leftSibKeyValues = leftSibKeyValues;
-      this.leftSibKeyWidths = leftSibKeyWidths;
     }
 
     void bindPathNodeKeyColumn(final boolean pathNodeKeyColumnActive, final byte[] pathNodeKeyColumnBytes,
@@ -9907,78 +9959,29 @@ public enum PageKind {
       final int onDiskLen = PageLayout.unpackDataLength(compactDir[entryIdx]);
       final int kindId = PageLayout.unpackNodeKindId(compactDir[entryIdx]);
       final int templateId = slotTemplateIds[entryIdx] & 0xFF;
-      final int fc = OffsetTableTemplatePool.templateFieldCount(templatePool, templateOffsets, templateId);
-      if (OffsetTableTemplatePool.templateKindId(templatePool, templateOffsets, templateId) != kindId) {
+      final long shape = templateShapes[templateId];
+      if (((int) shape & 0xFFFF) != kindId) {
         throw new SirixIOException("V1 kindId mismatch at slot " + entryIdx + ": compactDir=" + kindId + " template="
-            + OffsetTableTemplatePool.templateKindId(templatePool, templateOffsets, templateId));
+            + ((int) shape & 0xFFFF));
       }
-      int inMemLen = onDiskLen + (fc - 1);
+      // The widths of the keys in the structural columns are part of the shape. The writer strips such a
+      // key whenever the kind has the field, the field is not the last one, and the width that the record's
+      // offset table implies is sane. The template IS that offset table, so the same predicate over it
+      // keeps writer and reader in lockstep. Deciding on the decoded value instead would come apart the
+      // day a node legitimately holds NULL_NODE_KEY in a field it does have: the writer would strip those
+      // bytes and the reader would never put them back.
+      int inMemLen = onDiskLen + ((int) shape >>> 16 & 0xFF);
       if (hashElisionActive && ((zeroHashBitmap[entryIdx >>> 3] >>> (entryIdx & 7)) & 1) == 1) {
         inMemLen += NodeFieldLayout.HASH_WIDTH;
       }
-      // parentKey width reconstruction. The writer strips a slot's parentKey varint
-      // whenever the kind has the field, the field is non-terminal, and the width the
-      // record's offset table implies is sane. The template IS that offset table, so
-      // re-deriving the same predicate from it keeps writer and reader in lockstep.
-      // Deciding on the decoded value instead would come apart the day a node
-      // legitimately holds NULL_NODE_KEY in a field it does have: the writer would strip
-      // those bytes and the reader would never put them back.
-      int pkWidth = 0;
-      if (parentKeyColumnActive) {
-        pkWidth = structuralKeyWidth(templateId, fc, NodeFieldLayout.parentKeyFieldIndexForKind(kindId));
-        inMemLen += pkWidth;
-      }
-      // The two sibling columns, under the same rule and read out of the same template.
-      int rightSibWidth = 0;
-      if (rightSibColumnActive) {
-        rightSibWidth = structuralKeyWidth(templateId, fc, NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId));
-        inMemLen += rightSibWidth;
-      }
-      int leftSibWidth = 0;
-      if (leftSibColumnActive) {
-        leftSibWidth = structuralKeyWidth(templateId, fc, NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId));
-        inMemLen += leftSibWidth;
-      }
-      // pathNodeKey width reconstruction: read from the template via its
-      // offset-table entries. pnk is at a kind-specific interior index,
-      // never field 0, so unlike parentKey we cannot assume pnkOff = 0.
-      // Width is template.offset[pnkFieldIdx+1] - template.offset[pnkFieldIdx]
-      // for non-terminal fields; for the (rare) case of pnk at the last
-      // field, we use templateFieldWidth with the reconstructed dataBytes.
+      // The path column has a bitmap: a slot without its bit kept the bytes inline, because their width
+      // was not sane.
       int pnkWidth = 0;
       if (pathNodeKeyColumnActive && pathNodeKeyColumnBytes != null) {
-        final int pnkFieldIdx = NodeFieldLayout.pathNodeKeyFieldIndexForKind(kindId);
-        if (pnkFieldIdx >= 0 && fc > 1) {
-          // Consult the column's bitmap: if the bit for this slot is set
-          // the writer stripped the pnk varint and we must reinject.
-          // Otherwise the pnk was not a column participant (e.g. pnk
-          // width was pathological / 0) — keep the bytes inline.
-          final int pnkLookup = PathNodeKeyRegion.pathNodeKeyForSlot(pathNodeKeyColumnBytes, slotBit);
-          if (pnkLookup >= 0) {
-            final int pnkOff =
-                OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, templateId, pnkFieldIdx);
-            int computed;
-            if (pnkFieldIdx + 1 < fc) {
-              computed = OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, templateId,
-                  pnkFieldIdx + 1) - pnkOff;
-            } else {
-              // Last-field case — ALL kinds with pnk actually have it at
-              // a non-terminal index in real data (by inspection of
-              // NodeFieldLayout.pathNodeKeyFieldIndexForKind), so this
-              // branch is dead. Compute via remaining-dataBytes for safety.
-              final int postStrippedDataBytes = (onDiskLen - 2);
-              final int reAddedHash =
-                  (hashElisionActive && ((zeroHashBitmap[entryIdx >>> 3] >>> (entryIdx & 7)) & 1) == 1)
-                      ? NodeFieldLayout.HASH_WIDTH
-                      : 0;
-              computed = OffsetTableTemplatePool.templateFieldWidth(templatePool, templateOffsets, templateId,
-                  pnkFieldIdx, postStrippedDataBytes + reAddedHash + pkWidth);
-            }
-            if (computed > 0 && computed <= 10) {
-              pnkWidth = computed;
-              inMemLen += pnkWidth;
-            }
-          }
+        final int width = (int) (shape >>> 48) & 0xFF;
+        if (width > 0 && PathNodeKeyRegion.pathNodeKeyForSlot(pathNodeKeyColumnBytes, slotBit) >= 0) {
+          pnkWidth = width;
+          inMemLen += width;
         }
       }
       // Value-width re-injection: for elided fused-primitive slots when
@@ -10067,15 +10070,6 @@ public enum PageKind {
       }
       inMemDataLengths[entryIdx] = inMemLen;
       // Stash widths for the expansion loop.
-      if (parentKeyColumnActive && parentKeyWidths != null) {
-        parentKeyWidths[entryIdx] = (byte) pkWidth;
-      }
-      if (rightSibColumnActive && rightSibKeyWidths != null) {
-        rightSibKeyWidths[entryIdx] = (byte) rightSibWidth;
-      }
-      if (leftSibColumnActive && leftSibKeyWidths != null) {
-        leftSibKeyWidths[entryIdx] = (byte) leftSibWidth;
-      }
       if (pathNodeKeyColumnActive && pathNodeKeyWidths != null) {
         pathNodeKeyWidths[entryIdx] = (byte) pnkWidth;
       }
@@ -10136,13 +10130,6 @@ public enum PageKind {
       return count + 1;
     }
 
-    /** Check the records of a run of entries without DeweyIDs, the first of which starts at {@code firstBase}. */
-    void requireLengths(final MemorySegment slottedPage, final long firstBase, final int from, final int to,
-        final long pageKey) {
-      StoredRecordLengths.requireInDecoded(slottedPage, firstBase, templatePool, templateOffsets, slotTemplateIds,
-          inMemDataLengths, from, to, pageKey);
-    }
-
     /**
      * Expand one on-disk record into its slot on the page heap.
      *
@@ -10177,7 +10164,12 @@ public enum PageKind {
       final int slotHeapOffset = PageLayout.getDirHeapOffset(slottedPage, slot);
       final long recordBase = PageLayout.HEAP_START + slotHeapOffset;
       // Copy kindId byte from staging heap section.
-      slottedPage.set(ValueLayout.JAVA_BYTE, recordBase, src.get(ValueLayout.JAVA_BYTE, srcRecordOff));
+      final byte storedKind = src.get(ValueLayout.JAVA_BYTE, srcRecordOff);
+      if (storedKind != (byte) kindId) {
+        throw new SirixIOException("slot " + slot + " has kind " + kindId + " in the directory and " + storedKind
+            + " in front of its record");
+      }
+      slottedPage.set(ValueLayout.JAVA_BYTE, recordBase, storedKind);
       // Expand offset table from the template pool.
       OffsetTableTemplatePool.expandTemplateTo(templatePool, templateOffsets, templateId, slottedPage, recordBase + 1);
       final int dataBytes = onDiskLen - 2;
@@ -10185,37 +10177,13 @@ public enum PageKind {
         throw new SirixIOException("record too short: onDiskLen=" + onDiskLen + " slot=" + slot);
       }
       final boolean hashStripped = hashElisionActive && ((zeroHashBitmap[entryIdx >>> 3] >>> (entryIdx & 7)) & 1) == 1;
-      final int hashOffInData = hashStripped
-          ? OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, templateId,
-              NodeFieldLayout.hashFieldIndexForKind(kindId))
-          : -1;
-      final int pkWidth = (parentKeyColumnActive && parentKeyWidths != null)
-          ? (parentKeyWidths[entryIdx] & 0xFF)
-          : 0;
-      final int rightSibWidth = (rightSibColumnActive && rightSibKeyWidths != null)
-          ? (rightSibKeyWidths[entryIdx] & 0xFF)
-          : 0;
-      final int rightSibOffInData = rightSibWidth > 0
-          ? OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, templateId,
-              NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId))
-          : -1;
-      final int leftSibWidth = (leftSibColumnActive && leftSibKeyWidths != null)
-          ? (leftSibKeyWidths[entryIdx] & 0xFF)
-          : 0;
-      final int leftSibOffInData = leftSibWidth > 0
-          ? OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, templateId,
-              NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId))
-          : -1;
+      final long shape = templateShapes[templateId];
+      final int pkWidth = (int) (shape >>> 24) & 0xFF;
+      final int rightSibWidth = (int) (shape >>> 32) & 0xFF;
+      final int leftSibWidth = (int) (shape >>> 40) & 0xFF;
       final int pnkWidth = (pathNodeKeyColumnActive && pathNodeKeyWidths != null)
           ? (pathNodeKeyWidths[entryIdx] & 0xFF)
           : 0;
-      final int pnkOffInData;
-      if (pnkWidth > 0) {
-        pnkOffInData = OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, templateId,
-            NodeFieldLayout.pathNodeKeyFieldIndexForKind(kindId));
-      } else {
-        pnkOffInData = -1;
-      }
       // Value-elision inject: for fused-NUMBER (kind 49) when value-elision
       // is active, the on-disk record has its [type:1][varint] payload stripped.
       // We placeholder-fill it here with zeros; the actual decoded value is
@@ -10261,18 +10229,22 @@ public enum PageKind {
         iCount = insertInjectRange(injectOffs, injectWidths, injectKinds, iCount, 0, pkWidth, INJECT_PARENT_KEY);
       }
       if (rightSibWidth > 0) {
-        iCount = insertInjectRange(injectOffs, injectWidths, injectKinds, iCount, rightSibOffInData, rightSibWidth,
-            INJECT_RIGHT_SIB_KEY);
+        iCount = insertInjectRange(injectOffs, injectWidths, injectKinds, iCount,
+            (int) templatePlaces[templateId] >>> 8 & 0xFF, rightSibWidth, INJECT_RIGHT_SIB_KEY);
       }
       if (leftSibWidth > 0) {
-        iCount = insertInjectRange(injectOffs, injectWidths, injectKinds, iCount, leftSibOffInData, leftSibWidth,
-            INJECT_LEFT_SIB_KEY);
+        iCount = insertInjectRange(injectOffs, injectWidths, injectKinds, iCount,
+            (int) templatePlaces[templateId] >>> 16 & 0xFF, leftSibWidth, INJECT_LEFT_SIB_KEY);
       }
       if (pnkWidth > 0) {
-        iCount = insertInjectRange(injectOffs, injectWidths, injectKinds, iCount, pnkOffInData, pnkWidth,
-            INJECT_PATH_NODE_KEY);
+        iCount = insertInjectRange(injectOffs, injectWidths, injectKinds, iCount,
+            (int) templatePlaces[templateId] >>> 24, pnkWidth, INJECT_PATH_NODE_KEY);
       }
       if (hashStripped) {
+        final int hashOffInData = (int) templatePlaces[templateId] & 0xFF;
+        if (hashOffInData == NO_FIELD) {
+          throw new SirixIOException("slot " + slot + " of kind " + kindId + " has no hash to put back");
+        }
         iCount = insertInjectRange(injectOffs, injectWidths, injectKinds, iCount, hashOffInData,
             NodeFieldLayout.HASH_WIDTH, INJECT_HASH);
       }

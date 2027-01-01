@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend CONF-102: `hashFunction` is the exact text `XX3`, and every other one is refused by name.
+- Amend [FMT-253](FMT-disk-format.md#fmt-253--slot-directory-templates-and-heap): a template number that the page does not
+  have, offsets of a template out of order and the bit of a left out hash on a kind without one are refused.
+- Clarify [FMT-246](FMT-disk-format.md#fmt-246--a-length-is-compared-with-the-bytes-that-remain): what the checksum of a page proves about a
+  length, and when only the comparison finds a wrong one.
 - Add [FMT-266](FMT-disk-format.md#fmt-266--byte-handlers-order-deflate-and-lz4) to FMT-268: the order of the byte
   handlers, the parameters of deflate, LZ4 and the encrypted stream with their public specifications, and one
   table of every assigned page kind, record kind, index type and revision-root slot. They describe the bytes a 1.0

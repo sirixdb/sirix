@@ -2085,6 +2085,12 @@ page or the chunk, so that no reader, also none that asks only for the number of
 is in memory needs no second comparison. A chunk that nobody asked for is not decoded and not refused. A read that
 was refused MUST be refused again when it is repeated.
 
+The checksum (FMT-202) does not replace the comparison. A reader computes it over the stored bytes of the page each time
+it takes them from the store, before it decodes them, unless the setting `verifyChecksumsOnRead` is false; it is true
+by default. It proves that the bytes are those that were written. It says nothing about a length that was
+already wrong when the page was written, and nothing at all about a store with the setting off or a reference without a
+checksum. In these cases the comparison is the only thing that finds a wrong length.
+
 A path summary names two numbers that no bytes stand behind: the largest path number of its page and the level of a
 path. A reader sizes tables by them, so it MUST refuse a largest path number that is negative or that its
 levels cannot address, and a level below 1 or above the largest path number.
@@ -2400,7 +2406,7 @@ default one. Every length of a frame changed by one is refused.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageLayout.java):`writeCompactDirEntry`; [OffsetTableTemplatePool.java](../bundles/sirix-core/src/main/java/io/sirix/page/OffsetTableTemplatePool.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`writeEncodedBody`, `writeInlineBody`, `stageEncodedHeap`
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone; [RecordPageTemplatesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageTemplatesConformanceTest.java) for the refusals of templates
 - **Evidence class:** code+test
 - **Gap/note:** See FMT-250 for the origin of the text.
 
@@ -2469,8 +2475,9 @@ bits, highest bit of the first byte first, filled with 0 to a whole byte:
 The filling is at most 7 bits. A suffix of 7 zero bits, which it can produce, is no division.
 
 **Refusals.** The lengths of the directory MUST add up to the heap. The kind in front of a record and that of
-its template MUST be the one of the directory, and the number of fields the one of the kind. The sections MUST
-end where the heap begins.
+its template MUST be the one of the directory, and the number of fields the one of the kind. A template number MUST be
+below the number of templates, the offsets of a template MUST keep the order of the table above, and the bit for a
+hash that is left out MUST NOT stand for a kind without one. The sections MUST end where the heap begins.
 
 **Acceptance criteria.** For each page of the corpus: the stored records end at the end of the heap and the
 sections at its start, and each field is read to its last byte.

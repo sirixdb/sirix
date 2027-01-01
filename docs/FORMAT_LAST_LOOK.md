@@ -179,7 +179,7 @@ the content.
 
 ### S5. Statements that contradict each other or the bytes
 
-*Status: all seven texts are corrected. The tolerance of `hashFunction` is still in the code.*
+*Status: all seven texts are corrected. The tolerance of `hashFunction` is gone from the code too: only `XX3` is read.*
 
 | Where | Says | On disk |
 |---|---|---|
@@ -191,7 +191,7 @@ the content.
 | FMT chapter and others, nine places | freeze on about 9 December 2026 | the date has passed |
 | FMT-601, notes | the corpus has no temporal aggregate | it has two |
 
-**Change:** correct the text, and drop the tolerance of `hashFunction` (product code, so not done here).
+**Change:** correct the text, and drop the tolerance of `hashFunction`.
 
 ### S6. No table of the assigned numbers
 
@@ -472,9 +472,9 @@ keys; a cold pass clears every cache of the process and reads all nodes.
 
 The two versions ran alternately on an idle machine, each time in a new process: 16 times for the scan of JSON, 5 times for the others. The others were
 taken before the last change, which touches only big numbers. Point reads and
-scans are level. **A cold pass is not: 1.5 to 2.5 % in JSON and 5 to 7 % in XML**, 4 and 9 to 12 ns for each node, when all pages come from the page cache of
-the operating system. This is the check itself, one load and one comparison for each record that has a length. With a real disk below it, the share is smaller; that was not measured. A
-form without a branch, one inside the loop that expands the records, and one that reads the length from the stored bytes were slower.
+scans are level. A cold pass took 1.5 to 2.5 % more time in JSON and 5 to 7 % in XML, when all pages come from the page cache of
+the operating system. *The number for XML did not come back with clean builds of both versions, and the check has another form now: see
+[a cold read, measured again](#a-cold-read-measured-again).*
 
 The first version also compared the length in the decoder that reads a number from memory. That cost a JSON scan 3 % of its time at 0.3 % more
 instructions, so the comparison now stands only where a number comes from a record that no page decode has checked.
@@ -496,8 +496,82 @@ a small object. That form is gone with the comparison at each read.
 |---|---|---|
 | The two heap sizes stay in the head and are compared | write both as zero and reserve them | changes 8 bytes of each record page, and a later release could use them |
 | One wrong length refuses its page, or its chunk | refuse the one record at its read | 3 to 10 % of a scan |
-| The check costs a decode of a page 2 to 7 % | no check, and a sentence that a checksum is trusted | nothing at run time; a faulty writer gives wrong values without a message |
+| The check stays at the decode of a page, 2 to 3 % of it, and a saving in the same decode pays for it | no check, and a sentence that a checksum is trusted | 2 to 3 % less at run time; a faulty writer gives wrong values without a message |
 | The refusal is a `SirixIOException` that names page, record and field, as for other damage of a page | an exception of its own | every caller that names the page would have to change |
+
+### A cold read, measured again
+
+The rule for this step: no read becomes slower, limit 4 %, counts decide first, and the check alone at most 1 % more instructions if it is not paid for.
+
+**Where the instructions of the check go.** Cachegrind over compiled code, a captured page of 1,000 nodes, the check called alone. A
+part was found by leaving the others out.
+
+| Instructions for each page of 1,000 nodes | First form | Now |
+|---|---|---|
+| XML: loop over the slot directory and the lengths | 16,500 | 38,100, with the load from the heap |
+| XML: elements (429), their lists of attributes and namespaces | 29,100 | 7,200 |
+| XML: attributes (286) | 17,200 | 0 |
+| XML: texts (286) | 17,200 | 0 |
+| XML: all kinds together | 69,100 | 48,200 |
+| JSON: loop over the slot directory and the lengths | 16,500 | 37,100 to 38,000, with the load from the heap |
+| JSON: numbers of an object field (250) | 16,200 | 4,000 |
+| JSON: all kinds together | 48,900 | 41,100 |
+| key columns | 0 | 0 |
+
+The rows do not add up, because the kinds share code. In the first form the loop only asked whether a kind has a length; each kind then
+went its own way to its first bytes. Now every record takes the same way: one load of its first bytes, one comparison with the bits of its template. The key
+columns cost nothing in either form: a value, a name or a key that lies in a column is put back into its record by the decode, which compares its width.
+
+**What was tried, in the order asked for.**
+
+| Form | Instructions for each node, XML and JSON | |
+|---|---|---|
+| the first form | 69 to 74, 47 to 49 | each kind of record by itself |
+| (a) inside the loop that puts the records together, one flag for the page | 100, 48 | slower: the loop has no registers left, and the time rose by 9 ns |
+| (b) lengths in a column, several at once | not possible | a length lies in front of its value and not in a column. Several loads at once from places that do not follow each other are not available in Java without a copy |
+| (c) sum and maximum only for DeweyIDs | no gain | the number of bytes of a DeweyID lies at the end of each record, so a sum needs the same load. In the common pass it costs 6 |
+| a pass of its own with one comparison for each record, prepared for each template; only a record that looks unusual takes the precise check | 48, 41 | **chosen** |
+
+With DeweyIDs the first form needed 245 instructions for each node, because such pages took the precise check for each record. This was the
+really expensive case, and the first measurement did not have it. It is 54 now.
+
+**What pays for it.** The decode worked out the widths of the structural keys from the template again for each record. It now does this once for
+each template. That saves 80 to 135 instructions for each node, where the check costs 43 to 54.
+
+| Instructions for each node of a page decode | Before S1 | First form | Now |
+|---|---|---|---|
+| XML | 1,241 | 1,315 | 1,186, 4 % less than before S1 |
+| XML with DeweyIDs | 1,243 | 1,488 | 1,228, 1 % less |
+| XML, 12 attributes for each element | 1,458 | 1,589 | 1,455, level |
+| JSON | 1,535 | 1,582 | 1,479, 4 % less |
+| JSON, arrays of strings | 1,045 | 1,088 | 1,017, 3 % less |
+
+| Time in ns for each node of a cold pass, median (least) of 5 | Before S1 | First form | Now |
+|---|---|---|---|
+| XML | 192.4 (188.4) | 195.9 (187.8) | 183.1 (181.1), 5 % less than before S1 |
+| XML with DeweyIDs | 237.7 (232.6) | 241.8 (239.9) | 227.7 (223.4), 4 % less |
+| XML, 12 attributes for each element | 219.1 (218.4) | 220.4 | 210.8 (209.6), 4 % less, 2 runs only |
+| JSON | 256.7 (255.7) | 258.2 (257.7) | 250.6 (246.1), 2 % less |
+| JSON, arrays of strings | 185.8 (183.9) | 178.9 (171.8) | 172.6 (172.5), 7 % less, 3 runs |
+
+Each version was built from a clean checkout, and they ran alternately. The 5 to 7 % for XML did not come back: with clean builds the first form was level
+with the version before it. The earlier classes had been compiled one file at a time, and the order in which the compiler meets the methods alone moves a whole pass by 1 to 3 %.
+That is why the counts above come from the parts and not from a whole pass.
+
+An element with more keys than fit into eight bytes takes the precise check. In a store where every element has 12 attributes the
+check costs 124 instructions for each node, 1,000 or so for each element, and the decode is level with the one before S1. That is the dearest case I found. **The check alone is
+2.9 to 4.4 % of the instructions of a page decode, 8.5 % in that store, and so above the limit of 1 %. The decode with the check is not above the one without it, which is why it
+stays at the read.**
+
+**Two refusals more.** A record that names a template the page does not have was decoded with what an earlier page
+had left behind under that number. A bit for a left out hash on a kind without one put a hash into another field. A template with a wrong number of fields or
+with offsets out of order was not refused either. The checksum finds all of these first unless a writer stored them. They are refused now (FMT-253),
+with `RecordPageTemplatesConformanceTest`.
+
+**What the checksum does and does not do.** It is computed over the stored bytes at every read from the store, before the decode, and
+is on by default. It proves that the bytes are the written ones. It cannot see a length that was wrong when the page was written. As the check stays at
+the read, no wrong length is read without a message, with one exception: the counts inside the bitmaps of live keys of a name page, which belong to
+the format of a library (see S3).
 
 ## S4 to S6, the text
 
@@ -528,7 +602,6 @@ machine: their parameters are from the bytes and from the source of the library,
 |---|---|---|
 | The order stays as it is written today | the first name is the first one applied, as most would expect | a change of the writer and of the bytes of resources with two streams, possible only before the freeze |
 | Associated data stays empty | the resource, the file and the frame number as associated data | a page can no longer be copied to another place without its key; 0 bytes more; changes every encrypted page |
-| `hashFunction` keeps its tolerance in the code, the text calls it one | drop it from `ResourceConfiguration#deserialize` | one line of product code, which this step does not touch |
 | The heads of the chapters name no date for the freeze | a new date | only the maintainer knows it |
 
 ## S3, the proposal

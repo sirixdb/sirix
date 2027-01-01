@@ -135,10 +135,21 @@ final class StoredRecordLengthsConformanceTest {
       for (final int wrong : new int[] {record.length + deweyId.length + 1, 0x7FFF, 0xFFFF}) {
         page.set(ValueLayout.JAVA_SHORT_UNALIGNED, trailer, (short) wrong);
         assertTrue(refusal(page).contains("DeweyID"));
+        assertEquals(refusal(page),
+            assertThrows(SirixIOException.class, () -> decoded(page, record, deweyId)).getMessage());
       }
+      // A DeweyID that takes the bytes of the value leaves the value too long.
+      final byte[] text = record(KINDS.getFirst(), 0, new byte[] {0, 4, 65, 66});
+      final MemorySegment cut = page(arena, text, NodeKind.STRING_VALUE.getId(), deweyId, 5);
+      assertEquals(0, decoded(cut, text, deweyId));
+      cut.set(ValueLayout.JAVA_SHORT_UNALIGNED,
+          PageLayout.HEAP_START + (long) HEAP_OFFSET + text.length + deweyId.length, (short) (deweyId.length + 1));
+      assertTrue(refusal(cut).endsWith("2 as the size of its value, with 1 bytes left"));
+      assertEquals(refusal(cut), assertThrows(SirixIOException.class, () -> decoded(cut, text, deweyId)).getMessage());
       // A slot of kind 0 may hold a DeweyID alone; its record is on a page of its own.
       final MemorySegment alone = page(arena, new byte[0], 0, deweyId, 5);
       assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(alone, PAGE_KEY));
+      assertEquals(0, decoded(alone, new byte[0], deweyId));
     }
   }
 
@@ -148,8 +159,12 @@ final class StoredRecordLengthsConformanceTest {
     try (final Arena arena = Arena.ofConfined()) {
       final MemorySegment page = page(arena, new byte[0], 0, new byte[0], 5);
       assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(page, PAGE_KEY));
+      assertEquals(0, decoded(page, new byte[0], new byte[0]));
       page.set(ValueLayout.JAVA_SHORT_UNALIGNED, PageLayout.HEAP_START + (long) HEAP_OFFSET, (short) 7);
-      assertEquals("Corrupt record 3077 of page 3: 7 as the size of its DeweyID, with 0 bytes left", refusal(page));
+      final String refusal = "Corrupt record 3077 of page 3: 7 as the size of its DeweyID, with 0 bytes left";
+      assertEquals(refusal, refusal(page));
+      assertEquals(refusal,
+          assertThrows(SirixIOException.class, () -> decoded(page, new byte[0], new byte[0])).getMessage());
     }
   }
 
@@ -214,6 +229,15 @@ final class StoredRecordLengthsConformanceTest {
     assertPage(false, record, NodeKind.ELEMENT, null, 5);
     assertEquals("it ends in front of or inside the size of its namespaces", refusal(record, 5));
     assertPage(true, record(element, 0, new byte[] {0, 2, -128, 0}), NodeKind.ELEMENT, null, 5);
+  }
+
+  @Test
+  @DisplayName("a last byte of 0 is no empty list when the byte in front of it goes on into it")
+  void emptyListOfTwoBytes() {
+    final Kind element = KINDS.getLast();
+    // Two attributes, then a number of namespaces of two bytes: -64, or 0 written too long.
+    assertPage(false, record(element, 0, new byte[] {4, 0, 0, -1, 0}), NodeKind.ELEMENT, null, 5);
+    assertPage(true, record(element, 0, new byte[] {4, 0, 0, -128, 0}), NodeKind.ELEMENT, null, 5);
   }
 
   @Test
@@ -329,7 +353,7 @@ final class StoredRecordLengthsConformanceTest {
             record.length);
         PageLayout.setDirEntry(page, 9, HEAP_OFFSET, record.length, kind.kind().getId());
         PageLayout.markSlotPopulated(page, 9);
-        assertEquals(longer, decoded(page, record), () -> kind + " with " + payload.length + " bytes");
+        assertEquals(longer, decoded(page, record, null), () -> kind + " with " + payload.length + " bytes");
       }
     }
   }
@@ -351,16 +375,13 @@ final class StoredRecordLengthsConformanceTest {
       if (intact) {
         assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(page, PAGE_KEY));
         assertDoesNotThrow(() -> StoredRecordLengths.requireInChunk(page, slots, 1, 2, PAGE_KEY));
-        if (deweyId == null) {
-          assertDoesNotThrow(() -> decoded(page, record));
-        }
+        assertDoesNotThrow(() -> decoded(page, record, deweyId));
       } else {
         assertTrue(refusal(page).startsWith("Corrupt record " + (PAGE_KEY * 1_024 + slot) + " of page 3: "));
         assertThrows(SirixIOException.class,
             () -> StoredRecordLengths.requireInChunk(page, slots, 1, 2, PAGE_KEY));
-        if (deweyId == null) {
-          assertEquals(refusal(page), assertThrows(SirixIOException.class, () -> decoded(page, record)).getMessage());
-        }
+        assertEquals(refusal(page),
+            assertThrows(SirixIOException.class, () -> decoded(page, record, deweyId)).getMessage());
       }
       // The chunk in front of it holds no record of this slot.
       assertDoesNotThrow(() -> StoredRecordLengths.requireInChunk(page, slots, 1, 1, PAGE_KEY));
@@ -368,30 +389,37 @@ final class StoredRecordLengthsConformanceTest {
   }
 
   /** The same check with what a decode knows of the record: its template and its length. */
-  private static int decoded(final MemorySegment page, final byte[] record) {
-    return decoded(page, PageLayout.HEAP_START + HEAP_OFFSET, 0, 1, record);
+  private static int decoded(final MemorySegment page, final byte[] record, final byte[] deweyId) {
+    final int length = record.length + (deweyId == null
+        ? 0
+        : deweyId.length + Short.BYTES);
+    return decoded(page, PageLayout.HEAP_START + HEAP_OFFSET, 0, 1, record, length, deweyId != null);
   }
 
   /** The records of a page, all of the length of this one and with its offsets, from one rank to another. */
   private static int decoded(final MemorySegment page, final int from, final int to, final byte[] record) {
-    return decoded(page, PageLayout.HEAP_START + (long) from * record.length, from, to, record);
+    return decoded(page, PageLayout.HEAP_START + (long) from * record.length, from, to, record, record.length, false);
   }
 
   private static int decoded(final MemorySegment page, final long firstBase, final int from, final int to,
-      final byte[] record) {
-    final int offsets = NodeFieldLayout.fieldCountForKind(record[0]);
-    final byte[] templates = new byte[3 + 2 + offsets];
-    // The template of the record stands behind one that no record has.
-    templates[1] = 1;
-    templates[3] = record[0];
-    templates[4] = (byte) offsets;
-    System.arraycopy(record, 1, templates, 5, offsets);
+      final byte[] record, final int length, final boolean deweyIds) {
+    final int offsets = record.length == 0
+        ? 0
+        : NodeFieldLayout.fieldCountForKind(record[0]);
+    final byte[] template = new byte[2 + offsets];
+    if (offsets > 0) {
+      template[0] = record[0];
+      template[1] = (byte) offsets;
+      System.arraycopy(record, 1, template, 2, Math.min(offsets, record.length - 1));
+    }
     final byte[] templateIds = new byte[to];
     Arrays.fill(templateIds, (byte) 1);
     final int[] lengths = new int[to];
-    Arrays.fill(lengths, record.length);
-    return StoredRecordLengths.requireInDecoded(page, firstBase, templates, new int[] {0, 3}, templateIds, lengths,
-        from, to, PAGE_KEY);
+    Arrays.fill(lengths, length);
+    // The template of the record stands behind one that no record has.
+    final long[] plans = {StoredRecordLengths.plan(new byte[] {0, 1, 0}, 0), StoredRecordLengths.plan(template, 0)};
+    return StoredRecordLengths.requireInDecoded(page, firstBase, plans, templateIds, lengths, from, to, deweyIds,
+        PAGE_KEY);
   }
 
   private static String refusal(final MemorySegment page) {

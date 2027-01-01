@@ -435,6 +435,11 @@ public final class PageLayout {
     return (getFlags(page) & FLAG_DEWEY_IDS_STORED) != 0;
   }
 
+  /** Whether the flags of an on-disk header held in a byte array say that DeweyIDs are stored. */
+  static boolean areDeweyIDsStored(final byte[] header) {
+    return (getFlags(header) & FLAG_DEWEY_IDS_STORED) != 0;
+  }
+
   /** Check if FSST symbol table is present (flag bit 1). */
   public static boolean hasFsstTable(final MemorySegment page) {
     return (getFlags(page) & FLAG_HAS_FSST_TABLE) != 0;

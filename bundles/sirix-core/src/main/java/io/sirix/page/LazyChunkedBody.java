@@ -328,7 +328,7 @@ final class LazyChunkedBody {
         }
         final int first = firstEntry[chunk];
         final int behind = first + entryCount[chunk];
-        if (decodeState == null || PageLayout.areDeweyIDsStored(slottedPage)) {
+        if (decodeState == null) {
           StoredRecordLengths.requireInChunk(slottedPage, slotOfEntry, first, behind, recordPageKey);
         } else {
           decodeState.requireLengths(slottedPage, PageLayout.HEAP_START + heapFrom[chunk], first, behind,
