@@ -20,9 +20,71 @@ public final class ResourceAccessScope {
   private ResourceAccessScope() {}
 
   public interface Policy {
+    /** A database is about to be opened, or with {@code write} set to be created. */
     void checkDatabase(Path database, boolean write);
 
+    /** A resource is about to be looked up, or with {@code write} set to be created. */
     void checkResource(Path database, String resource, boolean write);
+
+    /**
+     * A database is about to be removed with everything in it. The default does not tell a removal from
+     * a creation.
+     *
+     * @param database the database directory
+     * @throws RuntimeException if the removal is refused; the policy chooses the type
+     */
+    default void checkDatabaseRemoval(final Path database) {
+      checkDatabase(database, true);
+    }
+
+    /**
+     * A resource is about to be removed. The default does not tell a removal from a creation.
+     *
+     * @param database the database directory the resource belongs to
+     * @param resource the canonical name of the resource
+     * @throws RuntimeException if the removal is refused; the policy chooses the type
+     */
+    default void checkResourceRemoval(final Path database, final String resource) {
+      checkResource(database, resource, true);
+    }
+
+    /**
+     * An existing resource is about to be replaced; nothing is staged yet. The default does not tell a
+     * replacement from a creation.
+     *
+     * @param database the database directory the resource belongs to
+     * @param resource the canonical name of the resource
+     * @throws RuntimeException if the replacement is refused; the policy chooses the type
+     */
+    default void checkResourceReplacement(final Path database, final String resource) {
+      checkResource(database, resource, true);
+    }
+
+    /**
+     * The caller has created {@code database}: its path was free, and its settings, the database id
+     * included, are persisted. Not called for a path that was taken.
+     *
+     * @param database the settings of the new database
+     */
+    default void databaseCreated(final DatabaseConfiguration database) {}
+
+    /**
+     * The caller is creating {@code resource}: its name was free, and its settings, the incarnation id
+     * included, are persisted. Called before the writer of its first revision is admitted, so a policy
+     * can tell that writer from a writer on a resource somebody else created. Not called for a name
+     * that was taken.
+     *
+     * @param resource the settings of the new resource
+     */
+    default void resourceCreated(final ResourceConfiguration resource) {}
+
+    /**
+     * The caller is about to access a server file, directory or URL directly, rather than through the
+     * database API, for reading or writing. This includes database data files. The default permits it.
+     *
+     * @throws RuntimeException if the access is refused; the policy chooses the type
+     */
+    default void checkServerFile() {}
 
     void checkWrite();
 
@@ -83,13 +145,55 @@ public final class ResourceAccessScope {
   }
 
   public static void checkDatabase(final Path database, final boolean write) {
-    if (POLICY.isBound())
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database))
       POLICY.get().checkDatabase(database, write);
   }
 
   public static void checkResource(final Path database, final String resource, final boolean write) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
       POLICY.get().checkResource(database, resource, write);
+    }
+  }
+
+  static void checkDatabaseRemoval(final Path database) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
+      POLICY.get().checkDatabaseRemoval(database);
+    }
+  }
+
+  static void checkResourceRemoval(final Path database, final String resource) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
+      POLICY.get().checkResourceRemoval(database, resource);
+    }
+  }
+
+  static void checkResourceReplacement(final Path database, final String resource) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
+      POLICY.get().checkResourceReplacement(database, resource);
+    }
+  }
+
+  static void databaseCreated(final DatabaseConfiguration database) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database.getDatabaseFile())) {
+      POLICY.get().databaseCreated(database);
+    }
+  }
+
+  static void resourceCreated(final ResourceConfiguration resource) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(resource)) {
+      POLICY.get().resourceCreated(resource);
+    }
+  }
+
+  /**
+   * Asks the bound policy before a query opens a file or URL of the server; see
+   * {@link Policy#checkServerFile}. Unbound callers are not asked.
+   *
+   * @throws RuntimeException if the policy refuses the access
+   */
+  public static void checkServerFile() {
+    if (POLICY.isBound()) {
+      POLICY.get().checkServerFile();
     }
   }
 
@@ -99,7 +203,7 @@ public final class ResourceAccessScope {
   }
 
   public static void checkWrite(final ResourceSession<?, ?> session) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(session)) {
       POLICY.get().checkWrite(session);
     }
   }
@@ -111,7 +215,7 @@ public final class ResourceAccessScope {
    * @throws RuntimeException if the policy refuses the admission; the caller closes the writer
    */
   public static void writerAdmitted(final NodeTrx writer) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(writer)) {
       POLICY.get().writerAdmitted(writer);
     }
   }
@@ -125,7 +229,7 @@ public final class ResourceAccessScope {
    * @return whether the removal admits the resource's writer for the bound policy
    */
   public static boolean checksRemoval(final Path database, final String resource) {
-    return POLICY.isBound() && POLICY.get().checksRemoval(database, resource);
+    return POLICY.isBound() && !PrivateStagingDatabase.owns(database) && POLICY.get().checksRemoval(database, resource);
   }
 
 }

@@ -48,6 +48,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     }
 
     companion object {
+        private const val DROP_WHITESPACE_ONLY_TEXT_PARAMETER = "dropWhitespaceOnlyText"
+
         protected const val MAX_NODES_TO_SERIALIZE = 5000
 
         /** The repeatable creation parameter naming one field per requested name index (REST-221). */
@@ -91,6 +93,20 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             }
             return descendantCounts
         }
+
+        /**
+         * The `dropWhitespaceOnlyText` parameter (REST-227): false when omitted, otherwise exactly
+         * `true` or `false`. Every other value is a client error naming the parameter.
+         */
+        internal fun dropsWhitespaceOnlyText(ctx: RoutingContext): Boolean =
+            when (val value = ctx.queryParam(DROP_WHITESPACE_ONLY_TEXT_PARAMETER).getOrNull(0)) {
+                null, "false" -> false
+                "true" -> true
+                else -> throw IllegalArgumentException(
+                    "Unsupported $DROP_WHITESPACE_ONLY_TEXT_PARAMETER '$value': " +
+                            "the supported values are true and false"
+                )
+            }
 
         /**
          * Refuses the `nameIndex` creation parameter of `POST /{database}` (REST-221): that route
@@ -267,6 +283,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             requireSupportedNameIndexes(ctx)
             // REST-223: an instant that no commit can record is refused here for the same reason.
             requestedCommitTimestamp(ctx)
+            // REST-227: an unsupported value is refused here too.
+            dropsWhitespaceOnlyText(ctx)
         }
 
         if (resource == null) {
@@ -296,11 +314,11 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      *
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
      * before accessing the database filesystem (REST-202). The operation declares `hashType`
-     * (REST-216), `descendantCounts` (REST-214) and `useDeweyIDs`; all three are read before the
-     * database is created. This route builds no name index, so the route refuses a `nameIndex`
+     * (REST-216), `descendantCounts` (REST-214), `useDeweyIDs` and `dropWhitespaceOnlyText`
+     * (REST-227); all four are read before the database is created. This route builds no name index, so the route refuses a `nameIndex`
      * parameter with [requireNoNameIndexes] before the body handler stages anything, rather than
      * ignoring it (REST-221). A request refused for an unsupported value creates nothing, and all
-     * three apply to every resource of the request. Files are imported in order under the
+     * four apply to every resource of the request. Files are imported in order under the
      * create-or-replace policy of [createAndWriteResource], which removes a file's own half-built
      * resource when its import fails. The route is therefore ordered rather than atomic across
      * files: a file that replaced an existing resource has already discarded that resource's
@@ -327,6 +345,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         val hashKind = requestedHashKind(ctx)
         val descendantCounts = requestedDescendantCounts(ctx)
         val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+        val dropWhitespaceOnlyText = dropsWhitespaceOnlyText(ctx)
 
         val dbFile = location.resolve(databaseName)
         // CONF-109: an upload that would replace a resource requiring a precondition states none,
@@ -351,7 +370,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                     }
                     createAndWriteResource(database, resConfigOf, resPathName, user, databaseName) { target ->
                         database.beginResourceSession(target).use { manager ->
-                            insertUploadedResource(manager, Path.of(upload.uploadedFileName()))
+                            insertUploadedResource(manager, Path.of(upload.uploadedFileName()), dropWhitespaceOnlyText)
                         }
                     }
                 }
@@ -381,7 +400,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         insertResource(dbFile, resPathName, ctx)
     }
 
-    /** Creating a database waits for every request that holds it (REST-226), and finds it created or not. */
+    /** Creating a database waits for every request that holds it (REST-228), and finds it created or not. */
     private suspend fun createDatabaseIfNotExists(dbFile: Path) {
         withContext(RequestDispatchers.writes) {
             if (!Databases.existsDatabase(dbFile)) {
@@ -411,6 +430,10 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     /** Opens the database of this handler's type for [user]; the caller closes it. */
     protected abstract fun openDatabase(dbFile: Path, user: User): Database<T>
 
-    /** Imports one file staged by the route's body handler into [manager] as its first child. */
-    protected abstract fun insertUploadedResource(manager: T, file: Path)
+    /**
+     * Imports one file staged by the route's body handler into [manager] as its first child.
+     *
+     * @param dropWhitespaceOnlyText whether an XML document loses its texts of white space only
+     */
+    protected abstract fun insertUploadedResource(manager: T, file: Path, dropWhitespaceOnlyText: Boolean)
 }

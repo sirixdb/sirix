@@ -100,11 +100,60 @@
 - Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   A rename that gives descendants new path classes also moves their PATH and CAS postings.
   No stored byte changes its form.
+- Add [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision).
+  The message, author and timestamp of a revision describe the commit that published it. A commit
+  without a message has none, also after a revert, a truncate, an automatic commit or a failed
+  attempt. No stored byte changes its form.
+- Amend [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second):
+  a script replaces a root element that gives way to another one, and the nodes beside the root element
+  are compared also when the first top-level node is unchanged.
+- Add [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a
+  text that joins the text before it leaves the value indexes and the path statistics. No stored byte
+  changes its meaning; an index built by an older version can still hold such entries.
+- Add [JAPI-314](JAPI-java-api.md#japi-314--an-xml-replacement-is-one-change): an XML replacement is one
+  change. The node is removed first and the content inserted in its place, inside one publication
+  scope; nothing is inserted beside the old node, and a failed replacement is in no revision. No stored
+  byte changes.
+- Add [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place):
+  the content of an XML import stands at the asked place whatever its first node is. No stored byte
+  changes.
+- Add [JAPI-317](JAPI-java-api.md#japi-317--the-cursor-after-an-xml-removal): the node the cursor is on
+  after the removal of an XML node, also when the transaction changed that node before. No stored byte
+  changes.
+- Add [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element): an XML
+  document has at most one root element. Whether an element may become a child of the document node
+  depends on the document, not on the position the caller names, for single nodes, moves, copies,
+  imports and replacements alike. A refused element changes nothing, a replaced root element goes
+  before the new one comes, and a failed call of the node API releases its writer.
+  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) answers such a refusal with 400.
+  [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact) refers to it for the place of a
+  copied element. No stored byte changes.
+- Add [JAPI-318](JAPI-java-api.md#japi-318--a-load-keeps-the-content-of-an-xml-document) and
+  [JAPI-319](JAPI-java-api.md#japi-319--writing-out-an-xml-document-keeps-its-content), and amend
+  [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). A load stores every text with
+  every character and the comments and processing instructions outside the root element; until now it
+  cut the ends of texts, dropped texts of white space only and stopped at the end of the root. The
+  option `dropWhitespaceOnlyText` leaves out texts of white space only. A copy of a document node
+  holds all of its children. The maintainer decided on 2026-12-31 that indentation is kept by default.
+  An indented document stores more records than before; the form of a record does not change.
+- Add [REST-227](REST-api.md#rest-227--the-content-of-an-xml-document-over-rest). The REST routes store
+  and answer the content of an XML document as JAPI-318 and JAPI-319 say, and take
+  `dropWhitespaceOnlyText`. An XML answer is no longer indented unless the request has `prettyPrint`.
+  The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
+  route that answers in XML.
+
+- Add [REST-226](REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes). The rights
+  of a REST query are decided where the engine admits a writer or creates, replaces or removes a
+  resource or a database, per database and without naming a function. A query opens no file, directory
+  or URL of the server, and no database outside the data directory. No stored byte changes its form.
 
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
   commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
+- Extend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope). The mutation lane of
+  pull requests raises the limit at which PIT gives up on a large class. A class PIT still cannot
+  instrument is reported as not measured, by name, instead of as not covered.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). Larger
   changes keep the full test baseline, with more parts and a larger PIT controller heap. An analysis of
   `sirix-rest-api` judges at most 200 changed lines, because its mutants cost more.
@@ -163,6 +212,18 @@
   their texts denote the same decimal number, whatever Java class, scale or notation they are stored
   in. [JAPI-301](JAPI-java-api.md#japi-301--json-type-changing-value-replacement) and
   [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions) use the rule.
+- Add [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):
+  an import (`xn:import`, `jn:import` and the importers of the Java API) ends, its revision holds
+  exactly the new document, every older revision stays as it was, and a failed import says so and
+  leaves no write transaction open. `XmlNodeTrx.setName` stores a changed prefix.
+- Amend [TXN-307](TXN-transactions-durability.md#txn-307--known-durable-commit-survives-cleanup-failure),
+  [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document): a call
+  that commits and closes for its caller answers with the stored revision when only the close fails.
+- Add [JAPI-309](JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change): an
+  import gives a subtree that occurs once in both documents the keys it had, matches by content
+  before position, and holds one operation for one change. In JSON the members of a kept object are
+  known by their names first. States what is not promised.
 - Amend [REST-308](REST-api.md#rest-308--change-sources-and-identical-results) and
   [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read): a pair
   of revisions across which the document's page trie changed its height keeps the bounds that depend
@@ -249,6 +310,9 @@
   revision and after every edit. A move renumbers the moved subtree and nothing else, wherever it
   falls between commits, rollbacks and reverts. An edit whose DeweyID is longer than a page holds
   fails in that call, not at the commit.
+- Add [JAPI-313](JAPI-java-api.md#japi-313--a-move-keeps-the-indexes-in-step): after a move in a JSON
+  resource the NAME, PATH and CAS index hold what the document holds, also for a value directly below
+  the document root. No stored byte changes its form.
 - Add [JAPI-312](JAPI-java-api.md#japi-312--a-refused-move-changes-nothing): a move that is refused,
   such as one below the moved node or beside the document root, leaves the document, the cursor and
   the transaction as they were.
@@ -265,7 +329,7 @@
   writers get their turn in the order they began to wait, a wait that times out or is interrupted
   leaves nothing behind, a writer waiting on a session that closes is told so, and asking whether a
   writer runs does not take the permit. The bounds of 5 s and 20 s stay.
-- Add [REST-226](REST-api.md#rest-226--a-request-that-waits-for-a-writer-blocks-nobody-else): a
+- Add [REST-228](REST-api.md#rest-228--a-request-that-waits-for-a-writer-blocks-nobody-else): a
   request that waits for a writer occupies neither an event loop, nor the ordered queue, nor a
   thread reads or the holder of the resource need. Updates and deletes of one resource take turns.
 - Add [TXN-620](TXN-transactions-durability.md#txn-620--derived-maintenance-yields-to-commits-in-progress):

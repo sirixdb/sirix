@@ -53,7 +53,7 @@ final class XmlRenameIndexTest {
       try (var session = database.beginResourceSession("res"); var writer = session.beginNodeTrx()) {
         createIndexes(session, writer, 0);
         shred(writer, """
-            <r><a><x xmlns:p="urn:p" p:v="same">text<!--comment--><?pi data?><x/></x></a>
+            <r><a><x xmlns:p="urn:p" p:v="same">text<!--comment--><?pi data?><x/></x></a>\
             <b><x xmlns:p="urn:p" p:v="same">text<!--comment--><?pi data?><x/></x></b><b><x/></b></r>
             """);
         writer.moveToDocumentRoot();

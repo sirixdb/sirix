@@ -21,6 +21,13 @@ internal const val HASH_TYPE_DESCRIPTION =
         "which this option overrides; fixed at creation. " +
         "The REST API's ETag and If-Match do not depend on node hashes."
 
+/** The option of the commands that read an XML document which leaves its texts of white space only out (JAPI-318). */
+internal const val DROP_WHITESPACE_ONLY_TEXT_OPTION = "drop-whitespace-only-text"
+
+internal const val DROP_WHITESPACE_ONLY_TEXT_DESCRIPTION =
+    "XML only: whether texts of white space only, such as indentation, are left out: true or false (default). " +
+        "Every other text keeps all of its characters."
+
 abstract class CliArgType<T : Any>(hasParameter: kotlin.Boolean) : ArgType<T>(hasParameter) {
 
     object Uuid : CliArgType<UUID>(true) {

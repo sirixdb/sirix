@@ -134,7 +134,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         }
 
         // A query may turn out to write, and then waits for a writer, so queries have threads of
-        // their own (REST-226): neither one slow query nor a waiting one stalls another request.
+        // their own (REST-228): neither one slow query nor a waiting one stalls another request.
         // Updating queries (CommitStrategy.AUTO) stay safe — per-resource exclusivity is enforced
         // by sirix's single-writer lock, and HTTP never guaranteed cross-request ordering anyway.
         return withContext(RequestDispatchers.queries) {
@@ -183,8 +183,10 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                 commitMessage,
                 commitTimestamp
             )
-            // REST-212: the engine asks this policy before every write the query performs.
-            val writePolicy = QueryWritePolicy(routingContext.request(), manager)
+            if (!mutationRefused) queryCtx.deferEvaluationUpdates()
+            // REST-226, REST-212: the engine asks this policy before every write the query performs.
+            val writePolicy =
+                QueryWritePolicy(routingContext.request(), QueryRights(user, location), mutationRefused, manager)
             var body: Buffer? = null
             queryCtx.use {
                 if (manager != null && dbCollection != null && contextRevision != null) {

@@ -30,11 +30,15 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixUsageException;
+import io.sirix.node.NodeKind;
 import io.sirix.node.xml.ElementNode;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.ShredderTarget;
+import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
 import javax.xml.namespace.QName;
@@ -45,12 +49,14 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import javax.xml.stream.events.Attribute;
 import javax.xml.stream.events.Comment;
+import javax.xml.stream.events.EntityReference;
 import javax.xml.stream.events.Namespace;
 import javax.xml.stream.events.ProcessingInstruction;
 import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.StringReader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -74,6 +80,8 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
 
   /** {@link LogWrapper} reference. */
   private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(XmlShredder.class));
+
+  private static final char BYTE_ORDER_MARK = '\uFEFF';
 
   /** {@link XmlNodeTrx}. */
   private final XmlNodeTrx wtx;
@@ -197,62 +205,67 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    insertNewContent();
+    final long previousBoundary = beginContent();
+    final long mutationSequence = wtx.getMutationSequence();
+    boolean success = false;
+    try {
+      insertNewContent();
+      success = true;
+    } finally {
+      endContent(previousBoundary, mutationSequence, success);
+    }
     commit.commit(wtx);
     return revision;
   }
 
   /**
-   * Insert new content based on a StAX parser {@link XMLStreamReader}.
+   * Stores the items of a document in document order (JAPI-318). From a reader that starts at the
+   * start of a document this reads to its end; from any other it ends behind the first element.
    *
    * @throws SirixException if something went wrong while inserting
    */
   private void insertNewContent() {
     try {
-      boolean firstElement = true;
+      final boolean documentTarget = insert == InsertPosition.AS_FIRST_CHILD
+          ? wtx.getKind() == NodeKind.XML_DOCUMENT
+          : wtx.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty();
+      boolean wholeDocument = false;
+      boolean finished = false;
       int level = 0;
-      QName rootElement = null;
-      boolean endElemReached = false;
-      final StringBuilder sBuilder = new StringBuilder();
+      final StringBuilder run = new StringBuilder();
       long insertedRootNodeKey = -1;
 
-      // Iterate over all nodes.
-      while (reader.hasNext() && !endElemReached) {
+      while (!finished && reader.hasNext()) {
         final XMLEvent event = reader.nextEvent();
 
         switch (event.getEventType()) {
+          case XMLStreamConstants.START_DOCUMENT:
+            wholeDocument = true;
+            break;
           case XMLStreamConstants.START_ELEMENT:
             level++;
             addNewElement(event.asStartElement());
-            if (firstElement) {
-              firstElement = false;
+            if (insertedRootNodeKey == -1) {
               insertedRootNodeKey = wtx.getNodeKey();
-              rootElement = event.asStartElement().getName();
             }
             break;
           case XMLStreamConstants.END_ELEMENT:
             level--;
-            if (level == 0 && rootElement != null && rootElement.equals(event.asEndElement().getName())) {
-              endElemReached = true;
-            }
             final QName name = event.asEndElement().getName();
             processEndTag(new QNm(name.getNamespaceURI(), name.getPrefix(), name.getLocalPart()));
+            finished = level == 0 && !wholeDocument;
             break;
           case XMLStreamConstants.CHARACTERS:
           case XMLStreamConstants.CDATA:
-            // Accumulate RAW segments and trim ONCE per complete run: a StAX parser may split
-            // one text run into several CHARACTERS events at ARBITRARY points, so the old
-            // per-SEGMENT trim() deleted INTERIOR spaces nondeterministically ("a " + " b"
-            // became "ab" depending on parser buffering). Trimming the whole run keeps sirix's
-            // long-standing boundary-whitespace normalization policy (the entire test corpus
-            // and existing stored data assume it) while making the result deterministic.
-            // CDATA is handled here too — event readers that report distinct CDATA events
-            // otherwise dropped the content entirely.
-            sBuilder.append(event.asCharacters().getData());
-            final int nextEventType = reader.peek().getEventType();
-            if (nextEventType != XMLStreamConstants.CHARACTERS && nextEventType != XMLStreamConstants.CDATA) {
-              processText(sBuilder.toString().trim());
-              sBuilder.setLength(0);
+            // A parser may divide one run of text anywhere. The text is the whole run.
+            final String part = event.asCharacters().getData();
+            if (isText(reader.peek())) {
+              run.append(part);
+            } else if (run.isEmpty()) {
+              addText(part, level == 0 && (wholeDocument || documentTarget));
+            } else {
+              addText(run.append(part).toString(), level == 0 && (wholeDocument || documentTarget));
+              run.setLength(0);
             }
             break;
           case XMLStreamConstants.COMMENT:
@@ -266,14 +279,32 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
               processPI(pi.getData(), pi.getTarget());
             }
             break;
+          case XMLStreamConstants.ENTITY_REFERENCE:
+            throw new SirixUsageException("The parser did not replace the reference to the entity '"
+                + ((EntityReference) event).getName() + "', so its text cannot be stored.");
           default:
-            // Node kind not known.
+            // The end of the document, its type declaration, and white space the declaration calls none
+            // of the content.
         }
       }
 
       wtx.moveTo(insertedRootNodeKey);
     } catch (final XMLStreamException e) {
       throw new SirixIOException(e);
+    }
+  }
+
+  private static boolean isText(final @Nullable XMLEvent event) {
+    if (event == null) {
+      return false;
+    }
+    final int type = event.getEventType();
+    return type == XMLStreamConstants.CHARACTERS || type == XMLStreamConstants.CDATA;
+  }
+
+  private void addText(final String text, final boolean outsideDocumentElement) {
+    if (!outsideDocumentElement || !WhitespaceOnlyTextFilter.isWhitespace(text)) {
+      processText(text);
     }
   }
 
@@ -316,13 +347,14 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    */
   public static void main(final String... args) throws SirixException, IOException, XMLStreamException {
     if (args.length != 2 && args.length != 3) {
-      throw new IllegalArgumentException("Usage: XMLShredder XMLFile Database [true/false] (shredder comment|PI)");
+      throw new IllegalArgumentException(
+          "Usage: XMLShredder XMLFile Database [true/false] (store comments and PIs, default true)");
     }
     LOGWRAPPER.info("Shredding '" + args[0] + "' to '" + args[1] + "' ... ");
     final long time = System.nanoTime();
     final Path target = Paths.get(args[1]);
     final DatabaseConfiguration config = new DatabaseConfiguration(target);
-    final boolean includeCoPI = args.length == 3 && Boolean.parseBoolean(args[2]);
+    final boolean includeCoPI = args.length == 2 || Boolean.parseBoolean(args[2]);
     // spec: JAPI-311 -- a taken target is refused before the input is opened
     ShredderTarget.<XmlResourceSession, IOException>fill(target, Databases.createAndOpenXmlDatabase(config),
         database -> shredFile(Paths.get(args[0]), database, includeCoPI));
@@ -354,11 +386,23 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    * @throws SirixException if creating the xml event reader fails.
    */
   public static XMLEventReader createFileReader(final FileInputStream fis) {
-    requireNonNull(fis);
+    return createStreamReader(fis);
+  }
+
+  /**
+   * Create a new {@link XMLEventReader} instance on the bytes of a document, which are decoded as the
+   * document declares.
+   *
+   * @param in the bytes; the caller closes them
+   * @return an {@link XMLEventReader}
+   * @throws SirixException if creating the xml event reader fails.
+   */
+  public static XMLEventReader createStreamReader(final InputStream in) {
+    requireNonNull(in);
     final XMLInputFactory factory = XMLInputFactory.newInstance();
     setProperties(factory);
     try {
-      return factory.createXMLEventReader(fis);
+      return factory.createXMLEventReader(in);
     } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
@@ -371,7 +415,8 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   }
 
   /**
-   * Create a new {@link XMLEventReader} instance on a string.
+   * Create a new {@link XMLEventReader} instance on a string. Its characters are the document: an
+   * encoding it declares does not change them, and a byte order mark at its start is skipped.
    *
    * @param xmlString the XML file as a string to parse
    * @return an {@link XMLEventReader}
@@ -383,12 +428,28 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     setProperties(factory);
     try {
       // Chars, not bytes: an encoding the text declares says nothing about a string, and the parser
-      // refuses half a
-      // surrogate pair, which an encoding to bytes would replace (TXN-921).
-      return factory.createXMLEventReader(new StringReader(xmlString));
-    } catch (XMLStreamException e) {
+      // refuses half a surrogate pair, which an encoding to bytes would replace (TXN-921).
+      final StringReader characters = new StringReader(xmlString);
+      if (!xmlString.isEmpty() && xmlString.charAt(0) == BYTE_ORDER_MARK) {
+        characters.skip(1);
+      }
+      return factory.createXMLEventReader(characters);
+    } catch (IOException | XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
+  }
+
+  /**
+   * A reader that leaves out text of white space only, such as the indentation between elements
+   * (JAPI-318). Every other text keeps all of its characters, and so does everything below an element
+   * with {@code xml:space="preserve"}. Every method that takes an {@link XMLEventReader} takes this
+   * one.
+   *
+   * @param reader the reader of the document
+   * @return the reader without text of white space only
+   */
+  public static XMLEventReader dropWhitespaceOnlyText(final XMLEventReader reader) {
+    return new WhitespaceOnlyTextFilter(requireNonNull(reader));
   }
 
   /**

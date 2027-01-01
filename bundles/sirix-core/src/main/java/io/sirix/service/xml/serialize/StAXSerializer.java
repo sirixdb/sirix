@@ -97,9 +97,6 @@ public final class StAXSerializer implements XMLEventReader {
   /** Determines if {@link XmlNodeReadOnlyTrx} should be closed afterwards. */
   private final boolean mCloseRtx;
 
-  /** First call. */
-  private boolean mFirst;
-
   /** Determines if end document event should be emitted or not. */
   private boolean mEmitEndDocument;
 
@@ -107,12 +104,6 @@ public final class StAXSerializer implements XMLEventReader {
    * Determines if the serializer must emit a new element in the next call to nextEvent.
    */
   private boolean mHasNext;
-
-  /** Right sibling key of start node. */
-  private final long mStartRightSibling;
-
-  /** Parent key of start node. */
-  private final long mStartParent;
 
   /** Determines if {@code hasNext()} has been called. */
   private boolean mCalledHasNext;
@@ -139,11 +130,8 @@ public final class StAXSerializer implements XMLEventReader {
     mAxis = new DescendantAxis(requireNonNull(pRtx), IncludeSelf.YES);
     mCloseRtx = pCloseRtx;
     mStack = new ArrayDeque<>();
-    mFirst = true;
     mEmitEndDocument = true;
     mHasNext = true;
-    mStartParent = pRtx.getParentKey();
-    mStartRightSibling = pRtx.getRightSiblingKey();
   }
 
   /**
@@ -246,10 +234,10 @@ public final class StAXSerializer implements XMLEventReader {
   public boolean hasNext() {
     boolean retVal = false;
 
-    if (!mStack.isEmpty() && (mCloseElements || mCloseElementsEmitted)) {
+    if (mCloseElementsEmitted || (mCloseElements && !mStack.isEmpty())) {
       /*
        * mAxis.hasNext() can't be used in this case, because it would iterate to the next node but at
-       * first all end-tags have to be emitted.
+       * first all end-tags and the node the axis already stands on have to be emitted.
        */
       retVal = true;
     } else {
@@ -292,7 +280,6 @@ public final class StAXSerializer implements XMLEventReader {
       throw new IllegalStateException(e);
     }
 
-    mFirst = false;
     return mEvent;
   }
 
@@ -304,47 +291,29 @@ public final class StAXSerializer implements XMLEventReader {
 
   @Override
   public XMLEvent peek() throws XMLStreamException {
-    final long currNodeKey = mAxis.asXmlNodeReadTrx().getNodeKey();
-    final XmlNodeReadOnlyTrx rtx = mAxis.asXmlNodeReadTrx();
-
-    if (!mHasNext && mEmitEndDocument) {
-      mEvent = mFac.createEndDocument();
-    } else if (!mHasNext) {
+    if (!hasNext()) {
       return null;
-    } else {
-      if (mCloseElements && !mCloseElementsEmitted && !mStack.isEmpty()) {
-        rtx.moveTo(mStack.peek());
-        emitEndTag(rtx);
-      } else {
-        if (mFirst && mAxis.includeSelf() == IncludeSelf.YES) {
-          emitNode(rtx);
-        } else {
-          if (rtx.hasFirstChild()) {
-            rtx.moveToFirstChild();
-            emitNode(rtx);
-          } else if (rtx.hasRightSibling()) {
-            if (rtx.getRightSiblingKey() == mStartRightSibling) {
-              mEvent = mFac.createEndDocument();
-            } else {
-              rtx.moveToRightSibling();
-              final NodeKind nodeKind = rtx.getKind();
-              processNode(nodeKind);
-            }
-          } else if (rtx.hasParent()) {
-            if (rtx.getParentKey() == mStartParent) {
-              mEvent = mFac.createEndDocument();
-            } else {
-              rtx.moveToParent();
-              emitEndTag(rtx);
-            }
-          }
-        }
-      }
     }
-
-    rtx.moveTo(currNodeKey);
-    mFirst = false;
-    return mEvent;
+    if (!mHasNext) {
+      return mFac.createEndDocument();
+    }
+    final XmlNodeReadOnlyTrx rtx = mAxis.asXmlNodeReadTrx();
+    final long currentKey = rtx.getNodeKey();
+    final XMLEvent current = mEvent;
+    if (mCloseElements) {
+      rtx.moveTo(mStack.peek());
+      emitEndTag(rtx);
+    } else {
+      // After the last pending end tag the axis already stands on the next node.
+      rtx.moveTo(mCloseElementsEmitted
+          ? mKey
+          : mAxis.peek());
+      emitNode(rtx);
+    }
+    final XMLEvent next = mEvent;
+    mEvent = current;
+    rtx.moveTo(currentKey);
+    return next;
   }
 
   /**
@@ -366,28 +335,6 @@ public final class StAXSerializer implements XMLEventReader {
   @Override
   public void remove() {
     throw new UnsupportedOperationException("Not supported!");
-  }
-
-  /**
-   * Determines if a node or an end element has to be emitted.
-   *
-   * @param nodeKind the node kind
-   */
-  private void processNode(final NodeKind nodeKind) {
-    assert nodeKind != null;
-    switch (nodeKind) {
-      case ELEMENT:
-        emitEndTag(mAxis.asXmlNodeReadTrx());
-        break;
-      case PROCESSING_INSTRUCTION:
-      case COMMENT:
-      case TEXT:
-        emitNode(mAxis.asXmlNodeReadTrx());
-        break;
-      // $CASES-OMITTED$
-      default:
-        // Do nothing.
-    }
   }
 
   /**
