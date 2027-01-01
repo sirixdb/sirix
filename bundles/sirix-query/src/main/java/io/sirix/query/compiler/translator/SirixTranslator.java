@@ -75,6 +75,7 @@ import io.brackit.query.module.Namespaces;
 import io.sirix.query.compiler.optimizer.ComputedAggregateDetectionStage;
 import io.sirix.query.compiler.optimizer.HashMembershipStage;
 import io.sirix.query.scan.SirixExecutorProvider;
+import io.sirix.query.scan.SirixVectorizedExecutor;
 import io.brackit.query.expr.Accessor;
 import io.brackit.query.jdm.Axis;
 import io.brackit.query.jdm.Expr;
@@ -340,12 +341,35 @@ public class SirixTranslator extends TopDownTranslator {
     return scan;
   }
 
+  /** Whether a count over {@code argument}, grouped keys or distinct values, reaches the executor. */
+  private static boolean isRoutedDistinctCount(final AST argument) {
+    final int type = argument.getType();
+    return (type == XQ.PipeExpr && Boolean.TRUE.equals(argument.getProperty("VECTORIZED_COUNT_DISTINCT")))
+        || (type == XQ.FunctionCall && argument.getChildCount() == 1 && argument.getValue() instanceof QNm function
+            && "distinct-values".equals(function.getLocalName()) && argument.getChild(0).getType() == XQ.PipeExpr
+            && Boolean.TRUE.equals(argument.getChild(0).getProperty("VECTORIZED_AGGREGATE")));
+  }
+
   private Expr computedAggregateOrFunction(final AST node) {
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
         && "count".equals(function.getLocalName()) && node.getChild(0).getType() == XQ.PipeExpr
         && SirixPipelineStrategy.needsGroupingFallback(node.getChild(0))) {
       return new FunctionExpr(node.getStaticContext(), ctx.getFunctions().resolve(function, 1),
           new Expr[] {expr(node.getChild(0), true)});
+    }
+    if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
+        && "count".equals(function.getLocalName())
+        && SequentialPipelineStrategy.getVectorizedExecutor() instanceof SirixVectorizedExecutor executor
+        && executor.readsLiveWriter() && isRoutedDistinctCount(node.getChild(0))) {
+      // A committed revision answers each of these; a live writer refuses what its projection lacks.
+      final AST genericCall = node.copyTree();
+      final AST argument = genericCall.getChild(0);
+      final AST pipe = argument.getType() == XQ.PipeExpr
+          ? argument
+          : argument.getChild(0);
+      pipe.setProperty("VECTORIZED_COUNT_DISTINCT", false);
+      pipe.setProperty("VECTORIZED_AGGREGATE", false);
+      return new VectorizedFallbackExpr(super.functionCall(node), super.functionCall(genericCall));
     }
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
         && Set.of("sum", "avg", "min", "max").contains(function.getLocalName())

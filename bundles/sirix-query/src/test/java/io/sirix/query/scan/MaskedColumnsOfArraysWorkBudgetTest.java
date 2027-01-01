@@ -17,8 +17,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Files;
@@ -57,11 +55,22 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
 
   @Test
   void recordsWithValuesNeedNoPathSummary() throws Exception {
+    store("[{\"n\":1,\"v\":5},{\"n\":3,\"v\":9},{\"n\":4}]");
+
+    final Answer values = ask(0, 1);
+
+    assertEquals(2, values.rows());
+    assertEquals(0, values.read().getOrDefault("PathSummaryPage", 0), () -> values.read().toString());
+  }
+
+  /** The column itself says that it holds something else than numbers, so the summary is not read. */
+  @Test
+  void aColumnWithAnArrayIsRefusedForEverySelectionWithoutThePathSummary() throws Exception {
     store("[{\"n\":1,\"v\":5},{\"n\":2,\"v\":[7]},{\"n\":3,\"v\":9},{\"n\":4}]");
 
     final Answer values = ask(0, 2);
 
-    assertEquals(2, values.rows());
+    assertNull(values.rows());
     assertEquals(0, values.read().getOrDefault("PathSummaryPage", 0), () -> values.read().toString());
   }
 
@@ -126,7 +135,7 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
     assertEquals(2, ask(new String[] {"m/v"}, keys(0, 1)).rows());
 
     update("append json {\"m\":{\"v\":[9]}} into $doc");
-    assertEquals(2, ask(new String[] {"m/v"}, keys(0, 2)).rows());
+    assertNull(ask(new String[] {"m/v"}, keys(0, 2)).rows());
     assertNull(ask(new String[] {"m/v"}, keys(0, 1)).rows());
   }
 
@@ -150,11 +159,10 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
     assertEquals(4, first.read().get("OverflowPage"), () -> first.read().toString());
   }
 
-  /** What was read for the answer goes back to the pool, whether the summary declines or cannot be read. */
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void aSelectionThatIsNotAnsweredHoldsNothing(final boolean unreadable) throws Exception {
-    store("[{\"v\":\"a\"},{\"v\":[\"b\"]},{\"v\":\"c\"},{\"n\":4}]", "'/[]/v'", "'string'");
+  /** What was read for the answer goes back to the pool if the summary cannot be read. */
+  @Test
+  void aSelectionThatIsNotAnsweredHoldsNothing() throws Exception {
+    store("[{\"v\":\"a\"},{\"v\":\"b\"},{\"v\":\"c\"},{\"n\":4}]", "'/[]/v'", "'string'");
     final String[] field = {"v"};
     final long[] withValues = keys(0, 2);
     final long[] withoutOne = keys(0, 3);
@@ -175,9 +183,7 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
         }
         final long afterwards = pool.getActiveMemoryBytes();
         assertTrue(held > afterwards, before + " " + held + " " + afterwards);
-        if (unreadable) {
-          counts.refuse("PathSummaryPage");
-        }
+        counts.refuse("PathSummaryPage");
 
         assertNull(executor.maskedColumns(SOURCE, withoutOne, field, true));
 

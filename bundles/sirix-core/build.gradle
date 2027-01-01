@@ -120,7 +120,7 @@ artifacts {
 }
 
 // CONV-504. The same Gradle patterns drive test and the compiled-class check below.
-// Keep the storage package list in one place. New packages fall into non-index.
+// Keep each package list in one place. New packages fall into non-index.
 // See docs/CI_CORE_HEADROOM.md for the workload behind this cut.
 def hotPropertyClasses = 'io/sirix/index/hot/HOTStructuralPropertyTest*.class'
 def indexClasses = 'io/sirix/index/**/*.class'
@@ -133,9 +133,12 @@ def linuxCoreLanes = [
         'storage': new PatternSet().include(storageClasses),
         'non-index': new PatternSet().exclude(indexClasses).exclude(storageClasses)
 ]
+def platformIndexClasses = ['index', 'axis', 'diff', 'settings'].collect {
+    "io/sirix/${it}/**/*.class".toString()
+}
 def platformCoreLanes = [
-        'index': new PatternSet().include(indexClasses),
-        'non-index': new PatternSet().exclude(indexClasses)
+        'index': new PatternSet().include(platformIndexClasses),
+        'non-index': new PatternSet().exclude(platformIndexClasses)
 ]
 
 tasks.register('verifyCoreTestLanes') {
@@ -154,9 +157,21 @@ tasks.register('verifyCoreTestLanes') {
                 selected.each { owners[it].add(lane) }
                 logger.lifecycle("${platform}/${lane}: ${selected.size()} compiled classes")
             }
-            classes.files.each { file ->
-                if (owners[file].size() != 1) {
-                    throw new GradleException("${platform}: expected one lane for ${file}, found ${owners[file]}")
+            classes.visit { entry ->
+                if (!entry.directory) {
+                    def assigned = owners[entry.file]
+                    if (assigned.size() != 1) {
+                        throw new GradleException("${platform}: expected one lane for ${entry.relativePath}, found ${assigned}")
+                    }
+                    if (platform == 'platforms') {
+                        def path = entry.relativePath.pathString
+                        def expected = path.startsWith('io/sirix/index/') || path.startsWith('io/sirix/axis/') ||
+                                path.startsWith('io/sirix/diff/') || path.startsWith('io/sirix/settings/') ?
+                                'index' : 'non-index'
+                        if (assigned != [expected]) {
+                            throw new GradleException("${platform}: expected ${expected} for ${path}, found ${assigned}")
+                        }
+                    }
                 }
             }
         }

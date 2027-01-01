@@ -14,6 +14,7 @@ import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.index.IndexDef;
+import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
@@ -52,9 +53,12 @@ public final class ProjectionIndexRowExtractor {
 
   /**
    * Flattened (pathNodeKey → column) pairs for the declared fields. A field path resolving to
-   * MULTIPLE pathNodeKeys (same shape under different roots) contributes one pair per PCR —
+   * MULTIPLE pathNodeKeys (same shape under different roots) contributes one pair per eligible PCR —
    * {@link #nextFieldMapping(long, long[], int)} matches all of them. A field whose path resolves to
    * nothing contributes no pair: such records carry only {@code present == false} for that column.
+   * For array-element roots, eligibility follows TXN-914 in
+   * {@code spec/TXN-transactions-durability.md}; {@link #underArrayElement} filters descendant PCRs
+   * during mapping refresh rather than during each row's extraction.
    *
    * <p>
    * Non-final because an INCREMENTAL (load-time) build resolves them against a path summary that is
@@ -76,7 +80,7 @@ public final class ProjectionIndexRowExtractor {
   /** Declared source type per column; XML lexical conversion must retain this provenance. */
   private final Type[] fieldTypes;
 
-  /** The declared record-root path, kept for membership refresh after XML renames/moves. */
+  /** The declared record-root path, kept for membership refresh as the path summary changes. */
   private final Path<QNm> rootPath;
 
   /** Per-field column kind, index-aligned with projection fields. */
@@ -188,6 +192,7 @@ public final class ProjectionIndexRowExtractor {
 
   private void resolveFieldPcrs(final PathSummaryReader pathSummary) {
     this.rootPcrKeys = pathSummary.getPCRsForPath(rootPath).toLongArray();
+    final boolean arrayElementRoot = ProjectionIndexBuilder.isArrayLayerPath(rootPath);
     final LongArrayList pcrKeys = new LongArrayList();
     final IntArrayList pcrCols = new IntArrayList();
     for (int i = 0; i < fieldPaths.size(); i++) {
@@ -196,9 +201,13 @@ public final class ProjectionIndexRowExtractor {
       final LongSet fieldPcrs = pathSummary.getPCRsForPath(fieldPaths.get(i));
       for (final LongIterator it = fieldPcrs.iterator(); it.hasNext();) {
         final long pcr = it.nextLong();
+        final PathNode field = pathSummary.getPathNodeForPathNodeKey(pcr);
+        if (arrayElementRoot && underArrayElement(pathSummary, field)) {
+          continue;
+        }
         pcrKeys.add(pcr);
         pcrCols.add(i);
-        if (columnKinds[i] == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP) {
+        if (field.getPathKind() == NodeKind.OBJECT_NAMED_OBJECT) {
           final long arrayPcr = pathSummary.findChild(pcr, PathSummaryWriter.ARRAY_PATH_QNM, NodeKind.ARRAY);
           if (arrayPcr >= 0 && !fieldPcrs.contains(arrayPcr)) {
             pcrKeys.add(arrayPcr);
@@ -442,7 +451,7 @@ public final class ProjectionIndexRowExtractor {
       throw new IllegalStateException(
           "XML projection record roots must be elements; node " + recordKey + " has kind " + rtx.getKind());
     }
-    if (!isXmlRecordRoot(rtx.getPathNodeKey())) {
+    if (!isRecordRoot(rtx.getPathNodeKey())) {
       // Attribution said this key roots a record; the path class disagreeing is an invariant
       // break, not a vanished record. It must be loud: unlike the JSON load path, XML record
       // sets have no end-of-load row-count assertion, so a silent false here would persist a
@@ -968,7 +977,17 @@ public final class ProjectionIndexRowExtractor {
     rtx.moveTo(saved);
   }
 
-  private boolean isXmlRecordRoot(final long pathNodeKey) {
+  // A direct nested array is a field-less row. Exclude its descendant PCRs once per mapping
+  // refresh, so cursor and parallel chunk extraction retain the same per-row hot path.
+  private boolean underArrayElement(final PathSummaryReader summary, final PathNode field) {
+    PathNode current = field;
+    while (current.getParentKey() != 0 && !isRecordRoot(current.getParentKey())) {
+      current = summary.getPathNodeForPathNodeKey(current.getParentKey());
+    }
+    return current.getPathKind() == NodeKind.ARRAY;
+  }
+
+  private boolean isRecordRoot(final long pathNodeKey) {
     for (final long rootPcrKey : rootPcrKeys) {
       if (rootPcrKey == pathNodeKey) {
         return true;

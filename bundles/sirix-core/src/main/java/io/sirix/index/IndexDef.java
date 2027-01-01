@@ -184,7 +184,7 @@ public final class IndexDef implements Materializable {
 
   /**
    * Projection-index state. {@link #paths} holds exactly one entry — the projection's root path (e.g.
-   * {@code $doc[]}) — while {@link #projectionFields} is an ordered list of the declared sub-field
+   * {@code /[]}) — while {@link #projectionFields} is an ordered list of the declared sub-field
    * paths, each paired with its declared value type. The ordering matters: column layout in every
    * leaf page mirrors this list, so look-ups at scan time are
    * {@code fields.get(i) → leafPage.longCol[i]} and friends without a hash probe.
@@ -308,9 +308,9 @@ public final class IndexDef implements Materializable {
    * and declares each column's value type (numeric/boolean/string) so the HOT leaf layout can pick
    * the right primitive column shape.
    *
-   * @param rootPath projection root (e.g. {@code $doc[]}) — every descendant that matches this path
-   *        contributes one row to the index.
-   * @param fieldPaths ordered field sub-paths relative to {@code rootPath}; duplicates rejected by
+   * @param rootPath projection root (e.g. {@code /[]}); JSON array membership follows TXN-914 in
+   *        {@code spec/TXN-transactions-durability.md}.
+   * @param fieldPaths ordered field paths absolute from the document root; duplicates rejected by
    *        caller. Order matters — it's the leaf-page column order at scan time.
    * @param fieldTypes one type per {@code fieldPaths} entry.
    * @param indexDefNo stable id slot for this index in the resource's index catalogue.
@@ -862,9 +862,9 @@ public final class IndexDef implements Materializable {
   }
 
   /**
-   * For a projection index, the declared root path (e.g. {@code $doc[]}); every descendant matching
-   * this path contributes a row. Returns {@code null} when the index isn't a projection or its root
-   * hasn't been declared.
+   * For a projection index, the declared root path (e.g. {@code /[]}). JSON array membership follows
+   * TXN-914 in {@code spec/TXN-transactions-durability.md}. Returns {@code null} when the index isn't
+   * a projection or its root hasn't been declared.
    */
   public Path<QNm> getProjectionRootPath() {
     if (type != IndexType.PROJECTION || paths.isEmpty())
