@@ -47,7 +47,9 @@
   ends the background part of a pipelined commit, a call that waits for it returns in bounded time with a known
   outcome, the writer refuses further writes, and its close works.
 - Add [TXN-708](TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread). A
-  background flush ends with every page written whatever becomes of the threads that encode pages for it.
+  background flush ends with every page written whatever becomes of the threads that encode pages for it. A
+  writer that finds no place for its flush, because lost flushes of idle writers hold them or the pool stands
+  still, writes it itself.
 - Add [QRY-208](QRY-query-execution.md#qry-208--the-vectorized-route-decides-where-as-the-interpreter-does). The
   vectorized route decides every condition of a `where` clause as the interpreter does, for null, numbers, texts,
   arrays and objects, or hands the query over before it has given a result. A text is not comparable with a number

@@ -1042,6 +1042,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
 | `sirix-core` `ReferenceBlockWriteAllocationBudgetTest` (FMT-228) | write of the reference block of a full and a bitmap body | no top tier |
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
+| `sirix-core` `WriterStateAllocationBudgetTest` | the transaction log and the hash maintenance of a commit | no top tier |
 | `sirix-core` `CommitsInProgressAllocationBudgetTest` | announcement and withdrawal of a commit | no top tier |
 | `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
 | `sirix-core` `ValidTimeSplitAllocationBudgetTest` | reading the stored bounds of a record and planning its valid-time split | no top tier |

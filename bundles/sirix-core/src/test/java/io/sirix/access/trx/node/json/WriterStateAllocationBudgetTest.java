@@ -26,6 +26,10 @@ import static org.mockito.Mockito.mock;
  * The storage base {@code 0e82d80411} takes 7,104 and 1,904 bytes. The log has 16 for the
  * references to the state that is not there yet. Made at once, the state takes 64 and 424 bytes
  * more in every commit.
+ *
+ * <p>
+ * Runs in the allocation task, in a process of its own: Mockito rewrites a class for the whole
+ * process when another test mocks it, and the constructor of a mocked log takes 24 bytes more.
  */
 @Isolated
 final class WriterStateAllocationBudgetTest {

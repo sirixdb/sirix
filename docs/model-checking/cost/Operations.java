@@ -7,6 +7,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -25,6 +26,9 @@ import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,6 +38,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /** Runs the operations whose cost must not grow and prints the smallest counts of several runs. */
 public final class Operations {
@@ -54,7 +59,7 @@ public final class Operations {
 
   private Operations() {}
 
-  public static void main(final String[] arguments) throws Exception {
+  public static void main(final String[] arguments) throws Throwable {
     System.out.println("operation\t" + String.join("\t", Counter.NAMES) + "\tbytes allocated by the thread");
     for (final StorageType storage : new StorageType[] {StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED}) {
       final Path store = Files.createTempDirectory(Path.of(arguments[0]), "cost").resolve("db");
@@ -67,11 +72,13 @@ public final class Operations {
                                                      .build());
         try (final JsonResourceSession session = database.beginResourceSession("r")) {
           commits(storage, session);
+          flushes(storage, session);
           reads(storage, session);
         }
         derived(storage, database);
       }
     }
+    places();
     // Threads of the pools must not keep the process.
     System.exit(0);
   }
@@ -104,6 +111,48 @@ public final class Operations {
         });
       }
     }
+  }
+
+  /** A commit whose pages the background wrote before, by a writer that never waits for a place in the queue. */
+  private static void flushes(final StorageType storage, final JsonResourceSession session) throws Exception {
+    for (final int flushes : new int[] {1, 5}) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        count(storage + " commit of 1000 records with background flushes, times " + flushes, 8, 12, () -> {
+          for (int i = 0; i < flushes * 1_000; i++) {
+            writer.moveToDocumentRoot();
+            writer.moveToFirstChild();
+            writer.insertObjectAsFirstChild();
+          }
+          writer.commit();
+        });
+      }
+    }
+  }
+
+  /** What a flush does to take a place in the queue and give it back, if there is one. */
+  private static void places() throws Throwable {
+    final Class<?> writer = Class.forName("io.sirix.access.trx.page.NodeStorageEngineWriter");
+    final Class<?> type = Class.forName(writer.getName() + "$SnapshotAppendExecutor");
+    final MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(writer, MethodHandles.lookup());
+    final Object executor = lookup.findStatic(writer, "createSnapshotAppendExecutor",
+        MethodType.methodType(type, int.class, int.class)).invoke(1, 1);
+    final MethodHandle take = lookup.findVirtual(type, "acquireAdmissionUntilProgressStalls",
+        MethodType.methodType(boolean.class, long.class)).bindTo(executor);
+    final MethodHandle giveBack = lookup.findVirtual(type, "releaseUnassignedAdmission",
+        MethodType.methodType(void.class)).bindTo(executor);
+    final long stallTime = TimeUnit.MINUTES.toNanos(2);
+    count("1000 times take a free place in the queue of the flushes", 20, 10, () -> {
+      try {
+        for (int i = 0; i < STEPS; i++) {
+          if (!(boolean) take.invokeExact(stallTime)) {
+            throw new IllegalStateException("no place");
+          }
+          giveBack.invokeExact();
+        }
+      } catch (final Throwable failure) {
+        throw new IllegalStateException(failure);
+      }
+    });
   }
 
   /** Commits to a resource with a temporal aggregate, their maintenance, and reads that the aggregate answers. */

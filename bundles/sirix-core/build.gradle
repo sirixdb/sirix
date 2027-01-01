@@ -457,6 +457,8 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.budget.ReferenceBlockWriteAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.LifecycleLockAllocationBudgetTest'
+        // A class that another test of the process mocks allocates more in its constructor.
+        includeTestsMatching 'io.sirix.access.trx.node.json.WriterStateAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.NodeHistoryReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.NodeHistoryLookupAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.ValueKindsAllocationBudgetTest'
@@ -875,6 +877,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
     exclude 'io/sirix/budget/ReadableRecordAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
+    exclude 'io/sirix/access/trx/node/json/WriterStateAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/NodeHistoryReadAllocationBudgetTest*.class'
     exclude 'io/sirix/page/NodeHistoryLookupAllocationBudgetTest*.class'
     exclude 'io/sirix/page/ValueKindsAllocationBudgetTest*.class'

@@ -6061,22 +6061,6 @@ of Brackit's `Serializer`; neither `StringSerializer` nor the final class `Sirix
 changes neither the output nor an error nor the work beyond one empty call."""
 
 [[mutant]]
-class = "io.sirix.index.path.summary.PathSummaryWriter"
-method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [65]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "15f5ee2fa37008d3e483afca50f97b12ed66f8d2"
-justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
--1 for no child or the key of a child path node from the child lookup, and only path nodes
-below the document root are children: the document root has key 0 and is nobody's child. The
-lookup therefore never returns 0, and both comparisons take the same branch for every input."""
-
-# FMT-237/FMT-238: change-log slabs and flag blocks, and the packed runs they are made of.
-
-[[mutant]]
 class = "io.sirix.access.trx.node.json.JsonHashingMutation"
 method = "addToParent"
 descriptor = "(JLjava/lang/Runnable;)V"
@@ -6090,3 +6074,17 @@ prepareRecordForModification in the same method. It is either the writer's node 
 stored the count and the hash at once and for which persistRecord returns without a change, or the object
 that already stands in the records of the page, which persistRecord puts into the same place again. The
 record of a container does not grow past the inline limit, so no other storage of it depends on the call."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter$SnapshotAppendExecutor"
+method = "acquireOccupiedAdmission"
+descriptor = "(JJJ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [93]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1515be59ef4056f6981c811b4709135ea7b9f84c"
+justification = """The comparison ends the wait for a place in the queue of the flushes when nothing of the stall time
+remains. The mutant differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: the
+semaphore is asked once more without a wait, and the next comparison ends the wait with the same answer. A place that is free in
+that step is as right as none: the stall time is a lower bound of the wait (TXN-708 clause 4)."""
