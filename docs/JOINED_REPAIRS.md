@@ -69,6 +69,8 @@ Two of the branches went on after their merge. These heads are in:
 - **The indexes of a bulk load stayed in memory in one mode** (TXN-309, TXN-711). The writer branch lets a load write in steps with `KEEP_OPEN_ASYNC_COMMIT` too; the query
   branch builds the indexes of a load in bounded memory, but asked by a rule that this mode never fulfils. Of 237 index leaves all stayed, where 80 are allowed.
   `IndexCreationMemoryBoundTest#theIndexesOfABulkLoadHoldABoundedNumberOfLeaves` failed for this mode only. The rule of a load step counts there now.
+- **A writer could write beside the full pool of writing threads** (TXN-708 clause 4), because the repair for a lost thread took every flush that had to wait for a lost one. See the table above. The first
+  version of the repair asked the clock twice and could give up a flush that it has to write; a surviving mutant showed that.
 - **The lists of tests had come apart.** A merge by lines had mixed eleven entries of the mutation associations, and one wrong entry voids the whole file. Seven work
   budgets of three branches were missing from the inventory, and the change scope of the CI did not know the module of the API manifest. The branches, too, lacked the budgets; the tests of the
   scripts find all of it now.
@@ -169,7 +171,29 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 ## Tests
 
-The results of the last state come with the next commit.
+After each merge the tests of both sides, the allocation and work budgets and the models of the part ran. After the last merge, `211088b71`:
+
+| What | Tests | Failed | Skipped |
+|---|---:|---:|---:|
+| All suites but those below | 39,100 | 3 | 306 |
+| REST server without Keycloak | 1,593 | 0 | 2 |
+| Crash suites with `sirix.crash.run=true`, on `c9d84546f` | 84 | 0 | 2 |
+| REST server against Keycloak, on an earlier state (`8a1e88b1a`) | 1,759 | 0 | |
+
+The three failures:
+
+- `PinnedTrieProjectionSpillColdReopenTest#fourResourcesSaturateAppendAdmissionAndColdReopen`: a fault that only the join had, repaired behind this commit (see the flush that no
+  thread has begun, above). After the repair 396 tests of flushes, commits, bulk loads, closes and lost threads and 21 of spilled index pages ran without a failure; the whole suites did not run again.
+- `DocumentRootHeapEncodingTest#repeatedEncodingReusesScratch…`: 5,320 bytes, see [open](#open).
+- `CommittedManifestTest#frozenReleasesAreKept`: the shards ran outside Gradle, which sets a property it needs. `:sirix-api-manifest:test` passes.
+
+The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native image and `durabilityTest`.
+
+Models on the joined code: the traces of the [commit](model-checking/harness/trace-coverage.md) models, 51 executions, and of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
+their models. All configurations of the flush end as [listed](model-checking/README.md), with the same number of states.
+
+Mutants of the lines written for the join: @@MUT@@ PIT cannot change `SirixVectorizedExecutor` (too many operations); its five mutants were made by hand, and behaviour tests kill
+each.
 
 ## Commits of the older pull requests
 
