@@ -40,6 +40,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
@@ -390,6 +391,47 @@ final class FlushWriterThreadLossTest {
       for (int i = 0; i < admissions; i++) {
         executor.releaseUnassignedAdmission();
       }
+    }
+  }
+
+  /**
+   * The places are shared, so a writer that fails to start its flush leaves none taken. Here its task
+   * has one already, which nothing but a fault of the writer itself can bring about.
+   */
+  @Test
+  void aFlushThatCannotStartLeavesNoPlaceTaken(@TempDir final Path root) throws Exception {
+    final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
+    final AtomicReference<AdmittedSnapshotAppendTask> armed = new AtomicReference<>();
+    NodeStorageEngineWriter.asyncFlushFaultHook = (flushing, site) -> {
+      if ("prepare".equals(site) && armed.get() == null) {
+        armed.set(taskOf(flushing));
+        armed.get().armAdmission();
+      }
+    };
+    try (final var database = FaultedStore.open(store, Flavor.JSON);
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+      final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
+      assertThrows(RuntimeException.class, () -> FlushSerializerFailureTest.insert(writer, LOST_VALUES));
+      assertTrue(armed.get().releaseAdmission(), "the place that the task had is its own still");
+      assertEquals(admissions, executor.availableAdmissions());
+      writer.rollback();
+      writer.close();
+      commit(session);
+    } finally {
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+      while (executor.availableAdmissions() < admissions) {
+        executor.releaseUnassignedAdmission();
+      }
+    }
+  }
+
+  private static AdmittedSnapshotAppendTask taskOf(final NodeStorageEngineWriter writer) {
+    try {
+      final Field field = NodeStorageEngineWriter.class.getDeclaredField("asyncSnapshotWriteTask");
+      field.setAccessible(true);
+      return (AdmittedSnapshotAppendTask) field.get(writer);
+    } catch (final ReflectiveOperationException absent) {
+      throw new IllegalStateException(absent);
     }
   }
 

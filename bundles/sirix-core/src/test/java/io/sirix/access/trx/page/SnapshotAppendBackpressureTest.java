@@ -169,6 +169,33 @@ final class SnapshotAppendBackpressureTest {
   }
 
   /**
+   * An idle pool is looked at every 50 milliseconds, so two waits of that length tell that nobody is
+   * coming. Every flush of a writer pays for them as long as the places are lost. The machine may
+   * stop this thread at any time, so only one of twenty rounds has to end within five such waits.
+   */
+  @Test
+  @Verifies("TXN-708")
+  void anIdlePoolIsLookedAtInShortIntervals() throws Exception {
+    final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
+        NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    try {
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
+      long shortest = Long.MAX_VALUE;
+      for (int round = 0; round < 20 && shortest >= TimeUnit.MILLISECONDS.toNanos(250); round++) {
+        final long start = System.nanoTime();
+        assertFalse(executor.acquireAdmissionUntilProgressStalls(TimeUnit.MINUTES.toNanos(2)));
+        shortest = Math.min(shortest, System.nanoTime() - start);
+      }
+      assertTrue(shortest < TimeUnit.MILLISECONDS.toNanos(250),
+          "the shortest wait took " + TimeUnit.NANOSECONDS.toMillis(shortest) + " ms");
+    } finally {
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  /**
    * A pool that finishes short tasks is at work, though a look finds none running. The machine may
    * stop the thread that submits them for longer than two looks, so one of ten rounds has to succeed.
    */

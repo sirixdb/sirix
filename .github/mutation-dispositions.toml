@@ -4182,6 +4182,20 @@ apart, and there by one extra constant-time step: one more poll interval, after 
 The stall time is a lower bound of the wait (TXN-504)."""
 
 [[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter$SnapshotAppendExecutor"
+method = "acquireOccupiedAdmission"
+descriptor = "(JJJ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [93]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1515be59ef4056f6981c811b4709135ea7b9f84c"
+justification = """The comparison ends the wait for a place in the queue of the flushes when nothing of the stall time
+remains. The mutant differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: the
+semaphore is asked once more without a wait, and the next comparison ends the wait with the same answer. A place that is free in
+that step is as right as none: the stall time is a lower bound of the wait (TXN-708 clause 4)."""
+
+[[mutant]]
 class = "io.sirix.access.trx.page.BoundedParallelPass"
 method = "awaitHelpers"
 descriptor = "(J)V"
