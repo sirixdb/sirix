@@ -190,7 +190,9 @@ final class CommitMetadataConformanceTest {
   void aCommitWithoutAMessageWritesTheSameBytesWhateverItsPredecessorSaid(final DatabaseType type) throws Exception {
     final long afterSilence = bytesOfAnEmptyCommitAfter(type, null);
     final long afterLongMessage = bytesOfAnEmptyCommitAfter(type, uncompressible(32 * 1024));
-    assertEquals(afterSilence, afterLongMessage);
+    // A revision root names a page by its distance, and the message lies between the root and the pages of the
+    // commit before it. A longer distance takes a byte more, and a root ends at a multiple of eight bytes.
+    assertEquals(afterSilence, afterLongMessage, 2 * Long.BYTES);
   }
 
   /**

@@ -168,7 +168,7 @@ final class BulkLoadMemoryBoundTest {
     for (int record = 0; record < records; record++) {
       json.append(record == 0
           ? ""
-          : ",").append(record);
+          : ",").append(record * 0x9E37_79B9_7F4A_7C15L); // a page of rows takes next to nothing for numbers in a row
     }
     return json.append(']').toString();
   }

@@ -11,7 +11,10 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.page.ChunkedBodyConfig;
+import io.sirix.page.ForcedForms;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.RegionsOnlyPage;
+import io.sirix.page.SlottedPages;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
@@ -26,6 +29,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -110,6 +114,7 @@ final class ValueKindsOnReadTest {
 
   @ParameterizedTest
   @EnumSource
+  @SlottedPages("a page of rows has no text summary")
   void theKindsComeWithTheTextSummary(final Way way) throws Exception {
     try (JsonResourceSession session = store(way); var rtx = session.beginNodeReadOnlyTrx()) {
       final int text = rtx.keyForName("text");
@@ -146,6 +151,7 @@ final class ValueKindsOnReadTest {
 
   @ParameterizedTest
   @EnumSource(names = {"BOUNDED", "WHOLE", "WHOLE_CHUNKED"})
+  @SlottedPages("a page of rows has no columns beside its rows")
   void otherColumnsAreReadWithoutThem(final Way way) throws Exception {
     try (JsonResourceSession session = store(way)) {
       Databases.clearGlobalCaches();
@@ -153,6 +159,22 @@ final class ValueKindsOnReadTest {
       try (RegionsOnlyPage regions = reads.page(1, NAMES)) {
         assertNotNull(regions);
         assertFalse(regions.getRegionTable().knowsValueKinds());
+      }
+      reads.close();
+    }
+  }
+
+  /** A page of rows has neither the columns nor the kinds. Whoever asks for them gets the rows by the read that follows. */
+  @ParameterizedTest
+  @EnumSource
+  @Verifies("FMT-272")
+  void aPageOfRowsIsReadWhole(final Way way) throws Exception {
+    try (ForcedForms _ = ForcedForms.rows(); JsonResourceSession session = store(way)) {
+      Databases.clearGlobalCaches();
+      final StorageReads reads = new StorageReads(session);
+      for (long page = 1; page <= 2; page++) {
+        assertNull(reads.page(page, SKETCH), "page " + page);
+        assertTrue(reads.hasRows(page), "page " + page);
       }
       reads.close();
     }
@@ -171,6 +193,11 @@ final class ValueKindsOnReadTest {
 
     private RegionsOnlyPage page(final long page, final int kinds) {
       return reader.getRecordPageRegionsOnly(new IndexLogKey(IndexType.DOCUMENT, page, 0, revision), kinds, 0);
+    }
+
+    private boolean hasRows(final long page) {
+      final var found = reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, page, 0, revision));
+      return found != null && ((KeyValueLeafPage) found.page()).holdsRows();
     }
 
     @Override

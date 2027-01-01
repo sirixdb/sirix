@@ -328,10 +328,11 @@ final class RowPageFragmentsConformanceTest {
     final NodeStorageEngineReader reader = readerOf(head, damage, mock(BufferManager.class));
     doReturn(ShapeTable.EMPTY).when(reader).shapes();
 
-    assertSame(damage, assertThrows(SirixIOException.class,
-        () -> reader.getRecordPageFragmentRegions(new IndexLogKey(IndexType.DOCUMENT, 2, 0, 1), NUMBERS, true)));
+    final SirixIOException named = assertThrows(SirixIOException.class,
+        () -> reader.getRecordPageFragmentRegions(new IndexLogKey(IndexType.DOCUMENT, 2, 0, 1), NUMBERS, true));
 
-    assertArrayEquals(new Throwable[] {notGivenBack}, damage.getSuppressed());
+    assertSame(damage, named.getCause().getCause()); // behind the error that names the page
+    assertArrayEquals(new Throwable[] {notGivenBack}, named.getSuppressed());
   }
 
   /** A cache that is being closed takes nothing any more. Then the fragment goes back and the reader gets the error of the cache. */

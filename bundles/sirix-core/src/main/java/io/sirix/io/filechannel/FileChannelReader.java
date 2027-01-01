@@ -574,7 +574,7 @@ public final class FileChannelReader extends AbstractReader {
       checkDataLength(dataLength);
       final MemorySegment headerSeg = MemorySegment.ofBuffer(header.slice());
       regionOffset = pagePersister.probeRegionTableOffset(new MemorySegmentBytesIn(headerSeg), probe, bitmap);
-      if (withSlotKinds) {
+      if (withSlotKinds && regionOffset >= 0) { // a page of rows has neither
         pagePersister.readSlotKinds(new MemorySegmentBytesIn(headerSeg));
       }
     } catch (final IOException e) {
