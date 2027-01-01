@@ -1333,11 +1333,11 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Req
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonUpdate"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.ExactTextRouteTest", "io.sirix.rest.crud.WaitingWriteRequestTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.ExactTextRouteTest", "io.sirix.rest.crud.WaitingWriteRequestTest", "io.sirix.rest.crud.UpdateInsertPositionTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlUpdate"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.WaitingWriteRequestTest", "io.sirix.rest.crud.XmlRootElementUpdateTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.WaitingWriteRequestTest", "io.sirix.rest.crud.XmlRootElementUpdateTest", "io.sirix.rest.crud.UpdateInsertPositionTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractDeleteHandler"
@@ -2455,3 +2455,15 @@ tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
 [[association]]
 class = "io.sirix.query.json.JsonDBDocument"
 tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.AbstractUpdateHandlerKt"
+tests = ["io.sirix.rest.crud.UpdateInsertPositionTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.json.JsonInsertionMode"
+tests = ["io.sirix.rest.crud.UpdateInsertPositionTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.xml.XmlInsertionMode"
+tests = ["io.sirix.rest.crud.UpdateInsertPositionTest"]

@@ -669,6 +669,45 @@ A request *waits for a writer* while it waits for a resource's writer permit (TX
 5. Updates and deletes that name the same resource MUST run one after the other, in the order in which the server began to serve them, and those of different resources MUST NOT wait for each other. A request that waits for such a turn MUST NOT occupy a thread. A request that fails or is cancelled MUST pass its turn on.
 6. A create, replace, update, revert, delete or query that is cancelled before its thread begins with it MUST change nothing.
 
+### REST-229 — The insert positions of an update
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractUpdateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractUpdateHandler.kt):`stageAt`; [XmlUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlUpdate.kt):`XmlInsertionMode`, `moveToTarget`; [JsonUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonUpdate.kt):`JsonInsertionMode`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`validateSubtreePosition`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`updateOrQueryResource`
+- **Verified by:** [UpdateInsertPositionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdateInsertPositionTest.kt) (every mode at every kind of node, for JSON with every kind of body, and at an empty document); [SecondRootElementRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/SecondRootElementRefusalTest.kt); [XmlRootElementUpdateTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlRootElementUpdateTest.kt); [RefusedMutationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/RefusedMutationTest.java) (the refusals of the engine)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-rest-insert-positions.md). Partial until the tests have passed in a default CI lane. An object takes new members only as its first ones, by an object as the body: a member has no address beside another one.
+
+`POST /{database}/{resource}` inserts its body at the addressed node (REST-223 says which one that is
+without `nodeId`) where the table says yes. An XML body always holds one element.
+
+| XML node | `asFirstChild` | `asLeftSibling`, `asRightSibling` | `replace` |
+| --- | --- | --- | --- |
+| element below the root element | yes | yes | yes |
+| root element | yes | no: a second root element | yes |
+| text, comment, processing instruction below the root element | no: has no children | yes | yes |
+| comment, processing instruction beside the root element | no: has no children | no: a second root element | no: a second root element |
+| the same in a document without a root element | no: has no children | yes | yes |
+| attribute, namespace | no | no | no |
+| empty document | yes | no: has no siblings | no |
+
+| JSON node | `asFirstChild` | `asLeftSibling`, `asRightSibling` |
+| --- | --- | --- |
+| array | yes, every body | by its own place |
+| object | an object, whose members become its first ones | by its own place |
+| string, number, boolean, `null` | no | by its own place |
+| empty document | yes, every body | no |
+
+An element of an array has siblings, for every body. The value of an object member and the top-level value
+have none.
+
+Every other combination MUST be answered 400. The message MUST give the reason; where the engine refuses
+the place, it also names the mode, the node and the node's kind. The answer MUST NOT be a 500. A refused request
+MUST change nothing: it publishes no revision, and the next writer is let in. The order of checks is that of
+[REST-204](#rest-204--conditional-write-token-preconditions): an unknown mode, then the precondition (412),
+then the node (404), then the position.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST
@@ -1815,6 +1854,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-226 | See [REST-226 verification](#rest-226--a-querys-rights-are-decided-where-the-engine-writes). | partial |
 | REST-227 | [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt) | enforced |
 | REST-228 | See [REST-228 verification](#rest-228--a-request-that-waits-for-a-writer-blocks-nobody-else). | partial |
+| REST-229 | See [REST-229 verification](#rest-229--the-insert-positions-of-an-update). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |

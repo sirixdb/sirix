@@ -57,6 +57,7 @@
   [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
   answers for any number of groups, by the text of the field, and a membership test in an array selects the same
   records in front of an aggregate, a grouping and a count.
+- **REST-229** (new): the insert positions of an update, for every kind of XML and JSON node. A combination that is not possible is answered 400 with the reason.
 - **QRY-811** (new): a JSON document node in a query result is written as the value the document holds, by every serializer and also inside constructed values.
 - Add [QRY-810](QRY-query-execution.md#qry-810--following-and-preceding-from-an-attribute): what follows an
   attribute begins with the content of its element, and what precedes it is what precedes its element.
