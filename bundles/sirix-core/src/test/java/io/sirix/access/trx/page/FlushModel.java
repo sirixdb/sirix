@@ -167,7 +167,11 @@ record FlushModel(int maxEpochs, int maxCoordFail, int maxCoordDeath, boolean ta
         n.f = "end";
       });
     }
-    if (s.f.equals("insert") && (s.failed || s.epoch == maxEpochs && s.permit == 1)) {
+    // As TLC counts them: a guard whose two alternatives both hold gives the successor twice.
+    if (s.f.equals("insert") && s.failed) {
+      add(next, Action.FINISH, s, n -> n.f = "end");
+    }
+    if (s.f.equals("insert") && s.epoch == maxEpochs && s.permit == 1) {
       add(next, Action.FINISH, s, n -> n.f = "end");
     }
     if (s.f.equals("end") && !s.running && !(boundedJoin && s.window.equals("taken"))) {
@@ -181,13 +185,19 @@ record FlushModel(int maxEpochs, int maxCoordFail, int maxCoordDeath, boolean ta
 
   private void coordinator(final State s, final Map<Action, List<State>> next) {
     final boolean waits = s.permit == 0 && (s.f.equals("insert") || s.f.equals("end"));
-    if (s.c.equals("idle") && s.task.equals("enqueued") && (!s.lost || takeOver && waits)) {
-      add(next, Action.CLAIM, s, n -> {
+    if (s.c.equals("idle") && s.task.equals("enqueued")) {
+      final Consumer<Changed> claimed = n -> {
         n.task = "running";
         n.c = s.timedOut
             ? "finish"
             : "window";
-      });
+      };
+      if (!s.lost) {
+        add(next, Action.CLAIM, s, claimed);
+      }
+      if (takeOver && waits) {
+        add(next, Action.CLAIM, s, claimed);
+      }
     }
     if (s.c.equals("window")) {
       add(next, Action.SUBMIT_WINDOW, s, n -> {

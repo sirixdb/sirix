@@ -110,6 +110,7 @@ for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
 | known, both triggers | a call that waits claims a part that no thread has taken and runs it; it gives up on a thread that has ended or stands still (clauses 2 and 3) | `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`, `BackgroundCommitTest`, `BackgroundCommitFailureConformanceTest` | `pipeline/MC_live_*` |
 | 6 | the thread that writes the flush encodes every page that no serializer has taken, and gives up on one that stands still ([TXN-708](../../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)) | `CommitThreadLossTest.aDeadSerializerDoesNotKeepTheWriter`, `FlushSerializerLossTest` | `flush/MC_live_serializer_dies` |
 | the thread that writes a flush is lost before it starts | the call that waits for the flush writes it (TXN-708 clause 4) | `FlushWriterThreadLossTest` | `flush/MC_live_writer_dies` |
+| idle writers with lost flushes hold every place in the queue | a writer without a place writes its flush itself (TXN-708 clause 6) | `FlushWriterThreadLossTest.aWriterCommitsWhileIdleWritersHoldEveryPlace`, `SnapshotAppendBackpressureTest` | not modelled: `Flush` has one writer |
 | 7 | a bulk load holds the automatic commit back until its last record (`JsonNodeTrxImpl.runBulkLoad`, TXN-309) | `ParallelBulkImportAutoCommitTest` | `pipeline/MC_hunt_kept_handle` |
 | 8 | an early page stays in memory while the predecessor is hardened (`isPredecessorHardening`, asked once per revision) | `SuccessorOfHardeningCommitTest` | `pipeline/MC_hunt_early_pages` |
 | 9 | a `revertTo` that fails leaves a writer that can only be rolled back | `FailedRevertConformanceTest` | not modelled |
@@ -123,7 +124,7 @@ What the repairs cost is counted in [cost](cost/README.md): reads and commits do
 `pipeline` and `flush` did not have a thread that is lost inside its work. That case was added, since the repairs give up
 on such a thread: `MC_repaired_lost_inside*` and `MC_repaired_stands*` have no violation. Taking out the fence of a
 given-up hardening violates `GivenUpStaysAway`, and letting the close free the pages while a serializer is inside violates
-`FreedAfterWorkers`. The executions of all models were recorded again on the repaired code; all 51 are explained.
+`FreedAfterWorkers`. The executions of all models were recorded again on the repaired code; all 52 are explained.
 
 ## What `truncateTo` does now
 

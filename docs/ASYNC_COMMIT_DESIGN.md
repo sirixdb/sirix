@@ -134,7 +134,8 @@ writes the flush starts the pass, writes the window before it, and then takes wh
 a flush looks whether a thread is going to write it. If a thread has taken it and not begun, or it is queued and no thread of the pool is at
 work, and this is still so 50 milliseconds later, the call writes the flush itself. A flush that waits behind the flushes of other writers
 stays with the pool, whose size bounds the appends at one time. Its stall time starts again with each step of the pool; if no thread there advances for that
-long, the call writes the flush.
+long, the call writes the flush. A flush needs a place in the queue first. If the flushes of other writers hold every place, the writer waits while a
+thread of the pool works. If none is at work at two looks, 50 milliseconds apart, or none advances for the stall time, it writes its flush itself, without a place.
 
 A commit that builds a projection or another index in bulk sorts the entries with `BoundedParallelSort`, a sequence of such passes:
 each splits the ranges of the one before in two, and the last one sorts them. The parts together cost the comparisons of one
