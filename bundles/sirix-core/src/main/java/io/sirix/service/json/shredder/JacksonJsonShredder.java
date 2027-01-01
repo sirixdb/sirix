@@ -37,6 +37,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.ShredderTarget;
@@ -299,6 +300,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
+    final long mutationSequence = wtx.getMutationSequence();
     // One change, however many records follow; a close that waits goes first between two (TXN-506).
     internalWtx.beginChange();
     try {
@@ -307,6 +309,9 @@ public final class JacksonJsonShredder implements Callable<Long> {
       } else {
         insertNewContent();
       }
+    } catch (final RuntimeException | Error failure) {
+      FailedLoad.forbidCommit(wtx, mutationSequence, failure);
+      throw failure;
     } finally {
       internalWtx.endChange();
     }

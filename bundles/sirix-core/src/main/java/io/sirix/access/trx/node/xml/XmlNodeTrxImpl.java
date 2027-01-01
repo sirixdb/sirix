@@ -66,6 +66,7 @@ import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Constants;
@@ -1083,6 +1084,9 @@ final class XmlNodeTrxImpl extends
   @Override
   public void endContentInsertion(final long previousBoundary, final long mutationSequence, final boolean success) {
     if (previousBoundary == Long.MIN_VALUE) {
+      if (!success) {
+        forbidCommitOfContent(mutationSequence);
+      }
       return;
     }
     try {
@@ -1092,8 +1096,8 @@ final class XmlNodeTrxImpl extends
           joinWithLeftText(separateTextKey);
         }
         moveTo(cursor);
-      } else if (getMutationSequence() != mutationSequence) {
-        markRollbackOnly(new IllegalStateException("XML content insertion failed"));
+      } else {
+        forbidCommitOfContent(mutationSequence);
       }
     } catch (final RuntimeException | Error failure) {
       markRollbackOnly(failure);
@@ -1102,6 +1106,10 @@ final class XmlNodeTrxImpl extends
       separateTextKey = previousBoundary;
       endAtomicOperation();
     }
+  }
+
+  private void forbidCommitOfContent(final long mutationSequence) {
+    FailedLoad.forbidCommit(this, mutationSequence, new IllegalStateException("XML content insertion failed"));
   }
 
   private XmlNodeTrx insertSubtree(final XMLEventReader reader, final InsertPosition insertionPosition,
