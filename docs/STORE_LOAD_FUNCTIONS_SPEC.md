@@ -64,8 +64,11 @@ and timestamp conversion are specified in
 [Removed `$create-new` and migration](#removed-create-new-and-migration). The fourth
 argument of `xn:store` and `xn:load` MAY instead be an options object, specified in
 [XML creation options](#xml-creation-options).
-The XML replace functions declare these parameters as required `xs:string` and `xs:dateTime`,
-respectively, when supplied. The removed `$create-new as xs:boolean` argument MUST NOT appear
+`xn:replace-resource` declares these parameters as required `xs:string` and `xs:dateTime`,
+respectively, when supplied. `xn:replace-resource-from` declares its fourth argument as `item()`
+and its fifth as `xs:dateTime`; its accepted values and options-object form are specified under
+[Text of white space only](#text-of-white-space-only).
+The removed `$create-new as xs:boolean` argument MUST NOT appear
 in any signature; the fourth argument of `jn:store`, `jn:load` and the JSON replace functions
 is `$options`.
 
