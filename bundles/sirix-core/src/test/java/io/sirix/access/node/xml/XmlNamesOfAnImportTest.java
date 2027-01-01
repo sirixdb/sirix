@@ -59,6 +59,11 @@ final class XmlNamesOfAnImportTest {
       writer.setName(DECLARED_TWO);
     }),
 
+    PREFIX_DECLARED_TWICE(writer -> {
+      writer.insertNamespace(new QNm("urn:1", "n", ""));
+      writer.setName(DECLARED_ONE);
+    }),
+
     ATTRIBUTE_AGAINST_ITS_DECLARATION(writer -> {
       writer.moveToAttribute(0);
       writer.setName(ATTRIBUTE_TWO);
@@ -168,6 +173,32 @@ final class XmlNamesOfAnImportTest {
       writer.commit();
 
       assertEquals(describe(expected, 0L), describe(writer, 0L));
+    }
+  }
+
+  /**
+   * Only the names on one element have to agree: an element may bind the prefix of its parent anew.
+   */
+  @Test
+  void aScriptMayBindThePrefixOfTheParentAnew() {
+    store(STORED, XmlNamesOfAnImportTest::writeBoundElement);
+    try (final XmlResourceSession session = database.beginResourceSession(STORED);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      ((InternalXmlNodeTrx) writer).applyEditScript(() -> {
+        moveToBoundElement(writer);
+        writer.insertElementAsFirstChild(ELEMENT_TWO);
+        writer.insertNamespace(DECLARED_TWO, Movement.TOPARENT);
+        writer.insertAttribute(ATTRIBUTE_TWO, "v");
+      });
+      writer.commit();
+
+      moveToBoundElement(writer);
+      assertEquals(ELEMENT_ONE, writer.getName());
+      writer.moveToFirstChild();
+      assertEquals(ELEMENT_TWO, writer.getName());
+      assertEquals(1, writer.getNamespaceCount());
+      writer.moveToAttribute(0);
+      assertEquals(ATTRIBUTE_TWO, writer.getName());
     }
   }
 
