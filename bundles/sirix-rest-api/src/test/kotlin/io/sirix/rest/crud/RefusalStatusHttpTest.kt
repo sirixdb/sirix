@@ -5,6 +5,8 @@ import io.sirix.exception.SirixIOException
 import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpMethod
+import io.vertx.ext.web.RequestBody
+import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.io.TempDir
+import org.mockito.Mockito
 import java.io.EOFException
 import java.io.IOException
 import java.net.Socket
@@ -158,6 +161,32 @@ internal class RefusalStatusHttpTest {
             Case(HttpMethod.POST, "/j/r?nodeId=1&insert=asFirstChild", body, JSON)
         )
     })
+
+    /** A transport that supplies an empty buffer still has no document to pass to the writer. */
+    @Test
+    @Verifies("REST-231")
+    fun anEmptyDocumentBufferIsRefusedBeforeTheUpdate() {
+        val ctx = Mockito.mock(RoutingContext::class.java)
+        val body = Mockito.mock(RequestBody::class.java)
+        Mockito.`when`(ctx.pathParam("database")).thenReturn("db")
+        Mockito.`when`(ctx.pathParam("resource")).thenReturn("resource")
+        Mockito.`when`(ctx.queryParam(Mockito.anyString())).thenReturn(emptyList())
+        Mockito.`when`(ctx.body()).thenReturn(body)
+        Mockito.`when`(body.buffer()).thenReturn(Buffer.buffer())
+
+        val handler = object : AbstractUpdateHandler(directory) {
+            override suspend fun update(
+                databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
+                document: Buffer, ctx: RoutingContext
+            ) {
+                throw AssertionError("An absent document reached the write path")
+            }
+        }
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { handler.handle(ctx) }
+        }
+        assertTrue(failure.message.orEmpty().contains("document"))
+    }
 
     /** The rest of a refused body is far more than the import buffers; the client sends all of it before it reads. */
     @Test
