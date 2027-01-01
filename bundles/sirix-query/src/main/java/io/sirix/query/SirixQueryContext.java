@@ -325,8 +325,8 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
         }
       }
       // The writers hold them now: a nested evaluation or a later query of this context must not apply
-      // them once more (QRY-813).
-      pending.list().clear();
+      // them once more (QRY-813). The list itself stays as it is for a caller that supplied it.
+      queryContextDelegate.setUpdateList(new UpdateList());
     }
   }
 
