@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-953](QRY-query-execution.md#qry-953--a-step-does-not-ask-where-a-node-comes-from). A query context with an XML
+  store refused steps from constructed elements on all axes but one.
+- Extend [QRY-950](QRY-query-execution.md#qry-950--the-updates-of-a-query-make-one-change) by clause 7: the work of an
+  update grows at most in proportion to the members of the object. It grew with their square.
+- Extend [QRY-951](QRY-query-execution.md#qry-951--a-stored-array-or-object-is-one-item-whoever-reads-it): content that is
+  read through the writer is copied before the update that stores it.
 - Add [JAPI-321](JAPI-java-api.md#japi-321--the-functions-of-sirix-come-before-those-of-the-engine). The functions of
   Sirix come before the ones of the engine with the same names.
 - Add [QRY-944](QRY-query-execution.md#qry-944--a-route-over-columns-gives-what-the-interpreter-gives). A route over

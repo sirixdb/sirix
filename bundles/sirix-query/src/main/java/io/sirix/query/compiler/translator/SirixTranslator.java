@@ -481,17 +481,21 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node, final NodeType test) {
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.PRECEDING.performStep(node, test);
+      }
       if (!isSimpleNodeTest(test)) {
         return super.performStep(node, test);
       }
-      final XmlDBNode dbNode = (XmlDBNode) node;
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new PrecedingAxis(rtx)), dbNode.getCollection());
     }
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node) {
-      final XmlDBNode dbNode = (XmlDBNode) node;
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.PRECEDING.performStep(node);
+      }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(new PrecedingAxis(rtx), dbNode.getCollection());
     }
@@ -514,10 +518,12 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node, final NodeType test) {
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.PRECEDING_SIBLING.performStep(node, test);
+      }
       if (!isSimpleNodeTest(test)) {
         return super.performStep(node, test);
       }
-      final XmlDBNode dbNode = (XmlDBNode) node;
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new PrecedingSiblingAxis(rtx)),
           dbNode.getCollection());
@@ -525,7 +531,9 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node) {
-      final XmlDBNode dbNode = (XmlDBNode) node;
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.PRECEDING_SIBLING.performStep(node);
+      }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(new PrecedingSiblingAxis(rtx), dbNode.getCollection());
     }
@@ -548,10 +556,12 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node, final NodeType test) {
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.FOLLOWING_SIBLING.performStep(node, test);
+      }
       if (!isSimpleNodeTest(test)) {
         return super.performStep(node, test);
       }
-      final XmlDBNode dbNode = (XmlDBNode) node;
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new FollowingSiblingAxis(rtx)),
           dbNode.getCollection());
@@ -559,7 +569,9 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node) {
-      final XmlDBNode dbNode = (XmlDBNode) node;
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.FOLLOWING_SIBLING.performStep(node);
+      }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(new FollowingSiblingAxis(rtx), dbNode.getCollection());
     }
@@ -582,17 +594,21 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node, final NodeType test) {
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.FOLLOWING.performStep(node, test);
+      }
       if (!isSimpleNodeTest(test)) {
         return super.performStep(node, test);
       }
-      final XmlDBNode dbNode = (XmlDBNode) node;
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new FollowingAxis(rtx)), dbNode.getCollection());
     }
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node) {
-      final XmlDBNode dbNode = (XmlDBNode) node;
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.FOLLOWING.performStep(node);
+      }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(new FollowingAxis(rtx), dbNode.getCollection());
     }
@@ -623,10 +639,14 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node, final NodeType test) {
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return (includeSelf == IncludeSelf.YES
+            ? Accessor.ANCESTOR_OR_SELF
+            : Accessor.ANCESTOR).performStep(node, test);
+      }
       if (!isSimpleNodeTest(test)) {
         return super.performStep(node, test);
       }
-      final XmlDBNode dbNode = (XmlDBNode) node;
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new AncestorAxis(rtx, includeSelf)),
           dbNode.getCollection());
@@ -634,7 +654,11 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node) {
-      final XmlDBNode dbNode = (XmlDBNode) node;
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return (includeSelf == IncludeSelf.YES
+            ? Accessor.ANCESTOR_OR_SELF
+            : Accessor.ANCESTOR).performStep(node);
+      }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(new AncestorAxis(rtx, includeSelf), dbNode.getCollection());
     }
@@ -657,17 +681,21 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node, final NodeType test) {
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.PARENT.performStep(node, test);
+      }
       if (!isSimpleNodeTest(test)) {
         return super.performStep(node, test);
       }
-      final XmlDBNode dbNode = (XmlDBNode) node;
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new ParentAxis(rtx)), dbNode.getCollection());
     }
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node) {
-      final XmlDBNode dbNode = (XmlDBNode) node;
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.PARENT.performStep(node);
+      }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(new ParentAxis(rtx), dbNode.getCollection());
     }
@@ -798,10 +826,12 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node, final NodeType test) {
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.CHILD.performStep(node, test);
+      }
       if (!isSimpleNodeTest(test)) {
         return super.performStep(node, test);
       }
-      final XmlDBNode dbNode = (XmlDBNode) node;
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       if (rtx.getResourceSession().getResourceConfig().withPathSummary && test.getNodeKind() == Kind.ELEMENT
           && test.getQName() != null && (rtx.isElement() || rtx.isDocumentRoot())
@@ -823,7 +853,9 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node) {
-      final XmlDBNode dbNode = (XmlDBNode) node;
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return Accessor.CHILD.performStep(node);
+      }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(new ChildAxis(rtx), dbNode.getCollection());
     }
@@ -862,10 +894,14 @@ public class SirixTranslator extends TopDownTranslator {
     @SuppressWarnings({"ConstantConditions", "java:S3776"})
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node, final NodeType test) {
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return (self == IncludeSelf.YES
+            ? Accessor.DESCENDANT_OR_SELF
+            : Accessor.DESCENDANT).performStep(node, test);
+      }
       if (!isSimpleNodeTest(test)) {
         return super.performStep(node, test);
       }
-      final XmlDBNode dbNode = (XmlDBNode) node;
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       if (rtx.getResourceSession().getResourceConfig().withPathSummary && test.getNodeKind() == Kind.ELEMENT
           && test.getQName() != null && (rtx.isElement() || rtx.isDocumentRoot())
@@ -1010,7 +1046,11 @@ public class SirixTranslator extends TopDownTranslator {
 
     @Override
     public Stream<? extends Node<?>> performStep(final Node<?> node) {
-      final XmlDBNode dbNode = (XmlDBNode) node;
+      if (!(node instanceof final XmlDBNode dbNode)) {
+        return (self == IncludeSelf.YES
+            ? Accessor.DESCENDANT_OR_SELF
+            : Accessor.DESCENDANT).performStep(node);
+      }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
       return new SirixNodeStream(new DescendantAxis(rtx, self), dbNode.getCollection());
     }
