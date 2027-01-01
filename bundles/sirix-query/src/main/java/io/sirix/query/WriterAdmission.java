@@ -213,8 +213,6 @@ public final class WriterAdmission {
     if (oldest != Integer.MAX_VALUE && (writer == null
         ? oldest < source.getRevisionNumber()
         : writer.basisFor(oldest, false) == ChangeBasis.OVERTAKEN)) {
-      // The right to write comes first, as it does when the writer is taken.
-      ResourceAccessScope.checkWrite(session);
       throw conflict(source, oldest);
     }
   }
@@ -232,7 +230,6 @@ public final class WriterAdmission {
       }
       final ResourceSession<?, ?> session = source.getResourceSession();
       if (withoutWriter.contains(session) && source.getRevisionNumber() < session.getMostRecentRevisionNumber()) {
-        ResourceAccessScope.checkWrite(session);
         throw conflict(source, source.getRevisionNumber());
       }
     }
@@ -240,7 +237,8 @@ public final class WriterAdmission {
 
   /**
    * Asks for the right to change every resource the updates name. A conflict is raised at the first one,
-   * and whoever evaluates the query again has to know all of them (REST-228).
+   * and whoever evaluates the query again has to know all of them (REST-228). Who lacks the right is told
+   * that, and not which revisions there are.
    */
   static void checkRights(final List<UpdateOp> operations) {
     for (final UpdateOp operation : operations) {

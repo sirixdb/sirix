@@ -81,31 +81,25 @@ public final class IndexExpr implements Expr {
 
   private final String resourceName;
 
-  private final int revision;
 
   private final Map<IndexDef, List<Path<QNm>>> indexDefsToPaths;
 
   private final Map<String, Object> properties;
 
-  private final @Nullable Expr revisionOperand;
+  /** The revision or the point in time the query names, {@code -1} or nothing if it names none. */
+  private final Expr revisionOperand;
   private final @Nullable Expr fallback;
   private final @Nullable NegativePositionPrefix negativePositionPrefix;
 
   private record NegativePositionPrefix(byte[][] fields, int[] positions) {
   }
 
-  public IndexExpr(final Map<String, Object> properties) {
-    this(properties, null, null);
-  }
-
-  public IndexExpr(final Map<String, Object> properties, final @Nullable Expr revisionOperand,
-      final @Nullable Expr fallback) {
-    this.revisionOperand = revisionOperand;
+  public IndexExpr(final Map<String, Object> properties, final Expr revisionOperand, final @Nullable Expr fallback) {
+    this.revisionOperand = requireNonNull(revisionOperand);
     this.fallback = fallback;
     this.properties = requireNonNull(properties);
     databaseName = requiredProperty("databaseName", String.class);
     resourceName = requiredProperty("resourceName", String.class);
-    revision = requiredProperty("revision", Integer.class);
     // noinspection unchecked
     indexDefsToPaths = properties.containsKey("casSourcePath")
         ? Map.of()
@@ -385,9 +379,6 @@ public final class IndexExpr implements Expr {
 
   /** The revision the query asked for, or {@code -1} if it named none. */
   private int requestedRevision(final SirixQueryContext context, final Tuple tuple, final JsonResourceSession session) {
-    if (revisionOperand == null) {
-      return revision;
-    }
     final boolean byInstant = Boolean.TRUE.equals(properties.get("revisionByInstant"));
     final Item value = (Item) FunctionConversionSequence.asTypedSequence(byInstant
         ? INSTANT_REVISION_TYPE
