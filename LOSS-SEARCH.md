@@ -225,7 +225,9 @@ another process compares every revision with the model. Product code is not chan
     40. No error is raised.
   - Equality, `ne`, `lt`, `contains`, `starts-with`, `min`, `max` and grouping by two fields were right,
     and everything was right after the first commit alone.
-- The bytes in the file are right, so a repair needs no change of the format.
+- Found by seed 8300017, in the comparison of the columns with the records. That comparison now leaves out
+  the text columns of pages with a symbol table, as long as known findings are avoided.
+- The records in the file are right, so a repair needs no change of the format.
 
 ## Seen, and not a fault by the specification
 
@@ -251,3 +253,136 @@ another process compares every revision with the model. Product code is not chan
 - A bulk import into a document that is empty because its content was removed or reverted is refused with
   `bulk adoption requires unwritten territory` when the resource has already given out more than 1,023
   node keys. Nothing is stored, and after a rollback the transaction goes on correctly. main does the same.
+
+## What was done
+
+### Method
+
+- **Model**: the complete document of every revision in plain Java collections, and from it the expected
+  content of each index, the hashes, the counts, the change file and the diffs.
+- **Histories**: random, each from one seed that is printed with its settings. JSON and XML; insert, replace,
+  rename, move and removal of subtrees; texts from empty to several hundred KB; arrays with thousands of
+  members; commits without a change; revert, truncation, rollback; commits in the middle (auto-commit);
+  close and reopen; several resources in one database; indexes made and removed on the way.
+- **Check**: in a new process, every revision completely (order, axes, keys, values, hashes, counts, path
+  summary), every index by full scan, point and range reads, change files, diffs between random pairs, travel
+  through time, and since 14:30 UTC also the columns in the pages and the XML text as another parser reads it.
+- **Interrupted writing**: the writer is a child process that is ended with SIGKILL at a random moment and goes
+  on afterwards. For a power loss, the writes that were not yet forced are dropped or torn.
+- **Damage**: one random bit of a stored page is turned, then everything is read.
+- **Small memory**: page caches of a few pages, pages written out in the middle of a transaction.
+- **Queries**: aggregates in the past with and without the temporal index, filters, groups and sums over
+  columns, and `xn:diff` scripts that are run against the old revision.
+
+### Numbers
+
+Searched from 11:14 to 15:55 UTC, 4.7 hours, with several processes side by side on four cores. The
+numbers hold what ended without a failure. A seed that was run again counts again.
+
+| | |
+| --- | --- |
+| Histories | 3,597 |
+| Commits | 399,001 |
+| Edits | 832,137 |
+| Revisions compared completely | 352,089, with 97.6 million nodes |
+| Revisions read while the writer was at work | 388,127 |
+| Index checks | 364,467 |
+| Diffs between two revisions | 61,579 |
+| Change files applied | 15,819; 7,558 more were refused, all of them after a power loss |
+| Travels through time | 32,936 |
+| Kills | 1,098, in 5,225 lives of a writer |
+| Interrupted commits | 1,474 there completely, 2,984 not there at all |
+| States after a power loss | 4,072 |
+| Aggregate queries | 71,088; 54,548 answered by the index, 14,638 refused |
+| Column values compared with their records | 7.7 million in 100,781 columns |
+| Queries over columns | 4,223 |
+| Scripts of `xn:diff` run | 3,798 in 346 histories; 936 refused, none wrong |
+| Bulk imports | 156 |
+
+No acknowledged commit was lost by a kill or a power loss, and no commit was there in part.
+
+Histories by versioning type and window, those of the query search counted as well:
+
+| | 1 | 2 | 3 | 8 | 32 |
+| --- | --- | --- | --- | --- | --- |
+| Full | 205 | 173 | 199 | 174 | 191 |
+| Incremental | 204 | 213 | 182 | 200 | 205 |
+| Differential | 184 | 197 | 192 | 225 | 250 |
+| Sliding snapshot | 205 | 199 | 145 | 164 | 184 |
+
+Histories by back end: `FILE_CHANNEL` 2,693, `MEMORY_MAPPED` 1,033, `IN_MEMORY` 163. What needs a second
+process, a kill, a power loss or a turned bit cannot be done with `IN_MEMORY`.
+
+### Turned bits
+
+28,960 bits, one at a time: 17,611 were reported, after 11,349 every answer was right, and no answer was
+wrong. In 81 cases the report was an exception that does not name a damaged page.
+
+"No need" counts turned bits whose whole page could be destroyed as well without changing an answer: no read
+needed it, or a copy or a second way gave the answer. This was looked at only in the later runs, so the
+number is a lower bound.
+
+| Place | Turned | Reported | Right | of these no need | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| beacon 1 | 368 | 0 | 368 | 132 | 0 |
+| beacon 2 | 344 | 0 | 344 | 110 | 0 |
+| data superblock | 345 | 345 | 0 | 0 | 0 |
+| index definitions | 295 | 292 | 3 | 0 | 0 |
+| settings of the database | 354 | 354 | 0 | 0 | 0 |
+| change file | 175 | 0 | 175 | 65 | 0 |
+| settings of the resource | 396 | 396 | 0 | 0 | 0 |
+| page `changeLog` | 483 | 0 | 483 | 108 | 0 |
+| page `deweyId` | 2,173 | 0 | 2,173 | 726 | 0 |
+| page `hotIndirect` | 553 | 275 | 278 | 65 | 0 |
+| page `hotLeaf` | 2,308 | 1,728 | 580 | 173 | 0 |
+| page `indirect` | 695 | 644 | 51 | 8 | 0 |
+| page `names` | 2,659 | 2,305 | 354 | 102 | 0 |
+| page `nodeHistory` | 1,456 | 480 | 976 | 281 | 0 |
+| page `overflow` | 1,835 | 1,282 | 553 | 177 | 0 |
+| page `pathIndex` | 2,328 | 734 | 1,594 | 577 | 0 |
+| page `pathSummary` | 2,263 | 2,009 | 254 | 85 | 0 |
+| page `projection` | 719 | 258 | 461 | 104 | 0 |
+| page `records` | 2,736 | 2,156 | 580 | 153 | 0 |
+| page `revisionRoot` | 2,262 | 2,068 | 194 | 10 | 0 |
+| page `temporalAggregate` | 479 | 0 | 479 | 111 | 0 |
+| page `validTime` | 664 | 353 | 311 | 73 | 0 |
+| page `valueIndex` | 2,297 | 1,345 | 952 | 352 | 0 |
+| revision record, older than the last 16 | 43 | 43 | 0 | 0 | 0 |
+| revision record, one of the last 16 | 126 | 27 | 99 | 99 | 0 |
+| revision records, earlier runs | 242 | 155 | 87 | 2 | 0 |
+| revisions superblock | 362 | 362 | 0 | 0 | 0 |
+| all | 28,960 | 17,611 | 11,349 | 3,513 | 0 |
+
+- **Noticed when the page is destroyed, but not when one bit is turned**: 62 times a revision root at
+  the beginning of the file. The 23 that were looked at are the root of revision 0, of which other revisions
+  read only the envelope. Read as revision 0, each of 167 damaged bytes was
+  reported. Once an overflow page of a projection index: all 8,600 bits of three such pages were then turned,
+  8,275 were reported and after 325 the content was the same, probably because the compressed form then
+  points to another copy of the same bytes.
+- **`temporalAggregate`, `changeLog`, `validTime`: these numbers say little.** Most turned bits lie in old
+  versions that no query reads. Aimed at the two youngest pages, the index either answered rightly or
+  stopped answering and the query found the right answer without it. A page whose damage is not reported is
+  only known to have given no wrong answer here.
+- **`deweyId`**: every read had a second way to the answer, so no damage was ever reported.
+- **Change files** are refused when damaged, and the diff is computed.
+- **Revision records**: the last 16 are mended from their copy in the beacons, older ones are reported.
+
+## What was not covered
+
+- **Back ends**: `IO_URING` and `S3`, which need modules that are not in this repository. `FILE` no longer
+  exists.
+- **Not verified**: seed 6300075, a history of 4,111 commits. The writer ended without a failure, the
+  comparison ran out of memory and time.
+- **Left out on purpose**, because findings 1 to 11 would have ended most histories: for example long
+  compressed XML texts, compressed XML texts with several threads, arrays among the records of a projection
+  index, names with the same hash code, and the text columns of pages with a symbol table.
+  `-Dloss.avoid=false` brings them back. A second fault behind one of them would not have been seen.
+- **Bulk import** together with kills, power losses or auto-commit.
+- **Columns in queries**: most of the queries were answered from the records, so the columns were compared
+  directly. Finding 11 came from that comparison only minutes before the end, so text columns have had the
+  shortest search of all.
+- **Not touched**: vector index, encryption, history copy, backup, pruning of old revisions, the REST
+  server, `LevelOrderAxis`, and `xn:diff` with names that hold a dot.
+- **Power loss** was simulated from the recorded writes, not with a real disk.
+- **Format check**: the formatter of the project could not be loaded, so the style of the new test code was
+  not checked with it. Some lines are longer than 120 characters.

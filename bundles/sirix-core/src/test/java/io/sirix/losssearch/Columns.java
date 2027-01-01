@@ -113,7 +113,9 @@ public final class Columns {
       }
     }
     final StringRegion.Header strings = page.getStringRegionHeader();
-    if (strings != null) {
+    // Finding 11: a column that is built from compressed texts holds them with a wrong beginning.
+    final boolean misread = Scenario.AVOID && page.getFsstSymbolTableId() != KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID;
+    if (strings != null && !misread) {
       strings(page.getStringRegionPayload(), strings, fields);
     }
     final MemorySegment booleans = page.getBooleanRegionPayload();
