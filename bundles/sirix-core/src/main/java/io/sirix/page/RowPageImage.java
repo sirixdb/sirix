@@ -94,14 +94,20 @@ final class RowPageImage {
   /** The bytes of an image. */
   static long bytes(final long pageKey, final int revision, final long salt,
       final Map<Long, PageReference> references, final long @Nullable [] olderFragmentChecksums, final int bodyBytes) {
-    final int count = references.size();
+    return bytes(pageKey, revision, salt, references.size(), OverflowReferences.bytesPerReference(references.values()),
+        olderFragmentChecksums, bodyBytes);
+  }
+
+  /** The bytes of an image that names so many overflow pages, with so many bytes for the frame number and the checksum of each. */
+  static long bytes(final long pageKey, final int revision, final long salt, final int count, final int bytesPerReference,
+      final long @Nullable [] olderFragmentChecksums, final int bodyBytes) {
     return ENVELOPE_BYTES + OlderFragmentChecksums.bytes(olderFragmentChecksums) + VarInt.sizeOfUnsigned(pageKey) + VarInt.sizeOfUnsigned(revision) + (salt == 0
         ? 0
         : Long.BYTES)
         + (count == 0
             ? 0
             : VarInt.sizeOfUnsigned(count) + 2L
-                + count * (long) (Short.BYTES + OverflowReferences.bytesPerReference(references.values())))
+                + count * (long) (Short.BYTES + bytesPerReference))
         + bodyBytes;
   }
 

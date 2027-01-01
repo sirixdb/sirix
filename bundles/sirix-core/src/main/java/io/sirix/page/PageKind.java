@@ -28,7 +28,6 @@
 
 package io.sirix.page;
 
-import static io.sirix.page.RowFormChoice.bytesWithoutBody;
 import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
@@ -1902,7 +1901,7 @@ public enum PageKind {
       } else {
         boolean rows = false;
         try {
-          rows = choice.isRowsFirst() && choice.isCertain(bytesWithoutBody(keyValueLeafPage, Integer.BYTES))
+          rows = choice.isRowsFirst() && choice.isCertain(Integer.BYTES)
               || !writeSlottedPage(resourceConfig, sink, keyValueLeafPage, slottedPage, disposableWriterTable,
                   chunkedBody, choice);
           if (rows) {
@@ -2002,7 +2001,7 @@ public enum PageKind {
           regionWire = PooledGrowingSegment.forPage();
           regionTable.write(new PooledBytesOut(regionWire),
               resourceConfig.regionCompressionType == RegionCompressionType.LZ77);
-          if (choice.isCertain(bytesWithoutBody(keyValueLeafPage, regionWire.position()))) {
+          if (choice.isCertain(regionWire.position())) {
             return false;
           }
         }
@@ -2127,8 +2126,7 @@ public enum PageKind {
           PageSectionDiag.recordRecords(populatedCount);
         }
 
-        if (choice != null
-            && choice.takesRows(sink.writePosition() - start, bytesWithoutBody(keyValueLeafPage, regionBytes))) {
+        if (choice != null && choice.takesRows(sink.writePosition() - start, regionBytes)) {
           sink.writePosition(start);
           return false;
         }

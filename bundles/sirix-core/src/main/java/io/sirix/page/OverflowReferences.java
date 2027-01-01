@@ -120,8 +120,11 @@ final class OverflowReferences {
     }
   }
 
-  /** The bytes of the frame number and the checksum of each of these references, in one pass over them. */
+  /** The bytes of the frame number and the checksum of each of these references, in one pass over them; 0 for none. */
   static int bytesPerReference(final Collection<PageReference> references) {
+    if (references.isEmpty()) {
+      return 0;
+    }
     long frameBits = 0;
     boolean hasHash = false;
     for (final PageReference reference : references) {

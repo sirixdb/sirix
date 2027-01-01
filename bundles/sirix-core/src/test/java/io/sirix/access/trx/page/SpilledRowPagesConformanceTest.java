@@ -60,7 +60,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * FMT-265, <i>a spilled page</i>: one history is written with and without storage epochs. Each group of objects has
  * names of its own and fills several pages, so that its shape stands and falls with these pages. A part of the groups
- * gets long texts after their pages were spilled, and has no row page in the end.
+ * gets names of their own after their pages were spilled, and has no row page in the end.
  */
 @Verifies("FMT-265")
 @Verifies("FMT-267")
@@ -70,7 +70,7 @@ final class SpilledRowPagesConformanceTest {
   private static final User USER = new User("twin", new UUID(0L, 1L));
   private static final int GROUPS = 24;
   private static final int OBJECTS_OF_A_GROUP = 700;
-  /** Of so many groups in a row one keeps its row pages; the others get long texts. */
+  /** Of so many groups in a row one keeps its row pages; in the others each object gets a name of its own. */
   private static final int KEPT = 4;
 
   @TempDir
@@ -202,11 +202,7 @@ final class SpilledRowPagesConformanceTest {
         final Random random = new Random(8);
         final List<Long> objects = load(writer, 0, random);
         spill(writer, true);
-        for (int i = 0; i < objects.size(); i++) {
-          if (i / OBJECTS_OF_A_GROUP % KEPT != KEPT - 1) {
-            setText(writer, objects.get(i), text(random, 500));
-          }
-        }
+        takeSharedShapes(writer, objects);
         spill(writer, true);
         values(writer);
         writer.commit();
@@ -304,7 +300,7 @@ final class SpilledRowPagesConformanceTest {
     return target;
   }
 
-  /** Two revisions: the groups, a part of them with texts in the end, and changes of both kinds of pages. */
+  /** Two revisions: the groups, a part of them with names of their own in the end, and changes of both kinds of pages. */
   private Written write(final Path seed, final String name, final boolean spill) throws IOException {
     final Path path = copy(seed, name);
     StorageEpochTestSupport.setPlainTransactionBound(spill
@@ -322,11 +318,7 @@ final class SpilledRowPagesConformanceTest {
         final Random random = new Random(7);
         final List<Long> objects = load(writer, 0, random);
         spill(writer, spill);
-        for (int i = 0; i < objects.size(); i++) {
-          if (i / OBJECTS_OF_A_GROUP % KEPT != KEPT - 1) {
-            setText(writer, objects.get(i), text(random, 500));
-          }
-        }
+        takeSharedShapes(writer, objects);
         spill(writer, spill);
         values.add(values(writer));
         writer.commit(null, Instant.parse("2021-01-01T00:00:00Z"));
@@ -417,6 +409,16 @@ final class SpilledRowPagesConformanceTest {
       text.append((char) ('!' + random.nextInt(90))); // no two quotation marks or escapes below
     }
     return text.toString().replace('"', 'q').replace('\\', 'b');
+  }
+
+  /** Rename the first field of each object in the groups that shall have no row page. */
+  private static void takeSharedShapes(final JsonNodeTrx writer, final List<Long> objects) {
+    for (int i = 0; i < objects.size(); i++) {
+      if (i / OBJECTS_OF_A_GROUP % KEPT != KEPT - 1) {
+        assertTrue(writer.moveTo(objects.get(i)) && writer.moveToFirstChild());
+        writer.setObjectKeyName("own" + i);
+      }
+    }
   }
 
   private static void setText(final JsonNodeTrx writer, final long object, final String text) {

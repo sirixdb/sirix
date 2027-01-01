@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.IntFunction;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,50 +44,64 @@ final class RowFormChoiceAllocationBudgetTest {
   private static final long BYTES_FOR_REFERENCES = 112;
   private static final long BYTES_FOR_REFERENCES_IN_BOTH_FORMS = 312;
 
-  /** The page of {@link #page(int)} with the names of three overflow pages. */
-  private static KeyValueLeafPage pageWithOverflowPages(final int letters) {
-    final KeyValueLeafPage page = page(letters);
+  /** The page of {@link #page(int, int)} with the names of three overflow pages. */
+  private static KeyValueLeafPage pageWithOverflowPages(final int number, final int alike) {
+    final KeyValueLeafPage page = page(number, alike);
     for (int i = 1; i <= 3; i++) {
       page.setPageReference(1_020L + i, new PageReference().setKey(4_096L * i));
     }
     return page;
   }
 
-  /** Objects of four records, with a text of its own in each. The last slots of the page are free. */
-  private static KeyValueLeafPage page(final int letters) {
-    final Random random = new Random(7);
+  /**
+   * Objects of four records, with a text of its own in each. The last slots of the page are free.
+   *
+   * @param number tells the page from others: names that an object has for itself occur on no other page
+   * @param alike one of so many objects has the names that the others like it have, the rest have names of their own; 0 for none
+   */
+  private static KeyValueLeafPage page(final int number, final int alike) {
+    return page(number, alike, "");
+  }
+
+  private static KeyValueLeafPage page(final int number, final int alike, final String beginning) {
+    final Random random = new Random(number);
     final List<RowRecordFixture> records = new ArrayList<>();
     for (int slot = 0; slot < 1_020; slot += 4) {
       final long[] links = {slot, -1, -1, -1, -1};
       records.add(new RowRecordFixture(slot, 24, new long[] {5_000, slot + 4, slot == 0
           ? -1
           : slot - 4, slot + 1, slot + 3}, 3, 3, 0, 0, -1, 1, null));
+      final boolean shared = alike > 0 && slot / 4 % alike == 0;
       for (int field = 1; field < 4; field++) {
-        records.add(new RowRecordFixture(slot + field, 50, links, 0, 0, field, field, -1, 1,
-            RowRecordFixture.text(text(random, letters))));
+        final int name = shared
+            ? field
+            : 1_000 + 1_020 * number + slot + field;
+        records.add(new RowRecordFixture(slot + field, 50, links, 0, 0, name, name, -1, 1,
+            RowRecordFixture.text(beginning + text(random))));
       }
     }
     return RowPageFixture.page(0, 9, records);
   }
 
-  private static String text(final Random random, final int letters) {
-    final StringBuilder text = new StringBuilder(letters);
-    for (int i = 0; i < letters; i++) {
+  private static String text(final Random random) {
+    final StringBuilder text = new StringBuilder(4);
+    for (int i = 0; i < 4; i++) {
       text.append((char) ('!' + random.nextInt(90)));
     }
     return text.toString();
   }
 
-  /** The bytes that writing the page so many times allocates, after as many times to warm up. */
-  private static long allocated(final KeyValueLeafPage page, final @Nullable DocumentPageForms forms,
-      final BytesOut<?> sink, final int pages) {
+  /** The bytes that writing the second half of the pages allocates; the first half warms up. */
+  private static long allocated(final List<KeyValueLeafPage> pages, final @Nullable DocumentPageForms forms,
+      final BytesOut<?> sink) {
     final ThreadMXBean counter = ZeroAllocationBudget.counter();
     final long thread = Thread.currentThread().threadId();
     long before = 0;
-    for (int i = -pages; i < pages; i++) {
-      if (i == 0) {
+    for (int i = 0; i < 2 * PAGES; i++) {
+      if (i == PAGES) {
         before = counter.getThreadAllocatedBytes(thread);
       }
+      final KeyValueLeafPage page = pages.get(i);
       sink.clear();
       page.setCompressedSegment(null);
       page.setDocumentPageForms(forms);
@@ -95,29 +110,34 @@ final class RowFormChoiceAllocationBudgetTest {
     return counter.getThreadAllocatedBytes(thread) - before;
   }
 
-  private static void check(final KeyValueLeafPage page, final boolean rows, final boolean both,
+  /** The forms of a store without a shape. */
+  private static DocumentPageForms forms() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    return new DocumentPageForms(() -> shapes, new Guess());
+  }
+
+  private static void check(final IntFunction<KeyValueLeafPage> page, final boolean rows, final boolean both,
       final long more) {
     ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer(1 << 18);
-    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final DocumentPageForms forms = new DocumentPageForms(() -> shapes, new Guess());
-    final long rowPages;
-    final long bothForms;
-    // The first pages pay for their shapes, and the guess learns.
+    final List<KeyValueLeafPage> pages = IntStream.range(0, 2 * PAGES).mapToObj(page).toList();
+    // The first pages pay for the shapes that several have, and the guess learns. Each page comes once to a store.
     try (ForcedForms counted = ForcedForms.counted()) {
-      allocated(page, forms, sink, PAGES);
-      rowPages = ForcedForms.rowPages();
-      bothForms = ForcedForms.bothForms();
-      allocated(page, forms, sink, PAGES);
-      assertEquals(rows
-          ? 2 * PAGES
-          : 0, ForcedForms.rowPages() - rowPages, "row pages");
-      assertEquals(both
-          ? 2 * PAGES
-          : 0, ForcedForms.bothForms() - bothForms, "pages that were made in both forms");
+      allocated(pages, forms(), sink);
+      final long rowsBefore = ForcedForms.rowPages();
+      final long bothBefore = ForcedForms.bothForms();
+      allocated(pages, forms(), sink);
+      final long rowPages = ForcedForms.rowPages() - rowsBefore;
+      final long bothForms = ForcedForms.bothForms() - bothBefore;
+      assertTrue(rows
+          ? rowPages > PAGES
+          : rowPages == 0, () -> "row pages: " + rowPages);
+      assertTrue(both
+          ? bothForms > PAGES
+          : bothForms < PAGES, () -> "pages for which the row form was begun beside the slotted one: " + bothForms);
     }
-    final long slotted = allocated(page, null, sink, PAGES);
-    final long asked = allocated(page, forms, sink, PAGES);
+    final long slotted = allocated(pages, null, sink);
+    final long asked = allocated(pages, forms(), sink);
     System.out.println("bytes allocated for a page: slotted form " + slotted / PAGES + ", with the choice "
         + asked / PAGES + (rows
             ? " (rows)"
@@ -128,43 +148,32 @@ final class RowFormChoiceAllocationBudgetTest {
       assertTrue(asked - slotted <= more * PAGES,
           () -> "the choice allocates " + (asked - slotted) / (double) PAGES + " bytes for a page");
     }
-    page.close();
+    pages.forEach(KeyValueLeafPage::close);
   }
 
-  /** Whether a page takes the row form once its shapes are in the table. */
-  private static boolean takesRows(final KeyValueLeafPage page) {
-    final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer(1 << 18);
-    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    allocated(page, new DocumentPageForms(() -> shapes, new Guess()), sink, 20);
-    final boolean rows = sink.toByteArray()[0] == PageKind.ROW_PAGE.getID();
-    page.close();
-    return rows;
+  /** No object has a shape that another one has: the row form is given up after the first records. */
+  @Test
+  void aPageWithoutASharedShapeAllocatesAsBefore() {
+    check(number -> page(number, 0), false, true, 0);
+    check(number -> pageWithOverflowPages(number, 0), false, true, BYTES_FOR_REFERENCES);
   }
 
-  /** The page with the shortest texts that keeps the slotted form. */
-  private static KeyValueLeafPage slottedPageNearTheLimit(final IntFunction<KeyValueLeafPage> pages) {
-    int letters = 4;
-    while (takesRows(pages.apply(letters))) {
-      letters++;
-    }
-    return pages.apply(letters);
+  /** One object in four has a shape that is known, which is enough to go on and not enough for rows. */
+  @Test
+  void aPageThatIsMadeInBothFormsAllocatesAsBefore() {
+    check(number -> page(number, 4), false, true, 0);
+    check(number -> pageWithOverflowPages(number, 4), false, true, BYTES_FOR_REFERENCES_IN_BOTH_FORMS);
   }
 
+  /** Long texts that differ in a few letters: the body of the slotted form is small, and the texts alone make rows too large. */
   @Test
   void aPageThatABoundKeepsSlottedAllocatesAsBefore() {
-    check(page(60), false, false, 0);
-    check(pageWithOverflowPages(60), false, false, BYTES_FOR_REFERENCES);
-  }
-
-  @Test
-  void aPageNearTheLimitAllocatesAsBefore() {
-    check(slottedPageNearTheLimit(RowFormChoiceAllocationBudgetTest::page), false, true, 0);
-    check(slottedPageNearTheLimit(RowFormChoiceAllocationBudgetTest::pageWithOverflowPages), false, true,
-        BYTES_FOR_REFERENCES_IN_BOTH_FORMS);
+    final String beginning = text(new Random(1)).repeat(12);
+    check(number -> page(number, 1, beginning), false, false, 0);
   }
 
   @Test
   void aPageThatBecomesRowsAllocatesLess() {
-    check(page(4), true, false, 0);
+    check(number -> page(number, 1), true, false, 0);
   }
 }

@@ -62,6 +62,8 @@ final class RowFormChoice {
   private @Nullable String declined;
   /** The bytes of the image in front of the body. */
   private long front;
+  /** The bytes of the slotted form without its body and its regions. */
+  private long slottedFront;
 
   private RowFormChoice() {}
 
@@ -97,9 +99,13 @@ final class RowFormChoice {
     choice.encoded = false;
     choice.slotted = false;
     choice.declined = null;
+    final Map<Long, PageReference> references = page.getReferencesMap();
+    // One pass over the references for both forms.
+    final int bytesPerReference = OverflowReferences.bytesPerReference(references.values());
     choice.front = RowPageImage.bytes(page.getPageKey(), page.getRevision(), salted
         ? 1
-        : 0, page.getReferencesMap(), page.getOlderFragmentChecksums(), 0);
+        : 0, references.size(), bytesPerReference, page.getOlderFragmentChecksums(), 0);
+    choice.slottedFront = bytesWithoutBody(page, bytesPerReference, 0);
     return choice;
   }
 
@@ -123,29 +129,29 @@ final class RowFormChoice {
    * Whether the page takes the row form already because of what is known of its slotted form. It has no image then, and
    * the shapes are added.
    *
-   * @param knownBytes the bytes of the slotted form without its body, or fewer
+   * @param regionBytes the bytes of its regions and of their number, or fewer
    */
-  boolean isCertain(final long knownBytes) {
+  boolean isCertain(final long regionBytes) {
     if (!encoded && declined == null) {
       declined = encode(Long.MAX_VALUE);
     }
     return declined == null && wouldPay((forced
         ? ALWAYS
-        : withLeastBody(knownBytes, records)) - front - encoder.bodyBytes()) && addShapes();
+        : withLeastBody(slottedFront + regionBytes, records)) - front - encoder.bodyBytes()) && addShapes();
   }
 
   /**
    * The answer of the rule. If it is yes the shapes are added.
    *
    * @param slottedBytes the bytes of the image of the page in the slotted form
-   * @param knownBytes the bytes of that image without its body
+   * @param regionBytes the bytes of its regions and of their number
    */
-  boolean takesRows(final long slottedBytes, final long knownBytes) {
+  boolean takesRows(final long slottedBytes, final long regionBytes) {
     slotted = true;
     if (declined != null) {
       return false;
     }
-    final long most = counted(slottedBytes, knownBytes, records) - front;
+    final long most = counted(slottedBytes, slottedFront + regionBytes, records) - front;
     if (!encoded) {
       if (bounded && bound.bytes() > most) {
         declined = TOO_LARGE;
@@ -298,11 +304,15 @@ final class RowFormChoice {
    * @param regionBytes the bytes of its regions and of their number, which every page has
    */
   static long bytesWithoutBody(final KeyValueLeafPage page, final long regionBytes) {
-    final Map<Long, PageReference> references = page.getReferencesMap();
+    return bytesWithoutBody(page, OverflowReferences.bytesPerReference(page.getReferencesMap().values()), regionBytes);
+  }
+
+  private static long bytesWithoutBody(final KeyValueLeafPage page, final int bytesPerReference, final long regionBytes) {
+    final int references = page.getReferencesMap().size();
     return BYTES_WITHOUT_BODY + OlderFragmentChecksums.bytes(page.getOlderFragmentChecksums())
-        + VarInt.sizeOfUnsigned(page.getPageKey()) + regionBytes + (references.isEmpty()
+        + VarInt.sizeOfUnsigned(page.getPageKey()) + regionBytes + (references == 0
         ? 0
-        : 2 + references.size() * (long) OverflowReferences.bytesPerReference(references.values()));
+        : 2 + references * (long) bytesPerReference);
   }
 
   /**

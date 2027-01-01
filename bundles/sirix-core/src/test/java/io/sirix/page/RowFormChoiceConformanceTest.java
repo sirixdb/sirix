@@ -478,12 +478,12 @@ final class RowFormChoiceConformanceTest {
       page.setDocumentPageForms(spilled
           ? forms.ofSpilledPages(shapes.table())
           : forms);
-      final long slotted = image;
+      final long regions = image - RowFormChoice.bytesWithoutBody(page, 0);
       final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
       assertNotNull(choice);
       try {
-        assertFalse(choice.isCertain(slotted - 1));
-        assertTrue(choice.isCertain(slotted));
+        assertFalse(choice.isCertain(regions - 1));
+        assertTrue(choice.isCertain(regions));
       } finally {
         choice.release();
       }
@@ -497,9 +497,9 @@ final class RowFormChoiceConformanceTest {
     try (final KeyValueLeafPage page = pageOf(text(RowRecordFixture.text("a text")))) {
       final ShapeAppender own = new ShapeAppender(ShapeTable.EMPTY);
       final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, own).length;
-      final long bytes = image + (spilled
+      final long regions = image + (spilled
           ? 0
-          : own.page().shapeBytes().length);
+          : own.page().shapeBytes().length) - RowFormChoice.bytesWithoutBody(page, 0);
       final DocumentPageForms forms = new DocumentPageForms(() -> new ShapeAppender(ShapeTable.EMPTY), new Guess());
       page.setDocumentPageForms(spilled
           ? forms.ofSpilledPages(ShapeTable.EMPTY)
@@ -507,8 +507,8 @@ final class RowFormChoiceConformanceTest {
       final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
       assertNotNull(choice);
       try {
-        assertFalse(choice.isCertain(bytes - 1));
-        assertTrue(choice.isCertain(bytes));
+        assertFalse(choice.isCertain(regions - 1));
+        assertTrue(choice.isCertain(regions));
       } finally {
         choice.release();
       }
