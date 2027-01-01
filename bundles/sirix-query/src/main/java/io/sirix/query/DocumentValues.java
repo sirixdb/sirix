@@ -41,11 +41,12 @@ final class DocumentValues {
   private final List<Level> levels = new ArrayList<>(4);
 
   /** The item to print for an item of a result; valid until the next call. */
-  Item of(final Item item) {
+  @Nullable
+  Item of(final @Nullable Item item) {
     return (Item) of(item, 0);
   }
 
-  private Sequence of(final Sequence value, final int depth) {
+  private @Nullable Sequence of(final @Nullable Sequence value, final int depth) {
     if (value instanceof final JsonDBDocument document) {
       return document.rootValue();
     }
@@ -59,12 +60,6 @@ final class DocumentValues {
       return level(depth).array.show(array);
     }
     return value;
-  }
-
-  private @Nullable Sequence member(final @Nullable Sequence value, final int depth) {
-    return value == null
-        ? null
-        : of(value, depth + 1);
   }
 
   private Level level(final int depth) {
@@ -110,7 +105,7 @@ final class DocumentValues {
 
     @Override
     public @Nullable Sequence value(final int index) {
-      return member(shown().value(index), depth);
+      return of(shown().value(index), depth + 1);
     }
 
     @Override
@@ -201,7 +196,7 @@ final class DocumentValues {
 
     @Override
     public @Nullable Sequence at(final int index) {
-      return member(shown().at(index), depth);
+      return of(shown().at(index), depth + 1);
     }
 
     @Override
