@@ -10,6 +10,7 @@
   the same whichever way the nodes were written, also after a bulk import with any number of names.
 - Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). One
   transaction may build a projection and edit the document; the size of a value does not decide whether it can commit.
+  An edit may replace a side page that the batch of the build still owns; what that leaves unused is stated.
   Index maintenance in the middle of an operation does not wait for the background flush.
 - Amend [TXN-915](TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name). Clause 5 names the only
   case in which a write sets a flag without a repetition.

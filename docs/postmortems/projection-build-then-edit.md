@@ -11,8 +11,18 @@
   remove a page that the batch still owned, to leave no unreferenced bytes in the file. That refusal was meant for a
   mistake inside a build; it also met every ordinary edit behind one.
 - Repair: the storage replaces or removes the reference in the leaf and leaves the batch alone, which completes the
-  reference it holds. The old bytes stay in the file without a reference, at most once for each page of the build that an
-  edit touches. A commit between the two steps writes the same bytes. The stored form of the index does not change.
+  reference it holds. The stored form of the index does not change.
+- Bytes that stay unused, for 100,000 records of a text with 20 letters and a number (98 row groups, 4.6 MB with the
+  index), against the same edits made before the build. The edits are in the first records or spread over all:
+
+  | After commit | 1 edit | 100 edits | 10,000 edits |
+  |---|---|---|---|
+  | `KEEP_OPEN` | 0 | 0 | 0 |
+  | `KEEP_OPEN_ASYNC_FLUSH` | 37,136 | 37,136 to 3,585,515 | 369,616 to 3,608,851 |
+
+  The ordinary modes write the batch to the spill file and copy only pages that still have a reference. The other one
+  writes it into the data file, where one copy of each touched page stays: about 37 KB for a row group, whatever the
+  number of edits in it. A commit between the build and the edits leaves about the same bytes, with a reference.
 - First repair, replaced: the storage waited until the batch was written. That brought a worse fault, see
   [the record under a rename](rename-during-background-flush.md).
 - Why tests missed it: the tests that build and edit in one transaction had short values, which are stored inside the
@@ -22,8 +32,14 @@
   after, change of one record with its projection and commit 31.0 and 31.0.
 - Regression test: `ProjectionBuildThenEditTest` (20 tests, 19 fail before) compares the row groups with those of the same
   steps with a commit in between: each edit, each length around the limit of the slot, row groups around their size, a
-  build that fills the batch several times, each versioning type, a rollback. And
+  build that fills the batch several times, each versioning type, a rollback. Five tests of
+  `ProjectionIndexDescriptorStorageTest` replace, patch and remove pages that the batch owns, and make each call to the
+  engine fail in turn: the change is committed whole or the commit is refused with that failure.
+  `StoredHistoryPowerLossTest.aProjectionEditedByItsBuildIsWholeAfterACrashAtAnyWrite` loses the power at every write of a
+  build with edits, in each versioning type and both flush modes, and reads every revision. And
   `LossSearchFindingsTest.aTransactionThatCreatesAProjectionAndThenInsertsCanCommit`.
-- Mutation check: the repair only removes the refusal, so there is no changed condition left to mutate.
+- Mutation check: with the refusal put back, the test of the replaced and removed page and the power-loss test fail.
+  Without the mark that makes the transaction rollback-only, four of the five storage tests fail; three of them read a
+  damaged row group from a committed revision.
 - Lesson: where the size of a value decides how it is stored, every sequence of steps is tested on both sides of that
   size ([lesson](../LESSONS.md), fragment `projection-build-then-edit`).
