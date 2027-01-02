@@ -56,6 +56,9 @@ final class XmlNumberTextTest {
     assertTrue(reader.read(fraction, fraction.length));
     assertEquals(0.0, reader.value());
     assertFalse(reader.isExactInteger());
+    final byte[] zeros = ("1" + "0".repeat(1_100_000) + "e-99999999999999999999").getBytes(StandardCharsets.UTF_8);
+    assertTrue(reader.read(zeros, zeros.length));
+    assertFalse(reader.isExactInteger(), "more zeros than the exponent that is kept, and still a fraction");
   }
 
   @Test

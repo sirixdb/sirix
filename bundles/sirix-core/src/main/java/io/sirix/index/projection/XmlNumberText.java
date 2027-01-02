@@ -27,6 +27,7 @@ final class XmlNumberText {
   private static final int EXPONENT_LIMIT = 1 << 20;
 
   private double value;
+  private boolean exactInteger;
   private boolean plainInteger;
   private boolean plainDouble;
 
@@ -45,9 +46,13 @@ final class XmlNumberText {
     return plainDouble;
   }
 
-  /** Whether the value is an integer that a long column may hold for an XML text. */
+  /**
+   * Whether the number of the last text is an integer that a long column may hold. It is the number
+   * that the digits denote, not the double next to it: {@code 9007199254740993} is above the limit
+   * although it casts to the limit.
+   */
   boolean isExactInteger() {
-    return value == Math.rint(value) && Math.abs(value) <= MAX_EXACT_INTEGER && !isNegativeZero();
+    return exactInteger;
   }
 
   /**
@@ -80,8 +85,16 @@ final class XmlNumberText {
     final int firstDigit = at;
     long mantissa = 0;
     int significant = 0;
+    int zerosAtEnd = 0;
+    int lastNonZero = 0;
     while (at < end && isDigit(utf8[at])) {
       final int digit = utf8[at++] - '0';
+      if (digit != 0) {
+        lastNonZero = digit;
+        zerosAtEnd = 0;
+      } else {
+        zerosAtEnd++;
+      }
       if (significant != 0 || digit != 0) {
         significant++;
       }
@@ -97,6 +110,12 @@ final class XmlNumberText {
       while (at < end && isDigit(utf8[at])) {
         final int digit = utf8[at++] - '0';
         fractionDigits++;
+        if (digit != 0) {
+          lastNonZero = digit;
+          zerosAtEnd = 0;
+        } else {
+          zerosAtEnd++;
+        }
         if (significant != 0 || digit != 0) {
           significant++;
         }
@@ -149,11 +168,23 @@ final class XmlNumberText {
         return false;
       }
     }
+    exactInteger = significant == 0
+        ? !negative
+        : exponent > -EXPONENT_LIMIT && power + zerosAtEnd >= 0 && isWithinExactIntegers(lastNonZero);
     final boolean plain = start == 0 && end == length && !scaled && (negative || !signed) && integerDigits > 0
         && (integerDigits == 1 || utf8[firstDigit] != '0') && !(negative && significant == 0);
     plainInteger = plain && !point;
     plainDouble = plain && significant <= EXACT_DIGITS && (!point || fractionDigits > 0 && utf8[lastDigit] != '0');
     return true;
+  }
+
+  /**
+   * Whether an integer, the last one read, is at most 2^53 in magnitude. Two integers round to 2^53:
+   * itself, whose last digit that is not zero is 2, and the next one, where it is 3.
+   */
+  private boolean isWithinExactIntegers(final int lastNonZero) {
+    final double magnitude = Math.abs(value);
+    return magnitude < MAX_EXACT_INTEGER || magnitude == MAX_EXACT_INTEGER && lastNonZero == 2;
   }
 
   private static boolean isDigit(final byte character) {

@@ -2544,3 +2544,8 @@ tests = ["io.sirix.access.trx.node.json.JsonProjectionRecordPathTest"]
 [[association]]
 class = "io.sirix.query.json.ProjectionSpec"
 tests = ["io.sirix.query.JsonProjectionRecordPathQueryTest"]
+
+# TXN-916, FMT-312: what a number text stores shows in the flags of a stored column.
+[[association]]
+class = "io.sirix.index.projection.XmlNumberText"
+tests = ["io.sirix.index.projection.XmlProjectionFormatTest"]

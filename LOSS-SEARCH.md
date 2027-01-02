@@ -44,7 +44,7 @@ another process compares every revision with the model. Product code is not chan
 | 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 | 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, repaired | the companion stays there too; storing as one step does not exist there |
 | 31 | A backup that starts right after the database was opened fails now and then with "Revision ... was removed ... while it was copied", if a resource has a hidden companion for temporal aggregates | yes, since a backup copies without holding its resources (30 December); repaired | no: the companion is locked there during the copy |
-| 32 | An index stores a wrong number: a column of whole numbers over XML holds 9007199254740992 for the text `9007199254740993`, and says that this is the text. The document is right | yes, since XML projections came with the joined branch; open | no: it has no such rule |
+| 32 | An index stores a wrong number: a column of whole numbers over XML holds 9007199254740992 for the text `9007199254740993`, and says that this is the text. The document is right | yes, since XML projections came with the joined branch; repaired | no: it has no such rule |
 
 ## Which cases still fail
 
@@ -632,6 +632,9 @@ Why: the text is rounded to a double first, and the limit and the question "is i
 
 What is lost: nothing in the document. The index holds a wrong number. No XML query reads such an index yet; the first one that does would
 print the wrong number, and indexes written until then would keep it. The model of the tests (`XmlProjectionOracle`) had the same fault.
+
+Repaired: both questions are asked of the digits while they are read, without another pass or object. Such a cell has no value now, as the rule says; the layout is
+unchanged ([write-up](docs/postmortems/limit-asked-of-the-rounded-number.md)).
 
 ## Seen, and not a fault by the specification
 

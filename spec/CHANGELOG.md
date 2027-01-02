@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify [TXN-916](TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection), item 4. Whether a text is an
+  integer within 2^53 is decided by the number that it denotes, not by the double next to it. `9007199254740993` was stored as
+  `9007199254740992`. The layout is unchanged; for such texts the cell now has no value.
 - Amend [TXN-613](TXN-transactions-durability.md#txn-613--backups-include-derived-resources). A backup decides itself whether the
   history of a companion has to go back, if its maintenance has not done so yet. The stored form is unchanged.
 - Amend [TXN-616](TXN-transactions-durability.md#txn-616--directory-entry-durability). A removal takes the `$derived` companion

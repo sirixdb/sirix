@@ -2909,7 +2909,9 @@ no namespace unless the declaration was made where a default element namespace i
 
    A number is, after white space (space, tab, line feed, carriage return) is removed at both ends, an
    optional sign, ASCII digits with at most one decimal point and at least one digit, and an optional
-   exponent. `INF`, `NaN`, hexadecimal forms, type suffixes and other digits are not numbers here.
+   exponent. `INF`, `NaN`, hexadecimal forms, type suffixes and other digits are not numbers here. Whether
+   a number is integral and within 2^53 is asked of the number that the text denotes, not of the double
+   next to it: `9007199254740993` and `1.00000000000000000001` have no value in a column of integers.
 5. **The text of a number.** A numeric column MUST record whether the text of each of its cells is the
    plain form of the number ([FMT-312](FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection)).
    Where it is not, as in ` 3 `, `007`, `1e2` or `1.50`, the value answers numeric
