@@ -381,6 +381,15 @@ built afterwards by 15 %. The commit of one key changed by −2.2 %, with a nois
 
 ## Proof that nothing is lost
 
+The long runs of this table were made again with other seeds on the joined branch at `4e8aabf6d7`, and nothing differed:
+
+| Run again | Seed | Result |
+|---|---:|---|
+| `LongListStoreTest`, 192 histories with 14 steps each | 12000 | 3,099 revisions, 583 million keys compared. 6,287 lists grew to more than 64 keys and 4,670 fell back, 432,515 keys were inserted again, 582 reverts, 282 truncations, 296 rollbacks, 611 pairs of commits running into each other |
+| the same, 3,000 changed bits a type | | 2,317 to 2,326 refused, never other keys |
+| `LongListPagesTest` | | 16 pass |
+| `StoredHistoryPowerLossTest.longPostingListsAreWholeAfterACrashAtAnyWrite`, 48 histories | 900 | 8,639 stores after a crash, all whole |
+
 | What could lose a key | What was run | Result |
 |---|---|---|
 | changes of a list: node keys inserted, removed and inserted again; growing from a few to more than 64 and over a second chunk, and back | `LongListStoreTest`: random histories for the four versioning types with 1, 2, 3 and 8 revisions to restore. A model outside the store knows the keys. After *every* commit the store is opened with empty caches, and *every* revision is read through the path, CAS (equal, range, whole), name and valid-time index | 16 histories in the default suite, one for each type and window; 192 of them with 14 steps each (`-Dsirix.lists.histories=12 -Dsirix.lists.steps=14 -Dsirix.lists.seed=9000`): 3,141 revisions, 561 million keys compared, 330,345 keys inserted again, 5,958 lists grown long and 4,585 short again, 445 splits. All equal, as were 192 others from seed 5000 |
