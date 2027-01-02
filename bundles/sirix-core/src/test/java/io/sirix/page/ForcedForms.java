@@ -51,6 +51,8 @@ public final class ForcedForms implements AutoCloseable {
   private static final Map<String, Integer> PACKED = new TreeMap<>();
   private static volatile boolean countsPacked;
 
+  private DocumentPageForms.@Nullable Rule before;
+
   private ForcedForms() {}
 
   /** Give pages the form that {@code choice} says. */
@@ -90,6 +92,15 @@ public final class ForcedForms implements AutoCloseable {
     return on((_, _) -> false);
   }
 
+  /** As {@link #slotted}, in the place of a choice that is in force, which comes back at the end. */
+  public static ForcedForms insteadSlotted() {
+    final DocumentPageForms.Rule before = DocumentPageForms.ruleOfTests;
+    DocumentPageForms.ruleOfTests = null;
+    final ForcedForms slotted = slotted();
+    slotted.before = before;
+    return slotted;
+  }
+
   /** The writers choose as they always do, and what they choose is counted. */
   public static ForcedForms counted() {
     return put(new Counting() {
@@ -126,8 +137,8 @@ public final class ForcedForms implements AutoCloseable {
 
   @Override
   public void close() {
-    DocumentPageForms.ruleOfTests = null;
-    countsPacked = false;
+    DocumentPageForms.ruleOfTests = before;
+    countsPacked = before != null && countsPacked;
   }
 
   private abstract static class Counting implements DocumentPageForms.Rule {
