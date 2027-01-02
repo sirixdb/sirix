@@ -198,7 +198,19 @@ hundred, with everything that the process loads on the way. "First level" is the
 | first level | remove | 100 | 331.1 → 323.3 M | 162.1 → 147.1 M | 48.8 → 40.5 M |
 
 Every pair also allocates less, writes fewer bytes or as many, and has fewer cache misses: 100 commits of 100 added keys in the interpreter allocate 1,220,310 → 581,782 bytes each, write 47,989 → 30,537 and miss 5.78 M → 5.09 M times.
-Changes one after another in one transaction, without a commit in between, were counted with 31,498 instructions today and 40,971 with packed gaps after 115,000 of them; what that comes from is being looked at.
+Changes one after another in one transaction, without a commit in between, had been reported as dearer until the writer is compiled: 31,498 instructions today and 40,971 with packed gaps after 115,000 of them. That was one window of 300 changes in
+which the compiler was at work on one side only. Counted at five points of the way, and in the code of the first compiler, no window is dearer:
+
+| One key added to 100,000, in one transaction | Instructions | Allocated | Cache misses |
+|---|---:|---:|---:|
+| first level, with counters | 342,016 → 286,992 | 5,609 → 1,048 | 2,873 → 2,336 |
+| first level | 116,642 → 85,798 | 5,609 → 1,048 | 551 → 201 |
+| default, after 200 rounds | 38,932 → 34,220 | 5,153 → 886 | 482 → 320 |
+| default, after 600 | 93,154 → 62,234 | 5,261 → 889 | 1,201 → 684 |
+| default, after 1,200 | 50,153 → 45,388 | 5,235 → 882 | 600 → 451 |
+| default, after 2,400 | 45,860 → 41,655 | 5,202 → 836 | 551 → 409 |
+| default, after 4,500 | 45,698 → 41,403 | 5,147 → 825 | 544 → 403 |
+
 A first commit can also look dearer than it is where the same process has built the lists before: building them today loads the classes of RoaringBitmap, which packed gaps load with the first change (22 to 29 ms and 35 to 41 ms in the interpreter). In a process that only opens the store both load them then.
 
 | A commit that changes 100 lists | Instructions | Allocated | Bytes written | Cache misses |
@@ -237,10 +249,10 @@ The cases of the [harness](#the-measurement-that-decides) on a store of 200,000 
 | load with four indexes | 5,017 M → 4,019 M | −19.9 % | 99.49 M → 38.49 M | 485.07 M → 52.78 M | 31 → 31 | 582,400 → 484,240 |
 | indexes built afterwards | 2,881 M → 2,627 M | −8.8 % | 18.86 M → 15.70 M | 53.15 M → 31.59 M | 107 → 107 | 254,117 → 152,149 |
 
-Instructions and misses are those of Valgrind's cachegrind, which counts like callgrind: one process for each case and side, after it was compiled, the mean of two runs where a single one was not
-enough to trust. The allocated bytes are those that the code writes, counted without escape analysis. There the two cases at the end load 5,000 records, elsewhere 20,000.
+Instructions and misses are those of Valgrind's cachegrind, which counts like callgrind: one process for each case and side, after it was compiled. The allocated bytes are those of the same processes, so what the compiler could keep off the heap is not in them.
+The two cases at the end load 5,000 records, elsewhere 20,000.
 
-No case takes 0.1 % more instructions, allocates more or reads more pages. Three had been reported with more cache misses. What they come from, found with a log of every miss:
+No case takes more instructions, allocates more, reads more pages or writes more bytes. Three had been reported with more cache misses. What they come from, found with a log of every miss:
 
 - **The whole CAS index, 11 %.** 41,963 of the 50,623 added misses were first writes to new objects, and nearly all of them missed the last level too. The reader made an array of one `long` for each key that it put
   into a bitmap ([write-up](postmortems/an-array-for-each-key-of-a-scan.md)). Neither the stored list nor the decode buffer nor the page header had a part in it. Without these arrays the case has 2.6 % fewer misses than before packed gaps.
@@ -251,8 +263,7 @@ No case takes 0.1 % more instructions, allocates more or reads more pages. Three
   1.3 % more misses of the first level and 0.1 % more of the second. Values that live in the columns of a page are put into their records after it is unpacked, so the comparison cannot run earlier without letting damaged lengths
   pass; checking those records a second time costs more instructions than the misses. So it stays.
 
-A commit has to be counted long after its start. After 800 commits the one for a single key took 14.3 to 14.8 M instructions before and 16.0 M after, because the compiler still worked on a few
-methods while it was counted; after 3,000 commits the two sides are equal. Twelve processes in turn, six a side, gave 2.81 ms before and 2.67 ms after for it.
+The commit that changes one key has to be counted long after its start: while the compiler still works on a few methods, windows of 100 commits swing by more than 10 % on both sides. It is counted over 400 commits after 3,000 others. Twelve processes in turn, six a side, gave 2.81 ms before and 2.67 ms after for it.
 
 | Bytes of the lists of one value in this store | Keys | Chunks | Before → after |
 |---|---:|---:|---:|
