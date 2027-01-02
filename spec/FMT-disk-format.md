@@ -2865,7 +2865,7 @@ exception, no access outside the image and no allocation beyond that of the unda
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java)
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`rowFormReservationsArePinned`; [RowPageDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageDamageConformanceTest.java); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Until 2026-12-29 bits 48–63 of the body header were reserved for the dictionary number. They are inside of what would be compressed, so a reader would have needed the dictionary to read its number. No writer had emitted a row page.
+- **Gap/note:** Until 2026-12-29 bits 48–63 of the body header were reserved for the dictionary number. They are inside of what would be compressed, so a reader would have needed the dictionary to read its number. No writer had emitted a row page. The values for XML, labels and hashes were reserved on 2027-01-02. Until then they were refused as unknown, so no image changes.
 
 A 1.0 writer MUST NOT emit any of these values, and a 1.0 reader MUST refuse each with an error that
 says what it is reserved for:
@@ -2877,15 +2877,26 @@ says what it is reserved for:
 | value class `14` | shapes | a time with microseconds, as two fields: day and microsecond of the day |
 | value class `15` | shapes | a time with a zone offset |
 | value class `16` | shapes | a field whose class is stated for each value |
+| flag `0x10` | header of a row page | labels: the DeweyIDs of the records |
+| flag `0x20` | header of a row page | stored node hashes |
+| value `7` of a listed value | list of a row page | the key of an attribute or namespace of an XML element |
+| record kind `1` | shapes | an element of XML |
+| record kind `2` | shapes | an attribute of XML |
+| record kind `3` | shapes | a text of XML |
+| record kind `7` | shapes | a processing instruction of XML |
+| record kind `8` | shapes | a comment of XML |
+| record kind `9` | shapes | the document root of XML |
+| record kind `13` | shapes | a namespace of XML |
 
 A reader MUST refuse flag `0x04` before it reads any byte behind the flags, an extension block
 included: it knows neither the codec nor the dictionary. Of flag `0x04` the layout is fixed, so that a later release
 only has to change this requirement and the list of codecs of FMT-220. Of the other values only the
-purpose is fixed.
+purpose is fixed. A list with the value `7` does not fit the shapes of this release, whatever else it has; its refusal names the purpose where the reader
+meets an entry with this value instead of the one that the shapes ask for, or behind the last one that they ask for.
 
-Free, and refused as unknown: flags `0x10` to `0x80`, bits 8–15 and bits 46–63 of the header, flags `0x08` to `0x20`
+Free, and refused as unknown: flags `0x40` and `0x80`, bits 8–15 and bits 46–63 of the header, flags `0x08` to `0x20`
 of the envelope of a row page, all flags of a shape-table page, bits of descriptors described as zero,
-value classes 0 and 17 to 255. A version other than 0 is refused by the common envelope (FMT-201). A
+value classes 0 and 17 to 255, and the record kinds that neither FMT-261 nor this table names. A version other than 0 is refused by the common envelope (FMT-201). A
 later release takes them under FMT-403. A compressed body changes no byte of FMT-261 to FMT-264 and of FMT-278.
 
 **Acceptance criteria.** Pin each value. For each value require a refusal that names its purpose, and

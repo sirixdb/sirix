@@ -172,8 +172,9 @@ final class RowPageDirectory {
     final long header = bitsAt(0, Long.SIZE);
     at = RowPageLayout.HEADER_BYTES;
     flags = (int) header & 0xFF;
-    require((header & RowPageLayout.ZERO_HEADER_BITS) == 0 && (flags & ~RowPageLayout.KNOWN_FLAGS) == 0,
-        "its header has a bit that is not assigned");
+    if ((header & RowPageLayout.ZERO_HEADER_BITS) != 0 || (flags & ~RowPageLayout.KNOWN_FLAGS) != 0) {
+      throw damage(FormatReservations.refusedRowHeaderMessage(flags));
+    }
     rows = ((int) (header >>> RowPageLayout.ROWS_SHIFT) & RowPageLayout.TEN_BITS) + 1;
     shapes = RowPageLayout.shapesOf(header);
     readShapes(table);
@@ -440,8 +441,9 @@ final class RowPageDirectory {
         for (; missing != 0; missing &= missing - 1) {
           final int what = Integer.numberOfTrailingZeros(missing);
           final int key = slotOfRow[row] + recordIndex << RowPageLayout.LISTED_SLOT_SHIFT | what;
-          require(next < listed && unsigned(listedAt + next * Short.BYTES, Short.BYTES) == key,
-              "its list of values does not fit its shapes");
+          if (next == listed || unsigned(listedAt + next * Short.BYTES, Short.BYTES) != key) {
+            throw unexpectedListed(next);
+          }
           if (what < RowPageLayout.LISTED_CHILDREN) {
             requireKey(firstKey + slotOfRow[row] + recordIndex + listedValue(next));
           } else {
@@ -451,7 +453,16 @@ final class RowPageDirectory {
         }
       }
     }
-    require(next == listed, "its list of values does not fit its shapes");
+    if (next != listed) {
+      throw unexpectedListed(next);
+    }
+  }
+
+  /** The refusal of a list whose entry {@code index} is another one than the shapes ask for, or missing, or too many. */
+  private SirixIOException unexpectedListed(final int index) {
+    return damage(FormatReservations.refusedListedValueMessage(index == listed
+        ? 0
+        : (int) unsigned(listedAt + index * Short.BYTES, Short.BYTES) & (1 << RowPageLayout.LISTED_SLOT_SHIFT) - 1));
   }
 
   /** A value of the list, by its place. */

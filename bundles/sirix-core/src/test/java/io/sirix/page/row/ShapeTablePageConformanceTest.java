@@ -96,6 +96,14 @@ final class ShapeTablePageConformanceTest {
       8080808080 05                    | number of records is not a varint of minimal length
       01 06                            | a record of kind 6
       01 ff                            | a record of kind 255
+      01 01                            | record kind 1 in a shape is reserved for elements of XML and is not supported in this version
+      01 02                            | record kind 2 in a shape is reserved for attributes of XML and is not supported in this version
+      01 03                            | record kind 3 in a shape is reserved for texts of XML and is not supported in this version
+      01 07                            | record kind 7 in a shape is reserved for processing instructions of XML and is not supported in this version
+      01 08                            | record kind 8 in a shape is reserved for comments of XML and is not supported in this version
+      01 09                            | record kind 9 in a shape is reserved for document roots of XML and is not supported in this version
+      01 0d                            | record kind 13 in a shape is reserved for namespaces of XML and is not supported in this version
+      02 1d 02                         | record kind 2 in a shape is reserved for attributes of XML and is not supported in this version
       01 1b 01                         | a record of kind 27 with value class 1
       01 1e 01                         | a record of kind 30 with value class 1
       01 1c 03                         | a record of kind 28 with value class 3

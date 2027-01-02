@@ -99,7 +99,7 @@ final class ModelHistoryConformanceTest {
   @AfterAll
   static void report() {
     System.out.println("MODEL_HISTORIES seeds=" + FIRST_SEED + ".." + (FIRST_SEED + HISTORIES - 1) + " histories="
-        + COVERED.histories + " revisions=" + COVERED.revisions + " crashes=" + COVERED.crashes + " revisionsRead="
+        + COVERED.histories + " chains=" + COVERED.chains + " chainsOfBothForms=" + COVERED.chainsOfBothForms + " revisions=" + COVERED.revisions + " crashes=" + COVERED.crashes + " revisionsRead="
         + ModelHistory.REVISIONS_READ + " rowPages=" + ForcedForms.rowPages() + " slottedPages="
         + ForcedForms.slottedPages() + " rowPagesOfCompressedTexts=" + ForcedForms.rowPagesOfCompressedTexts() + " packedColumns=" + ForcedForms.packedColumns() + " declined=" + ForcedForms.declined());
   }
@@ -179,10 +179,23 @@ final class ModelHistoryConformanceTest {
     int histories;
     int revisions;
     int crashes;
+    int chains;
+    int chainsOfBothForms;
 
     void add(final ModelHistory history) {
       histories++;
       revisions += history.newest();
+    }
+
+    void addChains(final Path path) throws IOException {
+      Databases.clearGlobalCaches();
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+          final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        final FragmentChains found = FragmentChains.of(path, RESOURCE, session);
+        chains += found.all();
+        chainsOfBothForms += found.ofBothForms();
+      }
+      Databases.clearGlobalCaches();
     }
   }
 
@@ -226,6 +239,7 @@ final class ModelHistoryConformanceTest {
           requireStore(path, history);
         }
         requireRowFormOfEveryPage(path, values);
+        COVERED.addChains(path);
       } catch (final AssertionError | RuntimeException e) {
         throw failure(versioning + ", window " + window + ", " + form + ", " + values + ", seed " + seed + ", reopened", history, e);
       }
@@ -262,6 +276,7 @@ final class ModelHistoryConformanceTest {
           Databases.removeDatabase(copy);
         }
         requireRowFormOfEveryPage(path, values);
+        COVERED.addChains(path);
       } catch (final AssertionError | RuntimeException e) {
         throw failure(versioning + ", window " + window + ", " + form + ", " + values + ", seed " + seed + ", one writer", history, e);
       }
@@ -349,6 +364,7 @@ final class ModelHistoryConformanceTest {
       }
       assertTrue(state > 10, "only " + state + " crashes");
       COVERED.crashes += state;
+      COVERED.addChains(path);
     } catch (final AssertionError | RuntimeException e) {
       throw failure(versioning + ", window " + window + ", " + form + ", " + values + ", seed " + seed + ", " + where, history, e);
     }

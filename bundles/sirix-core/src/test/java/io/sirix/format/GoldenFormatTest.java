@@ -54,6 +54,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.StringJoiner;
 import java.util.Comparator;
 import java.util.stream.Stream;
@@ -399,6 +400,29 @@ public final class GoldenFormatTest {
         purpose(FormatReservations.refusedValueClassMessage(16), notYet));
     for (final int free : new int[] {0, 17, 255}) {
       assertEquals("Unknown value class " + free, FormatReservations.refusedValueClassMessage(free));
+    }
+
+    assertEquals(0x10, FormatReservations.RESERVED_ROW_HEADER_FLAG_LABELS);
+    assertEquals(0x20, FormatReservations.RESERVED_ROW_HEADER_FLAG_HASHES);
+    assertEquals(7, FormatReservations.RESERVED_LISTED_VALUE_ATTRIBUTE);
+    assertEquals("labels", purpose(FormatReservations.refusedRowHeaderMessage(0x10), notYet));
+    assertEquals("hashes", purpose(FormatReservations.refusedRowHeaderMessage(0x20), notYet));
+    assertEquals("the key of an attribute or namespace", purpose(FormatReservations.refusedListedValueMessage(7), notYet));
+    final Map<Integer, String> kinds = Map.of(1, "elements of XML", 2, "attributes of XML", 3, "texts of XML", 7,
+        "processing instructions of XML", 8, "comments of XML", 9, "document roots of XML", 13, "namespaces of XML");
+    for (int kind = 0; kind < 256; kind++) {
+      final String message = FormatReservations.refusedShapeKindMessage(kind);
+      if (kinds.containsKey(kind)) {
+        assertEquals(kinds.get(kind), purpose(message, notYet));
+      } else {
+        assertEquals("a record of kind " + kind, message);
+      }
+    }
+    for (final int free : new int[] {0, 0x40, 0x80, 0xC0}) {
+      assertEquals("its header has a bit that is not assigned", FormatReservations.refusedRowHeaderMessage(free));
+    }
+    for (int value = 0; value < 7; value++) {
+      assertEquals("its list of values does not fit its shapes", FormatReservations.refusedListedValueMessage(value));
     }
   }
 

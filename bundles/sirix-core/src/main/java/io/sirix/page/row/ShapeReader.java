@@ -3,6 +3,7 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.page.FormatReservations;
 import io.sirix.page.pax.VarInt;
 
 import java.lang.foreign.MemorySegment;
@@ -134,7 +135,7 @@ public final class ShapeReader {
       final int kind = window[at++] & 0xFF;
       int varints = RowRecordKinds.varintsInShape(kind);
       if (varints < 0) {
-        throw damage(RECORD_OF_KIND + kind);
+        throw damage(FormatReservations.refusedShapeKindMessage(kind));
       }
       if (recordIndex == 0 && RowRecordKinds.has(kind, RowRecordKinds.SIBLINGS)) {
         varints -= SIBLING_LINKS;
@@ -152,7 +153,7 @@ public final class ShapeReader {
 
   private void requireKindFits(final int kind, final int fields, final int recordIndex, final int records) {
     if (fields == 0) {
-      throw damage(RECORD_OF_KIND + kind);
+      throw damage(FormatReservations.refusedShapeKindMessage(kind));
     }
     if (recordIndex > 0 && (kind == RowRecordKinds.OBJECT || kind == RowRecordKinds.DOCUMENT_ROOT)) {
       throw damage(RECORD_OF_KIND + kind + " that does not start its row");

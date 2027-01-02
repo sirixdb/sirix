@@ -326,6 +326,7 @@ final class ShapeLoadingConformanceTest {
     final int second = whole.length - ShapeFixture.concat(newest.shapes.subList(1, 3)).length;
     refuses(store, newest, whole, from, 0, "a shape of 0 records");
     refuses(store, newest, whole, from + 1, 255, "a record of kind 255");
+    refuses(store, newest, whole, from + 1, 2, "record kind 2 in a shape is reserved for attributes of XML");
     refuses(store, newest, whole, second, 0, "a shape of 0 records");
     // Every byte says that another one follows, as far as a record can be long and beyond it.
     final byte[] endless = whole.clone();
