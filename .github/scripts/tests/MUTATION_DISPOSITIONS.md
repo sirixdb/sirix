@@ -7,6 +7,30 @@ surviving mutant on a line this change wrote is killed by a behaviour test, remo
 code that had no observable effect, or listed below as equivalent with its reason. Tests
 were never written to kill a mutant for its own sake.
 
+## The rule the lane applies to its own results
+
+[CONV-202](../../../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) says which
+results fail a pull request.
+[CONV-208](../../../spec/CONV-conventions.md#conv-208--a-mutation-result-that-decides-is-confirmed-alone) and
+[CONV-209](../../../spec/CONV-conventions.md#conv-209--a-refused-download-is-repeated-before-the-analysis-fails)
+say when a result may decide at all:
+
+1. **A result that decides is confirmed alone.** A fault that survives without an entry, and a fault
+   with an `equivalent` entry that is reported killed, runs exactly once more, in a fresh test JVM
+   that runs no other fault. Only that second result counts. Both results are in the artifact and in
+   the summary. Every other fault keeps its first result and does not run again.
+2. **A confirmation that cannot run is an error, never a pass.** No second result, or one that is
+   neither killed nor survived, leaves the part in error, with the fault named.
+3. **What the lane cannot see.** A fault that is killed only by what an earlier fault left in the
+   process, and that has no entry, still counts as killed.
+4. **A refused download is repeated.** A part that fails before PIT starts because a repository
+   answers 429 or 5xx tries again after growing pauses, 10 minutes in all at most. Any other failure
+   fails at once.
+
+`test_pr_mutation_confirmation.py` holds one planted case for each of 1, 2 and 4.
+
+## The record of the first round
+
 Run: mutmut 3.8.1 on commit `90e275f5c5c714cef13bb308c60457509fc630b2` against `test_pr_mutation*.py` (`source_paths =
 pr_mutation.py`). Totals for the whole script: 3826 mutants, 3388 killed, 438 survived, 0 without a covering test.
 170 survivors sit on lines this change wrote and are listed here; the other 268 sit on lines it did not change and are advisory debt, as

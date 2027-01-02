@@ -153,10 +153,14 @@ configure(mutationProject) {
             // writer, at which the largest class of sirix-query has no coverage, and records each class
             // PIT still cannot instrument in the file named here (CONV-205).
             def uninstrumented = new File(reportDir.get().asFile, 'uninstrumented.tsv')
+            // CONV-208: with the disposition entries the agent knows which results decide, and runs the
+            // mutant of each of them once more, alone, after the others.
+            def entriesFile = providers.gradleProperty('prMutationEntriesFile').getOrNull()
+            def confirmation = entriesFile == null ? [] : ["-Dsirix.pit.entries=${entriesFile}".toString()]
             mainProcessJvmArgs = rootProject.project(':sirix-pit-changed-lines').tasks.named('jar')
                     .flatMap { it.archiveFile }.map { agent ->
                         ['--enable-preview', '-Xmx4g', '-XX:+ExitOnOutOfMemoryError',
-                         "-javaagent:${agent.asFile.absolutePath}=${uninstrumented}".toString()]
+                         "-javaagent:${agent.asFile.absolutePath}=${uninstrumented}".toString()] + confirmation
                     }
         }
     }

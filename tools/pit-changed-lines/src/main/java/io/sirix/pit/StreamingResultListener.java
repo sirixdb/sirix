@@ -62,7 +62,8 @@ public final class StreamingResultListener implements MutationResultListener {
     }
   }
 
-  private static String render(final MutationResult result) {
+  /** One result as one line. */
+  static String render(final MutationResult result) {
     final MutationDetails details = result.getDetails();
     final MutationIdentifier id = details.getId();
     final Location location = id.getLocation();

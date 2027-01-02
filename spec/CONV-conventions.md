@@ -373,6 +373,43 @@ The judge compares each part with the effective analysis scope derived from its 
 targets, tests, unmapped sources and their resolution, restriction flag, excluded tags, services
 and mutants per class. A difference makes the evidence unusable.
 
+### CONV-208 — A mutation result that decides is confirmed alone
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [pr_mutation.py](../.github/scripts/pr_mutation.py) `write_entry_kinds`, `read_confirmations`, `confirm_alone`; [LoneConfirmation.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/LoneConfirmation.java); [pr-mutation.gradle](../gradle/pr-mutation.gradle)
+- **Verified by:** [test_pr_mutation_confirmation.py](../.github/scripts/tests/test_pr_mutation_confirmation.py) `ConfirmationTest`; [LoneConfirmationTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/LoneConfirmationTest.java) (the pinned PIT release on a fixture whose test fails only after another mutant ran in the same JVM)
+- **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
+- **Gap/note:** PIT runs every mutant of a class one after another in one test JVM, and the tests in the order of their measured time, which differs from run to run. What a test leaves in the process under one mutant (the encoder of a thread, pooled pages, caches) is there for the next one. Two mutants without an effect changed their result between two runs over the same code: `AbstractHOTIndexWriter.tryBranchIncremental` [1560] was `KILLED` in run 53233188844 and `SURVIVED` in run 53269627532, `NodeHistoryEncoder.addRuns` [47] the other way round.
+
+A *deciding result* is the first result of a mutant on a changed line (CONV-202) that is either
+
+1. `SURVIVED`, when no entry of the dispositions file has the mutant's identity (CONV-201), or
+2. `KILLED`, when an `equivalent` entry has it.
+
+The lane MUST run the mutant of every deciding result exactly once more, *alone*: in a test JVM that is started for it and runs no other mutant, with the tests that cover it. It MUST do so within the same analysis and its time budget, without collecting the coverage again (CONV-205). Only the second result counts, in every count and every rule of CONV-202. Every other mutant MUST keep its first result and MUST NOT run again. An invalid dispositions file holds no entry here, as in CONV-201.
+
+Only `KILLED` and `SURVIVED` confirm. When the second result is missing, because the time ran out, the process failed or its record was lost, or when it has any other status, the mutant is *not confirmed*. `TIMED_OUT`, `MEMORY_ERROR` and `RUN_ERROR` count as detected in a first result; here they say nothing, because the same mutant ran to its end before. A mutant that is not confirmed MUST NOT count as detected or as dispositioned. Its module, or its part (CONV-207), MUST end in an error that names it and is never clean.
+
+The artifact MUST hold both results: the first in PIT's report, which is not changed, and the second in a file of its own. `results.json` and the summary MUST list, for every mutant that was to run alone, its first and its second result, each with the test that killed it. The job that judges the parts of a divided analysis MUST read both again and come to the same result as the part.
+
+**What the lane cannot see.** A mutant that is `KILLED` only by what an earlier mutant left behind, and that has no `equivalent` entry, is not a deciding result and still counts as killed. The lane does not look for it, and a clean run does not prove that there is none.
+
+The scheduled full-scope report (CONV-206) and a focused local rerun run no mutant twice; their results are first results.
+
+### CONV-209 — A refused download is repeated before the analysis fails
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [pr_mutation.py](../.github/scripts/pr_mutation.py) `execute_pit`, `download_refused`
+- **Verified by:** [test_pr_mutation_confirmation.py](../.github/scripts/tests/test_pr_mutation_confirmation.py) `RefusedDownloadTest`
+- **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
+- **Gap/note:** The jobs restore Gradle's dependency cache read-only, from a job of the default branch that resolves no PIT, so each part of a divided analysis fetches PIT itself: 115 parts at once in run 53269627532, two of which (19 and 47) failed within 80 seconds. Gradle 9.9.4 waits and repeats a refused upload, never a refused download. What an attempt has fetched stays in that cache, so a repetition asks only for the rest.
+
+When the build of an analysis fails because a repository answers a download with HTTP 429 or a 5xx status, and PIT has not started, the lane MUST repeat it after a pause. The pauses MUST grow, MUST NOT add up to more than 10 minutes, and count into the time budget of the analysis; a pause that does not fit into what is left of it MUST NOT be taken. Any other failure, and every failure after PIT has started, MUST fail at once. An analysis that still fails after the last repetition MUST be reported as an error, never as a pass. The log of every attempt MUST stay in the artifact, and `results.json` MUST say how often a download was refused.
+
 ### CONV-301 — Official work budgets
 
 - **Level:** MUST
@@ -1702,6 +1739,8 @@ remain required follow-up work.
 | CONV-205 | [ChangedLineInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineInterceptorTest.java); [FrameOperationLimitTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/FrameOperationLimitTest.java); [test_pr_mutation_uninstrumented.py](../.github/scripts/tests/test_pr_mutation_uninstrumented.py); [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `CensusVerdictTest`; [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) command construction. | partial |
 | CONV-206 | [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `FullScopeTest`; workflow review acceptance. | partial |
 | CONV-207 | [test_pr_mutation_parts.py](../.github/scripts/tests/test_pr_mutation_parts.py) `DivisionTest`, `DivisionPropertyTest`, `PartRunTest`, `JudgePartsTest`. | partial |
+| CONV-208 | [test_pr_mutation_confirmation.py](../.github/scripts/tests/test_pr_mutation_confirmation.py) `ConfirmationTest`; [LoneConfirmationTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/LoneConfirmationTest.java). | partial |
+| CONV-209 | [test_pr_mutation_confirmation.py](../.github/scripts/tests/test_pr_mutation_confirmation.py) `RefusedDownloadTest`. | partial |
 | CONV-301 | [test_work_budget_block.py](../.github/scripts/tests/test_work_budget_block.py) checks the inventory; LifecycleWorkBudgetTest and LifecycleLockAllocationBudgetTest locally verify the lifecycle refinement. | partial |
 | CONV-302 | [test_timed_gate.py](../bundles/sirix-query/bench/common/test_timed_gate.py): pinned thresholds, scale invariance, the 2026-11-23 A/A control, shifted arms, the stop rule, allocation and the error cases; [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): allocation legs refused unless measured with escape analysis off, the Graal JIT disabled (HotSpot C2), a non-collecting collector and a fixed batch, and their figure per operation; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py) `ClickBenchColdRoundsTest`. | partial |
 | CONV-303 | [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): capture, fingerprint, hosted runner class (`RunnerTest`), CPU leg (`CpuLegTest`), conditions record, row schema, append-only file, run directory, importers; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py). | partial |

@@ -2,6 +2,13 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONV-208](CONV-conventions.md#conv-208--a-mutation-result-that-decides-is-confirmed-alone). A mutation
+  result that decides the colour of the check, a survivor without an entry or a killed mutant with an
+  `equivalent` entry, is confirmed by a second run of that mutant alone in a fresh test JVM, and only the second
+  result counts. A confirmation that gives no result is an error.
+- Add [CONV-209](CONV-conventions.md#conv-209--a-refused-download-is-repeated-before-the-analysis-fails). A
+  mutation analysis whose downloads a repository refuses with 429 or 5xx before PIT starts is repeated after
+  growing pauses, 10 minutes in all at most.
 - Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
   Clause 1.4 says in words what it required already: the first key of the first child of a node and the last key
   of the last one are judged like every other key of a child that is read. The writer read the edges between
