@@ -323,6 +323,8 @@ final class RowFormChoiceConformanceTest {
     for (final int name : new int[] {Integer.MIN_VALUE, -1, 0, Integer.MAX_VALUE}) {
       assertEquals("row form", choose(new RowRecordFixture(5, 50, new long[] {4, -1, -1, -1, -1}, 0, 0, name,
           Math.max(0, name), -1, 1, RowRecordFixture.text("a"))));
+      assertEquals("row form", choose(new RowRecordFixture(5, 2, new long[] {4, -1, -1, -1, -1}, 0, 0, name,
+          Math.max(0, name), -1, 1, RowRecordFixture.text("a"), new Xml(name, name, new long[0], new long[0]), 0, null)));
     }
   }
 
@@ -336,6 +338,8 @@ final class RowFormChoiceConformanceTest {
             0, Integer.MIN_VALUE, Integer.MAX_VALUE, null),
         field(5, 4, 49, RowRecordFixture.number(3, Long.MIN_VALUE)), RowRecordFixture.removed(5),
         element(new Xml(3, 4, new long[] {6, 7}, new long[] {8, 300})), element(new Xml(-1, -1, new long[0], new long[0])),
+        new RowRecordFixture(5, 2, new long[] {4, -1, -1, -1, -1}, 0, 0, Integer.MIN_VALUE, Integer.MAX_VALUE, -1, 1,
+            RowRecordFixture.text("v"), new Xml(Integer.MAX_VALUE, Integer.MIN_VALUE, new long[0], new long[0]), 0, null),
         ofXml(2, -1, -1, RowRecordFixture.text("value")), ofXml(13, -1, -1, null), ofXml(7, 9, -1, RowRecordFixture.text("data")),
         new RowRecordFixture(5, 3, new long[] {4, 9, -1, -1, -1}, 0, 0, 0, 0, -1, 1, RowRecordFixture.text("text")),
         new RowRecordFixture(5, 8, new long[] {4, 9, -1, -1, -1}, 0, 0, 0, 0, -1, 1, RowRecordFixture.text("comment")),

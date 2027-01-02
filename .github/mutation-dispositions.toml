@@ -3771,23 +3771,6 @@ sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
 
 [[mutant]]
 class = "io.sirix.page.row.RowPageDirectory"
-method = "checkLinks"
-descriptor = "()V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [95]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "1aa1fd879aafc90f167904ed48577f4b0c389246"
-justification = """The condition is next < outliers and the row of outlier next is this row. With <= the entry behind the
-list is looked at once, when all outliers are used up. The page is refused either way with the same
-exception for a damaged page. If the two bytes there are another row, this condition refuses it. If they
-are this row, the bytes behind the values are taken for a link: they are refused as no node key, or next
-becomes outliers + 1, no later comparison and no later step brings it back, and the check behind the loop
-refuses the page. Only the wording may differ. The bytes lie in the image or in the slack of eight bytes
-that every body has behind it."""
-
-[[mutant]]
-class = "io.sirix.page.row.RowPageDirectory"
 method = "checkLinksOfShapes"
 descriptor = "()V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
@@ -3799,21 +3782,6 @@ justification = """The condition is slotOfRow[row] < NEAR. With <= the loop also
 number of its records to check is then min(records, NEAR - NEAR), which is 0, so no link is looked at. A
 link of a shape leads at most NEAR node keys back, so from that slot none can lead in front of node 0. It
 is one step of a loop without a body for the opening of page 0, whatever the size of the page."""
-
-[[mutant]]
-class = "io.sirix.page.row.RowRecords"
-method = "parse"
-descriptor = "(Lio/sirix/page/row/RowRecords;Ljava/lang/foreign/MemorySegment;[I)Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [82]
-description = "replaced boolean return with true for io/sirix/page/row/RowRecords::parse"
-kind = "equivalent"
-checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
-justification = """This return belongs to the method for a whole page, which only RowPageEncoder.encodeAgain calls, with the
-images that RowRecords.write gave for a page that RowPageDecoder has read completely. The decoder has
-refused every value, kind, revision and link that has no exact image, so each record parses and the
-method returns true for every page that the contract admits. The caller turns false into an error of the
-program, so that a change that breaks this rule stops there and stores nothing."""
 
 [[mutant]]
 class = "io.sirix.page.row.RowRecords"
@@ -4163,19 +4131,6 @@ justification = """The programs differ for a page whose bound is exactly what th
 the number of a shape and the values. A body also has a descriptor of at least two bytes for each of its
 link lanes, so it is larger than its bound, and such a page is declined by both. The one given declines it a
 little later; the mutant would do less work, not more."""
-
-[[mutant]]
-class = "io.sirix.page.row.RowRecords"
-method = "readPlainText"
-descriptor = "(III[[B)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [24]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "656387290f35606ef2a65166692cacd19f3ad5c7"
-justification = """The programs differ for a compressed text of exactly MAX_RECORD_SIZE bytes, the length that the buffer has
-once it was used. A record of a slotted page is never longer than that and has its links and its header in
-front of the text, so no text has that length."""
 
 [[mutant]]
 class = "io.sirix.page.row.LaneKernels"
@@ -6768,3 +6723,205 @@ kind = "equivalent"
 checked_at = "16c67f247bfaae72c8867ef332e153bd82e5cedc"
 justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
 Adding it and taking it away name the same long of the shape for every record."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "checkLinks"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [110]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The condition is next < outliers and the row of outlier next is this row. With <= the entry behind the
+list is looked at once, when all outliers are used up. The page is refused either way with the same
+exception for a damaged page. If the two bytes there are another row, this condition refuses it. If they
+are this row, the bytes behind the values are taken for a link: they are refused as no node key, or next
+becomes outliers + 1, no later comparison and no later step brings it back, and the check behind the loop
+refuses the page. Only the wording may differ. The bytes lie in the image or in the slack of eight bytes
+that every body has behind it."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "checkPrefix"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [66]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """RowLabels.lastDivision gives -1 for bytes that are no label and otherwise the place of a division in the
+memory of the page. That place is at least bodyAt + prefixesAt, and in front of the prefixes of a body
+stands its header, so it is never 0. The comparisons with >= 0 and > 0 are the same for every value the
+method can give."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "readHashes"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [132]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The loop ends at the first hash that is not 0. With <= it ends as before if there is one. If each hash is
+0, it also looks at the eight bytes behind the last one, which are in the body or in the slack of eight
+bytes that every body has behind it. Whatever they are, index is then hashes or hashes + 1, and the next
+line refuses the page with the same words, because index < hashes does not hold."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "readLabels"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [117]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The programs differ for last divisions of exactly 32 bits. A division of a row page is at most
+270,549,118 (FMT-262), and the width of a column is that of its largest code, so a writer gives at most
+29 bits. A page that says 32 is none that a writer stores: a reader may pass it as long as its labels are
+right, and the whole check refuses it (FMT-268). The limit is there so that prefix and division fit into
+one long, which both programs ensure."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "readLabels"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [121]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The programs differ for offsets of exactly 31 bits. A few lines on the width has to be that of the bytes
+of all prefixes, which would be 2^30 or more, and take() refuses what goes beyond the body, which has at
+most 262,080 bytes. So a page with this width is refused by both programs with the same exception, and no
+writer stores one. Only the wording differs."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "readLabelsBeside"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [116]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The programs differ for a label of length 0. RowLabels.lastDivision then looks at the first byte behind
+it, which is in the body or in the slack behind it: either no division starts with it, or the division
+ends behind the label. Both give -1, so the other half of this condition refuses the page with the same
+words."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "readLabelsBeside"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [128]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """RowLabels.lastDivision gives -1 for bytes that are no label and otherwise the place of a division in the
+memory of the page. In front of a label beside the rows stand the header of the body, the number of the
+labels, a slot and a length, so that place is never 0. The comparisons with >= 0 and > 0 are the same for
+every value the method can give."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "requireDifferent"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [133]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The table is searched from the place of the hash until an equal prefix or a free place. Its length is a
+power of two, so stepping back visits every place as stepping on does, and all searches in one table step
+the same way. The table is cleared before each use and has twice as many places as a page has rows, so
+there is always a free one. Two equal prefixes start at the same place and meet in either direction. A
+step costs the same in both."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDirectory"
+method = "writeLabels"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [7]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The number added is RowPage.LABELS_STEP, the place of the step in what a page keeps for its labels, and
+it is 0. Adding it and taking it away name the same four bytes, for the writer here and for the reader in
+RowPage."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "parse"
+descriptor = "(Lio/sirix/page/row/RowRecords;Ljava/lang/foreign/MemorySegment;[I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [91]
+description = "replaced boolean return with true for io/sirix/page/row/RowRecords::parse"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """This return belongs to the method for a whole page, which only RowPageEncoder.encodeAgain calls, with the
+images that RowRecords.write gave for a page that RowPageDecoder has read completely. The decoder has
+refused every value, kind, revision and link that has no exact image, so each record parses and the
+method returns true for every page that the contract admits. The caller turns false into an error of the
+program, so that a change that breaks this rule stops there and stores nothing."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "readKeys"
+descriptor = "(ILio/sirix/page/row/QualifiedRecords;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [20]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The programs differ when an element names exactly as many attributes as bytes are left in its image.
+Behind the keys, of at least one byte each, the image needs one more byte for the number of its
+namespaces, so this image is not complete. The original finds that when it reads the number, sets exact
+to false and returns from the next condition; the mutant sets exact to false here. The page keeps the
+slotted form either way."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "readKeys"
+descriptor = "(ILio/sirix/page/row/QualifiedRecords;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [18]
+description = "Replaced long subtraction with addition"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """This condition only spares the loop over a number of attributes that the image cannot have. Without it
+each read behind the end of the image gives 0 and sets exact to false, which nothing sets to true again,
+and the condition behind the loop returns before anything is stored. The number that still passes is at
+most twice the size of the memory of a page, so the loop is short, and the page keeps the slotted form in
+both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "readKeys"
+descriptor = "(ILio/sirix/page/row/QualifiedRecords;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [69]
+description = "Replaced long subtraction with addition"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """With end + at a number of namespaces passes that is larger than the bytes that are left. The last part of
+the condition still limits all keys of a page to ShapeExtension.MAX_KEYS, for which the place is made.
+Each key behind the end of the image is read as none and sets exact to false, which nothing sets to true
+again, so the record is not taken and the page keeps the slotted form in both programs."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "readLabel"
+descriptor = "(IJI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
+justification = """The programs differ for an image of exactly the two bytes that say how long its label is. The original
+gives 0 less that length and the mutant 0. Both are below 1, which the caller takes for no record, and
+then the page keeps the slotted form and nobody asks for the length or the place of a label of it."""
