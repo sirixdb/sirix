@@ -52,12 +52,14 @@ public final class XmlProjectionStage implements Stage {
   private static final Set<String> CONDITIONS =
       Set.of("not", "exists", "empty", "boolean", "contains", "starts-with", "ends-with", "matches");
 
-  private final VectorizedGroupByDetection scans = new VectorizedGroupByDetection(true);
-  private final SortedScanDetectionStage sorts = new SortedScanDetectionStage();
-  private final GroupAggregateDetectionStage groups = new GroupAggregateDetectionStage();
+  /**
+   * The detection for JSON, made when the first query over XML needs it: each compilation has a
+   * stage.
+   */
+  private @Nullable Detection detection;
   private final @Nullable XmlDBStore store;
   /** What the variables of {@code let} and {@code for} clauses around the current expression read. */
-  private final Map<Object, AST> bindings = new HashMap<>();
+  private @Nullable Map<Object, AST> bindings;
   private @Nullable AST asked;
   private boolean askedAnswer;
 
@@ -89,6 +91,13 @@ public final class XmlProjectionStage implements Stage {
     if ((node.getType() == XQ.LetBind || node.getType() == XQ.ForBind) && node.getChildCount() == 3) {
       final AST bound = node.getChild(1);
       walk(bound);
+      if (bindings == null) {
+        if (bound.getType() != XQ.PathExpr && bound.getType() != XQ.FunctionCall) {
+          walk(node.getChild(2)); // tells nothing about a document, as in a query over JSON
+          return;
+        }
+        bindings = new HashMap<>();
+      }
       final QNm variable = variableOf(node);
       final AST before = bindings.put(variable, bound);
       walk(node.getChild(2));
@@ -130,7 +139,9 @@ public final class XmlProjectionStage implements Stage {
 
   private boolean lookUpProjections(final XmlDBStore documents, final AST document) {
     AST call = document;
-    for (int hops = bindings.size(); call != null && call.getType() == XQ.VariableRef && hops > 0; hops--) {
+    for (int hops = bindings == null
+        ? 0
+        : bindings.size(); call != null && call.getType() == XQ.VariableRef && hops > 0; hops--) {
       call = bindings.get(call.getValue());
     }
     if (call != null && givesNoDocument(call)) {
@@ -169,6 +180,18 @@ public final class XmlProjectionStage implements Stage {
 
   /** The path to the records at the start of a path expression. */
   private record Source(AST document, Path<QNm> records, List<AST> filters, int steps) {
+  }
+
+  private record Detection(VectorizedGroupByDetection scans, SortedScanDetectionStage sorts,
+      GroupAggregateDetectionStage groups) {
+  }
+
+  private Detection detection() {
+    if (detection == null) {
+      detection = new Detection(new VectorizedGroupByDetection(true), new SortedScanDetectionStage(),
+          new GroupAggregateDetectionStage());
+    }
+    return detection;
   }
 
   /**
@@ -356,8 +379,10 @@ public final class XmlProjectionStage implements Stage {
     if (pipe.getChildCount() != 1 || pipe.getChild(0).getType() != XQ.Start || pipe.getChild(0).getChildCount() != 1) {
       return null;
     }
-    final Map<Object, AST> outer = new LinkedHashMap<>();
     AST clause = pipe.getChild(0).getChild(0);
+    final Map<Object, AST> outer = clause.getType() == XQ.LetBind
+        ? new LinkedHashMap<>()
+        : Map.of();
     while (clause.getType() == XQ.LetBind) {
       outer.put(variableOf(clause), clause.getChild(1));
       clause = clause.getLastChild();
@@ -622,7 +647,7 @@ public final class XmlProjectionStage implements Stage {
     final AST selection = new AST(XQ.Selection);
     selection.addChild(comparison);
     final AST pipe = rowPipe(rows.record(), List.of(selection), new AST(XQ.VariableRef, rows.record()));
-    scans.rewrite(null, pipe);
+    detection().scans.rewrite(null, pipe);
     return pipe.getProperty("VECTORIZED_PREDICATE_TREE") instanceof PredicateNode predicate
         ? untyped(predicate)
         : null;
@@ -843,8 +868,8 @@ public final class XmlProjectionStage implements Stage {
       final AST sort = rowOrder(left.getFirst(), rows);
       if (sort != null) {
         final AST pipe = rowPipe(loop.record, List.of(sort), new AST(XQ.VariableRef, loop.record));
-        scans.rewrite(null, pipe);
-        sorts.rewrite(null, pipe);
+        detection().scans.rewrite(null, pipe);
+        detection().sorts.rewrite(null, pipe);
         if (pipe.checkProperty(SortedScanDetectionStage.SORTED_SCAN)) {
           sortedBy = (String[]) pipe.getProperty(SortedScanDetectionStage.SORTED_FIELDS);
           descending = (boolean[]) pipe.getProperty(SortedScanDetectionStage.SORTED_DESC);
@@ -1037,8 +1062,8 @@ public final class XmlProjectionStage implements Stage {
     final List<AST> chain = new ArrayList<>(lets);
     chain.add(withoutNext(groupBy));
     final AST pipe = rowPipe(loop.record, chain, groupRows.canonicalResult());
-    scans.rewrite(null, pipe);
-    groups.rewrite(null, pipe);
+    detection().scans.rewrite(null, pipe);
+    detection().groups.rewrite(null, pipe);
     if (!pipe.checkProperty(GroupAggregateDetectionStage.GROUP_AGG)) {
       return null;
     }
