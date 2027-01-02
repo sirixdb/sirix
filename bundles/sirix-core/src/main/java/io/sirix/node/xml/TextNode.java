@@ -247,7 +247,9 @@ public final class TextNode extends AbstractFlyweightNode
   }
 
   private void readRestOfRow(final RowPage rows) {
-    getDeweyIDAsBytes();
+    if (deweyIDBytes == RowPage.LABEL_OF_COPY) {
+      deweyIDBytes = rows.labelOfCopy(lazyOffset, nodeKey);
+    }
     final long run = lazyOffset;
     final long key = nodeKey;
     try {

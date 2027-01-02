@@ -2,17 +2,18 @@
 
 The row form of document pages ([ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md),
 [FMT-260 to FMT-278](../spec/FMT-disk-format.md#fmt-260--row-page)) was built for JSON. This document says what it needs for XML, for stored
-node hashes and for stored DeweyIDs (*labels* below). It decides nothing by itself: what is accepted here goes into the specification before code.
+node hashes and for stored DeweyIDs (*labels* below), and [what that costs](#6-what-it-costs). The rules are in the specification; the reasons and the counts are here.
 
 **State on 2 January 2027:** rows of XML are written, read, changed and kept over revisions on this branch, and the rows of both, XML and JSON, hold node hashes and labels.
 This branch is a new function, so it is merged after the freeze of 10 January 2027 and after a full week of searching that finds no new lost or
-wrong data. What the freeze needs of it is [a part of its own](#the-format-part). Sizes are counts of stored bytes; nothing here was timed.
+wrong data. What the freeze needs of it is [a part of its own](#the-format-part). Parts 1, 4 and 5 were written before the code, and their sizes are estimates that were made with the encoder of that day. Part 6 counts what was built. Nothing here was timed.
 
 In short:
 
 - XML, labels and hashes fit without a changed byte of a JSON page or of the shape table.
 - Labels are what matters most: every XML resource that a *query* creates has them, and the row form of JSON keeps such a resource slotted. In rows they
   cost 0.1 to 0.4 bytes a node in place of 3.7 to 7.1.
+- No read of XML is slower than in main, and a commit of one changed record takes fewer instructions than in main and 59 to 96 % of the bytes of the slotted form ([part 6](#6-what-it-costs)).
 - Rows save 31 % for DBLP-like records, and 27 to 53 % for records, plays and a fact book when labels are stored. **Without labels they save
   next to nothing for documents of text**, because rows keep a text as it is and the slotted form of XML compresses it. Bit 0 of a text
   descriptor, which is reserved already, would change that: 21 % less for the plays instead of 2 %.
@@ -122,9 +123,10 @@ Repairs of faults that main has today: none so far. The one wrong read that the 
 
 ## 2. What is neutral and what is bound to JSON
 
-Counted in `io.sirix.page.row` (45 files, 13,347 lines): seven classes name a record kind at all.
+Counted in `io.sirix.page.row` before the work (45 files, 13,347 lines): seven classes named a record kind at all. *Before* is the state of the
+branch for JSON, *for XML* what this branch did to it. No class was copied for XML.
 
-| Part | Today | For XML |
+| Part | Before | For XML |
 |---|---|---|
 | envelope, checksums, references (`RowPageImage`) | neutral | nothing |
 | shape table, appender, credits, loader, page kind 23 | neutral: a shape is longs | `ShapeCodec` and `ShapeReader` write and read the new fields, by the bits of the kind |
@@ -134,18 +136,18 @@ Counted in `io.sirix.page.row` (45 files, 13,347 lines): seven classes name a re
 | value classes | neutral | the text classes, for kinds 2, 3, 7, 8 |
 | description of a kind (`RowRecordKinds`) | **the one table**, JSON kinds only | seven more entries, three more bits: only a parent; a qualified name; lists of attributes and namespaces |
 | slotted image to records and back (`RowRecords`) | **JSON order of fields** | XML has another order of the same fields: the order becomes a part of the description |
-| division into rows (`RowSplitter`) | rule 4 and the root by kind | the rule for elements |
+| division into rows (`RowSplitter`) | the root by kind | the rule for elements |
 | opener, fragments, merge, frame of row pages (`RowPageOpener`, `RowPage`) | neutral | sections for labels and hashes, only if the flag is set |
 | cursor on a row (`RowRecord`) | neutral: link, count, name, path, text | prefix, URI, n-th attribute, label, hash |
 | runs of a whole page (`RowLanes`) | one test for a named array | nothing |
 | choice of the form (`RowFormChoice`) | neutral, but for hashes and labels | the two conditions go |
 | writer (`NodeStorageEngineWriter`) | `documentPageForms` for JSON databases only | for both |
-| cursor of the transaction | `JsonNodeReadOnlyTrxImpl` binds 13 node views to a row, `AbstractNodeReadOnlyTrx` is shared | the XML cursor does the same with 7 views |
-| 13 node views in `node/json` | each has its own `bindRow`, `copyRow`, `referToRow` | `node/xml` has none |
+| cursor of the transaction | `JsonNodeReadOnlyTrxImpl` binds 13 node views to a row, `AbstractNodeReadOnlyTrx` is shared | the XML cursor does the same with 7 views. A stored hash is read from the row without a view |
+| 13 node views in `node/json` | each has its own `bindRow`, `copyRow`, `referToRow` | the 7 views of `node/xml` have them too |
 | scans and aggregates over regions | JSON paths | nobody asks them for XML |
 
-So nearly all of it is shared as it stands. What step 2 takes apart is `RowRecords` (order of the fields), `RowSplitter` (which kind starts a row)
-and the two conditions of the choice; the 7 views of XML are work of step 3.
+So nearly all of it was shared as it stood. What had to be taken apart was `RowRecords` (order of the fields), `RowSplitter` (which kind starts a row)
+and the two conditions of the choice; new are the 7 views of XML, the further fields of a shape (`ShapeExtension`) and the sections for labels and hashes.
 
 ## 3. How an XML record becomes a row
 
@@ -179,7 +181,7 @@ It was chosen by counts, for the DBLP-like records and the plays of Shakespeare;
 | empty element | a record with a child count of 0 and no links |
 | date, time, number | a text that is a date or a time has its class as in JSON, and a column of whole numbers is packed. Both give back the exact text, which is checked when the page is written |
 | text above the limit of a record | the record lies in an overflow page as today; the row page names it |
-| document without repeated elements | the rows share no shape, the page does not pay for its shapes, and stays slotted ([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form)) |
+| document without repeated elements | the rows share no shape, the page does not pay for its shapes, and stays slotted ([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits)) |
 
 What keeps the slotted form: a text compressed with FSST under a page without its table, a processing instruction with a child, and a text record written in the general
 form because it almost reaches the limit of 1,023 bytes (6 pages of 52 in XMark, 1 of 526 in the plays).
@@ -218,9 +220,9 @@ A leaf has no stored hash in either form.
 
 ## 5. What it saves
 
-The estimate loads each document into a real store (sliding snapshot, window 3), reads back every stored page, and runs the encoder of rows that is in the code over it, with the fields and the rule of
-parts 1 and 3 patched in, the choice of FMT-265 and the accounts for shapes. Labels and hashes are added by their layout in part 1. It is an
-estimate because no row page of XML is stored or read back yet.
+The estimate was made before the code. It loads each document into a real store (sliding snapshot, window 3), reads back every stored page, and runs the encoder of rows of that day over it, with the fields and the rule of
+parts 1 and 3 patched in, the choice of FMT-265 and the accounts for shapes. Labels and hashes are added by their layout in part 1. What stores take that were
+written in rows is in [part 6](#6-what-it-costs).
 
 | Document | Nodes | Setting | Slotted pages | With rows | Shape table | Together | Pages with rows |
 |---|---|---|---|---|---|---|---|
@@ -258,14 +260,82 @@ it does, unless its texts are coded:
 With the middle column the plays come to 79.4 %, XMark to 97.8 % and the mixed text to 100 %. Bit 0 of a text descriptor is reserved for exactly this, and one text can still be
 read by itself. General compression would save more, but a read of one text would then unpack the page, as it does in the slotted form today.
 
-## 6. Order of work and what can be chosen differently
+## 6. What it costs
 
-1. Specification: FMT-260 to FMT-269 with the list of part 1, then tests from it.
-2. Shared code: order of fields and start of a row as part of the description of a kind. Bytes of JSON pages stay the same, which the tests of the format check, and the counts of JSON within 0.5 %.
-3. Labels and hashes in the shared part, for JSON first, because its reader and writer exist.
-4. XML: writer, reader, cursor, views; then updates, versioning, history, diff and indexes.
+Counts, not times. *main* is commit `622ca440`, which has no rows; *slotted* is this branch with every page kept in the node form. The stores are generated documents of 2,000 entries
+(instructions) and 3,000 entries (bytes): DBLP-like **records**, **plays**, and **mixed text**, sliding snapshot, window 3. Here every page that can be in rows is, whatever the choice
+of FMT-265 would say. `XmlRowCounts` in the tests of `sirix-core` makes the numbers.
 
-Open for the project owner:
+**Stored bytes** of a store after its load. Rows include their shape table.
+
+| Store | Slotted | Rows | of these shapes | Rows / slotted |
+|---|---:|---:|---:|---:|
+| records | 482,504 | 322,456 | 6,024 | 0.67 |
+| plays | 667,904 | 566,112 | 6,088 | 0.85 |
+| mixed text | 781,960 | 761,832 | 15,400 | 0.97 |
+| records, labels | 724,576 | 328,960 | 6,000 | 0.45 |
+| plays, labels | 868,432 | 582,464 | 6,088 | 0.67 |
+| mixed text, labels | 888,136 | 766,296 | 15,400 | 0.86 |
+| records, hashes | 730,904 | 514,472 | 6,024 | 0.70 |
+| plays, hashes | 845,368 | 698,368 | 6,088 | 0.83 |
+
+**Stored bytes of a commit that changes one thing**, slotted / rows:
+
+| Store | text | attribute | element | rename |
+|---|---:|---:|---:|---:|
+| records | 2,413 / 1,882 = 0.78 | 9,516 / 7,578 = 0.80 | 13,168 / 9,900 = 0.75 | 6,446 / 5,420 = 0.84 |
+| plays | 3,613 / 3,131 = 0.87 | 10,922 / 9,596 = 0.88 | 16,168 / 13,591 = 0.84 | 7,253 / 6,544 = 0.90 |
+| mixed text | 9,106 / 8,782 = 0.96 | 16,604 / 15,756 = 0.95 | 26,481 / 24,733 = 0.93 | 11,434 / 10,945 = 0.96 |
+| records, labels | 3,035 / 1,948 = 0.64 | 12,363 / 7,851 = 0.64 | 17,637 / 10,459 = 0.59 | 7,674 / 5,581 = 0.73 |
+| plays, labels | 4,377 / 3,243 = 0.74 | 13,168 / 10,010 = 0.76 | 19,960 / 14,292 = 0.72 | 8,416 / 6,738 = 0.80 |
+| mixed text, labels | 10,256 / 8,889 = 0.87 | 18,499 / 16,075 = 0.87 | 29,871 / 25,338 = 0.85 | 12,630 / 11,118 = 0.88 |
+| records, hashes | 8,625 / 6,334 = 0.73 | 17,232 / 13,187 = 0.77 | 17,888 / 13,592 = 0.76 | 12,550 / 9,880 = 0.79 |
+| plays, hashes | 10,702 / 8,756 = 0.82 | 18,798 / 15,756 = 0.84 | 19,343 / 16,017 = 0.83 | 14,328 / 12,278 = 0.86 |
+
+**Instructions of a read**, rows against main (a read of the same node, all levels of the compiler). Each read is below main:
+
+| Store | move | links | name | children | attributes | text | label | record | walk |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| records | 0.59 | 0.62 | 0.57 | 0.57 | 0.61 | 0.79 | - | 0.87 | 0.64 |
+| plays | 0.60 | 0.64 | 0.57 | 0.58 | - | 0.80 | - | 0.87 | 0.68 |
+| mixed text | 0.63 | 0.70 | 0.59 | 0.60 | - | 0.81 | - | 0.92 | 0.75 |
+| records, labels | 0.47 | 0.51 | 0.46 | 0.39 | 0.44 | 0.66 | 0.53 | 0.77 | 0.41 |
+| plays, labels | 0.44 | 0.50 | 0.44 | 0.34 | - | 0.59 | 0.51 | 0.64 | 0.42 |
+| mixed text, labels | 0.44 | 0.52 | 0.44 | 0.33 | - | 0.60 | 0.52 | 0.66 | 0.39 |
+
+Part of this comes from the shared cursor and not from the rows: the same branch takes 0.43 to 1.03 of main on slotted pages too. Rows take more than the slotted pages of this branch for
+`move`, `text` and `record` without labels (up to 1.35 times), and less for `walk`, `attributes` and `children`.
+
+**Instructions of a commit that changes one thing, and of a load for each node**, rows against main. Counted with the first compiler only, where a count repeats exactly:
+
+| Store | text | attribute | element | rename | load |
+|---|---:|---:|---:|---:|---:|
+| records | 0.50 | 0.85 | 0.80 | 0.64 | 1.01 |
+| plays | 0.49 | 0.91 | 0.77 | 0.63 | 0.98 |
+| mixed text | 0.61 | 0.82 | 0.77 | 0.66 | 0.97 |
+
+With all levels of the compiler the commits come to 0.57 to 0.82, and those of records with labels to 0.55 to 1.00.
+
+**Allocated bytes of a read**, slotted / rows:
+
+| Store | move | links | name | children | attributes | text | label | record | walk |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| records | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 176 / 112 | 88 / 56 | - | 160 / 160 | 18 / 18 |
+| plays | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | - | 100 / 62 | - | 154 / 154 | 25 / 25 |
+| mixed text | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | - | 144 / 84 | - | 154 / 154 | 40 / 40 |
+| records, labels | 136 / 0 | 136 / 0 | 136 / 0 | 378 / 0 | 856 / 112 | 224 / 56 | 239 / 103 | 296 / 160 | 229 / 18 |
+| plays, labels | 136 / 0 | 136 / 0 | 136 / 0 | 481 / 0 | - | 236 / 62 | 238 / 126 | 290 / 154 | 207 / 25 |
+| mixed text, labels | 136 / 0 | 136 / 0 | 136 / 0 | 444 / 0 | - | 280 / 84 | 235 / 123 | 290 / 154 | 221 / 40 |
+| records, hashes | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 176 / 112 | 88 / 56 | - | 160 / 160 | 18 / 18 |
+| plays, hashes | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | - | 100 / 62 | - | 154 / 154 | 25 / 25 |
+
+A commit of one change allocates from 2 % less to 9 % more than in slotted pages, a load up to 6 % more. Both forms read the same number of pages.
+
+**JSON**, against the branch this one is built on (`efc9faf5`, first compiler): a commit of one changed record takes as many instructions, a commit that touches many pages 0.18 % more and a load 0.20 % more.
+Its reads take between 0.995 and 1.005 of the instructions of that branch, each counted for 2,000 records in random order. In the order of the document single kinds of moves differ by up to 1 % in both directions,
+and not the same ones in each run. Its stored bytes are the same.
+
+## 7. What can be chosen differently
 
 - **In 1.0 or not:** decided on 2 January 2027. The ten values are reserved, the function comes later. Without this branch labels and hashes also keep JSON resources slotted.
 - **Labels on by default in queries.** They cost 3.7 to 7.1 bytes a node in slotted pages. Rows take that down to a few tenths; switching them off where no query needs them would do it at once.

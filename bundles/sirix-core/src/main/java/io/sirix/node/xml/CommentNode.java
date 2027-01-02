@@ -243,7 +243,9 @@ public final class CommentNode extends AbstractFlyweightNode
   }
 
   private void readRestOfRow(final RowPage rows) {
-    getDeweyIDAsBytes();
+    if (deweyIDBytes == RowPage.LABEL_OF_COPY) {
+      deweyIDBytes = rows.labelOfCopy(lazyValueOffset, nodeKey);
+    }
     final long run = lazyValueOffset;
     final long key = nodeKey;
     try {
