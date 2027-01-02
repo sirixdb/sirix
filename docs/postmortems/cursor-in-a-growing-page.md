@@ -27,4 +27,17 @@
 - Lesson: whoever gives memory back tells those who still read from it ([lesson](../LESSONS.md), fragment
   `writer-cursor-memory`).
 
-The cost is being counted and follows in this place.
+## Cost
+
+Instructions of one thread for 500 renames in a document with a path summary and a CAS index, counted by callgrind with the first
+compiler only, in millions. Each run is a process of its own; the second number is for the same work once more in the process.
+
+| | Run 1 | Run 2 | Run 3 | Run 4 |
+| --- | --- | --- | --- | --- |
+| before | 158.4, 166.0 | 159.1, 167.2 | 156.9, 165.9 | 157.6, 166.8 |
+| after | 167.3, 173.9 | 159.9, 166.2 | 166.2, 173.1 | 157.4, 165.4 |
+
+The smallest runs are equal (156.9 and 157.4). About every second run after the repair takes 8 million more, and that amount comes
+in one piece. The same workload showed a spread from 160 to 167 million before this repair in an earlier count, so this points to the
+order in which methods were compiled, and it is not proven. Per record the repair adds one store when the cursor changes
+its page.
