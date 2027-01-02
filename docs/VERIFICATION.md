@@ -444,6 +444,23 @@ mutant. A preserved `SURVIVED` status from an unfinished run cannot authorize a 
 added matches are reported as not judged and contribute to neither dispositioned count,
 including when valid XML was written before a failed or timed-out run ended.
 
+A **result that decides runs once more, alone**
+([CONV-208](../spec/CONV-conventions.md#conv-208--a-mutation-result-that-decides-is-confirmed-alone)).
+PIT runs all mutants of a class one after another in one JVM, so what a test left there under one
+mutant can decide the next. The lane writes the kind of every disposition entry to `entries.tsv`.
+After the last first result its agent gives each survivor without an entry, and each killed mutant
+with an `equivalent` entry, a fresh JVM of its own, in the same PIT run and with the coverage that is
+already there. The second results go to `confirmations.xml`, and only they count; PIT's own
+`report/mutations.xml` keeps the first ones. `results.json` lists both under `confirmations`, and the
+summary lists them per module. A mutant without a second result that is killed or survived leaves the
+module in error. `LoneConfirmationTest` runs the pinned PIT over a class in which one mutant's traces
+kill another.
+
+A build that a repository **refuses a download** (HTTP 429 or 5xx) before PIT has started is run again
+after growing pauses, 10 minutes in all at most and within the module's budget
+([CONV-209](../spec/CONV-conventions.md#conv-209--a-refused-download-is-repeated-before-the-analysis-fails)).
+The log of each refused attempt stays beside `pitest.log` as `pitest-refused-<n>.log`.
+
 Scope comes from `git diff --diff-filter=ACMRT <base>...<head>`: added, modified and renamed
 main Java/Kotlin sources only, excluding deleted files, tests, docs and package/module descriptors.
 Both diff revisions must be full hexadecimal commit IDs; option-like values are rejected
