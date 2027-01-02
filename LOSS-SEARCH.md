@@ -484,12 +484,12 @@ number is a lower bound.
 
 ## The second search
 
-Run on the repaired state, on 2 January 2027, in several parts of together about seven hours and a half, with up to ten processes on four
-cores and
-new seeds from 20,000,000 on. Nothing that the first search left out was left out here (`-Dloss.avoid=false`): long
+Run on the repaired state, on 2 January 2027, in several parts of together about seven and three quarter hours, with up to ten processes on four
+cores and new seeds from 20,000,000 on. Nothing that the first search left out was left out here (`-Dloss.avoid=false`): long
 compressed XML texts, compressed texts of several threads, arrays among the records of a projection index, names with the
 same hash code, and the text columns with a symbol table. It found cases 12, 13, 15, 16 and 17. All are repaired, and their
 histories run to the end. Case 14 came from a property test that ran beside it.
+The last hour ran with all 17 cases repaired and found nothing more.
 
 What was added, because the first search was short there:
 
@@ -507,28 +507,28 @@ What was added, because the first search was short there:
   it. The same runs found case 15.
 - **Pages that stay in the log**: 222 histories in which a flush cannot write long values (`-Dloss.pin=true`), and 463 of every
   other kind, since case 15. With its fault put back, 4 of 10 found it.
-- **Compressed texts, bulk loads and flushes in one history**: 296 histories since case 17, which the mixture above
+- **Compressed texts, bulk loads and flushes in one history**: 692 histories since case 17, which the mixture above
   met only after about six hours. With its fault put back, one of 12 found it.
 
 | | |
 | --- | --- |
-| Histories | 7,989 |
-| Commits | 438,569 |
-| Edits | 1,556,627 |
-| Revisions compared completely | 428,740, with 234.2 million nodes |
-| Revisions read while the writer was at work | 902,522 |
-| Index checks | 435,585 |
-| Diffs between two revisions | 81,391 |
-| Change files applied | 52,436; 20,514 more were refused, after a power loss |
-| Kills | 1,575, in 3,719 lives of a writer |
-| Interrupted commits | 1,364 there completely, 2,578 not there at all |
+| Histories | 8,828 |
+| Commits | 473,335 |
+| Edits | 1,683,732 |
+| Revisions compared completely | 525,450, with 277.3 million nodes |
+| Revisions read while the writer was at work | 1,012,761 |
+| Index checks | 507,236 |
+| Diffs between two revisions | 106,294 |
+| Change files applied | 66,857; 27,572 more were refused, after a power loss |
+| Kills | 1,885, in 4,994 lives of a writer |
+| Interrupted commits | 1,821 there completely, 3,449 not there at all |
 | Aggregate queries | 22,002; 43,426 answers by the index, 4,029 refused |
-| Column values compared with their records | 143.4 million in 1,075,761 columns |
+| Column values compared with their records | 185.5 million in 1,390,936 columns |
 | Scripts of `xn:diff` run | 5,557 in 500 histories; 1,258 refused, none wrong |
-| Bulk imports | 1,110 |
+| Bulk imports | 1,532 |
 
 No acknowledged commit was lost, and no commit was there in part. Histories by back end: `FILE_CHANNEL`
-3,602, `MEMORY_MAPPED` 1,135, `IN_MEMORY` 213.
+4,050, `MEMORY_MAPPED` 1,322, `IN_MEMORY` 257.
 
 Turned bits, no answer was wrong:
 
