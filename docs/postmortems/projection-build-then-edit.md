@@ -16,7 +16,8 @@
 - Why tests missed it: the tests that build and edit in one transaction had short values, which are stored inside the
   slot and never become a side page. The size that decides this was not among the cases.
 - Cost: nothing without a build in the same transaction. The check before the write of a blob, a second descent to its
-  leaf, is gone.
+  leaf, is gone. Counted in millions of instructions: build of a projection over 2,000 records 697.7 before and 697.8
+  after, change of one record with its projection and commit 31.0 and 31.0.
 - Regression test: `ProjectionBuildThenEditTest` (20 tests, 19 fail before) compares the row groups with those of the same
   steps with a commit in between: each edit, each length around the limit of the slot, row groups around their size, a
   build that fills the batch several times, each versioning type, a rollback. And
