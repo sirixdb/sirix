@@ -15,6 +15,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -273,16 +275,24 @@ final class HOTKeptChildComparisonTest {
     }
   }
 
-  @Test
-  void anUntouchedNodeWhoseTopBitIsThatOfItsNewParentIsRefused() {
+  /** In memory the check of the made node sees it (clause 1.1); otherwise it is read for the last one. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anUntouchedNodeWhoseTopBitIsThatOfItsNewParentIsRefused(final boolean inMemory) {
     try (HOTRawTrie trie = stored(FAR)) {
       // The new parent of the first node now begins at the key bit 2057, where that node begins.
       final Outcome outcome = inserted(trie, "50" + GAP + "04", node -> {
         final PageReference made = node.getChildReference(0);
-        made.setPage(rebuilt(trie, (HOTIndirectPage) made.getPage(), bits(2057, 2061), 0b00, 0b01));
+        final HOTIndirectPage parent = rebuilt(trie, (HOTIndirectPage) made.getPage(), bits(2057, 2061), 0b00, 0b01);
+        made.setPage(parent);
+        if (!inMemory) {
+          parent.getChildReference(0).setPage(null);
+        }
         return node;
       });
-      refused(trie, outcome, 0, "a child it did not change has a top bit above that of its new parent (handler=");
+      refused(trie, outcome, 0, inMemory
+          ? "a node it made is out of order, or does not lead a key to the child which holds it (handler="
+          : "a child it did not change has a top bit above that of its new parent (handler=");
     }
   }
 

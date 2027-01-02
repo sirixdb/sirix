@@ -538,7 +538,7 @@ Repaired: the split above is told which children come from the split below
 
 ### 29. An insert beside stored nodes is refused
 
-Found on 2 January by the search over one index by itself (`HOTTrieSearch`, seeds 401121, 401628, 401774 and 402390, four of about 3,400
+Found on 2 January by the search over one index by itself (`HOTTrieSearch`, seeds 401121, 401628, 401774 and 402390, four of about 4,900
 histories). In small random histories with one large value in each leaf it is 7 of 1,163.
 
 Smallest example: an index of a kind with values of its own, such as a projection, and values of 40,000 bytes, so that a leaf holds
@@ -775,6 +775,10 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 - `PartitionSearch`: files of records as one array, as an array in an object and as lines are cut into partitions and imported by
   several writers at once, with an index made before the last commit. Read one after the other, the parts have to be the file; a
   writer then goes on in each.
+- `ResourceLossSearch`: whole resources are replaced, created several at once, given up half way, removed and written to, some with the hidden
+  companion that keeps the temporal aggregates. The writer runs below the recorder, and each state that a power loss may leave is
+  opened, compared and written to again. What a call did has to be there once it returned; of a call in which the power failed, all or
+  nothing (TXN-405, TXN-407). The model of the power loss now moves a directory with all that is in it.
 - In every JSON history, one step in ten tries to give a node the key that a node of a committed revision has or had. The call has to
   be refused, and cursor, keys and revision stay as they were (case 27).
 - `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is
@@ -795,7 +799,7 @@ The first 50 XML histories with forms found cases 19 and 20.
 
 As of the evening of 2 January 2027, sorted by how likely a loss is there. The order follows what the search has shown: nearly every case
 came within the first hundred histories of a kind that had never been drawn before, and few from more seeds of an old kind. Cases 28 and 29 are the
-exception: one needed 27 commits in a store with every index form, the other some 700 histories. So an area that no random history has entered ranks first, and rare shapes of
+exception: one needed 27 commits in a store with every index form, the other some 1,100 histories. So an area that no random history has entered ranks first, and rare shapes of
 a structure that is searched already come next. "Random tests" counts the test classes of the project that work with seeds or properties there.
 
 Done since the first version of this list: export, import, backup and restore with a writer that goes on; updating queries over XML; every
@@ -804,8 +808,8 @@ and commits that a hook refuses.
 
 | No. | Not reached | Why a loss is likely there | Random tests | Proposal for the week from 10 January |
 | --- | --- | --- | --- | --- |
-| 1 | **A resource replaced or created as one step, and a power loss in it**, also during an import in partitions, which promises all or nothing | Every page is written anew and the old resource goes away. Export, import, backup and restore are searched now, but without a power loss | 1 to 5 each, none for the creation | Must. The step in the histories with the recorded writes; every state has to show the old resource or the new one |
-| 2 | **Rare shapes of an index tree**: several full nodes above each other, one child alone on its side, a tree of four levels | Cases 28 and 29. `HOTTrieSearch` builds such trees on purpose. It found case 29 after some 700 histories, but not case 28 again when that repair was taken out | 13 | Must. One process for the whole week, with more weight on full nodes, until it finds case 28 by itself |
+| 1 | **Whole resources that change, with a power loss in it**: an import in partitions, a backup that is restored, an export that is imported, and a commit of an old reader beside them | Replacing, creating and removing are searched since the evening (`ResourceLossSearch`), without a loss so far. The others move whole directories too, and are searched without a power loss only | 1 to 5 each, none for the creation | Must. The same search with these calls, and with a second loss while the next opening cleans up |
+| 2 | **Rare shapes of an index tree**: several full nodes above each other, one child alone on its side, a tree of four levels | Cases 28 and 29. `HOTTrieSearch` builds such trees on purpose. It found case 29 after some 1,100 histories, but not case 28 again when that repair was taken out | 13 | Must. One process for the whole week, with more weight on full nodes, until it finds case 28 by itself |
 | 3 | **Queries that use an index** in old revisions, in XML beside the scans, and through each function that scans one | The search compares the indexes themselves, and answers only through a few kinds of queries. An XML projection index is read by no query at all | many, with fixed documents | Must. Random queries with and without the index, the answers compared |
 | 4 | **Many writers in one process for hours**: several databases, small caches and a small memory limit, each thread checked by its own model | Case 9 came from two threads. The longest run with several threads lasted minutes | 8 | Must. One process does nothing else |
 | 5 | **Errors of the disk in the middle of a history**: no space, a failed barrier, a short read | The project tests each place once. In a history they meet caches and commits in the background, where cases 16, 18 and 20 were | some | Should. The preloaded recorder can return errors, too |

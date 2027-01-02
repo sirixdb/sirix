@@ -214,6 +214,18 @@ final class PowerLoss {
     return root.relativize(Path.of(first)).getName(0).toString();
   }
 
+  /** A file gets another name, or every file below a directory that gets one. */
+  private static void renamed(final Map<String, Content> names, final String from, final String to) {
+    final Content file = names.remove(from);
+    if (file != null) {
+      names.put(to, file);
+      return;
+    }
+    for (final String name : names.keySet().stream().filter(name -> name.startsWith(from + '/')).toList()) {
+      names.put(to + name.substring(from.length()), names.remove(name));
+    }
+  }
+
   private void replay(final int end, final boolean[] gone, final Map<String, Content> names,
       final List<String> directories) {
     // A file keeps its content under every name; a write through a name that is not there any more
@@ -249,15 +261,12 @@ final class PowerLoss {
         }
         case 'R' -> {
           final String to = new String(step.data, StandardCharsets.UTF_8);
-          final Content content = running.remove(step.path);
-          if (content != null) {
-            running.put(to, content);
-          }
+          renamed(running, step.path, to);
           if (!gone[i]) {
-            final Content named = names.remove(step.path);
-            if (named != null) {
-              names.put(to, named);
-            }
+            renamed(names, step.path, to);
+            directories.replaceAll(name -> name.equals(step.path) || name.startsWith(step.path + '/')
+                ? to + name.substring(step.path.length())
+                : name);
           }
         }
         case 'U' -> {

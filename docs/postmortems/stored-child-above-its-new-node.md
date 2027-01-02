@@ -14,7 +14,7 @@
 - Repair: the check of a new node asks the top bit of a stored child as well, if that child is in memory. A part of a node is only made
   after all children of the node were loaded for their heights, so the answer is there and no page more is read. A
   single comparison for each child; nothing is allocated.
-- How it was found: random histories of one index by itself (`HOTTrieSearch`), 4 of about 3,400.
+- How it was found: random histories of one index by itself (`HOTTrieSearch`), 4 of about 4,900.
 - Since when: 1 January, when the checks of an insert stopped to read stored children. Main has the same code since 2 January.
 - Why tests missed it: the tests of that change hold what the last check refuses. None asked whether the writer still takes the other way
   in time. The random tests of inserts commit at the end, and before a commit every child counts as changed.
