@@ -670,7 +670,8 @@ public final class ProjectionIndexBuilder {
     final Set<Path<QNm>> rootSet = new HashSet<>();
     rootSet.add(rootPath);
     final Set<Long> rootPcrs = pathSummary.getPCRsForPaths(rootSet);
-    if (rootPcrs.isEmpty() && !arrayElementRoot && indexDef.getDbType() != IndexDef.DbType.XML) {
+    final boolean xml = indexDef.getDbType() == IndexDef.DbType.XML;
+    if (rootPcrs.isEmpty() && !arrayElementRoot && !xml) {
       throw new IllegalStateException("Projection root path '" + rootPath + "' did not resolve to any pathNodeKey — "
           + "declare the index after the resource has records matching the root");
     }
@@ -693,7 +694,10 @@ public final class ProjectionIndexBuilder {
     // record's fields overwrite the outer row's columns. Declared COLUMN paths are deliberately not
     // part of this comparison; columns may descend to arbitrary and differing depths below a root.
     // Sibling multi-PCR roots remain supported because they have no ancestor relation.
-    assertNoNestedRootPcrs(pathSummary, rootPathNodeKeys, rootPath);
+    // A record of an XML document may lie inside another one; both have a row (TXN-916).
+    if (!xml) {
+      assertNoNestedRootPcrs(pathSummary, rootPathNodeKeys, rootPath);
+    }
     // Pre-compute the set of pathNodeKeys along every path from docRoot
     // to each root PCR — used to PRUNE the walk to only descend into
     // subtrees that can structurally contain records. For deep nested
@@ -740,6 +744,15 @@ public final class ProjectionIndexBuilder {
   static BorrowedLeafSink serializingLeafSink(final Consumer<byte[]> leafSink) {
     final Consumer<byte[]> checkedSink = Objects.requireNonNull(leafSink, "leafSink must not be null");
     return leaf -> checkedSink.accept(leaf.serialize());
+  }
+
+  /**
+   * Refuse an XML projection with a field path that does not go on from the record path.
+   *
+   * @throws IllegalArgumentException if there is such a path
+   */
+  public static void requireFieldsBelowRecord(final IndexDef indexDef) {
+    new XmlProjectionFields(indexDef.getProjectionRootPath(), indexDef.getProjectionFields());
   }
 
   private static void assertNoNestedRootPcrs(final PathSummaryReader pathSummary, final LongSet rootPathNodeKeys,

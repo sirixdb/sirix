@@ -86,6 +86,7 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
             "createProjectionIndexesAtLoadStart accepts PROJECTION definitions only; got " + indexDef.getType());
       }
       final PathSummaryReader pathSummary = requireProjectionPathSummary(nodeWriteTrx, indexDef);
+      requireXmlProjection(indexDef);
       if (!pathSummary.getPCRsForPaths(Set.of(indexDef.getProjectionRootPath())).isEmpty()) {
         throw new IllegalStateException("Projection root path '" + indexDef.getProjectionRootPath()
             + "' already has records; load-time projection construction requires an empty record set");
@@ -160,8 +161,21 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
     for (final IndexDef indexDef : indexDefs) {
       if (indexDef.isProjectionIndex()) {
         requireProjectionPathSummary(nodeWriteTrx, indexDef);
+        requireXmlProjection(indexDef);
       }
     }
+  }
+
+  /** The record path selects elements, and every field path goes on from it. */
+  private static void requireXmlProjection(final IndexDef indexDef) {
+    if (indexDef.getDbType() != IndexDef.DbType.XML) {
+      throw new IllegalArgumentException("Projection index " + indexDef.getID() + " is not declared for XML");
+    }
+    if (indexDef.getProjectionRootPath().isAttribute()) {
+      throw new IllegalArgumentException("The record path '" + indexDef.getProjectionRootPath()
+          + "' of projection index " + indexDef.getID() + " selects attributes; records are elements");
+    }
+    ProjectionIndexBuilder.requireFieldsBelowRecord(indexDef);
   }
 
   private static PathSummaryReader requireProjectionPathSummary(final XmlNodeTrx nodeWriteTrx,

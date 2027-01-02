@@ -71,7 +71,12 @@ public final class ProjectionIndexRowExtractor {
   private long[] fieldPcrKeys;
   private int[] fieldPcrColumns;
 
-  /** Reads the numbers of an XML projection; {@code null} for JSON. */
+  /**
+   * Of an XML projection: the field classes of each record class. {@link #extractAt} installs those
+   * of the record it reads as the mapping above. {@code null} for JSON.
+   */
+  private final @Nullable XmlProjectionFields xmlFields;
+
   private final @Nullable XmlNumberText xmlNumber;
 
   /** PCRs that currently match the declared record-root path. */
@@ -150,7 +155,11 @@ public final class ProjectionIndexRowExtractor {
     final List<Type> fieldTypes = indexDef.getProjectionFieldTypes();
     this.fieldPaths = fieldPaths;
     this.rootPath = indexDef.getProjectionRootPath();
-    this.xmlNumber = indexDef.getDbType() == IndexDef.DbType.XML
+    final boolean xml = indexDef.getDbType() == IndexDef.DbType.XML;
+    this.xmlFields = xml
+        ? new XmlProjectionFields(rootPath, fieldPaths)
+        : null;
+    this.xmlNumber = xml
         ? new XmlNumberText()
         : null;
     this.columnKinds = new byte[fieldPaths.size()];
@@ -193,6 +202,10 @@ public final class ProjectionIndexRowExtractor {
   }
 
   private void resolveFieldPcrs(final PathSummaryReader pathSummary) {
+    if (xmlFields != null) {
+      xmlFields.resolve(pathSummary);
+      return;
+    }
     this.rootPcrKeys = pathSummary.getPCRsForPath(rootPath).toLongArray();
     final boolean arrayElementRoot = ProjectionIndexBuilder.isArrayLayerPath(rootPath);
     final LongArrayList pcrKeys = new LongArrayList();
@@ -453,7 +466,7 @@ public final class ProjectionIndexRowExtractor {
       throw new IllegalStateException(
           "XML projection record roots must be elements; node " + recordKey + " has kind " + rtx.getKind());
     }
-    if (!isRecordRoot(rtx.getPathNodeKey())) {
+    if (!xmlFields.isRecord(rtx.getPathNodeKey())) {
       // Attribution said this key roots a record; the path class disagreeing is an invariant
       // break, not a vanished record. It must be loud: unlike the JSON load path, XML record
       // sets have no end-of-load row-count assertion, so a silent false here would persist a
@@ -788,6 +801,13 @@ public final class ProjectionIndexRowExtractor {
     workListSize = 0;
     if (!rtx.moveTo(recordKey) || rtx.getKind() != NodeKind.ELEMENT) {
       throw new IllegalStateException("XML projection record root is not an element: " + recordKey);
+    }
+    final XmlProjectionFields.Classes classes = xmlFields.of(rtx.getPathNodeKey());
+    fieldPcrKeys = classes.keys();
+    fieldPcrColumns = classes.columns();
+    if (fieldPcrKeys.length == 0) {
+      recordKind = NodeKind.ELEMENT.getId();
+      return;
     }
     extractXmlAttributes(rtx, recordKey, selectedColumns);
     pushFirstChild(rtx, recordKey);

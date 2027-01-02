@@ -172,6 +172,9 @@ public final class ProjectionBulkLoad {
    */
   private final LongArrayList completedRecordKeys = new LongArrayList();
 
+  /** XML only: the records inside the open one, in document order. */
+  private final LongArrayList nestedRecordKeys = new LongArrayList();
+
   /** Highest record key ever closed — the append-only contract's witness. */
   private long lastClosedRecordKey = Long.MIN_VALUE;
 
@@ -603,6 +606,29 @@ public final class ProjectionBulkLoad {
   }
 
   /**
+   * A record of an XML load was written to. A record inside another one is kept until the outermost
+   * one is complete, because its row comes after the rows of all records around it.
+   *
+   * @return {@code false} when the change reaches back to a record that is already complete
+   */
+  boolean observeXmlRecord(final long outermostRecordKey, final long recordKey) {
+    if (outermostRecordKey != currentRecordKey) {
+      if (outermostRecordKey <= lastClosedRecordKey) {
+        return false;
+      }
+      closeCurrentRecord();
+      currentRecordKey = outermostRecordKey;
+    }
+    if (recordKey != outermostRecordKey) {
+      final int nested = nestedRecordKeys.size();
+      if (nested == 0 || recordKey > nestedRecordKeys.getLong(nested - 1)) {
+        nestedRecordKeys.add(recordKey);
+      }
+    }
+    return true;
+  }
+
+  /**
    * Append one worker-extracted row, in document order — the coordinator-fed replacement for the
    * {@link #observeRecord}/{@link #drain} pair: the row's values come from the batch instead of a
    * record re-read, and its order label from the in-order append lane instead of an ancestry walk, so
@@ -711,6 +737,11 @@ public final class ProjectionBulkLoad {
     if (currentRecordKey >= 0) {
       completedRecordKeys.add(currentRecordKey);
       lastClosedRecordKey = currentRecordKey;
+      if (!nestedRecordKeys.isEmpty()) {
+        completedRecordKeys.addAll(nestedRecordKeys);
+        lastClosedRecordKey = nestedRecordKeys.getLong(nestedRecordKeys.size() - 1);
+        nestedRecordKeys.clear();
+      }
       diagClosed++;
       currentRecordKey = -1L;
     }
@@ -1077,6 +1108,9 @@ public final class ProjectionBulkLoad {
    * data, so the load-time builder runs it at the end of the load.
    */
   private void assertRecordSetShape(final PathSummaryReader pathSummary) {
+    if (indexDef.getDbType() == IndexDef.DbType.XML) {
+      return; // records inside records have their own rows (TXN-916)
+    }
     final Path<QNm> rootPath = indexDef.getProjectionRootPath();
     final LongSet rootPcrs = pathSummary.getPCRsForPaths(Set.of(rootPath));
     if (rootPcrs.isEmpty()) {
