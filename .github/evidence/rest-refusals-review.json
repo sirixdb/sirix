@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-refusalstatushttptest",
       "kind": "fail-before",
-      "commit": "df846a27d1406aecdbdb2f44622955e1a303f942",
+      "commit": "96bd13467ecf2c6a7e778e9272cf265780610a8b",
       "base": "d35c020e2cad2e4c5c0a105bc77f9594667bbe8e",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "*RefusalStatusHttpTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-multipartresourceuploadtest.anuploadintheotherdatabaseformatisrefused",
       "kind": "fail-before",
-      "commit": "df846a27d1406aecdbdb2f44622955e1a303f942",
+      "commit": "96bd13467ecf2c6a7e778e9272cf265780610a8b",
       "base": "d35c020e2cad2e4c5c0a105bc77f9594667bbe8e",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "*MultipartResourceUploadTest.anUploadInTheOtherDatabaseFormatIsRefused",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-xmlcontentresttest.acompletedocumentwithanepilogisacceptedandanextrarootisrefused",
       "kind": "fail-before",
-      "commit": "df846a27d1406aecdbdb2f44622955e1a303f942",
+      "commit": "96bd13467ecf2c6a7e778e9272cf265780610a8b",
       "base": "c8aa24f087842e12b216abb07a40c3ba25544927",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "*XmlContentRestTest.aCompleteDocumentWithAnEpilogIsAcceptedAndAnExtraRootIsRefused",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-refusalstatushttptest.aqueryrefuseseveryrangeselectorongetandhead",
       "kind": "fail-before",
-      "commit": "df846a27d1406aecdbdb2f44622955e1a303f942",
+      "commit": "96bd13467ecf2c6a7e778e9272cf265780610a8b",
       "base": "767e4b5540a882bb78cfac18c471ae08fb006c26",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "*RefusalStatusHttpTest.aQueryRefusesEveryRangeSelectorOnGetAndHead",
@@ -68,7 +68,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-smallfaultshttptest.theissuedprincipallogsoutwithoutauthentication",
       "kind": "fail-before",
-      "commit": "df846a27d1406aecdbdb2f44622955e1a303f942",
+      "commit": "96bd13467ecf2c6a7e778e9272cf265780610a8b",
       "base": "767e4b5540a882bb78cfac18c471ae08fb006c26",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "*SmallFaultsHttpTest.theIssuedPrincipalLogsOutWithoutAuthentication",

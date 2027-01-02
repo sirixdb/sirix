@@ -18,3 +18,15 @@
 - Focused full-class PIT: 12 mutants, 9 killed, 3 surviving close calls on unchanged lines (109, 154, 156); no uncovered mutants. Both reported null-return mutants are absent. The changed-line CI verdict remains with the outer executor.
 - Mechanical fail-before refresh: head failures/tests versus baseline failures/tests were 0/14 versus 6/14 for refusal status, 0/2 versus 2/2 for multipart format, 0/2 versus 2/2 for XML documents, and 0/1 versus 1/1 for each named query-range and logout regression. All five verdicts are proven.
 - Private-text validation passes for the repository diff and the sanitized PR body prepared in `build/ci-fix/pr-body-sanitized.md`. The delivery owner must apply that body; this CI phase does not edit the remote PR.
+
+## CI follow-up: reachable evidence and collected links
+
+- Symptom: the evidence manifest, document traceability and Python tooling jobs failed; the CI verdict propagated their failures.
+- Root cause: all five proof records cited an unpushed commit replaced by a commit with the same tree. A local object lookup passed, but a full-history CI checkout could not resolve the original object. Separately, the lesson fragment used a link relative to its source directory rather than its collected destination, `docs/LESSONS.md`.
+- Why local checks missed it: local evidence validation could see the original object, and the final lesson fragment was not checked with the document consumer. The Python job's existing repository-document test caught the same dead link as traceability; its printed fragment refusal fixtures were expected output, not additional defects.
+- Correction: mechanically rerun all five proofs on submitted commit `96bd13467ecf2c6a7e778e9272cf265780610a8b`, retaining their baselines and filters, and resolve the lesson link from the collected destination. No executable source or test changes are needed.
+- Regression evidence: `test_doc_references.WorkflowTest.test_the_documents_of_this_repository_pass` and `doc_references.py check` both reproduced the dead link before correction. The refreshed proof counts remain those listed above; `evidence_manifest.py check` validates all five records against the submitted history.
+- Private text: the current remote PR body passes the local private-text gate; the reported PR-body failure is superseded. No remote PR edit is needed in this round.
+- Lesson: proof commits must remain available in submitted history, and fragment links follow the collected document's location. See [LESSONS](../LESSONS.md).
+- Vision check: this repairs evidence provenance and documentation links without changing product behavior, defaults or work bounds.
+- Verification: 1,084 repository Python tooling tests and 267 specification-tool tests passed with 99% combined branch coverage; document references reported 1,000 documents and zero faults, and specification traceability reported zero defects.
