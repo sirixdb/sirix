@@ -15,4 +15,6 @@
   loaders, with node history, after a removal, where the cursor stays, before a later change, without change files, and after a failed import.
 - Cost: one entry in the list for each import; no work for a record. An import of 2,000 records takes 228.1 million
   instructions before and 227.2 after (callgrind, simple compiler, the smallest of six windows each).
+- Mutation check: one mutant survives, the one that drops the question whether the resource stores change files at all.
+  The entry it would then record is never read, because the commit asks the same question before it writes the file.
 - Lesson: see [`lessons.d`](../lessons.d/bulk-import-change-file.md).

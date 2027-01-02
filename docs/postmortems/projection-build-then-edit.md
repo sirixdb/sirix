@@ -22,5 +22,8 @@
   steps with a commit in between: each edit, each length around the limit of the slot, row groups around their size, a
   build that fills the batch several times, each versioning type, a rollback. And
   `LossSearchFindingsTest.aTransactionThatCreatesAProjectionAndThenInsertsCanCommit`.
+- Mutation check: of the changed lines one mutant survives, the one that does not settle the batch before a side page is
+  removed. Tests reach that branch. Without it the batch writes a page that nothing refers to any more, so no answer
+  and no reference changes; the branch stays, so that replacing and removing follow the same rule (TXN-914).
 - Lesson: where the size of a value decides how it is stored, every sequence of steps is tested on both sides of that
   size ([lesson](../LESSONS.md), fragment `projection-build-then-edit`).
