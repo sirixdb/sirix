@@ -2359,12 +2359,6 @@ final class XmlNodeTrxImpl extends
             notifyPathClassesChanged();
           }
           releaseNames(oldPrefixKey, oldLocalNameKey, oldUriKey, nodeKind);
-          if (buildPathSummary) {
-            // A path class that keeps its number has another path now, and so has every class below it.
-            for (final ChangeListener listener : indexController.getChangeListenerSnapshot()) {
-              listener.pathSummaryImported(true);
-            }
-          }
 
           // Re-acquire the record: adaptPathForChangedNode may have rebound the write
           // singleton to a different node, because the remap it delegates to prepares every

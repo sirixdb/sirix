@@ -417,7 +417,7 @@ is one, and changes the text again. The row keeps the value of before the last c
 Why: a path class whose only node is renamed keeps its number and gets a new name. The index remembers by number which
 classes are records and fields. A rename in JSON makes it look them up again, one in XML did not.
 
-Repaired: a rename in XML makes the index look them up again. Test: `XmlRenameProjectionTest`;
+Repaired: a rename in XML makes the index look them up again, as XML projections do here since `6dbdbc2d8`. Test: `XmlRenameProjectionTest`;
 [write-up](docs/postmortems/xml-rename-with-projection.md).
 
 ## Seen, and not a fault by the specification

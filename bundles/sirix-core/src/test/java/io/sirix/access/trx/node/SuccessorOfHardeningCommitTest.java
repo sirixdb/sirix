@@ -264,8 +264,8 @@ final class SuccessorOfHardeningCommitTest {
   }
 
   /**
-   * The hardening of the revision before failed. A beacon may name it all the same, and a reopen finds
-   * it then, so its pages stay as they are (TXN-705).
+   * The hardening of the revision before failed. A beacon may name it all the same, and a reopen
+   * finds it then, so its pages stay as they are (TXN-705).
    */
   @Test
   @Verifies("TXN-703")

@@ -1914,10 +1914,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   }
 
   /**
-   * An XML field has the value of the one text directly inside its element, so an element or processing
-   * instruction that comes or goes there changes the value although its own path class names no field.
-   * What lies further down, and the attributes of the field, leave the value as it is. A JSON field holds
-   * its value itself. The caller puts the cursor of the path summary back.
+   * An XML field has the value of the one text directly inside its element, so an element or
+   * processing instruction that comes or goes there changes the value although its own path class
+   * names no field. What lies further down, and the attributes of the field, leave the value as it
+   * is. A JSON field holds its value itself. The caller puts the cursor of the path summary back.
    */
   private void registerContentOfMatchingColumns(final long pathNodeKey) {
     pathSummary.moveTo(pathNodeKey);

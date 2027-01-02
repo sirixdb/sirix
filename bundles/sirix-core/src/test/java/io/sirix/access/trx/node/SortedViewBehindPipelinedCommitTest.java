@@ -41,9 +41,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-703: a transaction goes on while its last commit is hardened in the background, and a change that
- * needs the state of that revision waits for it. A move needs it, for the place that a record had in the
- * sorted view of a projection index.
+ * TXN-703: a transaction goes on while its last commit is hardened in the background, and a change
+ * that needs the state of that revision waits for it. A move needs it, for the place that a record
+ * had in the sorted view of a projection index.
  */
 final class SortedViewBehindPipelinedCommitTest {
 
@@ -59,7 +59,10 @@ final class SortedViewBehindPipelinedCommitTest {
     CommitStageTestSupport.onPipelinedStage(null);
   }
 
-  /** The commit in the background stands before its hardening for as long as the transaction does not wait. */
+  /**
+   * The commit in the background stands before its hardening for as long as the transaction does not
+   * wait.
+   */
   private void holdTheCommitUntilTheTransactionWaits() {
     final Thread transaction = Thread.currentThread();
     CommitStageTestSupport.onPipelinedStage(stage -> {
@@ -128,7 +131,8 @@ final class SortedViewBehindPipelinedCommitTest {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (JsonResourceSession session = database.beginResourceSession("r")) {
         try (JsonNodeTrx writer = session.beginNodeTrx()) {
-          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"x\":[{\"a\":1}],\"y\":[{\"a\":5},{\"a\":6}]}"),
+          writer.insertSubtreeAsFirstChild(
+              JsonShredder.createStringReader("{\"x\":[{\"a\":1}],\"y\":[{\"a\":5},{\"a\":6}]}"),
               JsonNodeTrx.Commit.NO);
           index(session, writer, 0, "/x/[]");
           writer.commit();
@@ -164,7 +168,8 @@ final class SortedViewBehindPipelinedCommitTest {
 
   private static void toFirstRecord(final JsonNodeReadOnlyTrx reader) {
     reader.moveToDocumentRoot();
-    assertTrue(reader.moveToFirstChild() && reader.moveToFirstChild());
+    assertTrue(reader.moveToFirstChild());
+    assertTrue(reader.moveToFirstChild());
   }
 
   @ParameterizedTest

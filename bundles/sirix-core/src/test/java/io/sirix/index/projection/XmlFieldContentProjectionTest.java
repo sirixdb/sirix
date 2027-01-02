@@ -34,9 +34,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-914 for XML: the value of a projected element is the one text directly inside it, so whatever is put
- * into the element or taken out of it changes its row. An index that was there before such a change has to
- * hold the same rows, and the same sorted view, as one that is built after it.
+ * TXN-914 for XML: the value of a projected element is the one text directly inside it, so whatever
+ * is put into the element or taken out of it changes its row. An index that was there before such a
+ * change has to hold the same rows, and the same sorted view, as one that is built after it.
  */
 final class XmlFieldContentProjectionTest {
 
@@ -120,7 +120,9 @@ final class XmlFieldContentProjectionTest {
     /** Goes to a field of the record, counted from 0. */
     private static void to(final XmlNodeTrx writer, final int field) {
       writer.moveToDocumentRoot();
-      assertTrue(writer.moveToFirstChild() && writer.moveToFirstChild() && writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
       for (int i = 0; i < field; i++) {
         assertTrue(writer.moveToRightSibling());
       }
@@ -135,7 +137,8 @@ final class XmlFieldContentProjectionTest {
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
-      try (XmlResourceSession session = database.beginResourceSession("r"); XmlNodeTrx writer = session.beginNodeTrx()) {
+      try (XmlResourceSession session = database.beginResourceSession("r");
+          XmlNodeTrx writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(change.document), XmlNodeTrx.Commit.No);
         index(session, writer, 0);
         writer.commit();
@@ -158,8 +161,9 @@ final class XmlFieldContentProjectionTest {
   private static void index(final XmlResourceSession session, final XmlNodeTrx writer, final int number) {
     writer.moveToDocumentRoot();
     session.getWtxIndexController(writer.getRevisionNumber())
-           .createIndexes(Set.of(IndexDefs.createProjectionIdxDef(path("/r/e"), List.of(path("/r/e/s"), path("/r/e/t")),
-               List.of(Type.STR, Type.LON), number, IndexDef.DbType.XML, new ProjectionSortedSpec(List.of(0, 1)))),
+           .createIndexes(
+               Set.of(IndexDefs.createProjectionIdxDef(path("/r/e"), List.of(path("/r/e/s"), path("/r/e/t")),
+                   List.of(Type.STR, Type.LON), number, IndexDef.DbType.XML, new ProjectionSortedSpec(List.of(0, 1)))),
                writer);
   }
 

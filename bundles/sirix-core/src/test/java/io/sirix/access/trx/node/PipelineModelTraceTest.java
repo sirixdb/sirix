@@ -146,9 +146,10 @@ final class PipelineModelTraceTest {
     public static void main(final String[] arguments) throws Exception {
       final String name = arguments[0];
       final Path store = Path.of(arguments[1]);
-      FaultyThreads.next = name.equals("ordinary") || name.equals("force-fails") || name.startsWith("stands") || name.startsWith("goes-on")
-          ? ""
-          : "none";
+      FaultyThreads.next = name.equals("ordinary") || name.equals("force-fails") || name.startsWith("stands")
+          || name.startsWith("goes-on")
+              ? ""
+              : "none";
       Databases.createJsonDatabase(new DatabaseConfiguration(store));
       try (final var database = Databases.openJsonDatabase(store)) {
         database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
@@ -212,8 +213,8 @@ final class PipelineModelTraceTest {
               }
               standStillOnce(pool && name.equals("stands-before"));
             }
-            case "hardened" -> standStillOnce(
-                pool && (name.equals("stands-hardening") || name.equals("goes-on-hardened")));
+            case "hardened" ->
+              standStillOnce(pool && (name.equals("stands-hardening") || name.equals("goes-on-hardened")));
             case "after-publication" -> {
               published[0] = true;
               emit(writerIsOpen
