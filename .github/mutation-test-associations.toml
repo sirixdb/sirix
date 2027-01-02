@@ -2605,3 +2605,15 @@ tests = ["io.sirix.access.node.json.RowCursorConformanceTest", "io.sirix.page.Ro
 [[association]]
 class = "io.sirix.io.filechannel.PosixFadvise"
 tests = ["io.sirix.io.filechannel.FileChannelReadAheadTest", "io.sirix.io.filechannel.FileChannelPrefetchTest"]
+
+[[association]]
+class = "io.sirix.page.row.RowPageDirectory"
+tests = ["io.sirix.page.RowPageConformanceTest", "io.sirix.page.RowPageDamageConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.FormatReservations"
+tests = ["io.sirix.format.GoldenFormatTest", "io.sirix.page.FormatReservationsTest", "io.sirix.page.RowPageDamageConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.row.ShapeReader"
+tests = ["io.sirix.page.row.ShapeLoadingConformanceTest", "io.sirix.page.row.ShapeTablePageConformanceTest"]

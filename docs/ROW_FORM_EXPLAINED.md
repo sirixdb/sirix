@@ -342,6 +342,12 @@ Pages keep the slotted form in these cases:
 
 The last point matters most. The code that packs a page either produces something from which every record comes back exactly, or it says no. It never stores a value that is only nearly right.
 
+### What an update costs
+
+A change stays as small as it was. If one field of one record changes, SirixDB saves that one record and not the page: about 60 to 90 bytes for it, where the slotted form needs about 300, plus the pages on the way to the root. A record with a new kind of value, another name or one more field needs another shape. That shape is
+stored once, and all later records use it. Counted for five data sets, the four ways to keep versions, nine kinds of change and commits of 1, 200 and 5,000 records: each of the 540 commits stored less than the slotted form, between a tenth and 98 % of its bytes. Two hundred changes in a row give the same number of fragments as before, so a later read has no more
+pieces to put together. A page does get larger while its records are changed one by one, because a changed field stands apart from its row, but it stays about as large as the slotted page at most, because the writer takes that form when it is smaller. The table is in [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md#what-an-update-costs).
+
 ### Shapes that pay off together
 
 One page alone sometimes cannot pay for a long shape. The web analytics data is an example: an entry has 105 fields, and only about ten entries fit on a page. Judged one by one, only 18 of the 20,725 pages of 200,000 entries would have become rows.
@@ -397,6 +403,7 @@ The format has to last, so free places are planned in. Each one has a name, and 
 - A number for a trained compression dictionary
 - Texts packed with a symbol table
 - Times with microseconds, and times with a time zone
+- Rows for XML, and for resources with a sortable label or a hash for every node: two flags of the page, seven kinds of record in a shape, and one kind of listed value
 - Free flags in the page, in its envelope and in the shape table
 - A version number on every page
 - An additional compression layer around the whole page. It changes nothing inside
