@@ -41,6 +41,8 @@ final class JsonBulkLoadSidecarTest {
   @TempDir
   private Path directory;
 
+  private int databases;
+
   @ParameterizedTest
   @ValueSource(strings = {"[1,2]", "[]", "{}", "{\"a\":{\"b\":[1,null]}}", "7", "\"text\"", "null"})
   void theDocumentOfABulkImportIsOneInsertion(final String json) {
@@ -54,6 +56,24 @@ final class JsonBulkLoadSidecarTest {
       }
       assertOneInsertion(session, 1, 2);
     });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"[1,2]", "{\"a\":{\"b\":[1,null]}}", "7"})
+  void theImportLeavesTheCursorWhereItDoesWithoutAChangeFile(final String json) {
+    final long[] cursors = new long[2];
+    for (int i = 0; i < 2; i++) {
+      final int run = i;
+      withSession(settings().storeDiffs(i == 0), session -> {
+        try (JsonNodeTrx trx = session.beginNodeTrx()) {
+          trx.commit();
+          ParallelBulkJsonImporter.assemble(trx, new StringReader(json));
+          cursors[run] = trx.getNodeKey();
+          trx.commit();
+        }
+      });
+    }
+    assertEquals(cursors[1], cursors[0]);
   }
 
   @Test
@@ -213,7 +233,7 @@ final class JsonBulkLoadSidecarTest {
   }
 
   private void withSession(final ResourceConfiguration.Builder settings, final Consumer<JsonResourceSession> work) {
-    final Path path = directory.resolve("database");
+    final Path path = directory.resolve("database" + databases++);
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(settings.build());
