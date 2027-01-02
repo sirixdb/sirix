@@ -1,7 +1,8 @@
-# Packed gaps: a candidate form for long posting lists
+# Packed gaps: the form of long posting lists
 
-A candidate for the 1.0 format. It is **not decided**: the project owner decides on it. It is in commits of its own, each with "packed gaps" in its first line, so that it can be taken out again. What is stored is
-specified in [FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists) and [FMT-270](../spec/FMT-disk-format.md#fmt-270--keys-of-the-live-names);
+The form of the 1.0 format. The project owner decided for it on 2 January 2027 under two conditions: no read and no commit is more than 4 % slower on the laptop, with no more allocations
+or page reads, and the proof that nothing is lost holds. It is the only form: nothing reads or writes the one before. What is stored is
+specified in [FMT-290](../spec/FMT-disk-format.md#fmt-290--long-posting-lists) and [FMT-291](../spec/FMT-disk-format.md#fmt-291--keys-of-the-live-names);
 this document says what was compared, what was measured and what was rejected.
 
 - [What changes](#what-changes)
@@ -30,7 +31,7 @@ chunks, every other page.
 | (a) | today: `ff` and `Roaring64Bitmap#serialize` of RoaringBitmap 1.6.14 | the library, internal | no |
 | (b1) | the portable 64-bit form | the library's authors | [RoaringFormatSpec](https://github.com/RoaringBitmap/RoaringFormatSpec) |
 | (b2) | the portable 32-bit form for each chunk, with runs | the same | the same |
-| (c) | packed gaps, the candidate | this project | FMT-269, FMT-270 |
+| (c) | packed gaps, chosen | this project | FMT-290, FMT-291 |
 
 (a) cannot be frozen in good faith: no text describes it and a later version of the library may write other bytes. (b1) spends twelve bytes of each list on
 high bits that are always 0 in a chunk; it is (b2) with more bytes, so only (b2) was measured further.
@@ -129,7 +130,7 @@ chunk by chunk and without the engine, both forms are far below the table, and t
 | union, 65 | 4,618, 1,176 | 6,131, 0 |
 | union, 1,000 | 57,114, 8,640 | 95,181, 0 |
 
-No index reads that way today, and none does with the candidate.
+No index reads that way today, and none does with packed gaps.
 
 **The valid-time index**, which reads chunk by chunk:
 
@@ -233,11 +234,11 @@ packed gaps for adding, and 7.06 and 8.19 ms for removing.
 - **Against a model.** Random chunks of every kind, whole, key by key, in runs, counted and intersected; random histories of additions, removals and returns to an
   earlier state, compared with a set that knows nothing of the form, for the list alone and through the engine with reverts, for each versioning type and after the store
   was opened again. After each change all blocks but the changed ones have the bytes they had.
-- **By a second reader.** [tools/format-reader](../tools/format-reader/README.md) has a decoder written from the text of FMT-269 and FMT-270 alone. It reads every long list and every list of live names of the
+- **By a second reader.** [tools/format-reader](../tools/format-reader/README.md) has a decoder written from the text of FMT-290 and FMT-291 alone. It reads every long list and every list of live names of the
   corpus, and gave the same keys as the engine for 1,000 random lists.
 - **Damaged bytes.** Every field of both forms is changed to values outside its limits, each length is cut, and random bytes are changed: the list is refused with the name of what
   is wrong, or it is another list that is well formed. Such a list can only come from a writer, because the checksum of the page is compared before.
-- **Byte for byte.** A model made from the rules of FMT-269 (which block is kept, packed again, joined with its neighbour or cut, and when the list is a bitmap) gives
+- **Byte for byte.** A model made from the rules of FMT-290 (which block is kept, packed again, joined with its neighbour or cut, and when the list is a bitmap) gives
   the bytes that the writer has to write, for random blocks of every size, also such as only another writer would store.
 - **Found on the way.** Uniting two long lists with thousands of new keys could write behind the end of the buffer and fail with an exception; nothing wrong was stored. The
   cause was the room kept for the directory, which grew with the number of changes while the buffer did not. The test that unites two random chunks of any length failed before.

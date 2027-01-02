@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decoder of record pages by FMT-250 to FMT-265 of spec/FMT-disk-format.md.
+"""Decoder of record pages by FMT-250 to FMT-259 and FMT-292 to FMT-297 of spec/FMT-disk-format.md.
 
 python3 decoder.py <settings.json> <pages file> <output file>
 """
@@ -210,7 +210,7 @@ class Store:
             self.plain[key] = t
         return self.plain[key]
 
-    # ---- global dictionaries (FMT-265, FMT-307)
+    # ---- global dictionaries (FMT-297, FMT-307)
     def learn(self, key, kind, f):
         """Records of the value page. Only the head of a dictionary has more than one content (FMT-307, 6);
         the revision of a page does not choose among them (FMT-251)."""

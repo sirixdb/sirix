@@ -1,4 +1,4 @@
-"""The decoder that was written from FMT-250 to FMT-265 alone: images made by hand, and stores of the engine.
+"""The decoder that was written from FMT-250 to FMT-259 and FMT-292 to FMT-297 alone: images made by hand, and stores of the engine.
 
 The images are part of this directory, so the first test needs nothing. The second one needs generated corpus members
 (docs/VERIFICATION.md) and runs when FORMAT_CORPUS names their directory. Each runs as a process of its own: this

@@ -1,7 +1,7 @@
 # Record-page decoder
 
 A second decoder for the record page of the [disk format](../../spec/FMT-disk-format.md), Python 3 and standard library only.
-Its author had the text of FMT-250 to FMT-265 and nothing else: no Java code and no `tools/format-reader/`. So it
+Its author had the text of FMT-250 to FMT-259 and FMT-292 to FMT-297 and nothing else: no Java code and no `tools/format-reader/`. So it
 tests the *text*. A page that it refuses or reads differently is a gap in the specification until shown otherwise.
 Keep it that way: repair the text first, then change the decoder from the text, and never from the engine or the other reader.
 

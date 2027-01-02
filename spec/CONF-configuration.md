@@ -240,9 +240,9 @@ The names are part of the format and are matched exactly:
 | Member | Name | Meaning |
 |---|---|---|
 | `persistenter` | `default` | the record form of the FMT chapter |
-| `byteHandlers` | `deflate` | zlib stream ([FMT-266](FMT-disk-format.md#fmt-266--byte-handlers-order-deflate-and-lz4), as for the order of the list) |
-| `byteHandlers` | `lz4` | a length and an LZ4 block (FMT-266); it stands alone |
-| `byteHandlers` | `encryptor` | encrypted stream ([FMT-267](FMT-disk-format.md#fmt-267--the-encrypted-stream)); the key lies in `encryption/encryptionKey.json` of the resource itself |
+| `byteHandlers` | `deflate` | zlib stream ([FMT-298](FMT-disk-format.md#fmt-298--byte-handlers-order-deflate-and-lz4), as for the order of the list) |
+| `byteHandlers` | `lz4` | a length and an LZ4 block (FMT-298); it stands alone |
+| `byteHandlers` | `encryptor` | encrypted stream ([FMT-299](FMT-disk-format.md#fmt-299--the-encrypted-stream)); the key lies in `encryption/encryptionKey.json` of the resource itself |
 
 A reader MUST refuse any other name, naming the member and the value, and MUST NOT load or construct
 anything because of a name in the file. A resource whose record serializer or byte handler has no name

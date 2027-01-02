@@ -27,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-270: the bytes of a list of live names, its limits and its refusals. */
-@Verifies("FMT-270")
+/** FMT-291: the bytes of a list of live names, its limits and its refusals. */
+@Verifies("FMT-291")
 final class LiveNameKeysConformanceTest {
 
   private static final HexFormat HEX = HexFormat.of();
@@ -57,7 +57,7 @@ final class LiveNameKeysConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-270: the pinned bytes")
+  @DisplayName("FMT-291: the pinned bytes")
   void pinnedBytes() {
     assertEquals(PINNED, HEX.formatHex(LiveNameKeys.of(new long[] {9, 1, 5, 3}).stored()));
     assertArrayEquals(new long[] {1, 3, 5, 9}, keys(LiveNameKeys.read(HEX.parseHex(PINNED))));
@@ -68,7 +68,7 @@ final class LiveNameKeysConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-270: limits")
+  @DisplayName("FMT-291: limits")
   void limits() {
     assertRoundTrip();
     assertRoundTrip(0);
@@ -120,13 +120,13 @@ final class LiveNameKeysConformanceTest {
   }
 
   @Property(tries = 500)
-  @Label("FMT-270: a set of keys is read as it was stored")
+  @Label("FMT-291: a set of keys is read as it was stored")
   void roundTrip(@ForAll @Size(max = 1_000) final Set<@From("someKeys") Long> set) {
     assertRoundTrip(new TreeSet<>(set).stream().mapToLong(Long::longValue).toArray());
   }
 
   @Property(tries = 300)
-  @Label("FMT-270: a changed byte is refused or read as ascending keys")
+  @Label("FMT-291: a changed byte is refused or read as ascending keys")
   void damage(@ForAll @Size(min = 1, max = 300) final Set<@From("someKeys") Long> set,
       @ForAll final int at, @ForAll final byte value) {
     final byte[] damaged = LiveNameKeys.of(set.stream().mapToLong(Long::longValue).toArray()).stored().clone();
@@ -145,7 +145,7 @@ final class LiveNameKeysConformanceTest {
     }
   }
 
-  @ParameterizedTest(name = "FMT-270: refuse {1}")
+  @ParameterizedTest(name = "FMT-291: refuse {1}")
   @CsvSource({"'', no count", "0401020220ff, a byte behind the last key", "0001, a byte behind an empty list",
       "04010202, packed gaps that are missing", "0401, blocks that are missing", "04, a first key that is missing",
       "040102, a least gap that is missing", "8400 01020220, a count that is not in its shortest form",
@@ -158,7 +158,7 @@ final class LiveNameKeysConformanceTest {
     assertTrue(refused.getMessage().startsWith("Malformed list of live names: "), refused::getMessage);
   }
 
-  @ParameterizedTest(name = "FMT-270: {0} is refused: {1}")
+  @ParameterizedTest(name = "FMT-291: {0} is refused: {1}")
   @CsvSource({"0000ff, 2 bytes behind the last key", "0401, 3 keys are missing", "8201010001, 1 keys are missing",
       "04010202, 3 gaps of width 2 in 0 bytes", "040b3f01ff, 3 gaps of width 63 in 1 bytes",
       "82010100010701, 1 gaps of width 7 in 0 bytes", "0401020020, a least gap of 0", "040102, it ends in a number",
@@ -195,7 +195,7 @@ final class LiveNameKeysConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-270: a negative key and a key that is there twice are not stored")
+  @DisplayName("FMT-291: a negative key and a key that is there twice are not stored")
   void badKeysAreNotStored() {
     assertThrows(IllegalArgumentException.class, () -> LiveNameKeys.of(new long[] {3, -1}));
     assertThrows(IllegalArgumentException.class, () -> LiveNameKeys.of(new long[] {3, 1, 3}));

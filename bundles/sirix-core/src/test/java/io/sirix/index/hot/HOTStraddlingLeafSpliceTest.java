@@ -239,7 +239,7 @@ final class HOTStraddlingLeafSpliceTest {
 
   /**
    * The node of a record, moved to another place in its chunk. Nodes nine apart would make lists of equal gaps, which
-   * take a few bytes each (FMT-269) and fill no leaf.
+   * take a few bytes each (FMT-290) and fill no leaf.
    */
   private static long recordKey(final int record) {
     final long nodeKey = FIRST_RECORD_KEY + RECORD_KEY_STRIDE * record;

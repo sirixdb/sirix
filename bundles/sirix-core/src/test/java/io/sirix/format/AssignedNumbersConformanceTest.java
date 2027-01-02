@@ -26,8 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The table of FMT-268 says what the code says, for each number of the four registries. */
-@Verifies("FMT-268")
+/** The table of FMT-300 says what the code says, for each number of the four registries. */
+@Verifies("FMT-300")
 class AssignedNumbersConformanceTest {
 
   private static final Path CHAPTER = Path.of("spec", "FMT-disk-format.md");

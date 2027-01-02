@@ -1,6 +1,6 @@
 """The byte handlers of a resource, undone: deflate, LZ4 and the encrypted stream.
 
-FMT-266 to FMT-268. The stream is Tink's streaming AES-CTR-HMAC; its key set lies in the clear in
+FMT-298 to FMT-300. The stream is Tink's streaming AES-CTR-HMAC; its key set lies in the clear in
 ``encryption/encryptionKey.json``.
 """
 
@@ -145,7 +145,7 @@ class Decryptor:
 
 
 def pipeline(names: list, directory: str) -> list:
-    """The functions that undo the handlers, in the order in which they are applied (FMT-266).
+    """The functions that undo the handlers, in the order in which they are applied (FMT-298).
 
     The first name of a list of streams is the outermost on disk. A list of LZ4 frames is the other way round, which
     changes nothing, because every one of them is an LZ4 frame.

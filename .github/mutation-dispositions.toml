@@ -4505,7 +4505,7 @@ and the path number of a kind; NodeFieldLayout puts the parent key at index 0 of
 each of the four either at a higher index or as -1. So field 0 never comes here and both methods give
 the same place for every template. It runs once for each template of a page."""
 
-# Packed gaps (FMT-269) and the keys of live names (FMT-270).
+# Packed gaps (FMT-290) and the keys of live names (FMT-291).
 [[mutant]]
 class = "io.sirix.index.name.LiveNameKeys$Cursor"
 method = "next"
@@ -4516,7 +4516,7 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "804270ab6a9196ed65046c826a2d728bddf3f255"
 justification = """The two differ only where gap | key is 0, so where the gap is 0. A gap is the least gap of its
-block plus a number that is not negative, and block() refuses a least gap of 0 (FMT-270), so no gap is 0."""
+block plus a number that is not negative, and block() refuses a least gap of 0 (FMT-291), so no gap is 0."""
 
 [[mutant]]
 class = "io.sirix.index.hot.PackedGaps"

@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What the byte handlers store, undone from the public texts that FMT-266 and FMT-267 name, with the
+ * What the byte handlers store, undone from the public texts that FMT-298 and FMT-299 name, with the
  * ciphers of the platform and without the library that wrote it.
  */
 class ByteHandlerBytesConformanceTest {
@@ -70,7 +70,7 @@ class ByteHandlerBytesConformanceTest {
   }
 
   @Test
-  @Verifies("FMT-266")
+  @Verifies("FMT-298")
   @DisplayName("the first name of a list is the outermost on disk")
   void firstNameIsOutermost() throws Exception {
     final byte[] page = page(3000);
@@ -79,7 +79,7 @@ class ByteHandlerBytesConformanceTest {
   }
 
   @Test
-  @Verifies("FMT-266")
+  @Verifies("FMT-298")
   @DisplayName("deflate is a zlib stream with a window of 32 KiB, the default level and no dictionary")
   void deflate() throws Exception {
     final byte[] page = page(3000);
@@ -89,7 +89,7 @@ class ByteHandlerBytesConformanceTest {
   }
 
   @Test
-  @Verifies("FMT-266")
+  @Verifies("FMT-298")
   @DisplayName("an LZ4 frame names minus the length of a page that is stored as it is")
   void shortPageInAnLz4Frame() {
     final byte[] page = page(63);
@@ -100,7 +100,7 @@ class ByteHandlerBytesConformanceTest {
 
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"deflate", "encryptor"})
-  @Verifies("FMT-266")
+  @Verifies("FMT-298")
   @DisplayName("a resource with LZ4 beside a stream is refused and leaves nothing behind")
   void lz4BesideAStream(final String other) throws IOException {
     final Path path = resource.resolve("database");
@@ -123,7 +123,7 @@ class ByteHandlerBytesConformanceTest {
 
   @ParameterizedTest(name = "{0} bytes")
   @ValueSource(ints = {0, 1, 4024, 4025, 8088, 8089})
-  @Verifies("FMT-267")
+  @Verifies("FMT-299")
   @DisplayName("an encrypted page is the public stream, segment by segment")
   void encryptedPage(final int size) throws Exception {
     final byte[] page = page(size);
@@ -206,7 +206,7 @@ class ByteHandlerBytesConformanceTest {
     }
   }
 
-  /** The field 3 at the end of the message; in front of it stand the parameters of FMT-267, byte by byte. */
+  /** The field 3 at the end of the message; in front of it stand the parameters of FMT-299, byte by byte. */
   private byte[] inputKey() throws IOException {
     final Matcher value = Pattern.compile("\"value\"\\s*:\\s*\"([^\"]+)\"")
                                  .matcher(Files.readString(resource.resolve("encryption").resolve("encryptionKey.json")));

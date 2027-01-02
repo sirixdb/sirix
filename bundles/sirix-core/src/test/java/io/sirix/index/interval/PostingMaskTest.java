@@ -56,7 +56,7 @@ final class PostingMaskTest {
     }
   }
 
-  /** FMT-269: a long list is read in several runs, and all of them go into the mask. */
+  /** FMT-290: a long list is read in several runs, and all of them go into the mask. */
   @Test
   void aLookedUpChunkOfSeveralRunsSetsAllItsBits() {
     assertTrue(PostingMask.ofChunk(ChunkAccumulator.forChunkLookup()).isEmpty());

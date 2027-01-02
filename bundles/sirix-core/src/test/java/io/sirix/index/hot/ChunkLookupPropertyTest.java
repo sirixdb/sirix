@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A chunk with its deltas, counted, read and compared, against a bit set that knows nothing of its stored form. */
-@Verifies("FMT-269")
+@Verifies("FMT-290")
 final class ChunkLookupPropertyTest {
 
   private static final int ORDINALS = 1 << 16;
@@ -201,7 +201,7 @@ final class ChunkLookupPropertyTest {
   }
 
   @Property(tries = 500)
-  @Label("FMT-269: the union of two chunks of any length has the keys of both, or is none if nothing is new")
+  @Label("FMT-290: the union of two chunks of any length has the keys of both, or is none if nothing is new")
   void unitesAsTheModelsDo(@ForAll("chunks") final Chunk one, @ForAll("chunks") final Chunk other) {
     final BitSet existing = one.stored();
     final BitSet incoming = other.stored();
@@ -285,7 +285,7 @@ final class ChunkLookupPropertyTest {
   }
 
   @Example
-  @Label("FMT-269: only those blocks are read that can have a common key")
+  @Label("FMT-290: only those blocks are read that can have a common key")
   void readsNoBlockWithoutACommonKey() {
     final byte[] list = bytes(everyThird(384, 0));
     final int directory = 5;
@@ -305,7 +305,7 @@ final class ChunkLookupPropertyTest {
   }
 
   @Property(tries = 3_000)
-  @Label("FMT-269: every way to read a chunk refuses the same damaged lists and has the same keys of the others")
+  @Label("FMT-290: every way to read a chunk refuses the same damaged lists and has the same keys of the others")
   void readsDamagedListsTheSameWay(@ForAll @IntRange(min = 65, max = 1_200) final int count,
       @ForAll final boolean dense, @ForAll final long seed) {
     final Random random = new Random(seed);
@@ -555,7 +555,7 @@ final class ChunkLookupPropertyTest {
   }
 
   @Example
-  @Label("FMT-269: up to 64 changes leave the other blocks as they are, more pack the chunk again")
+  @Label("FMT-290: up to 64 changes leave the other blocks as they are, more pack the chunk again")
   void changesInPlaceUpTo64Keys() {
     final byte[] list = bytes(everyThird(300, 0));
     for (int changes = 1; changes <= 65; changes += 63 + changes % 2) {

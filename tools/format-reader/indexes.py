@@ -143,7 +143,7 @@ def postings(entries, side) -> dict:
 
 
 def node_references(value: bytes) -> set:
-    """FMT-235: 0, a count and up to 64 values of eight bytes, or one of the two long forms of FMT-269."""
+    """FMT-235: 0, a count and up to 64 values of eight bytes, or one of the two long forms of FMT-290."""
     c = Cursor(value)
     form = c.u8()
     if form == 0:

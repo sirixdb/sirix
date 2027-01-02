@@ -8,7 +8,7 @@ import java.util.Arrays;
 import io.sirix.index.hot.page.HOTLeafPage;
 
 /**
- * The stored form of a posting chunk of more than 64 keys (FMT-269): ascending numbers of 16 bits as
+ * The stored form of a posting chunk of more than 64 keys (FMT-290): ascending numbers of 16 bits as
  * packed gaps in blocks, or as a bitmap up to its last key where that is shorter.
  *
  * <pre>

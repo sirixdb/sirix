@@ -21,4 +21,4 @@ For the per-kind page-image oracle, see readers-base-pages/README.txt.
 
 The archive was written again for each repair of docs/FORMAT_FREEZE_AUDIT.md, section 0, that
 changes stored bytes. It was written last on 2027-01-01, when
-the keys of live names became packed gaps (FMT-270).
+the keys of live names became packed gaps (FMT-291).

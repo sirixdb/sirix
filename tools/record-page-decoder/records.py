@@ -1,4 +1,4 @@
-"""Records: FMT-219, FMT-253 (DeweyID), FMT-263, FMT-264, FMT-265."""
+"""Records: FMT-219, FMT-253 (DeweyID), FMT-295, FMT-296, FMT-297."""
 import sys
 import zlib
 from base import Bad, need, R, s64, uvlen, codec
@@ -224,7 +224,7 @@ def dewey(b):
     return out
 
 
-# ------------------------------------------------------------------ FMT-265
+# ------------------------------------------------------------------ FMT-297
 def blob(r, none=False):
     n = r.i32()
     if none and n == -1:
@@ -494,7 +494,7 @@ def engine(r, kind, own, st, cov):
 
 
 def raw_record(b, own, st, cov, pagetext, where):
-    """kind + fields (FMT-264 or FMT-265), to the last byte. Returns (kind, field-set name, fields)."""
+    """kind + fields (FMT-296 or FMT-297), to the last byte. Returns (kind, field-set name, fields)."""
     r = R(b, where)
     kind = r.u8()
     r.what = f"{where} kind {kind}"

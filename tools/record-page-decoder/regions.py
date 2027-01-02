@@ -1,4 +1,4 @@
-"""Regions of a record page: FMT-257 to FMT-261."""
+"""Regions of a record page: FMT-257 to FMT-259, FMT-292 and FMT-293."""
 from base import need, R, s32, s64, xxh3, codec, M64
 
 ARRAY_BEFORE = -(1 << 31)

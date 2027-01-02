@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Images written by hand from FMT-250 to FMT-265 of spec/FMT-disk-format.md: the forms the 68 stores do not have, and what a reader has to refuse.
+"""Images written by hand from FMT-250 to FMT-259 and FMT-292 to FMT-297 of spec/FMT-disk-format.md: the forms the 68 stores do not have, and what a reader has to refuse.
 
 Needs no file. run() returns the number of checks; a check that does not hold raises AssertionError.
 """
@@ -160,7 +160,7 @@ def named(kind, own, name, path, val, k0=1):
 def text(b, form=0): return bytes([form]) + sv(len(b)) + b
 
 
-# ------------------------------------------------------------------ FMT-264, every kind in a page
+# ------------------------------------------------------------------ FMT-296, every kind in a page
 def check_raw_document_records_of_every_kind(t):
     own = 5
     p = nk(1, own) + nk(6, own) + nk(-1, own)
@@ -213,7 +213,7 @@ def check_raw_document_records_of_every_kind(t):
     t.refused(lambda: raws({own: b"\x1e" + p + pr + text(b"a", 3)}), "form 3", "text form 3")
 
 
-# ------------------------------------------------------------------ FMT-265
+# ------------------------------------------------------------------ FMT-297
 def check_engine_records_no_store_has(t):
     raw = lambda b, **kw: raws({1: b}, index=kw.pop("index", 15), **kw)["1"]["raw"]
     t.same(raws({0: b"\x22", 1: b"\x22"}, IDS, {0: b"", 1: h("0401")}, index=8)["1"], {"kind": 34, "dewey": "0401", "raw": {}}, "kind 34")
@@ -410,7 +410,7 @@ def check_codecs_extension_block_dewey_ids_and_columns(t):
         t.refused(lambda: pc(b), m, "path column " + b[:20])
 
 
-# ------------------------------------------------------------------ FMT-258 to FMT-261
+# ------------------------------------------------------------------ FMT-258, FMT-259, FMT-292 and FMT-293
 def check_regions_of_every_encoding(t):
     num = lambda b, r9=None: region_numbers(b, r9, Counter())
     v = [5, 9, -3, 2**40]

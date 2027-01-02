@@ -1,4 +1,4 @@
-"""Byte handlers (FMT-266, FMT-267) on frames written here, with the writer's side of the public formats."""
+"""Byte handlers (FMT-298, FMT-299) on frames written here, with the writer's side of the public formats."""
 import base64
 import hashlib
 import hmac

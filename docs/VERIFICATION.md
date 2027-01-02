@@ -1038,7 +1038,7 @@ python3 -B -m unittest discover -s tools/format-reader/tests -p 'test_*.py'
 FORMAT_CORPUS=<directory of members> python3 -B -m unittest discover -s tools/format-reader/tests -p 'test_*.py'
 ```
 
-[`tools/record-page-decoder`](../tools/record-page-decoder/README.md) tests the text of FMT-250 to FMT-265: its author
+[`tools/record-page-decoder`](../tools/record-page-decoder/README.md) tests the text of FMT-250 to FMT-259 and FMT-292 to FMT-297: its author
 saw only that text. Run it over the members when the text or the inside of a record page changes.
 
 ```bash

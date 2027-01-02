@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the entries of removed names (FMT-503), the slots of temporal aggregates (FMT-601 to FMT-605), the exported form of a history with its export and import (FMT-701 to FMT-705), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the last revision number (FMT-247), the answer of a read that meets an unreadable page (FMT-248), the references that carry a checksum (FMT-249), the inside of a record page and the fields of every record kind (FMT-250 to FMT-265), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the entries of removed names (FMT-503), the slots of temporal aggregates (FMT-601 to FMT-605), the exported form of a history with its export and import (FMT-701 to FMT-705), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the last revision number (FMT-247), the answer of a read that meets an unreadable page (FMT-248), the references that carry a checksum (FMT-249), the inside of a record page and the fields of every record kind (FMT-250 to FMT-259 and FMT-292 to FMT-297), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -134,7 +134,7 @@ Growing-file commits MUST make page data and required file-size metadata durable
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readVersionAndFlagsAllowing`; [PagePersister.java](../bundles/sirix-core/src/main/java/io/sirix/page/PagePersister.java):`deserializePage`; [BinaryEncodingVersion.java](../bundles/sirix-core/src/main/java/io/sirix/BinaryEncodingVersion.java):`fromByte`
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`pageKindIdsArePinned`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`nodeKindIdsArePinned`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned`; [BinaryEncodingVersionStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/BinaryEncodingVersionStrictTest.java); [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** The golden byte vectors are the numeric authority. The table of FMT-268 lists the same numbers for a reader, and a test compares it with the code.
+- **Gap/note:** The golden byte vectors are the numeric authority. The table of FMT-300 lists the same numbers for a reader, and a test compares it with the code.
 
 Persisted page images MUST use the registered page-kind byte followed by binary version V0 and its flags byte, then any declared extension block and the kind-specific body. Readers MUST reject unknown page kinds, versions and unsupported flags before interpreting the body. Flag `0x40` of the page kinds that are stored as fragments (1, 12 and 21) states that the checksums of the older fragments stand between the envelope and the body (FMT-249). Node-kind, page-kind and index-type IDs MUST remain the values pinned by GoldenFormatTest; enum ordinal is not a wire ID.
 
@@ -970,7 +970,7 @@ belongs to the NAME index of some user. Dictionaries that do not hold names are 
 (FMT-274), whose sub-tries have numbers of their own.
 
 **A new structure has a place of its own.** A special structure, a dictionary or an index that a later
-release adds to the engine MUST have numbers that the table of FMT-268 calls free:
+release adds to the engine MUST have numbers that the table of FMT-300 calls free:
 
 - a reference slot of its own in the revision root page. Slots 0 to 12 are assigned or retired,
   slot 13 is reserved for the erasure log (FMT-225), slot 14 is taken by the shape table of a row
@@ -1335,7 +1335,7 @@ An empty value is the tombstone of these kinds.
 **Form 1, postings** (PATH, CAS, NAME, VALIDTIME). An ordinary value is a *plain posting* when it is
 `00`, a count byte `c` from 1 to 64, and `c` ordinals as i64 BE that are strictly ascending and in
 `0..65535`. The value of one byte `fe` is the tombstone. Every other value is *carried as bytes*,
-among them a list of more than 64 ordinals (`01` or `02`, [FMT-269](#fmt-269--long-posting-lists)) and the side-page marker `fd`.
+among them a list of more than 64 ordinals (`01` or `02`, [FMT-290](#fmt-290--long-posting-lists)) and the side-page marker `fd`.
 
 | Field | Width |
 |---|---|
@@ -1360,7 +1360,7 @@ begin is behind its end or whose end is behind the carried bytes, an entry with 
 ordinals and an ordinal above 65,535. It does not check that the whole carried list ascends: that
 would be work per entry while loading (FMT-236). The page checksum protects the list (FMT-202), and
 a disordered list can only give a wrong value, never a read outside the section. The
-index code still checks what a carried value means (posting tags, FMT-269, marker lengths).
+index code still checks what a carried value means (posting tags, FMT-290, marker lengths).
 
 **Acceptance criteria.** Round-trip random mixes of plain postings, tombstones, long lists,
 markers, empty values and arbitrary bytes, near-misses of a plain posting included (count 0 and 65,
@@ -2065,7 +2065,7 @@ and from the column read, while the other page stays readable in its own place.
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readCount`; [StoredRecordLengths.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoredRecordLengths.java); [StoredLength.java](../bundles/sirix-core/src/main/java/io/sirix/node/StoredLength.java); [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`largestPathNumber`; [MemorySegmentBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesIn.java):`readUtf8`, `readBigInteger`; [ByteArrayBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/ByteArrayBytesIn.java):`readUtf8`, `readBigInteger`
 - **Verified by:** [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java); [StoredLengthConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/StoredLengthConformanceTest.java); [StoredRecordLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoredRecordLengthsConformanceTest.java); [RecordLengthsInPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordLengthsInPageConformanceTest.java); [PathStatsLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathStatsLengthsConformanceTest.java); [LargestPathNumberConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/LargestPathNumberConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 for finding S5 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. The count inside a list of live names is compared by [FMT-270](#fmt-270--keys-of-the-live-names). Node-history pages have the same rule in FMT-242.
+- **Gap/note:** Written on 2026-12-25 for finding S5 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. The count inside a list of live names is compared by [FMT-291](#fmt-291--keys-of-the-live-names). Node-history pages have the same rule in FMT-242.
 
 A reader of a metadata page (revision root, name, path summary, path, CAS, DeweyID and vector page)
 MUST compare each stored length and each stored number of entries with the bytes that remain in the
@@ -2074,7 +2074,7 @@ smallest size need more bytes than remain, MUST be refused with an error that na
 same holds for the length of a string and of an arbitrary-precision integer in any page. Damage in a
 length MUST NOT end in an out-of-memory error, which a caller cannot tell from a real lack of memory.
 
-The same holds inside a record (FMT-263 to FMT-265), where it stands on a record page or an overflow
+The same holds inside a record (FMT-295 to FMT-297), where it stands on a record page or an overflow
 page: for the length of a value, of the digits of a number, of a symbol table and of a history, and for the
 number of attributes, namespaces, dictionary entries, vector parts and neighbours. The bytes that remain are those of
 the record: a length that ends in the next record of the page MUST be refused too.
@@ -2276,9 +2276,9 @@ list for the three kinds and of a reference with a hash in every body.
 - **Code:** [DeltaVarIntCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DeltaVarIntCodec.java); [VarInt.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/VarInt.java)
 - **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
-- **Gap/note:** FMT-250 to FMT-265 write down what the 1.0 engine stores; they change no byte. They were taken from the stored bytes with a reader that shares no code with the engine and compared with the writer afterwards. [Where the two sources differed](../docs/FORMAT_LAST_LOOK.md#where-the-bytes-and-the-writer-differed) lists each difference. The engine does not refuse every form these requirements call illegal; the known gaps are named in the notes.
+- **Gap/note:** FMT-250 to FMT-259 and FMT-292 to FMT-297 write down what the 1.0 engine stores; they change no byte. They were taken from the stored bytes with a reader that shares no code with the engine and compared with the writer afterwards. [Where the two sources differed](../docs/FORMAT_LAST_LOOK.md#where-the-bytes-and-the-writer-differed) lists each difference. The engine does not refuse every form these requirements call illegal; the known gaps are named in the notes.
 
-The terms of this requirement hold in FMT-251 to FMT-265.
+The terms of this requirement hold in FMT-251 to FMT-259 and FMT-292 to FMT-297.
 
 - A fixed-width integer is *little-endian*, least significant byte first, unless the text says BE. `u8`, `u16`
   are unsigned; `i16`, `i32`, `i64` are signed two's complement; `f32` and `f64` are IEEE 754.
@@ -2302,7 +2302,7 @@ The terms of this requirement hold in FMT-251 to FMT-265.
   that is there.
 - `bits(x)` is the number of significant bits of the unsigned number `x`: 0 for 0, 3 for 5.
 
-**Acceptance criteria.** The decoder of FMT-251 to FMT-265, written by somebody who knows only this text, reads
+**Acceptance criteria.** The decoder of FMT-251 to FMT-259 and FMT-292 to FMT-297, written by somebody who knows only this text, reads
 every record page of the frozen corpus (FMT-405) and gets the records the engine gets.
 
 ### FMT-251 — Parts of a record page
@@ -2335,8 +2335,8 @@ parts in this order:
 | 11 | template bytes | i32 | length of the template pool; 0 if part 8 is 0 |
 | 12 | body | | FMT-252 |
 | 13 | regions | | FMT-257 |
-| 14 | overflow references | | FMT-262 |
-| 15 | remains | | only with page flag `0x02` (FMT-262) |
+| 14 | overflow references | | FMT-294 |
+| 15 | remains | | only with page flag `0x02` (FMT-294) |
 | 16 | symbol table | i32 | only without page flag `0x01`: 0 = none; -1 = the number of the table follows as uvarint, above 0. No other value is assigned |
 
 No byte follows part 16. The page flags are `0x01` *chunked body*, `0x02` *remains*, `0x40` checksums of older
@@ -2441,12 +2441,12 @@ kind*, its high 10 bits the length of the record in the stored heap, 0 to 1,023.
 in the order of the entries without gaps. There is no offset: the place of a record is the sum of the lengths in
 front of it.
 
-The directory kind is the record kind for a record that has a *field table* (FMT-263). For every other record it
-is 0; the record is then *raw* (FMT-264, FMT-265), and its first byte is its kind.
+The directory kind is the record kind for a record that has a *field table* (FMT-295). For every other record it
+is 0; the record is then *raw* (FMT-296, FMT-297), and its first byte is its kind.
 
 **A page without templates** has no other section. Its records are
 
-- raw: the kind and the fields of FMT-264 or FMT-265;
+- raw: the kind and the fields of FMT-296 or FMT-297;
 - with a field table: the kind u8; one offset u8 for each field of the kind; the fields. The offset of a field
   is the distance from the first byte behind the offsets to its first byte. A field ends where the next one
   begins, the last one at the end of the record.
@@ -2589,7 +2589,7 @@ is that of the record as the engine reads it.
 - **Evidence class:** code+test
 - **Gap/note:** The listed form is written only under a process property. No 1.0 writer produces an exception for a width.
 
-A record of kind 48, 49 or 50 can leave its value to region 5, 0 or 1 (FMT-258 to FMT-260); a record of kind 48
+A record of kind 48, 49 or 50 can leave its value to region 5, 0 or 1 (FMT-258, FMT-259 and FMT-292); a record of kind 48
 to 51 its name to region 4. A region holds its values in the order of its tags, and the values of one tag in the
 order of their slots. The *place* of a value counts from 0 over the whole region.
 
@@ -2669,12 +2669,12 @@ in any order. No kind of the table below stands there twice (FMT-245).
 |---:|---|---|
 | 0 | numbers (FMT-258) | yes, values of kind 49 |
 | 1 | texts (FMT-259) | yes, values of kind 50 |
-| 4 | name keys (FMT-260) | yes, names of kinds 48 to 51 |
-| 5 | booleans (FMT-260) | yes, values of kind 48 |
-| 8 | filter over the texts (FMT-261) | no |
+| 4 | name keys (FMT-292) | yes, names of kinds 48 to 51 |
+| 5 | booleans (FMT-292) | yes, values of kind 48 |
+| 8 | filter over the texts (FMT-293) | no |
 | 9 | bounds of the numbers (FMT-258) | only through region 0 with encoding 7 |
-| 10 | record numbers (FMT-261) | no |
-| 11 | real numbers (FMT-261) | no |
+| 10 | record numbers (FMT-293) | no |
+| 11 | real numbers (FMT-293) | no |
 | 2, 3, 6, 7 | assigned, not written by a 1.0 writer, without content defined here | |
 
 **Kinds a reader does not know.** A reader MUST step over a region whose kind it does not know, 12 to 255, by
@@ -2826,7 +2826,7 @@ amount, are compressed with the symbol table of the page (FMT-251). Within one t
   The texts are a lane of `bits(e)` bits with the number of each text in this dictionary, then its signed
   lengths in 1, 2 or 4 bytes. The bytes are not on the page. A number is the id of the value, 1 to `e`
   (FMT-307), the lengths are above or equal to 0, and the way from the key of the dictionary to the value is in
-  FMT-265.
+  FMT-297.
 
 The width of the last lane, and that of encodings 0 and 1, is `bits(d - 1)`, at least 1, with `d` the largest
 dictionary of a tag that is not plain. Without such a tag there is no lane.
@@ -2841,7 +2841,7 @@ of this.
 each encoding, days and seconds, plain and with a dictionary, before 1970, and a tag with numbers of a global
 dictionary.
 
-### FMT-260 — Regions of name keys and of booleans
+### FMT-292 — Regions of name keys and of booleans
 
 - **Level:** MUST
 - **Status:** partial
@@ -2862,7 +2862,7 @@ Tags, places and order are those of FMT-258.
 **Acceptance criteria.** Read every region 4 and 5 of the corpus to its last byte; the keys are those of the
 records where these hold them.
 
-### FMT-261 — Regions that repeat the records
+### FMT-293 — Regions that repeat the records
 
 - **Level:** MUST
 - **Status:** partial
@@ -2921,7 +2921,7 @@ this tag on the page. -1 means the value `i` belongs to record `i`.
 **Acceptance criteria.** Read every one of these regions in the corpus to its last byte and compare it with the
 records of its page.
 
-### FMT-262 — Records outside of their page
+### FMT-294 — Records outside of their page
 
 - **Level:** MUST
 - **Status:** partial
@@ -2932,7 +2932,7 @@ records of its page.
 - **Gap/note:** See FMT-250 for the origin of the text.
 
 A record that needs more than 1,023 bytes, or for which the page has no room, lies on an overflow page (kind 9)
-of its own. The payload of that page is the raw record: its kind and the fields of FMT-264 or FMT-265, a text in
+of its own. The payload of that page is the raw record: its kind and the fields of FMT-296 or FMT-297, a text in
 it uncompressed, without a DeweyID. The key `own` of its fields is the node key of the slot. Flag `0x02` of the
 overflow page (FMT-216) is not set.
 
@@ -2962,7 +2962,7 @@ page. A reader that wants the record takes it from the overflow page. A page wit
 **Acceptance criteria.** Records with values of 1,023 bytes and more, texts and numbers, in a page with and
 without DeweyIDs, and a page without room for its records: each gives the value the engine reads.
 
-### FMT-263 — Fields of the records with a field table
+### FMT-295 — Fields of the records with a field table
 
 - **Level:** MUST
 - **Status:** partial
@@ -3019,7 +3019,7 @@ the kinds 2, 3, 7, 8, 30 and 50 it is a *text*: form u8, length svarint, 0 or mo
 1 at least one. Form 1 with a symbol table needs a page that names one (FMT-251). Any other form is refused.
 Form 0 is UTF-8. Form 1 is compressed: with the symbol table of the page in JSON (kinds 30 and 50), as a zlib
 stream in XML (kinds 2, 3, 7 and 8). In kind 50 form 2 with length 0, and in kind 49 the byte `7f`, say that the
-value is on an overflow page (FMT-262).
+value is on an overflow page (FMT-294).
 
 *Texts compressed with a symbol table.* The stored bytes, in a record and in region 1 (FMT-259) alike, are the
 byte 1 and then codes. The code 255 stands for the byte behind it. A code below the number of symbols stands for
@@ -3032,7 +3032,7 @@ svarint and the key of each as nodekey.
 document made from the records is the one the engine writes, for JSON and XML, with and without hashes, counts
 of children, counts of descendants and path summary.
 
-### FMT-264 — Raw form of document records
+### FMT-296 — Raw form of document records
 
 - **Level:** MUST
 - **Status:** partial
@@ -3043,7 +3043,7 @@ of children, counts of descendants and path summary.
 - **Gap/note:** For kinds 1, 9, 13, 24, 25 and 31 the raw form has other fields or another order than the field table. In the corpus the raw form occurs on overflow pages for the kinds 3, 30, 49 and 50, and on record pages for kind 5 alone.
 
 A document record is stored *raw* on an overflow page and wherever a record page gives it the directory kind 0:
-its kind u8, then its fields without offsets. The types are those of FMT-263, so `name`, `previous` and
+its kind u8, then its fields without offsets. The types are those of FMT-295, so `name`, `previous` and
 `revision` are svarint. On a record page a raw record ends with its DeweyID like every other (FMT-253). Three
 fields depend on the resource alone: `children?`, `hash?` and `descendants?` have no bytes when the resource
 does not store children counts, hashes or descendant counts.
@@ -3072,7 +3072,7 @@ record pages: a slot with it hides the record of an older fragment, and no recor
 **Acceptance criteria.** Every raw document record of the corpus is read to its last byte. One of each other
 kind of the table is written by hand and by the engine and compared.
 
-### FMT-265 — Records of the engine's own structures
+### FMT-297 — Records of the engine's own structures
 
 - **Level:** MUST
 - **Status:** partial
@@ -3161,7 +3161,7 @@ of `h >> 11`, counted in 53 bits; 54 when `h >> 11` is 0.
 **Acceptance criteria.** Every such record of the corpus is read to its last byte. The kinds it does not have
 are read from images written by hand.
 
-### FMT-266 — Byte handlers: order, deflate and LZ4
+### FMT-298 — Byte handlers: order, deflate and LZ4
 
 - **Level:** MUST
 - **Status:** partial
@@ -3210,7 +3210,7 @@ platform, and an LZ4 block decoder written from the public text. Wrap a page wit
 and `deflate` and require the first name outermost. Require that a resource with `lz4` beside another
 handler is refused and leaves nothing behind.
 
-### FMT-267 — The encrypted stream
+### FMT-299 — The encrypted stream
 
 - **Level:** MUST
 - **Status:** partial
@@ -3268,7 +3268,7 @@ Without this file no page can be read again.
 for a page of 0, 1, 4,024, 4,025 and 8,088 bytes, and require a refusal after a change of any byte and after
 the loss of the last segment.
 
-### FMT-268 — Assigned numbers
+### FMT-300 — Assigned numbers
 
 - **Level:** MUST
 - **Status:** partial
@@ -3360,7 +3360,7 @@ FMT-257.
 columns, that the constant is the one the code has for it, that a number without a constant is retired,
 reserved, taken or free as the code says, and that a reader refuses every number that is not a constant.
 
-### FMT-269 — Long posting lists
+### FMT-290 — Long posting lists
 
 - **Level:** MUST
 - **Status:** partial
@@ -3368,7 +3368,7 @@ reserved, taken or free as the code says, and that a reader refuses every number
 - **Code:** [PackedGaps.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/PackedGaps.java); [NodeReferencesSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeReferencesSerializer.java); [HOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIndexWriter.java):`applyPostingDelta`
 - **Verified by:** [PackedGapsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/PackedGapsConformanceTest.java); [PackedGapsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/PackedGapsPropertyTest.java); [ChunkLookupPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/ChunkLookupPropertyTest.java) (with deltas: count, runs, common ordinals); [LongPostingListHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/LongPostingListHistoryTest.java) (through the engine, with reverts, for each versioning type); [LongPostingListAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/LongPostingListAllocationBudgetTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** A candidate: the project owner decides on it. The form before was the serialized form of a class of the RoaringBitmap library, which no document describes. The numbers and the forms that were not taken are in [PACKED_GAPS.md](../docs/PACKED_GAPS.md).
+- **Gap/note:** Decided on 2027-01-02 under two conditions, the time on the laptop and the proof that nothing is lost. The form before was the serialized form of a class of the RoaringBitmap library, which no document describes. The numbers and the forms that were not taken are in [PACKED_GAPS.md](../docs/PACKED_GAPS.md).
 
 The postings of a key are cut into chunks of 65,536 node keys; a chunk holds the low 16 bits of its node keys, its
 *ordinals*. A chunk of more than 64 ordinals is a *long list*. It is the value of a leaf slot (FMT-235), or the payload of the side page that the marker `fd`
@@ -3425,7 +3425,7 @@ ordinals, and the ordinals 0 and 65,535; read them back whole and one by one. Ov
 earlier state, compare each state with a set that knows nothing of this form, and require that a change leaves the bytes of other blocks as they are.
 Pin the bytes of both forms. Damage every field and require the refusal. A decoder written from this text alone reads what the engine stores.
 
-### FMT-270 — Keys of the live names
+### FMT-291 — Keys of the live names
 
 - **Level:** MUST
 - **Status:** partial
@@ -3433,7 +3433,7 @@ Pin the bytes of both forms. Damage every field and require the refusal. A decod
 - **Code:** [LiveNameKeys.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/LiveNameKeys.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`NAMEPAGE`
 - **Verified by:** [LiveNameKeysConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/LiveNameKeysConformanceTest.java); [NamesReconstructionDifferentialTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NamesReconstructionDifferentialTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** A candidate together with FMT-269, for the same reason.
+- **Gap/note:** Decided together with FMT-290.
 
 A name page ends with one list for each dictionary, in the order of their numbers: the number of lists as an i32 LE, and for each list its length
 in bytes as an i32 LE and the list. A list holds the keys of the records that are the entries of live names, so that a reader need not
@@ -3445,7 +3445,7 @@ try every key below the greatest. `varint` is an unsigned LEB128 number in its s
 | first | varint | the least key |
 | blocks | | of 128 gaps each, the last one of the rest of the `n − 1` gaps |
 
-A block is the width `w` (u8, 0 to 63), the least gap `g` (varint, at least 1) and for each gap `gap − g` in `w` bits, packed as FMT-269 packs
+A block is the width `w` (u8, 0 to 63), the least gap `g` (varint, at least 1) and for each gap `gap − g` in `w` bits, packed as FMT-290 packs
 them: a writer writes 0 into bits that no gap uses, a reader ignores them. The writer takes the least gap of the block as `g` and the smallest
 width that holds all its numbers; a reader takes others as well. One key has no block, and no block is empty. Keys ascend, and no key is above 2^63 − 1.
 
@@ -5333,17 +5333,17 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-257 | See [FMT-257 evidence and remaining gaps](#fmt-257--the-region-table-and-region-kinds-a-reader-does-not-know). | partial |
 | FMT-258 | See [FMT-258 evidence and remaining gaps](#fmt-258--regions-of-numbers-and-of-their-bounds). | partial |
 | FMT-259 | See [FMT-259 evidence and remaining gaps](#fmt-259--region-of-texts). | partial |
-| FMT-260 | See [FMT-260 evidence and remaining gaps](#fmt-260--regions-of-name-keys-and-of-booleans). | partial |
-| FMT-261 | See [FMT-261 evidence and remaining gaps](#fmt-261--regions-that-repeat-the-records). | partial |
-| FMT-262 | See [FMT-262 evidence and remaining gaps](#fmt-262--records-outside-of-their-page). | partial |
-| FMT-263 | See [FMT-263 evidence and remaining gaps](#fmt-263--fields-of-the-records-with-a-field-table). | partial |
-| FMT-264 | See [FMT-264 evidence and remaining gaps](#fmt-264--raw-form-of-document-records). | partial |
-| FMT-265 | See [FMT-265 evidence and remaining gaps](#fmt-265--records-of-the-engines-own-structures). | partial |
-| FMT-266 | See [FMT-266 evidence and remaining gaps](#fmt-266--byte-handlers-order-deflate-and-lz4). | partial |
-| FMT-267 | See [FMT-267 evidence and remaining gaps](#fmt-267--the-encrypted-stream). | partial |
-| FMT-268 | See [FMT-268 evidence and remaining gaps](#fmt-268--assigned-numbers). | partial |
-| FMT-269 | See [FMT-269 evidence and remaining gaps](#fmt-269--long-posting-lists). | partial |
-| FMT-270 | See [FMT-270 evidence and remaining gaps](#fmt-270--keys-of-the-live-names). | partial |
+| FMT-292 | See [FMT-292 evidence and remaining gaps](#fmt-292--regions-of-name-keys-and-of-booleans). | partial |
+| FMT-293 | See [FMT-293 evidence and remaining gaps](#fmt-293--regions-that-repeat-the-records). | partial |
+| FMT-294 | See [FMT-294 evidence and remaining gaps](#fmt-294--records-outside-of-their-page). | partial |
+| FMT-295 | See [FMT-295 evidence and remaining gaps](#fmt-295--fields-of-the-records-with-a-field-table). | partial |
+| FMT-296 | See [FMT-296 evidence and remaining gaps](#fmt-296--raw-form-of-document-records). | partial |
+| FMT-297 | See [FMT-297 evidence and remaining gaps](#fmt-297--records-of-the-engines-own-structures). | partial |
+| FMT-298 | See [FMT-298 evidence and remaining gaps](#fmt-298--byte-handlers-order-deflate-and-lz4). | partial |
+| FMT-299 | See [FMT-299 evidence and remaining gaps](#fmt-299--the-encrypted-stream). | partial |
+| FMT-300 | See [FMT-300 evidence and remaining gaps](#fmt-300--assigned-numbers). | partial |
+| FMT-290 | See [FMT-290 evidence and remaining gaps](#fmt-290--long-posting-lists). | partial |
+| FMT-291 | See [FMT-291 evidence and remaining gaps](#fmt-291--keys-of-the-live-names). | partial |
 | FMT-274 | See [FMT-274 evidence and remaining gaps](#fmt-274--value-page). | partial |
 | FMT-275 | See [FMT-275 evidence and remaining gaps](#fmt-275--life-of-the-value-page). | partial |
 | FMT-276 | See [FMT-276 evidence and remaining gaps](#fmt-276--recovery-export-page-tools-and-erasure-with-a-value-page). | partial |

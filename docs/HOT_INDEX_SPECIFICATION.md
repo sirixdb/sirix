@@ -2100,7 +2100,7 @@ side reference.
 1. read-only guarded descent first; if the key or bit is absent return false **without copy-on-write**
    (`#removePostingBit`, `#preparePostingBitRemovalUnderGuard`);
 2. compute the new chunk: plain payloads in place in scratch, a long list
-   ([FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists)) by recoding the block that holds the bit (`#preparePostingBitRemoval`);
+   ([FMT-290](../spec/FMT-disk-format.md#fmt-290--long-posting-lists)) by recoding the block that holds the bit (`#preparePostingBitRemoval`);
 3. copy-on-write descent; an empty chunk becomes a tombstone (`deleteAt`); otherwise update in place,
    or append a larger value, or tombstone and re-insert the payload (`#removePostingBit` ("final HOTLeafPage writableLeaf = navResult.leaf();"));
 4. any failure makes the transaction rollback-only.
@@ -2118,7 +2118,7 @@ insert-driven consolidation of §4.5.1.
    (`#buildR`, `#msdb`, zero-padding bit semantics).
 3. **Phase 2** `bulk(r)` (`#BulkContext.bulk`): if the group has ≤ 512 entries and
    `Σ(4 + keyLen + valueLen) ≤ 64 KiB`, emit a leaf (`#BulkContext.fitsLeafPage`, `#BulkContext.tryBuildLeaf`); a single entry that does not fit
-   throws. Long posting lists ([FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists)) count two bytes for
+   throws. Long posting lists ([FMT-290](../spec/FMT-disk-format.md#fmt-290--long-posting-lists)) count two bytes for
    each key and 59 more, up to the size of a bitmap, in a second sum with the same limit (`#BulkContext.longListsFitLeafPage`): a commit
    that changes one posting writes the whole leaf, so a leaf gets no more lists than with that many bytes; otherwise `buildIndirect`.
 4. `buildIndirect` (`#BulkContext.buildIndirect`): start the frontier with the root's two children; repeatedly expand

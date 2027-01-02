@@ -2,8 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [FMT-269](FMT-disk-format.md#fmt-269--long-posting-lists) and
-  [FMT-270](FMT-disk-format.md#fmt-270--keys-of-the-live-names), a candidate that the project owner decides on: a posting list of more
+- Add [FMT-290](FMT-disk-format.md#fmt-290--long-posting-lists) and
+  [FMT-291](FMT-disk-format.md#fmt-291--keys-of-the-live-names): a posting list of more
   than 64 node keys and the keys of the live names of a dictionary are stored as packed gaps, no longer in the
   internal form of a library. FMT-235 and FMT-246 name them. The design is in [PACKED_GAPS.md](../docs/PACKED_GAPS.md).
 - Amend CONF-102: `hashFunction` is the exact text `XX3`, and every other one is refused by name.
@@ -11,7 +11,7 @@
   have, offsets of a template out of order and the bit of a left out hash on a kind without one are refused.
 - Clarify [FMT-246](FMT-disk-format.md#fmt-246--a-length-is-compared-with-the-bytes-that-remain): what the checksum of a page proves about a
   length, and when only the comparison finds a wrong one.
-- Add [FMT-266](FMT-disk-format.md#fmt-266--byte-handlers-order-deflate-and-lz4) to FMT-268: the order of the byte
+- Add [FMT-298](FMT-disk-format.md#fmt-298--byte-handlers-order-deflate-and-lz4) to FMT-300: the order of the byte
   handlers, the parameters of deflate, LZ4 and the encrypted stream with their public specifications, and one
   table of every assigned page kind, record kind, index type and revision-root slot. They describe the bytes a 1.0
   writer already stores.
@@ -21,7 +21,7 @@
   length is compared with the bytes that remain holds for every length and number of entries inside a record, with the
   end of the record as the bound, at the decode of its page or chunk, and for the largest path number and the level of a path. A record page whose
   header names two heap sizes, or another one than its records have, is refused.
-- Add [FMT-250](FMT-disk-format.md#fmt-250--numbers-and-lanes-of-a-record-page) to FMT-265. The inside of a record
+- Add [FMT-250](FMT-disk-format.md#fmt-250--numbers-and-lanes-of-a-record-page) to FMT-259 and FMT-292 to FMT-297. The inside of a record
   page is specified: its parts and frames, slot directory, templates and heap, each form of the columns of node keys
   and path numbers, each region, the records on overflow pages, and the fields of every record kind. They describe
   the bytes a 1.0 writer already stores.

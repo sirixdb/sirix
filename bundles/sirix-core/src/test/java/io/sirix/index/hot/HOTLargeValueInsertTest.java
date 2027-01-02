@@ -222,7 +222,7 @@ final class HOTLargeValueInsertTest {
   }
 
   /**
-   * Postings are united with the ones which are there. What a page has to hold is the union, and FMT-269 bounds it:
+   * Postings are united with the ones which are there. What a page has to hold is the union, and FMT-290 bounds it:
    * no union of two lists of a chunk is longer than a bitmap of 8,195 bytes, which any page holds.
    */
   @ParameterizedTest

@@ -38,11 +38,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-269 through the engine: lists that grow above and shrink below the limit of a plain posting, over random
+ * FMT-290 through the engine: lists that grow above and shrink below the limit of a plain posting, over random
  * histories of changes, commits, rollbacks, reverts and cold reopens. A sorted set for each key and revision, which
  * knows nothing of a stored form, is the oracle.
  */
-@Verifies("FMT-269")
+@Verifies("FMT-290")
 @DisplayName("Long posting lists over histories")
 final class LongPostingListHistoryTest {
 

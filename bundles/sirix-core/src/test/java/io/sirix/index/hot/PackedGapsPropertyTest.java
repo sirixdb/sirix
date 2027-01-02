@@ -29,8 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-269 against a bit set that knows nothing of the stored form. */
-@Verifies("FMT-269")
+/** FMT-290 against a bit set that knows nothing of the stored form. */
+@Verifies("FMT-290")
 final class PackedGapsPropertyTest {
 
   private static final int ORDINALS = 1 << 16;
@@ -85,7 +85,7 @@ final class PackedGapsPropertyTest {
     return read;
   }
 
-  /** The length that FMT-269 gives for this content in blocks of 128, worked out from the text. */
+  /** The length that FMT-290 gives for this content in blocks of 128, worked out from the text. */
   private static int lengthOfPackedGaps(final BitSet keys) {
     int length = 5;
     int inBlock = 0;
@@ -123,7 +123,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 400)
-  @Label("FMT-269: a list is read as it was written, whole and one by one, in the shorter form")
+  @Label("FMT-290: a list is read as it was written, whole and one by one, in the shorter form")
   void roundTrip(@ForAll("shapes") final Shape shape) {
     final BitSet keys = shape.keys();
     if (keys.cardinality() <= SHORTEST) {
@@ -148,7 +148,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 250)
-  @Label("FMT-269: every state of a history of changes, with returns to earlier states")
+  @Label("FMT-290: every state of a history of changes, with returns to earlier states")
   void histories(@ForAll("shapes") final Shape shape, @ForAll final long seed,
       @ForAll @IntRange(min = 1, max = PackedGaps.MAX_CHANGES) final int mostChanges) {
     final Random random = new Random(seed);
@@ -222,7 +222,7 @@ final class PackedGapsPropertyTest {
     }
   }
 
-  /** A block as the text of FMT-269 describes it, packed bit by bit with a given least gap and width. */
+  /** A block as the text of FMT-290 describes it, packed bit by bit with a given least gap and width. */
   private static byte[] block(final int[] keys, final int least, final int width) {
     final ByteArrayOutputStream block = new ByteArrayOutputStream();
     block.write(keys.length - 1);
@@ -243,7 +243,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 1_500)
-  @Label("FMT-269: one change keeps the least gap and the width of its block where its gaps fit, and packs the block again elsewhere")
+  @Label("FMT-290: one change keeps the least gap and the width of its block where its gaps fit, and packs the block again elsewhere")
   void oneChangeOfABlock(@ForAll @IntRange(min = 65, max = 255) final int count,
       @ForAll @IntRange(min = 0, max = 15) final int widthOfNumbers, @ForAll @IntRange(min = 1, max = 200) final int least,
       @ForAll final long seed) {
@@ -371,7 +371,7 @@ final class PackedGapsPropertyTest {
     return list.array();
   }
 
-  /** What FMT-269 says of the writer of 1.0. */
+  /** What FMT-290 says of the writer of 1.0. */
   private static List<Block> changed(final List<Block> blocks, final TreeMap<Integer, Boolean> changes) {
     final List<Block> after = new ArrayList<>();
     final TreeSet<Integer> held = new TreeSet<>();
@@ -417,7 +417,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 3_000)
-  @Label("FMT-269: changes of blocks of any size keep, pack, join and cut them as the text says, byte for byte")
+  @Label("FMT-290: changes of blocks of any size keep, pack, join and cut them as the text says, byte for byte")
   void changesOfBlocksOfAnySize(@ForAll @IntRange(min = 1, max = 6) final int count,
       @ForAll @IntRange(min = 1, max = 300) final int greatestGap,
       @ForAll @IntRange(min = 1, max = PackedGaps.MAX_CHANGES) final int mostChanges, @ForAll final long seed) {
@@ -514,7 +514,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 300)
-  @Label("FMT-269: a changed bit is refused or read as one well-formed list, and never ends in another error")
+  @Label("FMT-290: a changed bit is refused or read as one well-formed list, and never ends in another error")
   void damageIsRefusedOrWellFormed(@ForAll("shapes") final Shape shape, @ForAll final long seed) {
     final BitSet keys = shape.keys();
     if (keys.cardinality() <= SHORTEST) {

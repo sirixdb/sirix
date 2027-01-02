@@ -1811,7 +1811,7 @@ tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryCo
 class = "io.sirix.page.StoredRecordLengths"
 tests = ["io.sirix.page.RecordLengthsInPageConformanceTest", "io.sirix.page.RecordPageTemplatesConformanceTest"]
 
-# FMT-269 and FMT-270: long posting lists and the keys of live names.
+# FMT-290 and FMT-291: long posting lists and the keys of live names.
 [[association]]
 class = "io.sirix.index.hot.PackedGaps"
 tests = ["io.sirix.index.hot.ChunkLookupPropertyTest", "io.sirix.index.hot.PackedGapsConformanceTest", "io.sirix.index.hot.PackedGapsPropertyTest", "io.sirix.index.hot.NodeReferencesSerializerTest"]

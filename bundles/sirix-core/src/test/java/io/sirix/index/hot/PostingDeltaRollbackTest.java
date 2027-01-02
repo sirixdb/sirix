@@ -229,7 +229,7 @@ final class PostingDeltaRollbackTest {
    */
   @ParameterizedTest
   @ValueSource(ints = {1, 15, 440})
-  @Verifies("FMT-269")
+  @Verifies("FMT-290")
   void aListGetsDeltasAndASidePageByTheNumberOfItsKeys(final int gap) {
     final ValidTimeKey key = new ValidTimeKey((byte) 0, 1, 2);
     final int cold = (PostingDeltas.HOT_CHUNK_BYTES - 60) / 2;
@@ -289,7 +289,7 @@ final class PostingDeltaRollbackTest {
   }
 
   @Test
-  @Verifies("FMT-269")
+  @Verifies("FMT-290")
   void aListThatCountsTheBoundIsHotAndIsFoldedToASidePage() {
     withList(59 + 2 * 99, 99, 15, (writer, expected, trx) -> {
       for (int i = 0; i < PostingDeltas.FOLD_BOUND / 2; i++) {
@@ -309,7 +309,7 @@ final class PostingDeltaRollbackTest {
    * is changed on its page until it reaches that bound, and deltas that wait for it still count.
    */
   @Test
-  @Verifies("FMT-269")
+  @Verifies("FMT-290")
   void aListOnASidePageBelowTheBoundGetsDeltasOnceItReachesIt() {
     withList(200, 80, 15, (writer, expected, trx) -> {
       for (int i = 0; i < PostingDeltas.FOLD_BOUND; i++) {
@@ -332,7 +332,7 @@ final class PostingDeltaRollbackTest {
   }
 
   @Test
-  @Verifies("FMT-269")
+  @Verifies("FMT-290")
   void deltasBesideAListBelowTheBoundStillCount() {
     withList(200, 80, 15, (writer, expected, trx) -> {
       for (int i = 0; i < PostingDeltas.FOLD_BOUND; i++) {
@@ -366,7 +366,7 @@ final class PostingDeltaRollbackTest {
 
   @ParameterizedTest(name = "a damaged list of {0} keys gets no deltas")
   @ValueSource(ints = {40, 400})
-  @Verifies("FMT-269")
+  @Verifies("FMT-290")
   void aDamagedListGetsNoDeltas(final int count) {
     withList(PostingDeltas.HOT_CHUNK_BYTES, count, 15, (writer, expected, trx) -> {
       final byte[] composite = new byte[ValidTimeKeySerializer.KEY_BYTES + Integer.BYTES];

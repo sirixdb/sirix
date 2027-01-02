@@ -9,7 +9,7 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * The node keys of the live names of a dictionary as the name page stores them (FMT-270): ascending
+ * The node keys of the live names of a dictionary as the name page stores them (FMT-291): ascending
  * numbers as packed gaps. An instance holds the stored bytes and never changes, so that a later
  * revision of the page takes it over as it is.
  *

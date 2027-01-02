@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-246 for the records of a page, against a model that reads the bytes as FMT-263 and FMT-264
+ * FMT-246 for the records of a page, against a model that reads the bytes as FMT-295 and FMT-296
  * describe them, one after the other and with numbers of any size.
  */
 @Verifies("FMT-246")

@@ -97,7 +97,7 @@ longer opened.
 
 ### M2. The body of a record page is specified nowhere
 
-*Status: written on this branch as FMT-250 to FMT-265. No byte changes.*
+*Status: written on this branch as FMT-250 to FMT-259 and FMT-292 to FMT-297. No byte changes.*
 
 [DISK_FORMAT.md](DISK_FORMAT.md) named the parts in one paragraph; no document gave their order, their
 fields, their byte order, or the forms of a column. No table gave the fields of a record kind. This is
@@ -112,9 +112,9 @@ later release could not tell a rule from an accident of the writer.
 | FMT-254, FMT-255 | every form of a column of node keys and of path numbers |
 | FMT-256 | values and names that stand in a region |
 | [FMT-257](../spec/FMT-disk-format.md#fmt-257--the-region-table-and-region-kinds-a-reader-does-not-know) | the region table; an unknown region is stepped over, and why that never changes an answer |
-| FMT-258 to FMT-261 | the content of each region |
-| FMT-262 | records on overflow pages and what remains of them |
-| FMT-263, FMT-264, FMT-265 | the fields of each record kind |
+| FMT-258, FMT-259, FMT-292 and FMT-293 | the content of each region |
+| FMT-294 | records on overflow pages and what remains of them |
+| FMT-295, FMT-296, FMT-297 | the fields of each record kind |
 
 ## Should change
 
@@ -153,8 +153,8 @@ written as zero and be named reserved, so that a later release can use them.
 
 ### S3. Bytes that belong to the version of a library
 
-*Status: a candidate is built, in commits of its own that can be taken out again; the project owner decides on it. The forms are
-compared in [S3, the proposal](#s3-the-proposal), and the candidate is measured in the engine in
+*Status: built, and decided for by the project owner on 2 January 2027 under two conditions. The forms are
+compared in [S3, the proposal](#s3-the-proposal), and the chosen one is measured in the engine in
 [PACKED_GAPS.md](PACKED_GAPS.md).*
 
 The postings of an index above the plain form (tag `ff`) and the live keys of a name page are the
@@ -170,7 +170,7 @@ name records it points to, so they are stored twice.
 
 ### S4. The byte handlers are named, not specified
 
-*Status: written, FMT-266 and FMT-267, see [S4 to S6, the text](#s4-to-s6-the-text).*
+*Status: written, FMT-298 and FMT-299, see [S4 to S6, the text](#s4-to-s6-the-text).*
 
 A resource with `deflate`, `lz4` or `encryptor` wraps every page and also the payload of the root
 copies. No document says what they produce: the frame of the LZ4 stream, the zlib header, the segments
@@ -196,7 +196,7 @@ the content.
 
 ### S6. No table of the assigned numbers
 
-*Status: written, [FMT-268](../spec/FMT-disk-format.md#fmt-268--assigned-numbers).*
+*Status: written, [FMT-300](../spec/FMT-disk-format.md#fmt-300--assigned-numbers).*
 
 FMT-201 says that identifiers are fixed, and refers to the code for them. No document lists the page
 kinds, record kinds, index types or slots of the revision root with their numbers in one place, though
@@ -221,7 +221,7 @@ FMT-227 tells a later release to take "the next one". **Change:** one table each
 ## Sentences that close the gaps
 
 Each is the smallest I found that let the reader go on without guessing. M2 needed more than a sentence;
-its text is FMT-250 to FMT-265.
+its text is FMT-250 to FMT-259 and FMT-292 to FMT-297.
 
 | # | Belongs to | Sentence |
 |---|---|---|
@@ -229,9 +229,9 @@ its text is FMT-250 to FMT-265.
 | G2 | FMT-228 | A name page has behind its references: a count i32 and that many largest keys i64; a count and (index i32, next page key i64); a count and heights u8; a count and (length i32, bitmap of the live keys) |
 | G3 | FMT-228 | A path summary page has a count and largest keys i64, and a count and heights u8. A page of node identifiers has one largest key i64 and one height u8, 1 when its child is a record page |
 | G4 | FMT-107 | The payload of a root copy goes through the byte handlers like a page |
-| G5 (in FMT-262) | FMT-216 | A record with a value on an overflow page is stored whole there, and once more in its page without the value |
+| G5 (in FMT-294) | FMT-216 | A record with a value on an overflow page is stored whole there, and once more in its page without the value |
 | G6 (in FMT-258) | number region | Where a column spans 2^56 or more, its codes are the 64-bit values themselves and not distances (width 57 and above) |
-| G7 (in FMT-263) | record kinds | The byte in front of a stored text is 1 when it is compressed: with the symbol table of the page in JSON, with zlib in XML |
+| G7 (in FMT-295) | record kinds | The byte in front of a stored text is 1 when it is compressed: with the symbol table of the page in JSON, with zlib in XML |
 | G8 | node history | The list of a node that was removed stays, and a change of its links alone adds no entry |
 | G9 (in FMT-257) | FMT-403, first row of the table | … or a region of a record page that repeats what the records hold: no bit |
 | G10 | FMT-101 | A crash can leave files `*.tmp<n>` in `update-operations/`; they are not part of the resource |
@@ -241,7 +241,7 @@ its text is FMT-250 to FMT-265.
 
 ## Where the bytes and the writer differed
 
-FMT-250 to FMT-265 were taken from the bytes and from my reader first and compared with the Java writer
+FMT-250 to FMT-259 and FMT-292 to FMT-297 were taken from the bytes and from my reader first and compared with the Java writer
 afterwards. The two sources differed here. "Reader" is `tools/format-reader/` as round 1 left it.
 
 | # | Place | The bytes and my reader said | The writer says | Which one the text follows |
@@ -256,8 +256,8 @@ afterwards. The two sources differed here. "Reader" is `tools/format-reader/` as
 | D8 | FMT-256, exceptions of the widths of values and names | refused | the engine's reader takes them; its writer never makes one | the engine's reader; the note says so |
 | D9 | FMT-252, a chunk without bytes | the checksum of no bytes | 0 | the writer |
 | D10 | FMT-257, region kinds 2, 3, 6, 7 | never seen | declared, never written | both: assigned, without content |
-| D11 | FMT-263, `children` | always there | there and 0 when the resource does not count them; in the raw form of FMT-264 it has no bytes then, but for kinds 52 and 53 | the writer; the members without counts agree |
-| D12 | FMT-264, hash and children | one order for all forms | the raw form has `children` before `hash` in kinds 1, 24 and 25 and after it in kinds 52 and 53 | the writer; none of these is raw in the corpus |
+| D11 | FMT-295, `children` | always there | there and 0 when the resource does not count them; in the raw form of FMT-296 it has no bytes then, but for kinds 52 and 53 | the writer; the members without counts agree |
+| D12 | FMT-296, hash and children | one order for all forms | the raw form has `children` before `hash` in kinds 1, 24 and 25 and after it in kinds 52 and 53 | the writer; none of these is raw in the corpus |
 | D13 | FMT-259, encodings 0 and 1, size of a dictionary | taken as it is | a negative size would mean a global dictionary that these encodings cannot name. The engine refuses such a text when it is read | refused |
 | D14 | FMT-256, place of a value | a record with an exception for its place was not counted under its tag | it counts | the writer |
 
@@ -267,7 +267,7 @@ on all members with every one of them. Neither source alone would have shown the
 
 ## The text alone
 
-FMT-250 to FMT-265 were given to an author who saw nothing but this text and the requirements it refers to: no
+FMT-250 to FMT-259 and FMT-292 to FMT-297 were given to an author who saw nothing but this text and the requirements it refers to: no
 Java code, no `tools/format-reader/`, no other document. The author wrote a second decoder from it,
 [`tools/record-page-decoder/`](../tools/record-page-decoder/README.md), and first a list of questions. Every
 question counts as a gap of the text. After the repair the author read the new text again and changed the decoder where the
@@ -281,11 +281,11 @@ text now decides something.
 | # | Place | What was wrong | Now |
 |---|---|---|---|
 | E1 | FMT-216, end of an LZ77 frame | the text did not name the empty token `00` behind a match that ends the frame; read to the letter it refuses 2,001 pages | written down, a reader takes both |
-| E2 | FMT-261, region 11, bounds | exact in the text; one f64 further out for a tag with a decimal (632 of 712 tags) | written down |
+| E2 | FMT-293, region 11, bounds | exact in the text; one f64 further out for a tag with a decimal (632 of 712 tags) | written down |
 | E3 | FMT-251, revision of a page | "the revision that wrote the page"; 1,185 first images of a page are one lower than their records | the meaning corrected, and what a reader must not do with it |
 | E4 | FMT-256, types | "the first byte of the field"; it is 0 for a true boolean, and the derived form expects 0 for every text | written down for each form |
-| E5 | FMT-263, *absent* | `uri` is 0 and not -1 in kinds 2 and 7, `previous` is 0 in the document records, `last` can be none beside a `first` | the column corrected |
-| E6 | FMT-265, kinds 41 to 45 | nothing said how a value is found from its id or its id from the value, and that two hash functions are used | both ways described |
+| E5 | FMT-295, *absent* | `uri` is 0 and not -1 in kinds 2 and 7, `previous` is 0 in the document records, `last` can be none beside a `first` | the column corrected |
+| E6 | FMT-297, kinds 41 to 45 | nothing said how a value is found from its id or its id from the value, and that two hash functions are used | both ways described |
 | E7 | `tools/format-reader/`, key column of form 4 | from -1 on it counts up; the reader took every key for "none". No document shows it, because reading one follows the first children and right siblings only | repaired with a test; found by comparing the fields |
 
 **The questions.** The author asked 93: 70 before looking at a page (A), 13 with the pages (B), 10 while writing images by hand (C).
@@ -302,12 +302,12 @@ text now decides something.
 | A27 to A32, B4, B5, C2, C3 | tag of a slot without a path, distance of an exception, types and widths, how the field is put together | FMT-256 |
 | A33, A34 | codec of an unknown region, two decoded lengths | FMT-257 |
 | A35 to A39 | order of the tags, width of a lane | FMT-258 |
-| A40 to A44, C4, C5 | tag of an array, sizes of dictionaries of times, ids of a global dictionary, calendar | FMT-259, FMT-265 |
-| A45 to A49, B2, B7, B8 | which texts and numbers the regions 4, 8 and 11 have, bounds, lost scale | FMT-260 to FMT-262 |
-| A50 to A54, C7 | `own` on an overflow page, its flag, remains | FMT-262 |
-| A55 to A58, B9 | *absent*, empty compressed text, other forms | FMT-263 |
-| A59 to A61, C8 | types, DeweyID and place of `children` in the raw form | FMT-264 |
-| A62 to A66, B10, B12, C9 | fields of kind 16, key 0, blocks of values | FMT-265 |
+| A40 to A44, C4, C5 | tag of an array, sizes of dictionaries of times, ids of a global dictionary, calendar | FMT-259, FMT-297 |
+| A45 to A49, B2, B7, B8 | which texts and numbers the regions 4, 8 and 11 have, bounds, lost scale | FMT-292 to FMT-294 |
+| A50 to A54, C7 | `own` on an overflow page, its flag, remains | FMT-294 |
+| A55 to A58, B9 | *absent*, empty compressed text, other forms | FMT-295 |
+| A59 to A61, C8 | types, DeweyID and place of `children` in the raw form | FMT-296 |
+| A62 to A66, B10, B12, C9 | fields of kind 16, key 0, blocks of values | FMT-297 |
 | A12, A67 | LZ4 block, RoaringBitmap: public formats without a reference | with S4 and S3 |
 | A68 | kind 35 stands on no record page | FMT-241 has it |
 | A69, C10, A70, B3, B11 | the task or a confirmation; B3 is E3 | — |
@@ -317,7 +317,7 @@ new text and the pages, or two requirements, contradicted each other (bounds of 
 a sorted load, the unknown codec, the hash forms in FMT-403, the raw kinds), one sentence without a meaning, one in the
 wrong place, and the way through the ordered prefix of a dictionary, which was missing. After the third reading none of these was
 open; it asked three small ones (which arrays a reader can check, what kinds 42, 45 and 60 count, the count in the root of
-a path summary against FMT-501), and they are answered in FMT-259, FMT-265 and FMT-501.
+a path summary against FMT-501), and they are answered in FMT-259, FMT-297 and FMT-501.
 
 **The decoder by itself.** It maps all 7,418 ids of the dictionaries in the members to their values, and back: 1,215
 by the hash tree and 6,203 by the ordered prefix. 2,625 checks on images written by hand cover forms that no member has, and
@@ -572,13 +572,13 @@ with `RecordPageTemplatesConformanceTest`.
 **What the checksum does and does not do.** It is computed over the stored bytes at every read from the store, before the decode, and
 is on by default. It proves that the bytes are the written ones. It cannot see a length that was wrong when the page was written. As the check stays at
 the read, no wrong length is read without a message. The counts inside the bitmaps of live keys of a name page were an exception, as they belonged to
-the format of a library; with the candidate of S3 they are checked like the others (FMT-270).
+the format of a library; with S3 they are checked like the others (FMT-291).
 
 ## S4 to S6, the text
 
-[FMT-266](../spec/FMT-disk-format.md#fmt-266--byte-handlers-order-deflate-and-lz4) says what `deflate` and `lz4` store and what the
-order of the list means, [FMT-267](../spec/FMT-disk-format.md#fmt-267--the-encrypted-stream) the encrypted stream and its key file, and
-[FMT-268](../spec/FMT-disk-format.md#fmt-268--assigned-numbers) lists every page kind, record kind, index type and slot of the
+[FMT-298](../spec/FMT-disk-format.md#fmt-298--byte-handlers-order-deflate-and-lz4) says what `deflate` and `lz4` store and what the
+order of the list means, [FMT-299](../spec/FMT-disk-format.md#fmt-299--the-encrypted-stream) the encrypted stream and its key file, and
+[FMT-300](../spec/FMT-disk-format.md#fmt-300--assigned-numbers) lists every page kind, record kind, index type and slot of the
 revision root with the free numbers. No byte and no product code changed.
 
 **Report and reader were wrong about the order.** Round 1 said that the order of the list is the order of writing. The

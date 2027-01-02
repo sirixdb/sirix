@@ -554,7 +554,7 @@ final class HOTBulkBuilderTest {
    * hold many more lists than one with two bytes for each key, and each commit would write them all.
    */
   @Test
-  @Verifies("FMT-269")
+  @Verifies("FMT-290")
   @DisplayName("a loaded leaf has no more long lists than with two bytes for each key")
   void aLeafHasNoMoreLongListsThanWithTwoBytesForEachKey() {
     for (final int keysOfAList : new int[] {65, 300, 1_500, 4_000, 8_000, 60_000}) {
@@ -602,7 +602,7 @@ final class HOTBulkBuilderTest {
   }
 
   @Test
-  @Verifies("FMT-269")
+  @Verifies("FMT-290")
   @DisplayName("long lists that count exactly a leaf share it, and one key more needs a second leaf")
   void listsThatCountExactlyALeafShareIt() {
     for (int more = 0; more < 2; more++) {
@@ -624,7 +624,7 @@ final class HOTBulkBuilderTest {
   }
 
   @Test
-  @Verifies("FMT-269")
+  @Verifies("FMT-290")
   @DisplayName("leaves of long lists hang on one indirect page as long as it has room")
   void leavesOfLongListsHangOnOneIndirectPage() {
     final HOTBulkBuilder.BuildResult result = build(IndexType.CAS, listOf(4_000), 256);

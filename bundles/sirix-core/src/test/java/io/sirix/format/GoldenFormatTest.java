@@ -200,7 +200,7 @@ public final class GoldenFormatTest {
 
   @Test
   public void longPostingListsArePinned() {
-    // FMT-269: 65 odd ordinals from 1 on and then 1,000, and FMT-270: the keys of the live names 1, 100 and 2^40.
+    // FMT-290: 65 odd ordinals from 1 on and then 1,000, and FMT-291: the keys of the live names 1, 100 and 2^40.
     final NodeReferences references = new NodeReferences();
     for (long ordinal = 1; ordinal < 1 + 2 * 65; ordinal += 2) {
       references.addNodeKey(ordinal);

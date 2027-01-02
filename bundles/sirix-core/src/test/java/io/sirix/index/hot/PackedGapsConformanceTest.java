@@ -21,8 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-269: the bytes of a long posting list, its limits and its refusals. */
-@Verifies("FMT-269")
+/** FMT-290: the bytes of a long posting list, its limits and its refusals. */
+@Verifies("FMT-290")
 final class PackedGapsConformanceTest {
 
   private static final HexFormat HEX = HexFormat.of();
@@ -56,7 +56,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: the pinned bytes of packed gaps, with blocks that this writer would not cut")
+  @DisplayName("FMT-290: the pinned bytes of packed gaps, with blocks that this writer would not cut")
   void readsThePinnedBytes() {
     final byte[] list = HEX.parseHex(PINNED);
     assertArrayEquals(PINNED_KEYS, read(list));
@@ -74,20 +74,20 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: the writer stores 65 ordinals with one gap in 12 bytes")
+  @DisplayName("FMT-290: the writer stores 65 ordinals with one gap in 12 bytes")
   void writesThePinnedBytes() {
     assertEquals("01" + "4000" + "c000" + "00000400" + "400003", HEX.formatHex(stored(every(3, 65))));
   }
 
   @Test
-  @DisplayName("FMT-269: a second block begins after 128 ordinals")
+  @DisplayName("FMT-290: a second block begins after 128 ordinals")
   void writerFillsBlocksOf128() {
     assertEquals("01" + "8000" + "8000" + "00000800" + "80000b00" + "7f0001" + "000000",
         HEX.formatHex(stored(every(1, 129))));
   }
 
   @Test
-  @DisplayName("FMT-269: the bitmap where packed gaps are longer")
+  @DisplayName("FMT-290: the bitmap where packed gaps are longer")
   void writesABitmap() {
     // Gaps of 1 and 200 in turn cost a byte each; only all 65,536 gaps together pass the bitmap, so they are mixed.
     final char[] keys = new char[40_000];
@@ -111,7 +111,7 @@ final class PackedGapsConformanceTest {
     assertEquals(keys[keys.length - 1], PackedGaps.last(list, 0, list.length));
   }
 
-  @ParameterizedTest(name = "FMT-269: {1} ordinals with a gap of {0}")
+  @ParameterizedTest(name = "FMT-290: {1} ordinals with a gap of {0}")
   @CsvSource({"1, 1", "1, 65", "1, 1000", "1, 65536", "2, 32768", "15, 4369", "65535, 2", "1009, 65", "127, 300", "128, 300",
       "16383, 4", "16384, 4"})
   void limitsAreStoredAndRead(final int gap, final int count) {
@@ -124,7 +124,7 @@ final class PackedGapsConformanceTest {
     PackedGaps.requireWhole(list, 0, list.length, new char[PackedGaps.MAX_BLOCK]);
   }
 
-  @ParameterizedTest(name = "FMT-269: the buffer for {0} ordinals has room for the widest gaps, and no more than that")
+  @ParameterizedTest(name = "FMT-290: the buffer for {0} ordinals has room for the widest gaps, and no more than that")
   @ValueSource(ints = {1, 65, 127, 128, 129, 1_000, 65_536})
   void theBufferHasTheSizeOfTheWidestGaps(final int count) {
     final int blocks = (count + 127) / 128;
@@ -141,7 +141,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a long list counts two bytes for each ordinal and 59 more, but not more than 8,195")
+  @DisplayName("FMT-290: a long list counts two bytes for each ordinal and 59 more, but not more than 8,195")
   void countsTwoBytesForEachOrdinal() {
     for (final int count : new int[] {65, 99, 128, 255, 256, 257, 400, 1_000, 4_067, 4_068, 4_069, 65_536}) {
       final byte[] list = stored(every(1, count));
@@ -164,7 +164,7 @@ final class PackedGapsConformanceTest {
   }
 
   /** Where a part of {@link #PINNED} is damaged, and the byte that is put there. */
-  @ParameterizedTest(name = "FMT-269: refuse byte {0} = {1}: {2}")
+  @ParameterizedTest(name = "FMT-290: refuse byte {0} = {1}: {2}")
   @CsvSource({"0, 3, an unknown tag", "0, 0, the tag of a plain posting", "1, 5, a count below the ordinals",
       "1, 7, a count above the ordinals", "2, 1, a count far above the ordinals", "3, 254, another last ordinal",
       "7, 0, no block", "7, 13, a distance that is no multiple of an entry", "7, 8, a directory that is too short",
@@ -181,7 +181,7 @@ final class PackedGapsConformanceTest {
     assertRefused(list, what);
   }
 
-  @ParameterizedTest(name = "FMT-269: a count refuses byte {0} = {1}")
+  @ParameterizedTest(name = "FMT-290: a count refuses byte {0} = {1}")
   @CsvSource({"0, 3", "7, 0", "7, 13", "7, 16", "7, 32", "15, 8", "15, 24", "15, 25", "1, 7"})
   void aCountRefusesADamagedHead(final int at, final int value) {
     final byte[] list = HEX.parseHex(PINNED);
@@ -189,7 +189,7 @@ final class PackedGapsConformanceTest {
     assertThrows(IllegalArgumentException.class, () -> PackedGaps.size(list, list.length));
   }
 
-  @ParameterizedTest(name = "FMT-269: a least gap of {0} bytes with a zero behind them is refused")
+  @ParameterizedTest(name = "FMT-290: a least gap of {0} bytes with a zero behind them is refused")
   @CsvSource({"1, 01030005010000080000010c000100af00010005", "2, 01020000400000080000400c000100aff0000000"})
   void aLeastGapHasItsShortestForm(final int bytes, final String list) {
     // All other fields agree with the gap that the bytes without the zero would say.
@@ -197,7 +197,7 @@ final class PackedGapsConformanceTest {
   }
 
   /** What a message has to name. The bytes are those of {@link #PINNED}. */
-  @ParameterizedTest(name = "FMT-269: the refusal of byte {0} = {1} says: {2}")
+  @ParameterizedTest(name = "FMT-290: the refusal of byte {0} = {1} says: {2}")
   @CsvSource({"11, 17, 'the directory contradicts block 1'", "15, 24, 'the directory contradicts block 2'",
       "18, 17, 'a block of 3 gaps with width 17'", "4, 1, 'its blocks hold 7 keys up to 65535 in 29 bytes'",
       "0, 9, 'a head of 29 bytes'", "7, 13, 'a directory of 13 bytes in 29'"})
@@ -226,7 +226,7 @@ final class PackedGapsConformanceTest {
   }
 
   /** The blocks of {@link #PINNED} begin 12, 16 and 19 bytes behind the start of the directory; it ends at 24. */
-  @ParameterizedTest(name = "FMT-269: a change of {2} refuses byte {0} = {1}: {3}")
+  @ParameterizedTest(name = "FMT-290: a change of {2} refuses byte {0} = {1}: {3}")
   @CsvSource({"11, 17, 1001, a block of 0 gaps of at least 1 with width 0 ends behind it", "11, 12, 1001, blocks from 12 to 12",
       "15, 25, 65534, blocks from 12 to 25", "15, 24, 65534, a block begins 0 bytes before the end",
       "18, 17, 1, a block of 3 gaps with width 17", "11, 17, 1, the directory contradicts block 1"})
@@ -236,7 +236,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: refusals name places from the start of a list, wherever it lies")
+  @DisplayName("FMT-290: refusals name places from the start of a list, wherever it lies")
   void placesAreThoseOfTheList() {
     final byte[] behind = Arrays.copyOf(HEX.parseHex(PINNED), 30);
     assertEquals("Malformed list of packed gaps: 1 bytes behind its last block",
@@ -254,14 +254,14 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a zero byte behind a least gap is refused although the next block goes on as if it were packed bits")
+  @DisplayName("FMT-290: a zero byte behind a least gap is refused although the next block goes on as if it were packed bits")
   void aZeroBehindALeastGapIsRefusedWhateverFollows() {
     // 0, 47 and 1,000, 1,005: the block of the first two would end with the zero byte.
     assertRefused(HEX.parseHex("01" + "0300" + "ed03" + "00000800" + "e8030c00" + "0101af00" + "010005"), "47 in two bytes");
   }
 
   @Test
-  @DisplayName("FMT-269: a block that is packed again after its first change gets the others as well")
+  @DisplayName("FMT-290: a block that is packed again after its first change gets the others as well")
   void aBlockIsPackedAgainInTheMiddleOfItsChanges() {
     // Gaps of 2 and 3 have width 1. Without 2, the first gap is 4, and 3 is the only key that could still fit in front.
     final char[] keys = new char[70];
@@ -279,7 +279,7 @@ final class PackedGapsConformanceTest {
   }
 
   /** Of ordinals with these gaps, the block that stays when one is removed: its width and its least gap. */
-  @ParameterizedTest(name = "FMT-269: a block keeps width {2} and least gap {3} without ordinal {1}")
+  @ParameterizedTest(name = "FMT-290: a block keeps width {2} and least gap {3} without ordinal {1}")
   @CsvSource({"'2,3', -1, 1, 2, 2", "'1,7,2,8,3', 1, 3, 1, 6"})
   void aBlockKeepsItsWidthWhereTheNewGapsFit(final String gaps, final int removed, final int width, final int least,
       final int others) {
@@ -309,7 +309,7 @@ final class PackedGapsConformanceTest {
     assertEquals(least, target[11]);
   }
 
-  @ParameterizedTest(name = "FMT-269: a list of {0} ordinals is long until one is removed")
+  @ParameterizedTest(name = "FMT-290: a list of {0} ordinals is long until one is removed")
   @ValueSource(ints = {1, 2})
   void aListOfTheShortestLengthIsNoLongerOne(final int form) {
     final char[] keys = new char[65];
@@ -327,7 +327,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a bitmap with more ordinals than it says is refused before they leave their place")
+  @DisplayName("FMT-290: a bitmap with more ordinals than it says is refused before they leave their place")
   void aBitmapWithMoreOrdinalsThanItSays() {
     final byte[] list = new byte[3 + 200];
     list[0] = PackedGaps.BITMAP_FORMAT;
@@ -339,7 +339,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a first ordinal is above the last one of the block before")
+  @DisplayName("FMT-290: a first ordinal is above the last one of the block before")
   void blocksAscend() {
     final byte[] list = HEX.parseHex(PINNED);
     list[10] = 0;
@@ -352,7 +352,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a list longer than a bitmap is refused before a block is read")
+  @DisplayName("FMT-290: a list longer than a bitmap is refused before a block is read")
   void aListHasALargestLength() {
     // 129 blocks of 32 gaps of two bytes each: every part of it agrees with the others.
     final int blocks = 129;
@@ -401,7 +401,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a list that ends early and one with bytes behind it are refused")
+  @DisplayName("FMT-290: a list that ends early and one with bytes behind it are refused")
   void everyOtherLengthIsRefused() {
     final byte[] list = HEX.parseHex(PINNED);
     for (int length = 0; length < list.length; length++) {
@@ -418,7 +418,7 @@ final class PackedGapsConformanceTest {
     assertRefused(Arrays.copyOf(list, list.length + 1), "a byte behind the last block");
   }
 
-  @ParameterizedTest(name = "FMT-269: a bitmap of {0} bytes with {1} in the last one is refused")
+  @ParameterizedTest(name = "FMT-290: a bitmap of {0} bytes with {1} in the last one is refused")
   @CsvSource({"0, 2", "8192, 0", "8193, 1", "100, 0", "1, 0"})
   void aBitmapEndsWithItsLastOrdinal(final int bytes, final int last) {
     final byte[] list = new byte[3 + bytes];
@@ -449,7 +449,7 @@ final class PackedGapsConformanceTest {
     return keys;
   }
 
-  @ParameterizedTest(name = "FMT-269: a bitmap of {0} ordinals has no byte behind its last one")
+  @ParameterizedTest(name = "FMT-290: a bitmap of {0} ordinals has no byte behind its last one")
   @ValueSource(ints = {128, 129, 1_000, 1_001, 1_002, 1_003, 1_004, 1_005, 1_006, 1_007, 20_000, 46_811, 46_812})
   void aBitmapOfEveryLength(final int count) {
     final char[] keys = fiveInSeven(count);
@@ -478,7 +478,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a bitmap grows to a new last ordinal, shrinks to the one before, and passes over removals behind its end")
+  @DisplayName("FMT-290: a bitmap grows to a new last ordinal, shrinks to the one before, and passes over removals behind its end")
   void aBitmapFollowsItsLastOrdinal() {
     final char[] keys = fiveInSeven(2_000);
     final byte[] list = stored(keys);
@@ -497,7 +497,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a bitmap with fewer ordinals than bytes becomes packed gaps, one with as many stays")
+  @DisplayName("FMT-290: a bitmap with fewer ordinals than bytes becomes packed gaps, one with as many stays")
   void aThinBitmapBecomesPackedGaps() {
     final byte[] list = new byte[3 + 100];
     list[0] = PackedGaps.BITMAP_FORMAT;
@@ -517,7 +517,7 @@ final class PackedGapsConformanceTest {
         new char[PackedGaps.SCRATCH_LENGTH], 64));
   }
 
-  @ParameterizedTest(name = "FMT-269: a bitmap of 65 bits that says {0}")
+  @ParameterizedTest(name = "FMT-290: a bitmap of 65 bits that says {0}")
   @ValueSource(ints = {64, 66, 1, 65_536})
   void aBitmapHasAsManyBitsAsItSays(final int count) {
     final byte[] list = new byte[PackedGaps.MAX_LENGTH];
@@ -533,7 +533,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a test of one ordinal refuses a block that does not end in the value")
+  @DisplayName("FMT-290: a test of one ordinal refuses a block that does not end in the value")
   void aTestRefusesABlockBehindTheEnd() {
     final byte[] width = HEX.parseHex(PINNED);
     width[18] = 16;
@@ -551,7 +551,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a directory that does not ascend is refused without reading a block")
+  @DisplayName("FMT-290: a directory that does not ascend is refused without reading a block")
   void aDirectoryAscends() {
     final byte[] first = HEX.parseHex(PINNED);
     first[14] = 3; // 976, below the 1,000 of the block before
@@ -580,7 +580,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a change copies the bytes of the blocks that it does not fall into")
+  @DisplayName("FMT-290: a change copies the bytes of the blocks that it does not fall into")
   void aChangeLeavesOtherBlocks() {
     final char[] keys = every(7, 1_000);
     final byte[] before = stored(keys);
@@ -613,7 +613,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a change whose rest is short enough for a plain posting writes nothing")
+  @DisplayName("FMT-290: a change whose rest is short enough for a plain posting writes nothing")
   void aShortRestIsLeftToTheCaller() {
     final byte[] list = stored(every(3, 66));
     final char[] scratch = new char[PackedGaps.SCRATCH_LENGTH];
@@ -631,7 +631,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a comparison stops at each common ordinal, where the others end, and where a block ends")
+  @DisplayName("FMT-290: a comparison stops at each common ordinal, where the others end, and where a block ends")
   void comparesAsTheBlockIsRead() {
     final PackedGaps.Walk walk = walk(HEX.parseHex(PINNED), 0);
     final char[] others = {1, 2, 3, 7, 999, 1_000, 0};
@@ -660,7 +660,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: ordinals that were passed when the others ended are compared with those that follow")
+  @DisplayName("FMT-290: ordinals that were passed when the others ended are compared with those that follow")
   void comparesWithOthersThatFollow() {
     final PackedGaps.Walk walk = walk(stored(every(3, 100)), 0);
     final char[] others = {1, 0, 0};
@@ -680,7 +680,7 @@ final class PackedGapsConformanceTest {
     assertTrue(last.meets(others, 1));
   }
 
-  @ParameterizedTest(name = "FMT-269: a gap that leads to {0} is refused by a comparison with {1}")
+  @ParameterizedTest(name = "FMT-290: a gap that leads to {0} is refused by a comparison with {1}")
   @CsvSource({"65538, 2", "65538, 1", "65536, 9", "65538, 65535"})
   void aComparisonRefusesAnOrdinalAboveTheLimit(final int key, final int other) {
     final byte[] list = HEX.parseHex("01" + "4000" + "ffff" + "00000400" + "0110030000");
@@ -690,7 +690,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: a comparison refuses a list and a block that do not end in the value")
+  @DisplayName("FMT-290: a comparison refuses a list and a block that do not end in the value")
   void aComparisonRefusesABlockBehindTheEnd() {
     final byte[] width = HEX.parseHex(PINNED);
     width[18] = 16;
@@ -706,7 +706,7 @@ final class PackedGapsConformanceTest {
   }
 
   @Test
-  @DisplayName("FMT-269: only 01 and 02 are long lists")
+  @DisplayName("FMT-290: only 01 and 02 are long lists")
   void tags() {
     for (int tag = 0; tag < 256; tag++) {
       assertEquals(tag == 1 || tag == 2, PackedGaps.isLong((byte) tag));

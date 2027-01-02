@@ -524,7 +524,7 @@ fail-fast lookups, never ordinals.
   16 bytes)`. Publication, historical range retention and identity validation follow
   [the temporal aggregate contract](TEMPORAL_AGGREGATE_INDEX.md).
 
-- **KeyValueLeafPage** (the data page; its bytes are FMT-250 to FMT-265 of [FMT](../spec/FMT-disk-format.md#fmt-250--numbers-and-lanes-of-a-record-page)): 1024 implicit-keyed slots
+- **KeyValueLeafPage** (the data page; its bytes are FMT-250 to FMT-259 and FMT-292 to FMT-297 of [FMT](../spec/FMT-disk-format.md#fmt-250--numbers-and-lanes-of-a-record-page)): 1024 implicit-keyed slots
   (`nodeKey = recordPageKey << 10 | slot`), 160-byte header+slot-bitmap, then a
   compact directory with one big-endian `u16` per populated slot: 10 high bits encode the
   inline length (0..1023 — the field's full reach, which is also `MAX_RECORD_SIZE`; zero is legal
@@ -675,7 +675,7 @@ Framing keeps logical keys prefix-free without changing the atomic ordering or t
 VALIDTIME prefixes remain fixed at 17 bytes.
 
 A chunk of more than 64 node keys is a long list, packed gaps or a bitmap, as
-[FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists) says.
+[FMT-290](../spec/FMT-disk-format.md#fmt-290--long-posting-lists) says.
 
 For chunks below index `0x80000000`, a base payload of at least 256 bytes activates append-only changes. Where
 bytes decide, a long list counts two for each key and 59 more, whatever it takes, so this is a long list of 99 keys or more, or a

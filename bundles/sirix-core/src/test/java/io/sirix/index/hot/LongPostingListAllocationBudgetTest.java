@@ -20,12 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-269: the test for one key, the read of all keys into an array of the caller, and the fold of changes into a list
+ * FMT-290: the test for one key, the read of all keys into an array of the caller, and the fold of changes into a list
  * that lies on a page allocate nothing, whichever form the list has. Nor does a lookup that counts a chunk, compares it
  * with another and reads it.
  */
 @Isolated
-@Verifies("FMT-269")
+@Verifies("FMT-290")
 @DisplayName("Long posting lists allocate nothing")
 final class LongPostingListAllocationBudgetTest {
 

@@ -1,4 +1,4 @@
-"""Ascending numbers as packed gaps: long posting lists (FMT-269) and the keys of live names (FMT-270)."""
+"""Ascending numbers as packed gaps: long posting lists (FMT-290) and the keys of live names (FMT-291)."""
 
 from __future__ import annotations
 
