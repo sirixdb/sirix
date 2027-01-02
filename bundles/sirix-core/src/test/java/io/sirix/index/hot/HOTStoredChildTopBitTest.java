@@ -31,7 +31,8 @@ final class HOTStoredChildTopBitTest {
   /** Each value fills a leaf, as a segment of a projection does. */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  @Verifies({"FMT-309", "FMT-311"})
+  @Verifies("FMT-309")
+  @Verifies("FMT-311")
   void anInsertBesideStoredNodesGoesAnotherWayWhereOneWouldStandAboveItsParent(final VersioningType versioning) {
     try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), IndexType.PROJECTION, versioning)) {
       trie.play("01ae/40000 00e8/40000 01e7/40000 00d7/40000 0132/40000 0094/40000");
