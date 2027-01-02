@@ -2412,16 +2412,14 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueRet
 indexes = [209]
 description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
 kind = "equivalent"
-checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
-justification = """TXN-313: this return is reached only after storeEntry took the same entry into a first copy of the
-same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy
-(tryLogRouteAndCopy is false). dropLeafCopy has put the fragment chain of the reference back, so ownLeaf
-resolves the same stored fragments again. They are immutable, they are combined by the same method, and a
-leaf that is not in the log enters the cache only from them, so the second copy has the same entries, the
-same prefix and the same live bytes. Whether storeEntry succeeds depends on these alone: it packs a leaf
-before it refuses one. findEntry therefore finds the same place, the posting union decided on the stored
-leaf still holds, and storeEntry returns true again. The mutant keeps that call and replaces only its
-result by true. No result, error, stored page or cost differs."""
+checked_at = "ffafe62c600527938bcb95ef5731bc33ceaa36e2"
+justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
+same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
+The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
+has the same entries, prefix and free space, and storeEntry with the same key and value, at the place a search
+of that leaf finds, succeeds again: the
+original returns true in every case. The mutant keeps the call and replaces only its result by true. No
+result, error, stored page or cost differs."""
 
 # FMT-601 to FMT-604: aggregate parts in narrow columns, from the lane's complete report of the core module.
 [[mutant]]
@@ -4322,7 +4320,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-core:test'.
-> There were failing tests. See the report at: file:///home/user/sirix/bundles/sirix-core/build/reports/tests/test/index.html
+> There were failing tests. See the report at: bundles/sirix-core/build/reports/tests/test/index.html
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
@@ -4396,7 +4394,7 @@ warning: [incubating] using incubating module(s): jdk.incubator.vector
 OpenJDK 64-Bit Server VM warning: Option UseCompressedClassPointers was deprecated in version 25.0 and will likely be removed in a future release.
 WARNING: Using incubator modules: jdk.incubator.vector
 WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
-WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:/root/.gradle/caches/modules-2/files-2.1/net.openhft/zero-allocation-hashing/2026.0/2447494f7842ca377b4ccdba2089a8da5c1d1b50/zero-allocation-hashing-2026.0.jar)
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (zero-allocation-hashing-2026.0.jar)
 WARNING: Please consider reporting this to the maintainers of class net.openhft.hashing.UnsafeAccess
 WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
 
@@ -4406,7 +4404,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-query:topTierAllocationBudgetTest'.
-> There were failing tests. See the report at: file:///home/user/sirix/bundles/sirix-query/build/reports/tests/test/top-tier-allocation/index.html
+> There were failing tests. See the report at: bundles/sirix-query/build/reports/tests/test/top-tier-allocation/index.html
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
@@ -4456,7 +4454,7 @@ warning: [incubating] using incubating module(s): jdk.incubator.vector
 OpenJDK 64-Bit Server VM warning: Option UseCompressedClassPointers was deprecated in version 25.0 and will likely be removed in a future release.
 WARNING: Using incubator modules: jdk.incubator.vector
 WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
-WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:/root/.gradle/caches/modules-2/files-2.1/net.openhft/zero-allocation-hashing/2026.0/2447494f7842ca377b4ccdba2089a8da5c1d1b50/zero-allocation-hashing-2026.0.jar)
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (zero-allocation-hashing-2026.0.jar)
 WARNING: Please consider reporting this to the maintainers of class net.openhft.hashing.UnsafeAccess
 WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
 
@@ -4466,7 +4464,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-query:topTierAllocationBudgetTest'.
-> There were failing tests. See the report at: file:///home/user/sirix/bundles/sirix-query/build/reports/tests/test/top-tier-allocation/index.html
+> There were failing tests. See the report at: bundles/sirix-query/build/reports/tests/test/top-tier-allocation/index.html
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
@@ -6529,3 +6527,115 @@ The single input is sourceHeight == 1 with a child whose page is not in memory: 
 tallest < 0, which is false because tallest starts at 0 and only grows, so neither program refuses and both
 return tallest. HOTInsertCheckBoundsTest.theTallestChildIsKnownWithoutAPageWhereNoPageCanChangeIt asks
 that input."""
+
+# FMT-311, continued. Identities from the reports of run 53233188844 on ffafe62c60 (parts 25 to 28 and 35 of 116).
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "strandDischargeSplitIntegrate"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;[B[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [153]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "ffafe62c600527938bcb95ef5731bc33ceaa36e2"
+justification = """FMT-311 clause 3. The mutated value is the argument `deepest` of ensurePathChildrenLoaded:
+pathDepth + 1 instead of pathDepth - 1. That method starts at min(deepest, privateDepth - 1). The statement
+before it in this method is privatizeRoute(navResult, pathDepth), after which privateDepth is pathDepth: a
+route has at most pathDepth private nodes (LeafNavigationResult.privateDepth; privatizeRoute never counts
+beyond them). So the minimum is pathDepth - 1 in both programs, and the same nodes are asked and the same
+children loaded. Results, errors, page loads and allocation are equal; one constant differs. The same
+argument as for the call in splitLeafAndDischargeOverflow."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "ensurePathChildrenLoaded"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I)Lio/sirix/index/hot/AbstractHOTIndexWriter$ChildPageGuards;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [13]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "ffafe62c600527938bcb95ef5731bc33ceaa36e2"
+justification = """FMT-311 clause 3. The loop starts at min(deepest, privateDepth - 1), and the mutant at
+min(deepest, privateDepth + 1). They differ only if deepest is at least privateDepth, a node the writer has no
+copy of. No caller asks for one; there are seven. splitLeafAndDischargeOverflow and
+strandDischargeSplitIntegrate pass pathDepth - 1 for a route which is private as a whole (mergeIntoStoredLeaf
+answers false only after privatizeRoute(route, pathDepth), a leaf in the log has its whole route in the log,
+and strandDischargeSplitIntegrate calls privatizeRoute itself). tryBranchIncremental begins with
+privatizeRoute(navResult, insertDepth + 1) and passes insertDepth - 1, insertDepth (as childDepth - 1) and,
+where the affected entry is the leaf, pathDepth - 1, which is insertDepth there. branchSplitFullNode and
+branchFullNodeAtExistingBit pass their insertDepth and are called from tryBranchIncremental only, with its
+insertDepth or, after privatizeRoute(navResult, insertDepth + 2), with insertDepth + 1. privateDepth does not
+fall during an insert. So deepest is at most privateDepth - 1 at every call, both minima are deepest, and
+the same nodes are asked and the same children loaded."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "requireUntouchedChildrenKept"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;Lio/sirix/page/PageReference;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [66]
+description = "removed call to io/sirix/index/hot/AbstractHOTIndexWriter::markTransactionRollbackOnly"
+kind = "equivalent"
+checked_at = "ffafe62c600527938bcb95ef5731bc33ceaa36e2"
+justification = """FMT-311 clause 4. The removed call marks the transaction for rollback with a failure of the
+comparison itself, which is thrown on in the next statement. The method has one caller, registerFreshSubtree,
+which has no handler of its own. It is called at 21 places, each after a publication. At 20 of them the
+handler of the surrounding try catches RuntimeException and Error and marks the transaction with the caught
+failure as its first statement (16 under a flag which was set before the call, 4 without a condition); the
+last is reached through propagateStructuralSpliceUpSpine only, which does the same without a condition.
+Between the two marks only the scratch
+space of the comparison is cleared and page guards are released; the cause is read at the start of a put, a
+removal or a commit, none of which runs there. NodeStorageEngineWriter.markTransactionRollbackOnly keeps the
+first cause, which is the same object in both programs. So the transaction ends with the same failure, and
+the put throws the same one. HOTInsertCheckBoundsTest.aFailureOfTheComparisonItselfEndsTheTransactionAndKeepsNoPage
+asks exactly this and passes against the mutant for that reason."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "requireUntouchedChildrenKept"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;Lio/sirix/page/PageReference;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [155]
+description = "removed call to io/sirix/index/hot/AbstractHOTIndexWriter::markTransactionRollbackOnly"
+kind = "equivalent"
+checked_at = "ffafe62c600527938bcb95ef5731bc33ceaa36e2"
+justification = """FMT-311 clause 4. The removed call marks the transaction for rollback with the refusal of a
+part which did not keep what the insert did not change; the refusal is thrown in the next statement. As for
+the mark of a failure of the comparison in the same method: registerFreshSubtree is the only caller and has
+no handler; at each of the 21 places which call it the handler that catches the refusal marks the
+transaction with it as its first statement (16 under a flag set before the call, 4 without a condition, one
+in propagateStructuralSpliceUpSpine). Nothing between the two marks reads the cause, and
+NodeStorageEngineWriter.markTransactionRollbackOnly keeps the first cause, the same object in both programs.
+The refusal, its counter, its log line and the end of the transaction are equal; the tests of
+HOTInsertConservationTest and HOTInsertDamagedPartTest ask the commit after a refusal for this cause."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "madeNodesMalformed"
+descriptor = "(Lio/sirix/page/interfaces/Page;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [50]
+description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::madeNodesMalformed"
+kind = "equivalent"
+checked_at = "ffafe62c600527938bcb95ef5731bc33ceaa36e2"
+justification = """FMT-311 clause 1. The mutated instruction is the return of `return true` inside the try
+block whose finally clears edgeKeysMustRoute. javac stores the constant in a local, runs the finally and
+returns the local (iconst_1, istore, the putfield of the finally, iload, ireturn), so PIT does not see that
+the returned value is the constant true and replaces it with true. Both programs return true at this
+instruction after the same statements; the return of false at the same place is a different mutant and is
+killed."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "partingBit"
+descriptor = "([III)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [25]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ffafe62c600527938bcb95ef5731bc33ceaa36e2"
+justification = """FMT-311 clause 1.4. The comparison is column < count, and the mutant asks column <= count. They
+differ only for column == count. column is count - 32 + Integer.numberOfLeadingZeros(difference), which is
+count only if the number of leading zeros is 32, that is, if difference is 0; the method has returned -1 for
+a difference of 0 in its first statement. So no input reaches the value at which the two differ, and the
+same comparisons are executed."""

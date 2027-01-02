@@ -4572,11 +4572,7 @@ public enum PageKind {
             if (stringValueScratch == null) {
               stringValueScratch = STRING_REGION_VALUE_SCRATCH.get();
             }
-            int storedText = page.copyStoredText(slot, stringValueScratch);
-            while (storedText >> 1 > stringValueScratch.length) {
-              stringValueScratch = growStringRegionValueScratch(stringValueScratch, storedText >> 1);
-              storedText = page.copyStoredText(slot, stringValueScratch);
-            }
+            final int storedText = page.copyStoredText(slot, stringValueScratch);
             final int valueLength = storedText >> 1;
             final boolean valueCompressed = (storedText & 1) != 0;
             if (valueLength >= 0) {
@@ -7549,21 +7545,11 @@ public enum PageKind {
 
   /**
    * Reusable destination for copying fused stored-string payloads out of native page memory. Its
-   * contents are borrowed only until both candidate StringRegion encoders return synchronously.
+   * contents are borrowed only until both candidate StringRegion encoders return synchronously. A text
+   * in a record is shorter than the record, so each fits.
    */
-  private static final ThreadLocal<byte[]> STRING_REGION_VALUE_SCRATCH = ThreadLocal.withInitial(() -> new byte[1024]);
-
-  /** Grow the current thread's scratch geometrically without copying dead contents. */
-  private static byte[] growStringRegionValueScratch(final byte[] current, final int required) {
-    if (required <= current.length) {
-      return current;
-    }
-    final long doubled = Math.max(1L, (long) current.length << 1);
-    final int capacity = (int) Math.min((long) Integer.MAX_VALUE, Math.max((long) required, doubled));
-    final byte[] grown = new byte[capacity];
-    STRING_REGION_VALUE_SCRATCH.set(grown);
-    return grown;
-  }
+  private static final ThreadLocal<byte[]> STRING_REGION_VALUE_SCRATCH =
+      ThreadLocal.withInitial(() -> new byte[PageConstants.MAX_RECORD_SIZE]);
 
   // ==================== Offset-table dedup scratch ====================
 

@@ -75,9 +75,13 @@ The second round of repairs, on `38159d7d4`:
 | `819e50698` | `claude/sirix-format-validation-jk2htk`, `0fd5d29b22` | Case 18: a background commit that goes on in the moment in which a waiting call gives it up is not given up (TXN-707). The model of the pipeline has finer steps |
 | `1fb981c79` | the same branch, `19af04758a` | Case 19: an XML projection index follows everything directly inside a field. Case 20: a move waits for the commit before, if a sorted view needs it (TXN-914, TXN-703) |
 | `7d2490ec3` and the commit behind it | the same branch, `b09411b551` | Case 21, an XML rename under a projection index: the tests. The repair was here already (`6dbdbc2d8`) |
+| `3f82d64d0` and, its counts and a test, `4004c9231` | the same branch, `698ed6821`, `dc5c419af` | Cases 22 and 23: the cursor of a writer never reads memory that its page has given back or that the flush writes over (TXN-924) |
+| `7288c4e21`, `0cf2a9c3e` | the same branch, `00cbb028d`, `46467fe5a` | Cases 24 and 26: in a resource without a path summary the scan answers a path through an array, also beside a name index (QRY-940) |
+| `eba9f3629`, `70b6204d7` | the same branch, `eadbf3bb8`, `f4154b85c` | Case 25: an index that cannot be created leaves no definition in the catalogue (TXN-912) |
+| `49254514a`, `16ea081e1` | `main` at `c4f6733d7` (#1740) | The 1.0 format. The first merge brings its last head `25f4ecdbf` with its history and changes one product file, `AbstractHOTIndexWriter`: the text of a refusal starts in a buffer of a fixed size. The second records the squash, whose tree is the same |
 
 Of the branch of the search these stay out, because they are no repair: the search programs in the two packages `losssearch` with `recorder.c`, and the numbers of its second search
-(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). The search ended at `cb6c9d2da4` without a further finding in its last hour. All 21 cases of its list are repaired here; a third search goes on there. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
+(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). All 26 cases of its list are repaired here; the search goes on there. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
 (TXN-701 there, with `TransactionIntentLogOpenPageTest` and its write-up) stays out. The empty "turn ended" commits are not in the history.
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
@@ -333,6 +337,73 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
   a volatile read is a plain load either way.
 - Forces, channel calls and written bytes of every commit are the same. In the row with the maintenance the base writes 72,256 or 72,704 bytes from one process to the next, and the joined code 72,656 or 72,960.
 
+### The whole branch against `main` at `c4f6733d7`
+
+The code of `99629bf89`, one process for each side and storage, the smallest of the runs in it; `FILE_CHANNEL`. `MEMORY_MAPPED` has the same differences within 0.3 points but for the maintenance of a derived index, whose threads
+make it differ from itself by more.
+
+| Operation | Bytecodes | Difference | Allocations | Forces | Channel writes | Channel reads | Bytes written |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1000 ordinary inserts | 8,842,976 → 8,947,588 | **+1.18 %** | 3,029 | 0 | 0 | 0 | 0 |
+| commit of 1 records | 6,546,167 → 6,544,648 | −0.02 % | 1,002 → 1,007 | 4 | 12 | 38 | 21,984 → 21,968 |
+| commit of 200 records | 12,493,687 → 12,439,094 | −0.44 % | 12,172 → 12,177 | 4 | 12 | 38 | 22,352 → 22,128 |
+| commit of 20000 records | 797,039,001 → 793,402,786 | −0.46 % | 1,217,473 → 1,217,477 | 4 | 12 | 63 | 40,992 → 40,528 |
+| commit of 1000 records with background flushes, times 1 | 45,398,543 → 45,013,248 | −0.85 % | 60,019 → 60,023 | 4 | 12 | 45 | 31,392 → 30,528 |
+| commit of 1000 records with background flushes, times 5 | 205,517,805 → 202,793,989 | −1.33 % | 302,372 → 302,160 | 4 | 20 | 49 | 42,304 → 36,576 |
+| open and close a storage reader | 3,212 → 3,213 | +0.03 % | 31 → 30 | 0 | 0 | 0 | 0 |
+| open and close a node reader | 5,824 → 5,308 | −8.86 % | 41 → 39 | 0 | 0 | 0 | 0 |
+| open a node reader, cold caches | 6,315,491 → 6,049,500 | −4.21 % | 608 → 590 | 0 | 0 | 11 → 10 | 0 |
+| 1000 point reads | 1,971,860 → 1,974,188 | +0.12 % | 4,965 | 0 | 0 | 0 | 0 |
+| scan of all nodes | 227,892,088 → 206,156,626 | −9.54 % | 1,461 | 0 | 0 | 0 | 0 |
+| 1000 steps to the right sibling | 558,332 → 489,341 | −12.36 % | 15 | 0 | 0 | 0 | 0 |
+| scan of all nodes, cold caches | 751,861,199 → 653,989,221 | −13.02 % | 8,338 → 8,382 | 0 | 0 | 367 → 366 | 0 |
+| commit of 200 changes, maintainer paused | 19,871,855 → 19,836,670 | −0.18 % | 8,957 → 8,904 | 4 | 12 | 70 | 45,128 → 44,794 |
+| maintenance of that commit | 1,643,700 → 1,637,287 | −0.39 % | 5,179 → 5,184 | 4 | 12 | 51 → 53 | 24,944 → 24,624 |
+| commit of 200 changes and its maintenance | 22,589,776 → 22,549,577 | −0.18 % | 14,704 → 14,655 | 8 | 24 | 127 → 126 | 74,158 → 72,656 |
+| read through the aggregate | 217,740 → 211,822 | −2.72 % | 732 → 727 | 0 | 0 | 5 | 0 |
+| read through the aggregate, cold caches | 391,198 → 384,469 | −1.72 % | 989 | 0 | 0 | 25 | 0 |
+| 1000 inserts of an object with two members | 31,086,812 → 31,967,761 | **+2.83 %** | 9,058 | 0 | 0 | 0 | 0 |
+| 1000 renames of a member | 13,279,035 → 13,864,756 | **+4.41 %** | 12,516 → 11,516 | 0 | 0 | 0 | 0 |
+| 1000 changes of a number | 1,991,000 → 2,044,000 | **+2.66 %** | 0 | 0 | 0 | 0 | 0 |
+| commit of 1 objects with two members | 10,761,963 → 10,760,206 | −0.02 % | 1,808 → 1,822 | 4 | 12 | 48 | 26,320 |
+| commit of 200 objects with two members | 33,414,974 → 33,294,060 | −0.36 % | 27,418 → 27,431 | 4 | 12 | 50 | 30,672 → 30,128 |
+| scan that asks each node for its hash | 86,428,360 → 80,389,964 | −6.99 % | 746 | 0 | 0 | 0 | 0 |
+| 1000 inserts of an object with two members, with hashes | 80,139,090 → 81,475,892 | **+1.67 %** | 42,058 | 0 | 0 | 0 | 0 |
+| 1000 renames of a member, with hashes | 32,745,066 → 33,798,446 | **+3.22 %** | 21,516 → 20,516 | 0 | 0 | 0 | 0 |
+| 1000 changes of a number, with hashes | 5,523,000 → 5,435,000 | −1.59 % | 0 | 0 | 0 | 0 | 0 |
+| commit of 1 objects with two members, with hashes | 10,799,280 → 10,797,080 | −0.02 % | 1,843 → 1,857 | 4 | 12 | 48 | 26,448 → 26,432 |
+| commit of 200 objects with two members, with hashes | 43,245,776 → 43,265,896 | +0.05 % | 34,020 → 34,033 | 4 | 12 | 51 | 35,328 → 34,768 |
+| scan that asks each node for its hash, with hashes | 86,428,560 → 80,323,895 | −7.06 % | 746 | 0 | 0 | 0 | 0 |
+| axis child | 2,660,017 → 2,384,742 | −10.35 % | 60 | 0 | 0 | 0 | 0 |
+| axis descendant | 10,482,931 → 8,325,009 | −20.59 % | 131 | 0 | 0 | 0 | 0 |
+| axis post-order | 23,821,227 → 18,277,846 | −23.27 % | 240 | 0 | 0 | 0 | 0 |
+| axis level-order | 10,851,336 → 8,695,552 | −19.87 % | 153 | 0 | 0 | 0 | 0 |
+| axis following | 12,074,569 → 8,868,383 | −26.55 % | 172 | 0 | 0 | 0 | 0 |
+| axis preceding | 10,184,953 → 7,891,983 | −22.51 % | 182 | 0 | 0 | 0 | 0 |
+| axis following-sibling | 1,330,042 → 1,192,404 | −10.35 % | 30 | 0 | 0 | 0 | 0 |
+| axis preceding-sibling | 1,383,711 → 1,246,154 | −9.94 % | 50 | 0 | 0 | 0 | 0 |
+| axis ancestor, 1,000 times | 6,116,000 → 5,983,043 | −2.17 % | 10,000 | 0 | 0 | 0 | 0 |
+| first 100 commits of a resource, one object each | 196,408,580 → 194,877,621 | −0.78 % | 121,153 → 122,336 | 412 | 1,200 | 4,160 → 4,162 | 2,361,924 → 2,363,252 |
+| first 1000 commits of a resource, one object each | 8,920,024,971 → 8,833,075,871 | −0.97 % | 1,401,897 → 1,415,197 | 4,124 | 12,024 | 45,798 → 45,803 | 46,196,238 → 46,163,758 |
+| XML: 1000 inserts of an element with attribute and text, with hashes | 55,201,554 → 53,444,712 | −3.18 % | 17,028 | 0 | 0 | 0 | 0 |
+| XML: 1000 renames of an element, with hashes | 36,047,994 → 35,867,629 | −0.50 % | 18,032 | 0 | 0 | 0 | 0 |
+| XML: commit of 1 elements with attribute and text, with hashes | 6,652,314 → 5,838,814 | −12.23 % | 1,301 → 1,220 | 4 | 12 | 52 → 50 | 27,600 → 27,040 |
+| XML: commit of 200 elements with attribute and text, with hashes | 18,876,390 → 17,672,074 | −6.38 % | 4,725 → 4,643 | 4 | 12 | 56 → 52 | 35,024 → 34,224 |
+| XML: 1000 inserts of an element with attribute and text | 35,225,686 → 35,593,662 | **+1.04 %** | 16,028 | 0 | 0 | 0 | 0 |
+| XML: 1000 renames of an element | 27,483,286 → 27,861,921 | **+1.38 %** | 14,032 | 0 | 0 | 0 | 0 |
+| XML: commit of 1 elements with attribute and text | 6,629,435 → 5,821,940 | −12.18 % | 1,300 → 1,219 | 4 | 12 | 52 → 50 | 27,488 → 26,928 |
+| XML: commit of 200 elements with attribute and text | 14,796,900 → 14,023,502 | −5.23 % | 4,525 → 4,443 | 4 | 12 | 56 → 52 | 30,048 → 29,264 |
+
+- **Reads** cost the same or less: a scan −9.5 %, a step to the right sibling −12.4 %, an axis −2 to −27 %, opening a node reader −8.9 %. 1,000 point reads execute 2 bytecodes more each (+0.12 %).
+- **Commits** cost the same or less, with the same forces and channel writes, and write up to 14 % fewer bytes; the first 100 commits of a resource write 0.06 % more. 1,000 ordinary commits: −0.97 %. The commits of an XML resource write five pages less if no name is new (FMT-505).
+- **Changes inside a transaction** cost 1 to 4.4 % more. Counted for each method, each of these is a repair:
+  - Every change takes the lock of the transaction, so that a timed commit cannot come in between, and asks whether the pages that wait for the commit have reached their bound (TXN-314): about 50 bytecodes for a
+    change. That is nearly all of a plain insert (+1.2 %), a change of a number (+2.7 %) and the XML rows.
+  - A member asks whether its object has the name already ([FMT-506](FORMAT_INTEGRATION.md#the-flag-of-a-repeated-member-name)), and a text or name whether it can be stored exactly (TXN-921): 300 bytecodes for an insert of an object with two
+    members (+2.8 %) and 200 for a rename (+4.4 %).
+  - A page names the cursor that stands on it (TXN-924), 8 bytecodes for each move to another page: +0.3 % of an insert and +0.3 to +0.9 % of a rename, counted against the head before that repair.
+- **Allocations** grow by at most 14 for a commit, and by 13 for each of the 1,000 commits; changes and renames allocate the same or less. Atomic calls fall in every row that reads pages, because the state of a page is read as a field.
+
 ### The second round against `38159d7d4`
 
 `FILE_CHANNEL`, two processes for each side without hashes and one with them; the smallest of their runs, on `f9c4bd1fc`. Forces, channel writes, channel reads and written pages are equal in every row. `MEMORY_MAPPED` has the same differences.
@@ -490,32 +561,16 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 
 ## What changes a stored byte against main
 
-Against `main` at `622ca44054`. 1.0 has one format: no reader for earlier bytes, no migration. Sizes of the joined format are in [its own document](FORMAT_INTEGRATION.md#bytes).
-
-**From the joined page format (#1740)**
-
-| What | Requirement | Bytes |
-|---|---|---|
-| Leaves of HOT indexes: key and value sections instead of a slot directory | FMT-210, FMT-211, FMT-233 to FMT-236 | fewer |
-| Change log: columns, flag blocks, integer lanes; slab format 5 | FMT-237 to FMT-239 | fewer |
-| Projection columns: integer forms | FMT-240 | fewer |
-| Temporal aggregates: narrow columns, slot keys, part chunks; format 6 | FMT-601 to FMT-605 | fewer |
-| Node history: a page kind of its own, with joined lists | FMT-241 to FMT-244 | fewer |
-| Child references: a compact block instead of fixed width | FMT-228 to FMT-230 | fewer |
-| Checksums for the children of HOT nodes, older fragments and overflow pages | FMT-249 | more: 8 per HOT child and, once for each stored page, 8 per older fragment |
-| Routable key bound: positions count from the leading bit; keys for the empty name and for names with U+0000 | FMT-305 | 0 per node, fewer nodes for long keys |
-| Counts of paths and names: variable length instead of four bytes | FMT-502 | 0 to 3 fewer each |
-| The entry of a removed name stays while the next key is in use | FMT-503 | 4 and the name, only for colliding names |
-| Revision root and name page without retired slots and counters | FMT-224 | 27 and 4 fewer, and one record page per store |
-| Settings name formats, not Java classes or places | CONF-113 | fewer |
-| A checksum at the end of settings files and index catalogues; a version in a catalogue | CONF-114, CONF-115 | 30 per file, 12 per catalogue |
+Against `main` at `c4f6733d7`, which has the 1.0 format of #1740. 1.0 has one format: no reader for earlier bytes, no migration. A store that `main` wrote since then is therefore refused where a
+row below says so, and has to be loaded again. Sizes of the joined format are in [its own document](FORMAT_INTEGRATION.md#bytes).
 
 **From the storage base**
 
 | What | Requirement | Bytes |
 |---|---|---|
+| The checksums of older fragments stand once in the page that follows them, behind its envelope (flag `0x40`), and no longer in every parent that names them. Hash form 1 of a reference block gives way to form 3 and is refused | FMT-201, FMT-228 to FMT-230, FMT-249 | [fewer](FRAGMENT_CHECKSUMS.md): at most 12 per older fragment in a parent, not 20 |
 | The value page in slot 15 of the revision root: symbol tables and whole values of projections leave the name page; the first NAME index gets a lower number | FMT-274 to FMT-277 | [its counts](VALUE_PAGE.md) |
-| A reference to an overflow page: CRC32C in four bytes and frame numbers of a shared width, hash form 4 | FMT-249 | fewer than in #1740 alone |
+| A reference to an overflow page: CRC32C in four bytes and frame numbers of a shared width, hash form 4 | FMT-249 | fewer: 4 per reference, not 8, and narrower frame numbers; the former form is refused |
 | A value that has no exact form is refused. JSON stored `?` for half a surrogate pair | TXN-921 | 0 |
 
 **From the branches joined here**
@@ -529,12 +584,22 @@ Against `main` at `622ca44054`. 1.0 has one format: no reader for earlier bytes,
 | Projections over XML: a number whose text is not its plain form sets flag `0x02`, a text that only Java takes for a number has no value, and a record inside a record has a row | FMT-312, TXN-916 | 0 in the form; a row for each inner record |
 
 **The same format, but other pages or records for the same call.** They need no reader of their own, yet a comparison of two stores byte for byte finds them: a commit stores no index page that did
-not change (TXN-313, already in `main`) and a flush writes fewer pages twice (TXN-314); the links of a vector index keep every vector reachable (VER-501); the path statistics of an XML resource follow moves and renames (JAPI-321); a moved
+not change (TXN-313, in `main`) and here a flush writes fewer pages twice (TXN-314); the links of a vector index keep every vector reachable (VER-501); the path statistics of an XML resource follow moves and renames (JAPI-321); a moved
 text leaves the indexes at its old place (JAPI-316); a bulk import with 512 or more field names stores the counts of names and paths that an ordinary load stores (FMT-502), and its change file names the document (FMT-218); a flushed bulk load with FSST text stores the long values that `main` loses (case 17);
 an object whose neighbour lost a member no longer gives the name the flag of a repeated one (TXN-915); the counts of descendants, hashes and links are right after a flush that could not write a page (TXN-314); an XML import stores what the document type says (JAPI-310 and its neighbours, #1744 in `main` has the first part).
 
 **Files that are not part of a committed revision.** While a store or load runs, its resources lie under `$create-…`, and the first of them holds `.sirix-create-publish` while several are published
 (TXN-407). Both are gone afterwards, and the next opening of the database resolves what a crash leaves. The exported form of a history (FMT-701) is new, and `nameRepeated` is a member of its `path` lines; an export is a file and no store.
+
+### Which cases of the loss search change what is written
+
+No case changes the form of a stored byte. By what was wrong before, the 26 cases of [the search](../LOSS-SEARCH.md) are:
+
+| | Cases |
+|---|---|
+| **Something wrong was stored, or a value was lost; now other bytes are written** | 1 (message of a commit), 2, 9 and 17 (texts and long values), 4, 6, 19 and 21 (rows and entries of an index), 8 (hash and change file after a rename), 10 (change file), 12 (count of a name), 14 (mark of a repeated name), 15 (descendants, hash and links of a record), 23 (path classes of attributes and their index entries), 25 (definition of an index that does not exist) |
+| **A change or a commit failed, with an error; now it is stored.** Nothing wrong was stored | 3, 7, 13, 16, 18, 20, 22 and the rename of the outer element in 21 |
+| **Only answers were wrong or failed** | 5, 11, 24, 26; also the reads inside an import in 22 |
 
 ## Two changes of stored bytes
 
@@ -567,8 +632,5 @@ Neither adds a byte: the first stores other numbers in the same fields of four b
   [JAPI-104](../spec/JAPI-java-api.md) say so now. A repair is a lock in every move or a commit by the thread of the owner.
 - **`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratch…`** counts 5,320 bytes in some runs after other tests in the same JVM: 5 of 8 on the base, 1 of 8 here. The bound stays.
 - **A compiled query that runs for the first time after its session has closed** still fails with "session is already closed", with and without the last merge. Only what it has asked before is kept.
-- **`jn:load` with three arguments depends on which class is loaded first.** Brackit has a function of the same name and number of arguments, whose last one is a boolean, and the first that is
-  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest`,
-  `JsonDBCollectionAutomaticNamesTest` and `FailedStoreTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function. The mutation lane stops when its order of classes meets it.
 - **The result of a descendant step (`=>>`) can be read once.** An embedded caller that reads it a second time finds it empty, and `Query.evaluate` has read it once already. Printed
   answers and bound variables are right. The base does the same.

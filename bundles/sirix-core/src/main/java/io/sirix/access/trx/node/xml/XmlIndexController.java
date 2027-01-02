@@ -56,8 +56,10 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
     // single index page. Unsupported lifecycle mixes therefore fail atomically at the API boundary.
     validateNewIndexDefinitions(indexDefs, nodeWriteTrx);
     validateProjectionDefinitions(indexDefs, nodeWriteTrx);
+    buildOrForget(indexDefs, nodeWriteTrx, () -> buildValidated(indexDefs, nodeWriteTrx));
+  }
 
-    // Build the indexes.
+  private void buildValidated(final Set<IndexDef> indexDefs, final XmlNodeTrx nodeWriteTrx) {
     IndexBuilder.build(nodeWriteTrx, createIndexBuilders(indexDefs, nodeWriteTrx));
 
     for (final IndexDef indexDef : indexDefs) {
