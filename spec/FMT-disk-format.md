@@ -4140,7 +4140,9 @@ The instant of a dateTime column does not say whether its text ended in `Z`. So 
 together with `0x04` it means: the instants are right, the texts are in the document.
 
 The plain form of a number is `-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?`, with at most 15 significant digits
-in a double column, and not `-0`. The number and this flag together give back the text. For a long
+in a double column, and not `-0`. In a double column a number other than zero whose magnitude is below
+2^-1022 is not in plain form, because a double has fewer digits there. The number and this flag together
+give back the text. For a long
 column a cell with a value is integral, so `0x02` never means a truncated number as it does for JSON.
 A writer MAY set `0x01` or `0x02` in a row group where no cell needs it any more; it MUST NOT
 leave one clear that a cell needs.

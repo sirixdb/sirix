@@ -38,9 +38,19 @@ final class XmlNumberTextTest {
   @ValueSource(strings = {"0", "1", "-1", "+1", "007", "1.50", "1.", ".5", "-.5", " 3 ", "\n4\t\r", "1e2", "1E-2",
       "1e+2", "-0", "0.0", "0e5", "123456789012345", "1234567890123456", "9007199254740993", "0.000001", "1e22", "1e23",
       "1e-22", "1e-23", "4.9e-324", "1e-400", "1.7976931348623157e308", "0.1", "19.90", "000000000000000000001",
-      "0.00000000000000000000000000012"})
+      "0.00000000000000000000000000012", "9007199254740992", "-9007199254740992", "-9007199254740993", "9007199254740992.0",
+      "9007199254740992.5", "9007199254740991.5", "4503599627370496.5", "0.99999999999999999999", "90071992547409930e-1",
+      "9007199254740992000e-3", "1000000000000000000000e-21"})
   void valueAndPlainForm(final String text) {
     check(text);
+  }
+
+  /** FMT-312: near zero a double has fewer digits than the text, or none. */
+  @ParameterizedTest
+  @ValueSource(ints = {300, 306, 307, 308, 310, 320, 323, 324, 400})
+  void numbersNextToZero(final int zeros) {
+    check("0." + "0".repeat(zeros) + "123456789012345");
+    check("-0." + "0".repeat(zeros) + "1");
   }
 
   @Test
@@ -81,8 +91,7 @@ final class XmlNumberTextTest {
     assertTrue(reader.read(utf8, utf8.length - 2), text);
     final double expected = Double.parseDouble(text.strip());
     assertEquals(expected, reader.value(), text);
-    assertEquals(expected == 0 && text.contains("-") && !text.contains("e"),
-        reader.isNegativeZero() && !text.contains("e"), text);
+    assertEquals(Double.doubleToRawLongBits(-0.0) == Double.doubleToRawLongBits(expected), reader.isNegativeZero(), text);
     assertEquals(XmlProjectionOracle.number(Type.LON, text) != null, reader.isExactInteger(), text);
     assertEquals(XmlProjectionOracle.plain(Type.DBL, text), reader.isPlainDouble(), text);
     assertEquals(XmlProjectionOracle.plain(Type.LON, text), reader.isPlainInteger(), text);

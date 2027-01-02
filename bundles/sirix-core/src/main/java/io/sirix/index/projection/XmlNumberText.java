@@ -3,6 +3,7 @@
  */
 package io.sirix.index.projection;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -27,6 +28,8 @@ final class XmlNumberText {
   private static final int EXPONENT_LIMIT = 1 << 20;
 
   private double value;
+  /** Whether {@link #value} is the number of the last text and not only the double next to it. */
+  private boolean exact;
   private boolean plainInteger;
   private boolean plainDouble;
 
@@ -45,9 +48,9 @@ final class XmlNumberText {
     return plainDouble;
   }
 
-  /** Whether the value is an integer that a long column may hold for an XML text. */
+  /** Whether the last text names an integer that a long column may hold. */
   boolean isExactInteger() {
-    return value == Math.rint(value) && Math.abs(value) <= MAX_EXACT_INTEGER && !isNegativeZero();
+    return exact && value == Math.rint(value) && Math.abs(value) <= MAX_EXACT_INTEGER && !isNegativeZero();
   }
 
   /**
@@ -136,6 +139,7 @@ final class XmlNumberText {
       value = negative
           ? -0.0
           : 0.0;
+      exact = true;
     } else if (significant <= EXACT_DIGITS && Math.abs(power) < POWERS_OF_TEN.length) {
       final double magnitude = power < 0
           ? mantissa / POWERS_OF_TEN[-power]
@@ -143,16 +147,22 @@ final class XmlNumberText {
       value = negative
           ? -magnitude
           : magnitude;
+      // No other number of so few digits has this double, so the text names an integer if the double is one.
+      exact = true;
     } else {
-      value = Double.parseDouble(new String(utf8, start, end - start, StandardCharsets.US_ASCII));
+      final String text = new String(utf8, start, end - start, StandardCharsets.US_ASCII);
+      value = Double.parseDouble(text);
       if (!Double.isFinite(value)) {
         return false;
       }
+      // Only an integer has to be exact. A number that became zero is none, whatever its exponent.
+      exact = value != 0 && value == Math.rint(value) && Math.abs(value) <= MAX_EXACT_INTEGER
+          && new BigDecimal(text).compareTo(new BigDecimal(value)) == 0;
     }
     final boolean plain = start == 0 && end == length && !scaled && (negative || !signed) && integerDigits > 0
         && (integerDigits == 1 || utf8[firstDigit] != '0') && !(negative && significant == 0);
     plainInteger = plain && !point;
-    plainDouble = plain && significant <= EXACT_DIGITS && (!point || fractionDigits > 0 && utf8[lastDigit] != '0');
+    plainDouble = plain && significant <= EXACT_DIGITS && (significant == 0 || Math.abs(value) >= Double.MIN_NORMAL) && (!point || fractionDigits > 0 && utf8[lastDigit] != '0');
     return true;
   }
 
