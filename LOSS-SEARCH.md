@@ -762,6 +762,11 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 - A second power loss: `lose` leaves one state of a power loss behind, a new writer goes on with it, and `power` with `-Dloss.base`
   builds the states of the second loss on top of it.
 
+- `HOTTrieSearch`: one index by itself, with raw keys that differ in few bits, and with small leaves. In two of three histories the
+  first revision is a tree of a random valid shape, mostly of full nodes, which a store reaches only after many commits. Each
+  change goes into a store that was just opened, so that no page is in memory. Every revision is compared with a sorted map. It
+  was written after case 28.
+
 The first 50 XML histories with forms found cases 19 and 20.
 
 ## What the search does not reach
