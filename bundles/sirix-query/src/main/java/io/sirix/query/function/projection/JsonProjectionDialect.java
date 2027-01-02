@@ -70,9 +70,9 @@ public final class JsonProjectionDialect extends ProjectionDialect<JsonNodeReadO
       // and collides with a scalar `/[]/genres` exactly as it should.
       final String name = columnNameOf(fields.get(field).toString());
       if (name.isEmpty() || "[]".equals(name)) {
-        throw new QueryException(new QNm("Projected field path '" + declared.get(field)
-            + "' must end in an object-key step, or in an array "
-            + "step naming the elements of an array-valued field (for example " + "'/[]/genres/[]')."));
+        throw new QueryException(
+            new QNm("Projected field path '" + declared.get(field) + "' must end in an object-key step, or in an array "
+                + "step naming the elements of an array-valued field (for example " + "'/[]/genres/[]')."));
       }
       if (!seenNames.add(name)) {
         throw new QueryException(new QNm("Duplicate projected field name '" + name + "' — column lookup is by trailing "

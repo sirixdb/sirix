@@ -92,15 +92,18 @@ public final class XmlProjectionDialect extends ProjectionDialect<XmlNodeReadOnl
         : prefixedName(name, namespaces, declared);
   }
 
-  /** A prefix that the path itself has bound in a {@code namespace p="…";} preamble keeps its namespace. */
+  /**
+   * A prefix that the path itself has bound in a {@code namespace p="…";} preamble keeps its
+   * namespace.
+   */
   private static QNm prefixedName(final QNm name, final Namespaces namespaces, final String declared) {
     if (name == null || name.getPrefix().isEmpty() || !name.getNamespaceURI().isEmpty()) {
       return name;
     }
     final String uri = namespaces.resolve(name.getPrefix());
     if (uri == null) {
-      throw new QueryException(new QNm("The prefix '" + name.getPrefix() + "' in the path '" + declared
-          + "' is not declared"));
+      throw new QueryException(
+          new QNm("The prefix '" + name.getPrefix() + "' in the path '" + declared + "' is not declared"));
     }
     return new QNm(uri, name.getPrefix(), name.getLocalName());
   }

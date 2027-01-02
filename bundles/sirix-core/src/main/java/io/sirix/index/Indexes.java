@@ -483,7 +483,9 @@ public final class Indexes implements Materializable {
     return true;
   }
 
-  /** The text of an XML path names a prefix and not the namespace, so XML paths are compared by step. */
+  /**
+   * The text of an XML path names a prefix and not the namespace, so XML paths are compared by step.
+   */
   private static boolean samePath(final IndexDef index, final Path<QNm> first, final Path<QNm> second) {
     return index.getDbType() == IndexDef.DbType.XML
         ? XmlProjectionFields.samePath(first, second)

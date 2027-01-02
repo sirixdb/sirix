@@ -31,9 +31,9 @@ import io.sirix.query.function.projection.ProjectionIndexDdl;
  * relative to the document root; {@code $types} declare the per-column primitive shape —
  * {@code "long"} ({@code integer}/{@code int}), {@code "double"} ({@code float}), {@code "decimal"}
  * ({@code dec}), {@code "boolean"} ({@code bool}), {@code "string"} ({@code str}),
- * {@code "timestamp"} ({@code datetime}) or {@code "date"}, exactly as {@link ProjectionIndexDdl} accepts them
- * and its rejection message lists them. Double/decimal columns store exact doubles in an
- * order-preserving encoding; a decimal not exactly representable as a double marks the column
+ * {@code "timestamp"} ({@code datetime}) or {@code "date"}, exactly as {@link ProjectionIndexDdl}
+ * accepts them and its rejection message lists them. Double/decimal columns store exact doubles in
+ * an order-preserving encoding; a decimal not exactly representable as a double marks the column
  * not-value-exact and value-exact consumers decline it (fail-closed). Temporal input shapes, text
  * reconstruction and the string-column kill switch are defined by {@link ProjectionTemporalCodec}.
  *

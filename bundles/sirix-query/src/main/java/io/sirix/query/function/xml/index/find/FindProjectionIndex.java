@@ -11,8 +11,8 @@ import io.sirix.query.function.projection.XmlProjectionDialect;
 import io.sirix.query.function.xml.XMLFun;
 
 /**
- * {@code xn:find-projection-index($doc, $records, $fields)}: the number of the first projection index with
- * these paths, or -1 (QRY-911).
+ * {@code xn:find-projection-index($doc, $records, $fields)}: the number of the first projection
+ * index with these paths, or -1 (QRY-911).
  */
 public final class FindProjectionIndex extends AbstractFunction {
 

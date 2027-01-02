@@ -43,7 +43,10 @@ public abstract sealed class ProjectionDialect<R extends NodeReadOnlyTrx & NodeC
   /** The types of the fields when the call names none. */
   abstract List<Type> defaultTypes(ResourceSession<R, W> session, int revision, List<Path<QNm>> fields);
 
-  /** Refuse a declaration that could not be built or looked up, before any write transaction is touched. */
-  abstract void requireBuildable(ResourceSession<R, W> session, int revision, Path<QNm> records,
-      List<Path<QNm>> fields, List<Type> types);
+  /**
+   * Refuse a declaration that could not be built or looked up, before any write transaction is
+   * touched.
+   */
+  abstract void requireBuildable(ResourceSession<R, W> session, int revision, Path<QNm> records, List<Path<QNm>> fields,
+      List<Type> types);
 }

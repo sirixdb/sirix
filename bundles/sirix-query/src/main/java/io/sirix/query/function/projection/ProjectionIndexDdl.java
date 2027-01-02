@@ -36,8 +36,8 @@ import java.util.function.Consumer;
 
 /**
  * Creating, finding and dropping projection indexes, for JSON and XML alike. The functions
- * {@code jn:create-projection-index} and {@code xn:create-projection-index}, and their {@code find-}
- * and {@code drop-} siblings, differ only in their {@link ProjectionDialect}.
+ * {@code jn:create-projection-index} and {@code xn:create-projection-index}, and their
+ * {@code find-} and {@code drop-} siblings, differ only in their {@link ProjectionDialect}.
  */
 public final class ProjectionIndexDdl {
 
@@ -46,7 +46,8 @@ public final class ProjectionIndexDdl {
   /**
    * Create a projection index, or return the definition of one with the same shape.
    *
-   * @param args the document, the record path, the field paths and, optionally, types and sort columns
+   * @param args the document, the record path, the field paths and, optionally, types and sort
+   *        columns
    */
   public static <R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> Sequence create(
       final ProjectionDialect<R, W> dialect, final StaticContext context, final QueryContext ctx,
@@ -58,9 +59,9 @@ public final class ProjectionIndexDdl {
     final ResourceSession<R, W> session = dialect.session(document);
     MutationAuthorization.requireWritable(ctx, document);
     if (!session.getResourceConfig().withPathSummary) {
-      throw new QueryException(new QNm(dialect.functionPrefix()
-          + ":create-projection-index requires a resource created with a path summary "
-          + "(buildPathSummary=true) — the projection builder resolves its paths through it."));
+      throw new QueryException(
+          new QNm(dialect.functionPrefix() + ":create-projection-index requires a resource created with a path summary "
+              + "(buildPathSummary=true) — the projection builder resolves its paths through it."));
     }
 
     final Path<QNm> rootPath = dialect.path(context, ((Str) args[1]).stringValue());

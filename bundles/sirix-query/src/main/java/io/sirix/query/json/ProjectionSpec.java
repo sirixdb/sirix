@@ -89,8 +89,7 @@ public record ProjectionSpec(String rootPath, List<String> fieldPaths, List<Stri
    */
   public IndexDef toXmlIndexDef() {
     final Namespaces namespaces = new Namespaces();
-    final IndexDef definition =
-        toIndexDef(IndexDef.DbType.XML, path -> XmlProjectionDialect.path(namespaces, path));
+    final IndexDef definition = toIndexDef(IndexDef.DbType.XML, path -> XmlProjectionDialect.path(namespaces, path));
     XmlIndexController.requireXmlProjection(definition);
     return definition;
   }

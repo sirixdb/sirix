@@ -167,8 +167,8 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
   }
 
   /**
-   * Refuse a projection definition that is not for XML, whose record path selects attributes, or with a
-   * field path that does not go on from the record path.
+   * Refuse a projection definition that is not for XML, whose record path selects attributes, or with
+   * a field path that does not go on from the record path.
    *
    * @throws IllegalArgumentException if the definition is refused
    */

@@ -32,7 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** QRY-911: {@code xn:create-projection-index}, {@code xn:find-} and {@code xn:drop-projection-index}. */
+/**
+ * QRY-911: {@code xn:create-projection-index}, {@code xn:find-} and
+ * {@code xn:drop-projection-index}.
+ */
 @Verifies("QRY-911")
 final class XmlProjectionIndexFunctionTest {
 
@@ -41,8 +44,7 @@ final class XmlProjectionIndexFunctionTest {
   private static final String FIELDS = "('/orders/order/@id','/orders/order/total','/orders/order/who')";
   private static final String TYPES = "('long','double','string')";
   private static final String DOC = "let $doc := xn:doc('db','r') ";
-  private static final String CREATE =
-      "xn:create-projection-index($doc,'/orders/order'," + FIELDS + "," + TYPES + ")";
+  private static final String CREATE = "xn:create-projection-index($doc,'/orders/order'," + FIELDS + "," + TYPES + ")";
 
   @TempDir
   Path directory;
@@ -104,10 +106,11 @@ final class XmlProjectionIndexFunctionTest {
     load(ORDERS);
     update(DOC + "let $i := xn:create-projection-index($doc,'/orders/order'," + FIELDS + ") return sdb:commit($doc)");
     assertEquals("0", run(DOC + "return xn:find-projection-index($doc,'/orders/order'," + FIELDS + ")"));
-    withIndexes(2, definitions -> assertTrue(definitions.getFirst()
-                                                        .getProjectionFieldTypes()
-                                                        .stream()
-                                                        .allMatch(type -> type.toString().contains("string"))));
+    withIndexes(2,
+        definitions -> assertTrue(definitions.getFirst()
+                                             .getProjectionFieldTypes()
+                                             .stream()
+                                             .allMatch(type -> type.toString().contains("string"))));
   }
 
   @Test
@@ -184,13 +187,17 @@ final class XmlProjectionIndexFunctionTest {
   void indexBuiltByTheLoadEqualsOneCreatedAfterwards() {
     final StringBuilder xml = new StringBuilder("<orders>");
     for (int order = 0; order < 3_000; order++) {
-      xml.append("<order id='").append(order).append("'><total>").append(order % 7).append(".5</total><who>w")
-         .append(order % 11).append("</who></order>");
+      xml.append("<order id='")
+         .append(order)
+         .append("'><total>")
+         .append(order % 7)
+         .append(".5</total><who>w")
+         .append(order % 11)
+         .append("</who></order>");
     }
     xml.append("</orders>");
-    store.create("db", "r", new DocumentParser(xml.toString()),
-        new ProjectionSpec("/orders/order", List.of("/orders/order/@id", "/orders/order/total", "/orders/order/who"),
-            List.of("long", "double", "string")));
+    store.create("db", "r", new DocumentParser(xml.toString()), new ProjectionSpec("/orders/order",
+        List.of("/orders/order/@id", "/orders/order/total", "/orders/order/who"), List.of("long", "double", "string")));
     withIndexes(1, definitions -> assertEquals(1, definitions.size()));
     assertEquals("0", run(DOC + "return xn:find-projection-index($doc,'/orders/order'," + FIELDS + ")"));
   }

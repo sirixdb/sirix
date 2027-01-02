@@ -11,8 +11,8 @@ import io.sirix.query.function.projection.XmlProjectionDialect;
 import io.sirix.query.function.xml.XMLFun;
 
 /**
- * {@code xn:drop-projection-index($doc[, $number])}: drops all projection indexes, or the one with the
- * number, and returns the document. Older revisions keep them (QRY-911).
+ * {@code xn:drop-projection-index($doc[, $number])}: drops all projection indexes, or the one with
+ * the number, and returns the document. Older revisions keep them (QRY-911).
  */
 public final class DropProjectionIndex extends AbstractFunction {
 
