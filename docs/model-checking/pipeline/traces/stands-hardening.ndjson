@@ -7,5 +7,6 @@
 {"tag":"trace","ts":7,"event":{"name":"CloseRefused","state":{"who":"user","permit":0,"head":0,"beacon":1,"fenced":true}}}
 {"tag":"trace","ts":8,"event":{"name":"GoesOn","state":{"who":"user","permit":0,"head":0,"beacon":1,"fenced":true}}}
 {"tag":"trace","ts":9,"event":{"name":"HardenFailed","state":{"who":"pool","permit":0,"head":0,"beacon":1,"fenced":true}}}
-{"tag":"trace","ts":10,"event":{"name":"Closed","state":{"who":"user","permit":1,"head":0,"beacon":1,"fenced":true}}}
-{"tag":"trace","ts":11,"event":{"name":"Refused","state":{"who":"user","permit":1,"head":0,"beacon":1,"fenced":true}}}
+{"tag":"trace","ts":10,"event":{"name":"PartFinished","state":{"who":"pool","permit":0,"head":0,"beacon":1,"fenced":true}}}
+{"tag":"trace","ts":11,"event":{"name":"Closed","state":{"who":"user","permit":1,"head":0,"beacon":1,"fenced":true}}}
+{"tag":"trace","ts":12,"event":{"name":"Refused","state":{"who":"user","permit":1,"head":0,"beacon":1,"fenced":true}}}

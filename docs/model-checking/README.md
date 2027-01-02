@@ -14,7 +14,7 @@ counts only when a test of the product fails.
 
 ## Result
 
-Ten faults and the one that was known. The first seven and the known one are on `main` (`266721b0`) too; findings 8
+Twelve faults, the one that was known, and a guard with a gap. The first seven and the known one are on `main` (`266721b0`) too; findings 8
 and 9 were suspicions from reading, were confirmed later on this branch and not run on `main`. Finding 10 was reported by
 the work on the path summary and has the cause of finding 1. All are repaired on this branch, and every test that
 replays one runs in the default build.
@@ -31,6 +31,9 @@ replays one runs in the default build.
 | 8 | Early overflow pages of the successor lie on a revision that is still hardened | the hardened revision cannot be read | TXN-703 |
 | 9 | A `revertTo` that fails half way leaves a writer that mixes two revisions | the next commit fails with an `AssertionError` | TXN-403 |
 | 10 | The path summary of a revision whose number was issued again counts the removed one | wrong counts and paths until the caches go; the store is right | TXN-404 |
+| 11 | A background part that has just finished is taken for one whose thread has died | the writer ends after a durable commit, its later changes are lost with an error | TXN-707 |
+| 12 | A background part that finishes or goes on as its stall time runs out is given up | the same; or the resource is fenced although the commit succeeds | TXN-707 |
+| 13 | A page that is handed over before the commit is taken although the hardening of the revision before it has failed | none today: every caller waits for the hardening first | TXN-703 |
 | known | A background commit waits for ever for a lost thread | hang; the model finds it, and a second trigger | TXN-703 |
 
 ## Scenarios and states
@@ -61,20 +64,25 @@ its repair, and `MC_repaired*` are the present code, with every repair.
 | `flush/MC_repaired_stands` | no violation | 5,792 | 3,094 | 29 |
 | `flush/MC_repaired_stands_goes_on` | no violation | 5,792 | 3,094 | 29 |
 | `flush/MC_serializer_dies_safety` | no violation | 503 | 390 | 31 |
-| `pipeline/MC` | no violation | 175 | 113 | 38 |
-| `pipeline/MC_hunt_early_pages` | NoPageOver violated | 43 | 34 | 8 |
-| `pipeline/MC_hunt_kept_handle` | RowsKept violated | 86 | 58 | 25 |
-| `pipeline/MC_hunt_start_fails` | HardenedOnce violated | 41 | 30 | 9 |
-| `pipeline/MC_hunt_start_fails_harm` | KnownStaysKnown violated | 131 | 83 | 14 |
-| `pipeline/MC_hunt_start_fails_head` | HeadMonotonic violated | 302 | 179 | 38 |
-| `pipeline/MC_live_start_fails` | Ends violated | 123 | 86 | 40 |
-| `pipeline/MC_live_worker_dies` | Ends violated | 126 | 83 | 38 |
-| `pipeline/MC_live_worker_dies_other_work` | no violation | 249 | 157 | 40 |
-| `pipeline/MC_repaired` | no violation | 445 | 268 | 40 |
-| `pipeline/MC_repaired_lost_inside` | no violation | 6,511 | 3,412 | 47 |
-| `pipeline/MC_repaired_lost_inside_goes_on` | no violation | 6,511 | 3,412 | 47 |
-| `pipeline/MC_repaired_waits` | no violation | 1,090 | 578 | 42 |
-| `pipeline/MC_repaired_waits_other_work` | no violation | 2,569 | 1,263 | 44 |
+| `pipeline/MC_hunt_early_after_failure` | NoPageOver violated | 518 | 329 | 12 |
+| `pipeline/MC_hunt_early_pages` | NoPageOver violated | 120 | 83 | 10 |
+| `pipeline/MC_hunt_finished_given_up` | FinishedIsNotGivenUp violated | 1,687 | 983 | 19 |
+| `pipeline/MC_hunt_kept_handle` | RowsKept violated | 117 | 77 | 31 |
+| `pipeline/MC_hunt_late_given_up` | FinishedIsNotGivenUp violated | 3,141 | 1,676 | 20 |
+| `pipeline/MC_hunt_next_step_given_up` | StepHasItsTime violated | 1,300 | 735 | 15 |
+| `pipeline/MC_hunt_start_fails_harm` | KnownStaysKnown violated | 202 | 129 | 16 |
+| `pipeline/MC_hunt_start_fails_head` | HeadMonotonic violated | 591 | 345 | 23 |
+| `pipeline/MC_hunt_start_fails` | HardenedOnce violated | 38 | 28 | 9 |
+| `pipeline/MC_live_start_fails` | Ends violated | 171 | 116 | 49 |
+| `pipeline/MC_live_worker_dies_other_work` | no violation | 339 | 211 | 49 |
+| `pipeline/MC_live_worker_dies` | Ends violated | 171 | 110 | 47 |
+| `pipeline/MC_repaired_look_once` | no violation | 18,628 | 9,698 | 54 |
+| `pipeline/MC_repaired_lost_inside_goes_on` | no violation | 42,982 | 21,438 | 59 |
+| `pipeline/MC_repaired_lost_inside` | no violation | 42,982 | 21,438 | 59 |
+| `pipeline/MC_repaired_waits_other_work` | no violation | 12,694 | 6,385 | 54 |
+| `pipeline/MC_repaired_waits` | no violation | 4,905 | 2,639 | 52 |
+| `pipeline/MC_repaired` | no violation | 781 | 480 | 49 |
+| `pipeline/MC` | no violation | 313 | 203 | 47 |
 | `publication/MC` | no violation | 5,139,477 | 1,543,560 | 36 |
 | `publication/MC_live` | no violation | 24,855 | 10,806 | 28 |
 | `truncate/MC` | no violation | 1,476,629 | 302,166 | 30 |
@@ -112,7 +120,10 @@ for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
 | the thread that writes a flush is lost before it starts | the call that waits for the flush writes it (TXN-708 clause 4) | `FlushWriterThreadLossTest` | `flush/MC_live_writer_dies` |
 | lost flushes of idle writers hold every place of the queue | a writer that gets no place writes its flush itself (TXN-708 clause 4) | `FlushWriterThreadLossTest.aWriterDoesNotFailForThePlacesOfLostFlushes` | none: the model has one writer |
 | 7 | a bulk load holds the automatic commit back until its last record (`JsonNodeTrxImpl.runBulkLoad`, TXN-309) | `ParallelBulkImportAutoCommitTest` | `pipeline/MC_hunt_kept_handle` |
-| 8 | an early page stays in memory while the predecessor is hardened (`isPredecessorHardening`, asked once per revision) | `SuccessorOfHardeningCommitTest` | `pipeline/MC_hunt_early_pages` |
+| 8 | an early page stays in memory while the predecessor is hardened (`isPredecessorUnpublished`, asked once per revision) | `SuccessorOfHardeningCommitTest` | `pipeline/MC_hunt_early_pages` |
+| 11 | a call that waits asks one question, whether the thread ended inside the part (`BackgroundCommit.isAbandoned`, TXN-707 clause 3) | `BackgroundCommitTest` | `pipeline/MC_hunt_finished_given_up` |
+| 12 | giving up names the step whose time has run out and does nothing if the part has left it (`BackgroundCommit.giveUp`) | `BackgroundCommitTest.aPartThatGoesOnAsItsTimeRunsOutIsNotGivenUp` | `pipeline/MC_hunt_late_given_up`, `pipeline/MC_hunt_next_step_given_up` |
+| 13 | an early page waits until the revision before it is published, not only until its hardening has ended | `SuccessorOfHardeningCommitTest.aPageHandedOverAfterAFailedHardeningStaysInMemory` | `pipeline/MC_hunt_early_after_failure` |
 | 9 | a `revertTo` that fails leaves a writer that can only be rolled back | `FailedRevertConformanceTest` | not modelled |
 | 10 | a truncation drops the path summaries of the resource, and one that is loaded late is stored under the ended cache identity | `PathSummaryAfterTruncationPropertyTest`, `TruncationAgainstOpeningReaderTest` | the caches of `truncate` stand for all: `MC_hunt_keys_off` |
 
@@ -124,7 +135,32 @@ What the repairs cost is counted in [cost](cost/README.md): reads and commits do
 `pipeline` and `flush` did not have a thread that is lost inside its work. That case was added, since the repairs give up
 on such a thread: `MC_repaired_lost_inside*` and `MC_repaired_stands*` have no violation. Taking out the fence of a
 given-up hardening violates `GivenUpStaysAway`, and letting the close free the pages while a serializer is inside violates
-`FreedAfterWorkers`. The executions of all models were recorded again on the repaired code; all 51 are explained.
+`FreedAfterWorkers`. The executions of all models were recorded again on the repaired code; all 53 are explained.
+
+## Steps of the commit pipeline
+
+Findings 11 and 12 were hidden because `pipeline` made one step of two. Every place where it did was compared with the
+code. Split were those where another thread can look or act in between:
+
+| One step before | Steps now | What the finer model shows |
+|---|---|---|
+| a part ends and gives its slot back | `Finish`, `Release` | finding 11 |
+| a waiting call sees that a thread is lost and gives it up, for good | `LookFinished`, `LookLost` or `LookLate`, `GiveUp`, `ReportFailure` | findings 11 and 12 |
+| the beacons are forced and the revision counts as durable | `Harden`, `CommitPoint` | nothing: a part that was given up in between publishes nothing |
+| the revision is published and its pending root goes | `Publish`, `ClearRoot` | finding 13 |
+| a hardening fails: fence, recovery marker, end of the writer | `Harden`, `ClearRoot`, `CloseWriter`, `Marker`, `Record`, `FenceUnknown` | finding 13 |
+
+Left as one step, because nobody can look in between:
+
+- `Submit` stores the task and starts its thread: the task is visible from the first moment, and a start that fails is a case.
+- `Take` and `Help` claim the part: that is one compare-and-set; who loses it does nothing.
+- `Phase1` writes the pages, makes the pending root known and begins the next revision, all in the thread that holds the
+  lock of the transaction, before there is a part.
+- `Acquire`: the code takes the slot, gives it back and takes it again. Only calls of the same transaction want it, and
+  they need its lock.
+- `ReportFailure` for a thread that has died: root, storage writer, slot and fence. The other thread is gone, and the lock is held.
+- `CloseTrx` and `NewWriter`: who becomes the next writer is the subject of `truncate`.
+- `Harden` is the whole protocol of the files: that is the model `commit`.
 
 ## What `truncateTo` does now
 

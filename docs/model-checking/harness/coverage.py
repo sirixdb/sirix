@@ -25,7 +25,8 @@ def actions(text, name="Next"):
         body = definition(text, part)
         if body is None or part in GHOSTS:
             continue
-        names += [part] if "'" in body or "UNCHANGED" in body or "Goto(" in body or "Step(" in body and part != "HardenStep" \
+        names += [part] if "'" in body or "UNCHANGED" in body or "Goto(" in body or "Looks(" in body \
+            or "Step(" in body and part != "HardenStep" \
             else actions(text, part)
     return list(dict.fromkeys(names))
 

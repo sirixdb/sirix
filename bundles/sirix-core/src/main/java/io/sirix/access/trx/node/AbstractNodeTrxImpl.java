@@ -985,7 +985,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         notifyAsyncCommitTestHook("slot-look");
         if (pending != null && pending.isAbandoned()) {
           // Nobody gives the slot back.
-          giveUpBackgroundCommit(pending, "its thread has ended");
+          giveUpBackgroundCommit(pending, pending.step(), "its thread has ended");
           retireAbandonedBackgroundCommit(pending);
           return;
         }
@@ -1007,7 +1007,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           if (pending == null) {
             throw new SirixIOException("Another thread commits through this transaction: " + reason);
           }
-          giveUpBackgroundCommit(pending, reason);
+          notifyAsyncCommitTestHook("slot-give-up");
+          // If the part has gone on or finished by now, the next look sees it.
+          giveUpBackgroundCommit(pending, reached, reason);
           continue;
         }
         try {
@@ -1025,26 +1027,31 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     }
   }
 
-  /** Ends the wait for a background part, which goes on to no further step, and this writer. */
-  private void giveUpBackgroundCommit(final BackgroundCommit pending, final String reason) {
+  /**
+   * Ends the wait for a background part, which goes on to no further step, and this writer. Nothing
+   * happens if the part has left the step meanwhile.
+   */
+  private void giveUpBackgroundCommit(final BackgroundCommit pending, final BackgroundCommit.Step stalled,
+      final String reason) {
     if (pending.isGivenUp()) {
       return;
     }
-    postDurableFailureTerminal = true;
-    state = State.COMMITTED;
-    withdrawCommit(pending.takeAnnouncement());
-    final SirixIOException failure;
-    // The part cannot pass on to its next step in here, so whoever sees it given up sees why. If the
-    // outcome is unknown, the call that reports it fences the resource, and so does the part if it goes
-    // on; the storage writer stays open until one of them has.
+    final SirixIOException failure = new SirixIOException("The background part of the commit of revision "
+        + pending.revision() + " was given up in step " + stalled + ": " + reason);
+    // The part cannot pass on to its next step or finish in here, so whoever sees it given up sees why.
+    // If the outcome is unknown, the call that reports it fences the resource, and so does the part if
+    // it goes on; the storage writer stays open until one of them has.
     synchronized (pending) {
-      final BackgroundCommit.Step reached = pending.giveUp();
-      failure = new SirixIOException("The background part of the commit of revision " + pending.revision()
-          + " was given up in step " + reached + ": " + reason);
-      if (reached != BackgroundCommit.Step.DURABLE) {
+      if (!pending.giveUp(stalled)) {
+        return;
+      }
+      if (stalled != BackgroundCommit.Step.DURABLE) {
         asyncCommitFailure = failure;
       }
+      postDurableFailureTerminal = true;
+      state = State.COMMITTED;
     }
+    withdrawCommit(pending.takeAnnouncement());
     LOGGER.error("Pipelined commit given up; this transaction accepts nothing but its close.", failure);
   }
 

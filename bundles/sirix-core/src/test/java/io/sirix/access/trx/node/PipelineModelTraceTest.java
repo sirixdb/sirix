@@ -55,13 +55,13 @@ final class PipelineModelTraceTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"ordinary", "start-fails", "start-fails-overlap", "worker-dies", "force-fails",
-      "stands-before", "stands-hardening"})
+      "stands-before", "stands-hardening", "goes-on-hardened", "goes-on-published"})
   void trace(final String name, @TempDir final Path root) throws Exception {
     OwnJvm.run(root, 60,
         OwnJvm.command(Child.class,
             List.of("-Djava.util.concurrent.ForkJoinPool.common.threadFactory=" + FaultyThreads.class.getName(),
                 "-Djava.util.concurrent.ForkJoinPool.common.parallelism=2",
-                "-D" + CommitStallTime.PROPERTY + "=" + (name.startsWith("stands")
+                "-D" + CommitStallTime.PROPERTY + "=" + (name.startsWith("stands") || name.startsWith("goes-on")
                     ? 1_500
                     : 30_000)),
             name, root.toRealPath().resolve("db").toString()));
@@ -121,6 +121,10 @@ final class PipelineModelTraceTest {
 
     private static final CountDownLatch RELEASE = new CountDownLatch(1);
 
+    private static final CountDownLatch PART_FINISHED = new CountDownLatch(1);
+
+    private static final CountDownLatch LOOKED_AGAIN = new CountDownLatch(1);
+
     private Child() {}
 
     /** Appends one event with what the session, the writer and the file hold now. */
@@ -142,7 +146,7 @@ final class PipelineModelTraceTest {
     public static void main(final String[] arguments) throws Exception {
       final String name = arguments[0];
       final Path store = Path.of(arguments[1]);
-      FaultyThreads.next = name.equals("ordinary") || name.equals("force-fails") || name.startsWith("stands")
+      FaultyThreads.next = name.equals("ordinary") || name.equals("force-fails") || name.startsWith("stands") || name.startsWith("goes-on")
           ? ""
           : "none";
       Databases.createJsonDatabase(new DatabaseConfiguration(store));
@@ -173,6 +177,8 @@ final class PipelineModelTraceTest {
           final var opened = database.beginResourceSession(RESOURCE)) {
         final int[] submissions = new int[1];
         final boolean[] published = new boolean[1];
+        // The thread goes on between the look of a waiting call and its decision to give the part up.
+        final boolean goesOn = name.startsWith("goes-on");
         AbstractNodeTrxImpl.asyncCommitTestHook = stage -> {
           final boolean pool = Thread.currentThread() instanceof ForkJoinWorkerThread;
           switch (stage) {
@@ -206,12 +212,14 @@ final class PipelineModelTraceTest {
               }
               standStillOnce(pool && name.equals("stands-before"));
             }
-            case "hardened" -> standStillOnce(pool && name.equals("stands-hardening"));
+            case "hardened" -> standStillOnce(
+                pool && (name.equals("stands-hardening") || name.equals("goes-on-hardened")));
             case "after-publication" -> {
               published[0] = true;
               emit(writerIsOpen
                   ? "Published"
                   : "SecondCommit");
+              standStillOnce(pool && name.equals("goes-on-published"));
             }
             case "before-pending-root-cleanup" -> {
               if (!published[0]) {
@@ -221,6 +229,28 @@ final class PipelineModelTraceTest {
             case "before-diff-publication" -> {
               if (writerIsOpen || pool) {
                 emit("WriterClosed");
+              }
+            }
+            case "part-finished" -> {
+              if (pool) {
+                emit("PartFinished");
+              }
+              PART_FINISHED.countDown();
+              if (goesOn) {
+                // The slot comes back after the call has looked again.
+                await(LOOKED_AGAIN);
+              }
+            }
+            case "slot-give-up" -> {
+              if (goesOn) {
+                emit("GoesOn");
+                RELEASE.countDown();
+                await(PART_FINISHED);
+              }
+            }
+            case "slot-look" -> {
+              if (RELEASE.getCount() == 0) {
+                LOOKED_AGAIN.countDown();
               }
             }
             default -> {
