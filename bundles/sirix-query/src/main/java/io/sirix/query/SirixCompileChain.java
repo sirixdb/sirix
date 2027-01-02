@@ -1,5 +1,7 @@
 package io.sirix.query;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Map;
 import java.util.Objects;
 
@@ -21,6 +23,7 @@ import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.query.scan.RevisionTrackingExecutor;
 import io.sirix.query.scan.SirixVectorizedExecutor;
+import io.sirix.query.scan.XmlProjectionReader;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
@@ -141,6 +144,12 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
    */
   private final StoreBoundExecutorCache storeBoundExecutors;
 
+  /**
+   * Reads the projections of XML resources; {@code null} where the chain wires no fast path by
+   * itself.
+   */
+  private final @Nullable XmlProjectionReader xmlProjections;
+
   // ---- Sequential (default) factory methods ----
 
   public static SirixCompileChain create() {
@@ -149,6 +158,13 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
 
   public static SirixCompileChain createWithNodeStore(final XmlDBStore nodeStore) {
     return new SirixCompileChain(nodeStore, null, false, true);
+  }
+
+  /**
+   * Chain over an XML store that reads every query from the document, never from a projection index.
+   */
+  public static SirixCompileChain createWithNodeStoreWithoutAutoWiring(final XmlDBStore nodeStore) {
+    return new SirixCompileChain(nodeStore, null, false, true, null, MOST_RECENT_REVISION, false);
   }
 
   /**
@@ -373,6 +389,9 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     this.storeBoundExecutors = autoWire && AUTO_VECTORIZE_ENABLED && autoExecutorSession == null
         ? new StoreBoundExecutorCache(this.jsonItemStore, executorLifecycle)
         : null;
+    this.xmlProjections = autoWire && AUTO_VECTORIZE_ENABLED
+        ? new XmlProjectionReader(executorLifecycle)
+        : null;
   }
 
   /**
@@ -538,9 +557,9 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     if (parallel) {
       final SirixBlockPipelineStrategy strategy = new SirixBlockPipelineStrategy();
       strategy.setOrdered(ordered);
-      return new SirixTranslator(options, strategy);
+      return new SirixTranslator(options, strategy, xmlProjections);
     }
-    return new SirixTranslator(options, new SirixPipelineStrategy());
+    return new SirixTranslator(options, new SirixPipelineStrategy(), xmlProjections);
   }
 
   @Override
@@ -606,6 +625,9 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     // Fence executor-owned warm-ups and pools before stores close their sessions.
     if (storeBoundExecutors != null) {
       storeBoundExecutors.close();
+    }
+    if (xmlProjections != null) {
+      xmlProjections.close();
     }
     nodeStore.close();
     jsonItemStore.close();

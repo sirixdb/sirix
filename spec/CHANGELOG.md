@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-912](QRY-query-execution.md#qry-912--xml-queries-answered-from-a-projection-index): which XML
+  queries a projection index answers, and that no answer and no error may differ from the document's.
+  No stored byte changes.
 - Add [QRY-911](QRY-query-execution.md#qry-911--creating-finding-and-dropping-an-xml-projection-index):
   `xn:create-projection-index`, `xn:find-projection-index` and `xn:drop-projection-index`, and the
   declaration of a projection index for an XML resource that the store creates. No stored byte changes.

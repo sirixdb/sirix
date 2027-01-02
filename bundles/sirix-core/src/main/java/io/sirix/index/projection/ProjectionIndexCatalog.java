@@ -911,7 +911,7 @@ public final class ProjectionIndexCatalog {
     handle.setSegmentStarts(readSegmentStarts(reader, metadata));
     // …and so do the declared column paths, which is what keeps a NESTED column from answering a
     // top-level deref of the same trailing name (Handle#columnOf).
-    handle.setFieldChains(metadata.fieldChains());
+    handle.setFieldChains(handleColumns(def, metadata));
     return handle;
   }
 
@@ -1475,7 +1475,7 @@ public final class ProjectionIndexCatalog {
     final ProjectionIndexRegistry.Handle handle = new ProjectionIndexRegistry.Handle(metadata.rootPath(),
         metadata.buildRevision(), metadata.fieldNames(), decoded, null);
     handle.setSetValueRowCounts(ProjectionSetSummaryChunks.readAll(reader, def.getID(), metadata.setValueRowCounts()));
-    handle.setFieldChains(metadata.fieldChains());
+    handle.setFieldChains(handleColumns(def, metadata));
     // The eager path needs the value dictionary anchors as much as the column-lazy one does: without
     // them a global column's ids have nothing to resolve against, and every route that would consume
     // them declines — silently, and only on whichever hydrate path a given store happens to take.
@@ -1542,12 +1542,58 @@ public final class ProjectionIndexCatalog {
     final List<DefEntry> entries = new ArrayList<>();
     for (final IndexDef def : indexes.getIndexDefs()) {
       if (def.isProjectionIndex()) {
+        if (def.getDbType() == IndexDef.DbType.XML) {
+          final String[] columns = xmlColumns(def);
+          entries.add(new DefEntry(def, canonicalSourcePath(xmlSource(def)), columns, columns));
+          continue;
+        }
         final String declaredRoot = def.getProjectionRootPath().toString();
         entries.add(new DefEntry(def, declaredRoot, ProjectionIndexChangeListener.trailingFieldNames(def),
             ProjectionIndexMetadata.relativeFieldChains(declaredRoot, defFieldPaths(def))));
       }
     }
     return entries.toArray(new DefEntry[0]);
+  }
+
+  /**
+   * The source path that names one XML projection to {@link #lookupCovering}. A reader selects an XML
+   * projection by the steps of its definition (FMT-312), then names it by number here: the text of an
+   * XML path has the prefix of a name and not its namespace, so it identifies nothing.
+   */
+  public static String[] xmlSource(final IndexDef def) {
+    return new String[] {"#" + def.getID()};
+  }
+
+  /** The projections of an XML resource whose records are selected by exactly these steps. */
+  public static List<IndexDef> xmlDefinitions(final ResourceSession<?, ?> session, final String resourceKey,
+      final int revision, final Path<QNm> records) {
+    final String wanted = XmlProjectionFields.column(records);
+    final List<IndexDef> definitions = new ArrayList<>(1);
+    for (final DefEntry entry : defEntries(session, resourceKey, revision)) {
+      if (entry.def.getDbType() == IndexDef.DbType.XML
+          && wanted.equals(XmlProjectionFields.column(entry.def.getProjectionRootPath()))) {
+        definitions.add(entry.def);
+      }
+    }
+    return definitions;
+  }
+
+  private static String[] xmlColumns(final IndexDef def) {
+    final String[] columns = new String[def.getProjectionFields().size()];
+    for (int column = 0; column < columns.length; column++) {
+      columns[column] = XmlProjectionFields.column(def, column);
+    }
+    return columns;
+  }
+
+  /**
+   * What the columns of a handle are matched by: declared paths below the record, in the form of the
+   * data model.
+   */
+  private static String[] handleColumns(final IndexDef def, final ProjectionIndexMetadata metadata) {
+    return def.getDbType() == IndexDef.DbType.XML
+        ? xmlColumns(def)
+        : metadata.fieldChains();
   }
 
   private static String[] defFieldPaths(final IndexDef def) {

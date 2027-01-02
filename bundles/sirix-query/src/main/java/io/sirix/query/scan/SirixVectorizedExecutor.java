@@ -41,9 +41,12 @@ import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.util.simd.VectorizedPredicate;
 import io.sirix.query.json.ComputedStrJsonItem;
 import io.sirix.access.trx.node.json.JsonIndexController;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.settings.Fixed;
@@ -381,6 +384,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     @Override
     public JsonNodeReadOnlyTrx cursor(final JsonResourceSession session, final int revision) {
+      return (JsonNodeReadOnlyTrx) nodeCursor(session, revision);
+    }
+
+    private NodeReadOnlyTrx nodeCursor(final ResourceSession<?, ?> session, final int revision) {
       Objects.requireNonNull(session, "session must not be null");
       if (isClosed() && !isEnteredByCurrentThread()) {
         throw new IllegalStateException("Vectorized executor lifecycle is closed");
@@ -408,7 +415,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         local.recordCursorSlot = slot;
       }
       try {
-        final JsonNodeReadOnlyTrx cursor = slot.cursor(session, revision);
+        final NodeReadOnlyTrx cursor = slot.cursor(session, revision);
         if (isClosed() && !isEnteredByCurrentThread()) {
           throw new IllegalStateException("Vectorized executor lifecycle is closed");
         }
@@ -492,23 +499,23 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     private final class RecordCursorSlot {
       private final ConsumerThreadReference owner;
-      private volatile JsonResourceSession cursorSession;
+      private volatile ResourceSession<?, ?> cursorSession;
       private volatile int cursorRevision = Integer.MIN_VALUE;
-      private volatile JsonNodeReadOnlyTrx cursor;
+      private volatile NodeReadOnlyTrx cursor;
 
       private RecordCursorSlot(final Thread thread, final long threadId) {
         owner = new ConsumerThreadReference(thread, threadId, this, retiredConsumerThreads);
       }
 
-      private JsonNodeReadOnlyTrx cursor(final JsonResourceSession session, final int revision) {
-        final JsonNodeReadOnlyTrx current = cursor;
+      private NodeReadOnlyTrx cursor(final ResourceSession<?, ?> session, final int revision) {
+        final NodeReadOnlyTrx current = cursor;
         if (current != null && cursorSession == session && cursorRevision == revision) {
           return current;
         }
         return rebindCursor(session, revision);
       }
 
-      private synchronized JsonNodeReadOnlyTrx rebindCursor(final JsonResourceSession session, final int revision) {
+      private synchronized NodeReadOnlyTrx rebindCursor(final ResourceSession<?, ?> session, final int revision) {
         if (isClosed() && !isEnteredByCurrentThread()) {
           throw new IllegalStateException("Vectorized executor lifecycle is closed");
         }
@@ -531,7 +538,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
 
       private void closeCursor() {
-        final JsonNodeReadOnlyTrx toClose = cursor;
+        final NodeReadOnlyTrx toClose = cursor;
         cursor = null;
         cursorSession = null;
         cursorRevision = Integer.MIN_VALUE;
@@ -581,6 +588,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   private final JsonResourceSession session;
+
+  /**
+   * The resource whose projections are read: {@link #session}, or an XML resource, of which nothing
+   * else is read here. An executor of an XML resource has no {@link #session}.
+   */
+  private final ResourceSession<?, ?> resource;
   private final int revision;
 
   /**
@@ -1211,7 +1224,26 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private SirixVectorizedExecutor(JsonResourceSession session, int revision, int threads,
       final @Nullable JsonNodeTrx wtx, final ExecutionLifecycle executionLifecycle,
       final boolean ownsExecutionLifecycle) {
-    this.session = Objects.requireNonNull(session, "session must not be null");
+    this(Objects.requireNonNull(session, "session must not be null"), session, revision, threads, wtx,
+        executionLifecycle, ownsExecutionLifecycle);
+  }
+
+  /**
+   * An executor that answers from the projections of an XML resource alone; see
+   * {@link XmlProjectionReader}.
+   */
+  static SirixVectorizedExecutor ofXmlProjections(final XmlResourceSession session, final int revision,
+      final ExecutionLifecycle executionLifecycle) {
+    return new SirixVectorizedExecutor(Objects.requireNonNull(session, "session must not be null"), null, revision,
+        defaultThreadCount(), null, Objects.requireNonNull(executionLifecycle, "executionLifecycle must not be null"),
+        false);
+  }
+
+  private SirixVectorizedExecutor(final ResourceSession<?, ?> resource, final @Nullable JsonResourceSession session,
+      final int revision, final int threads, final @Nullable JsonNodeTrx wtx,
+      final ExecutionLifecycle executionLifecycle, final boolean ownsExecutionLifecycle) {
+    this.resource = resource;
+    this.session = session;
     if (threads <= 0) {
       throw new IllegalArgumentException("threads must be positive: " + threads);
     }
@@ -1220,7 +1252,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     this.wtx = wtx;
     this.executionLifecycle = executionLifecycle;
     this.ownsExecutionLifecycle = ownsExecutionLifecycle;
-    this.projectionRegistryKey = computeProjectionRegistryKey(session);
+    this.projectionRegistryKey = computeProjectionRegistryKey(resource);
     workerPoolThreadIds = new LongArrayList(threads);
     final ThreadFactory tf = r -> {
       Thread t = new Thread(r, "sirix-vec-exec");
@@ -1246,7 +1278,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  private static String computeProjectionRegistryKey(final JsonResourceSession session) {
+  private static String computeProjectionRegistryKey(final ResourceSession<?, ?> session) {
     try {
       return session.getResourceConfig().getResource().toString();
     } catch (final Exception e) {
@@ -1500,6 +1532,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /** Borrow this lifecycle's revision-rebindable cursor for the calling thread. */
   JsonNodeReadOnlyTrx workerTrx() {
     return executionLifecycle.cursor(session, revision);
+  }
+
+  /** The storage reader of this thread's cursor, for a JSON or an XML resource. */
+  private StorageEngineReader workerReader() {
+    return executionLifecycle.nodeCursor(resource, revision).getStorageEngineReader();
   }
 
   @Override
@@ -6428,6 +6465,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * is an array; {@link #rootIsArray()} decides that once for each state of the document.
    */
   private boolean sourcePathIsPresent(final String[] sourcePath) {
+    if (session == null) {
+      return true; // the source names a projection of an XML resource, whose rows are its records
+    }
     if (isRootArraySource(sourcePath)) {
       return rootIsArray();
     }
@@ -6916,7 +6956,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * query; the compiled form is then consumed by the hot loop below without any allocation.
    */
   private CompiledPredicate compile(final PredicateNode root) {
-    return compile(root, true);
+    return compile(root, session != null); // without a document to scan, every route sees every row
   }
 
   /**
@@ -9053,8 +9093,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (headerKey <= 0L) {
       return null;
     }
-    final GlobalValueDictionary.ReadView view =
-        GlobalValueDictionary.readView(headerKey, workerTrx().getStorageEngineReader());
+    final GlobalValueDictionary.ReadView view = GlobalValueDictionary.readView(headerKey, workerReader());
     if (view == null) {
       if (PROJ_DIAG) {
         System.err.println("[proj] global dictionary unreadable for a verdict predicate on column " + column);
@@ -9079,7 +9118,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // this executor because the engine builds a new executor per execution: an executor-held cache
     // was measured never to be reused (15 sweeps over a 43-query, 3-try leg, 12 distinct executor
     // instances). Sharing the array is safe -- every consumer only bit-TESTS globalIdVerdict.
-    final StorageEngineReader reader = workerTrx().getStorageEngineReader();
+    final StorageEngineReader reader = workerReader();
     // entryCount is in the key, not just the revision: workerTrx()'s static type does not prove
     // read-only, so an uncommitted write transaction can grow the dictionary while its revision
     // number stands still, and a verdict sized N tested against ids up to N+M would drop rows
@@ -9139,8 +9178,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         if (slice.isEmpty()) {
           return;
         }
-        final GlobalValueDictionary.ReadView laneView =
-            GlobalValueDictionary.readView(headerKey, workerTrx().getStorageEngineReader());
+        final GlobalValueDictionary.ReadView laneView = GlobalValueDictionary.readView(headerKey, workerReader());
         if (laneView == null) {
           throw new IllegalStateException("global value dictionary became unreadable mid-verdict");
         }
@@ -9218,7 +9256,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private SegmentCellVerdicts.TableStore segmentVerdictTables(final ProjectionIndexRegistry.Handle handle,
       final int column, final GlobalValueDictionary.ReadView union, final ProjectionIndexScan.Op op,
       final byte[] literalUtf8) {
-    final StorageEngineReader reader = workerTrx().getStorageEngineReader();
+    final StorageEngineReader reader = workerReader();
     final Cache<GlobalVerdictCacheKey, byte[]> cache = reader.getBufferManager().getSegmentVerdictCache();
     final long databaseId = reader.getDatabaseId();
     final long resourceId = reader.getResourceId();
@@ -9294,7 +9332,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (segments <= 0) {
       return null;
     }
-    final StorageEngineReader reader = workerTrx().getStorageEngineReader();
+    final StorageEngineReader reader = workerReader();
     final long[] cells = new long[segments];
     for (int segment = 0; segment < segments; segment++) {
       final long headerKey = handle.segmentDictionaryHeaderKey(segment, column);
@@ -9327,7 +9365,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (literalUtf8 == null) {
       return null;
     }
-    final int id = handle.globalDictionaryId(column, literalUtf8, workerTrx().getStorageEngineReader());
+    final int id = handle.globalDictionaryId(column, literalUtf8, workerReader());
     if (id == GlobalValueDictionary.ID_UNKNOWN) {
       if (PROJ_DIAG) {
         System.err.println("[proj] global dictionary could not resolve a literal for column " + column);
@@ -9535,10 +9573,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final ProjectionIndexRegistry.Handle resolved = lookupProjectionResolved(sourcePath, requiredFields);
     if (resolved != null && PREFETCH_ALL_SEGMENTS && wtx == null && resolved.columnStoreOrNull() != null
         && !projectionWarmupPool.isShutdown()) {
-      final var s = session;
+      final var s = resource;
       final int rev = revision;
       resolved.kickSegmentPrefetch(projectionWarmupPool, () -> s.beginNodeReadOnlyTrx(rev),
-          trx -> ((JsonNodeReadOnlyTrx) trx).getStorageEngineReader());
+          trx -> ((NodeReadOnlyTrx) trx).getStorageEngineReader());
     }
     kickGlobalDictionaryWarmup(resolved);
     return resolved;
@@ -9585,7 +9623,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // a query will ask about first, and an equal split is the allocation that is never badly wrong.
     final long perAnchorBudget = Math.min(GLOBAL_DICT_WARM_BYTES,
         (long) (GLOBAL_DICT_RECORD_CACHE_BYTES * GLOBAL_DICT_WARM_SHARE) / anchorCount);
-    final var warmSession = session;
+    final var warmSession = resource;
     final int warmRevision = revision;
     for (final long anchor : anchors) {
       if (anchor <= 0L || !warmedDictionaries.add(anchor)) {
@@ -9593,7 +9631,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
       try {
         projectionWarmupPool.execute(() -> {
-          try (var trx = warmSession.beginNodeReadOnlyTrx(warmRevision)) {
+          try (NodeReadOnlyTrx trx = warmSession.beginNodeReadOnlyTrx(warmRevision)) {
             GlobalValueDictionary.warmDictionaryBlocks(anchor, trx.getStorageEngineReader(), perAnchorBudget);
           } catch (final RuntimeException swallowed) {
             // Best effort: a resource closing under the warmer must not surface as a query error.
@@ -9628,9 +9666,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return out[0];
     }
     return maskedRows
-        ? ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields,
+        ? ProjectionIndexCatalog.lookupCovering(resource, projectionRegistryKey, revision, sourcePath, requiredFields,
             true)
-        : ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields);
+        : ProjectionIndexCatalog.lookupCovering(resource, projectionRegistryKey, revision, sourcePath, requiredFields);
   }
 
   private static @Nullable MaskedColumns maskedColumnsDecline(final String why) {
@@ -9775,7 +9813,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * caller builds one per query and reuses it across the query's fill calls.
    */
   private ProjectionColumnStore.ColumnSegmentFetcher columnFetcher() {
-    return ProjectionIndexCatalog.columnSegmentFetcher(session, revision);
+    return ProjectionIndexCatalog.columnSegmentFetcher(resource, revision);
   }
 
   /**
@@ -9792,7 +9830,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // Budget-aware: a handle whose worst-case resident bytes exceed the eager budget is served by
     // the windowed payload view — the route that lets fat string columns answer whole-leaf query
     // shapes (LIKE, distinct) at 100M instead of OOMing the whole-column materialization.
-    return ProjectionIndexCatalog.rowGroupMaterializer(session, revision, handle.defId(), store.rowGroupCount(),
+    return ProjectionIndexCatalog.rowGroupMaterializer(resource, revision, handle.defId(), store.rowGroupCount(),
         handle.projectedWeightBytes());
   }
 
@@ -9812,7 +9850,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (wtx != null) {
       return wtxIndexController().getIndexes().getNrOfIndexDefsWithType(IndexType.PROJECTION) > 0;
     }
-    return ProjectionIndexCatalog.hasProjections(session, projectionRegistryKey, revision);
+    return ProjectionIndexCatalog.hasProjections(resource, projectionRegistryKey, revision);
   }
 
   /**
@@ -12683,8 +12721,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         if (lo > hi) {
           return;
         }
-        final GlobalValueDictionary.ReadView laneView =
-            GlobalValueDictionary.readView(headerKey, workerTrx().getStorageEngineReader());
+        final GlobalValueDictionary.ReadView laneView = GlobalValueDictionary.readView(headerKey, workerReader());
         if (laneView == null) {
           throw new IllegalStateException("global string-length dictionary became unreadable mid-query");
         }
@@ -12751,8 +12788,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       segmentWalksOnWorkers().forEach(missCount, i -> {
         final int segment = misses[i];
         final long headerKey = handle.segmentDictionaryHeaderKey(segment, col);
-        final GlobalValueDictionary.ReadView view =
-            GlobalValueDictionary.readView(headerKey, workerTrx().getStorageEngineReader());
+        final GlobalValueDictionary.ReadView view = GlobalValueDictionary.readView(headerKey, workerReader());
         if (view == null) {
           throw new IllegalStateException(
               "segment " + segment + " string-length dictionary " + headerKey + " became unreadable mid-query");
@@ -13905,7 +13941,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // stores decline via the probe and fall through.
       if ("count".equals(func) && field == null && projectionRegistryKey != null) {
         final long fromDescriptors =
-            ProjectionIndexCatalog.countRowsFromDescriptors(session, projectionRegistryKey, revision, sourcePath);
+            ProjectionIndexCatalog.countRowsFromDescriptors(resource, projectionRegistryKey, revision, sourcePath);
         if (fromDescriptors >= 0) {
           return new Int64(fromDescriptors);
         }
@@ -15139,7 +15175,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return null;
     }
     final List<PredicateNode> groups = new ArrayList<>(k);
-    final StorageEngineReader dictReader = workerTrx().getStorageEngineReader();
+    final StorageEngineReader dictReader = workerReader();
     final GlobalValueDictionary.ReadView[] segmentViews = new GlobalValueDictionary.ReadView[keyCount];
     for (int g = 0; g < keyCount; g++) {
       if (segmentKey[g]) {
@@ -15793,7 +15829,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           aggFields, outNames, orderIndexes, orderAsc, limit, keyOffsets, keySubstr, keyCondFields, keyCondElse,
           keyRegexPattern, keyDivMod, keyStringify, having);
       if (scalarSummaryShape && wtx == null) {
-        final Map<String, Long> counts = ProjectionIndexCatalog.lookupScalarValueRowCounts(session,
+        final Map<String, Long> counts = ProjectionIndexCatalog.lookupScalarValueRowCounts(resource,
             projectionRegistryKey, revision, sourcePath, groupFields[0]);
         if (counts != null) {
           return serveScalarValueCounts(counts, keyNames[0], outNames[0], keyStringify != null && keyStringify[0]);
@@ -16097,7 +16133,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             return declineGroupAgg("global key column has no value dictionary");
           }
           if (globalSubstring) {
-            final var header = GlobalValueDictionary.header(headerKey, workerTrx().getStorageEngineReader());
+            final var header = GlobalValueDictionary.header(headerKey, workerReader());
             if (header == null || !header.isDirectoryComplete()) {
               return declineGroupAgg("global substring key has no readable dictionary at this revision");
             }
@@ -16109,7 +16145,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           } else if (keyConditional) {
             // Conditional-then over a global component: the composite kernels fold the ID itself
             // (exact identity, one lane) and the resolved else id merges with equal-valued rows.
-            final var header = GlobalValueDictionary.header(headerKey, workerTrx().getStorageEngineReader());
+            final var header = GlobalValueDictionary.header(headerKey, workerReader());
             if (header == null || !header.isDirectoryComplete()) {
               return declineGroupAgg("global conditional key has no readable dictionary at this revision");
             }
@@ -16119,7 +16155,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           } else if (keyCount != 1) {
             // Untransformed global component in a COMPOSITE: the id is the exact identity — the
             // composite kernels fold it as one lane and only winners materialize their value.
-            final var header = GlobalValueDictionary.header(headerKey, workerTrx().getStorageEngineReader());
+            final var header = GlobalValueDictionary.header(headerKey, workerReader());
             if (header == null || !header.isDirectoryComplete()) {
               return declineGroupAgg("global composite key has no readable dictionary at this revision");
             }
@@ -16272,7 +16308,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           if (headerKey <= 0L) {
             return declineGroupAgg("global string extremum has no value dictionary");
           }
-          final var extremumHeader = GlobalValueDictionary.header(headerKey, workerTrx().getStorageEngineReader());
+          final var extremumHeader = GlobalValueDictionary.header(headerKey, workerReader());
           if (extremumHeader == null || !extremumHeader.isDirectoryComplete()) {
             return declineGroupAgg("global string extremum has no readable dictionary at this revision");
           }
@@ -16319,7 +16355,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         for (int i = 0; i < funcs.length; i++) {
           if (rankStringAggHeaderKeys[i] != 0L) {
             final GlobalValueDictionary.ReadView rankView =
-                GlobalValueDictionary.readView(rankStringAggHeaderKeys[i], workerTrx().getStorageEngineReader());
+                GlobalValueDictionary.readView(rankStringAggHeaderKeys[i], workerReader());
             if (rankView == null) {
               return declineGroupAgg("rank-string operand dictionary became unreadable");
             }
@@ -16405,7 +16441,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             // kernels index per row — the length twin of the verdict-bitset predicates.
             final long headerKey = handle.valueDictionaryHeaderKey(col);
             final GlobalValueDictionary.ReadView lengthView = headerKey > 0L
-                ? GlobalValueDictionary.readView(headerKey, workerTrx().getStorageEngineReader())
+                ? GlobalValueDictionary.readView(headerKey, workerReader())
                 : null;
             if (lengthView == null) {
               return declineGroupAgg("global string-length operand has no readable dictionary");
@@ -17010,8 +17046,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             for (int g = 0; g < keyCount; g++) {
               if (keyCondCols[2 * g] >= 0 && keyCondElseBytes[g] != null
                   && handle.columnKindOf(groupCols[g]) == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL) {
-                final int elseId =
-                    handle.globalDictionaryId(groupCols[g], keyCondElseBytes[g], workerTrx().getStorageEngineReader());
+                final int elseId = handle.globalDictionaryId(groupCols[g], keyCondElseBytes[g], workerReader());
                 if (elseId == GlobalValueDictionary.ID_UNKNOWN) {
                   return declineGroupAgg("global conditional else literal could not be resolved");
                 }
@@ -17946,7 +17981,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         final long[] globalKeyHashes;
         if (globalRegexGroup) {
           final GlobalValueDictionary.ReadView sizing =
-              GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerTrx().getStorageEngineReader());
+              GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerReader());
           if (sizing == null) {
             throw new IllegalStateException("global regex key dictionary became unreadable mid-query");
           }
@@ -17959,7 +17994,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
               return;
             }
             final GlobalValueDictionary.ReadView sweepView =
-                GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerTrx().getStorageEngineReader());
+                GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerReader());
             if (sweepView == null) {
               throw new IllegalStateException("global regex key dictionary became unreadable mid-query");
             }
@@ -18019,7 +18054,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 }
                 // Per-worker view for a GLOBAL regex key — the view's slice caches are single-threaded.
                 final GlobalValueDictionary.ReadView workerGroupView = globalRegexGroup
-                    ? GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerTrx().getStorageEngineReader())
+                    ? GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerReader())
                     : null;
                 if (globalRegexGroup && workerGroupView == null) {
                   throw new IllegalStateException("global regex key dictionary became unreadable mid-query");
@@ -18425,15 +18460,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                   if (aggViews == null) {
                     aggViews = new GlobalValueDictionary.ReadView[deferredGlobalHeaderKeyArr.length];
                   }
-                  aggViews[a] = GlobalValueDictionary.readView(deferredGlobalHeaderKeyArr[a],
-                      workerTrx().getStorageEngineReader());
+                  aggViews[a] = GlobalValueDictionary.readView(deferredGlobalHeaderKeyArr[a], workerReader());
                   if (aggViews[a] == null) {
                     throw new IllegalStateException("global string extremum dictionary became unreadable mid-query");
                   }
                 }
               }
               final GlobalValueDictionary.ReadView pass2GroupView = globalRegexGroup
-                  ? GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerTrx().getStorageEngineReader())
+                  ? GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerReader())
                   : null;
               if (globalRegexGroup && pass2GroupView == null) {
                 throw new IllegalStateException("global regex key dictionary became unreadable mid-query");
@@ -18471,7 +18505,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           if (finalSel.hasKeyAt(i) && globalRegexGroup) {
             final long src = finalSel.keyLongAt(i);
             final GlobalValueDictionary.ReadView emitView =
-                GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerTrx().getStorageEngineReader());
+                GlobalValueDictionary.readView(globalRegexGroupHeaderKey, workerReader());
             if (emitView == null) {
               throw new IllegalStateException("global regex key dictionary became unreadable mid-query");
             }
@@ -18902,7 +18936,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       minOnly &= "min".equals(function);
     }
     final List<ProjectionSortedGroupScan.Group> groups =
-        ProjectionIndexCatalog.sortedGroupTopK(session, projectionRegistryKey, revision, sourcePath, equalities,
+        ProjectionIndexCatalog.sortedGroupTopK(resource, projectionRegistryKey, revision, sourcePath, equalities,
             groupFields[0], field, (int) limit, order, divisor, minOnly);
     if (groups == null) {
       return null;
@@ -19542,7 +19576,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             NumericGroupAggTable local = spill.freshLocal(); // pass-filtered like every later table
             tables[idx] = local;
             final GlobalValueDictionary.ReadView globalView = globalDictionaryHeaderKey > 0L
-                ? GlobalValueDictionary.readView(globalDictionaryHeaderKey, workerTrx().getStorageEngineReader())
+                ? GlobalValueDictionary.readView(globalDictionaryHeaderKey, workerReader())
                 : null;
             if (globalDictionaryHeaderKey > 0L && globalView == null) {
               decline[0] = 1;
@@ -19722,7 +19756,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       Arrays.fill(leafColumnBase, -1);
       final ArrayList<Item> out = new ArrayList<>(finalSel.size());
       final GlobalValueDictionary.ReadView winnerGlobalView = globalDictionaryHeaderKey > 0L
-          ? GlobalValueDictionary.readView(globalDictionaryHeaderKey, workerTrx().getStorageEngineReader())
+          ? GlobalValueDictionary.readView(globalDictionaryHeaderKey, workerReader())
           : null;
       if (globalDictionaryHeaderKey > 0L && winnerGlobalView == null) {
         return declineGroupAgg("global packed-substring dictionary became unreadable before winner materialization");
@@ -20550,8 +20584,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   private @Nullable DenseGlobalGroupAggTable denseGlobalGroupTable(final GroupWorkspace workspace, final long headerKey,
       final int aggColumns, final long sumExactMask, final boolean foldCountLane, final int workers) {
-    final ValueDictionaryHeaderNode header =
-        GlobalValueDictionary.header(headerKey, workerTrx().getStorageEngineReader());
+    final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, workerReader());
     if (header == null) {
       return declineDense("the column's value dictionary is unreadable in this revision");
     }
@@ -21444,7 +21477,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return first; // the planning thread reuses the view it already built
       }
       final GlobalValueDictionary.ReadView mine =
-          GlobalValueDictionary.segmentUnionReadView(headerKeys, workerTrx().getStorageEngineReader());
+          GlobalValueDictionary.segmentUnionReadView(headerKeys, workerReader());
       if (mine == null) {
         // The eager build above proved the dictionaries are readable in this revision, so a worker
         // failing to open its own view is a lifecycle fault, not a missing index. Refusing loudly
@@ -21466,7 +21499,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     for (int segment = 0; segment < segments; segment++) {
       headerKeys[segment] = handle.segmentDictionaryHeaderKey(segment, column);
     }
-    return GlobalValueDictionary.segmentUnionReadView(headerKeys, workerTrx().getStorageEngineReader());
+    return GlobalValueDictionary.segmentUnionReadView(headerKeys, workerReader());
   }
 
   /**
@@ -21515,7 +21548,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   private @Nullable String[] resolveGlobalGroupKeys(final long headerKey, final int[] ids, final KeyPresence hasKey) {
-    final String[] resolved = GlobalValueDictionary.values(headerKey, ids, workerTrx().getStorageEngineReader());
+    final String[] resolved = GlobalValueDictionary.values(headerKey, ids, workerReader());
     for (int i = 0; i < ids.length; i++) {
       if (hasKey.at(i) && resolved[i] == null) {
         if (PROJ_DIAG) {
@@ -21540,7 +21573,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return null;
     }
     final GlobalValueDictionary.ReadView[] views = new GlobalValueDictionary.ReadView[headerKeys.length];
-    final StorageEngineReader reader = workerTrx().getStorageEngineReader();
+    final StorageEngineReader reader = workerReader();
     for (int key = 0; key < headerKeys.length; key++) {
       if (headerKeys[key] <= 0L) {
         continue;
@@ -21806,8 +21839,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return null;
       }
       if (globalValues) {
-        final String[] values = GlobalValueDictionary.values(handle.valueDictionaryHeaderKey(col),
-            globalIds.toIntArray(), workerTrx().getStorageEngineReader());
+        final String[] values =
+            GlobalValueDictionary.values(handle.valueDictionaryHeaderKey(col), globalIds.toIntArray(), workerReader());
         for (final String value : values) {
           if (value == null) {
             return null; // an id this revision cannot resolve — the record path knows the value
@@ -21881,6 +21914,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
               && !handle.numericColumnIsIntegral(col, fetcher)) {
             return null;
           }
+        } else if (session == null && kind == ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_DOUBLE) {
+          // The cells of a double are ordered like its values (ProjectionDoubleEncoding). An XML field is
+          // sorted as a double or as a text, never as the mix of numbers that a JSON field may hold.
         } else if (kind == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_DICT
             || kind == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL
             || ProjectionIndexRowGroupPage.isSegmentScopedIdKind(kind)) {
@@ -21932,8 +21968,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           final GlobalValueDictionary.ReadView[] globalSortViews = new GlobalValueDictionary.ReadView[keyCount];
           for (int key = 0; key < keyCount; key++) {
             if (store.columnKind(cols[key]) == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL) {
-              globalSortViews[key] = GlobalValueDictionary.readView(handle.valueDictionaryHeaderKey(cols[key]),
-                  workerTrx().getStorageEngineReader());
+              globalSortViews[key] =
+                  GlobalValueDictionary.readView(handle.valueDictionaryHeaderKey(cols[key]), workerReader());
               if (globalSortViews[key] == null) {
                 return null;
               }
@@ -21957,8 +21993,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                   // per-thread copy is rebuilt from the anchors the same way the shared one was.
                   mine[key] = globalSortViews[key].isSegmentUnion()
                       ? segmentUnionView(handle, cols[key])
-                      : GlobalValueDictionary.readView(globalSortViews[key].headerNodeKey(),
-                          workerTrx().getStorageEngineReader());
+                      : GlobalValueDictionary.readView(globalSortViews[key].headerNodeKey(), workerReader());
                   if (mine[key] == null) {
                     throw new IllegalStateException("sort dictionary became unreadable mid-query");
                   }
@@ -22231,7 +22266,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (recordKeys.length == 0) {
       return;
     }
-    final StorageEngineReader reader = workerTrx().getStorageEngineReader();
+    final StorageEngineReader reader = workerReader();
     final int batch = reader.recordPagePrefetchBatch();
     if (batch <= 0) {
       return;
@@ -22292,6 +22327,120 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public Sequence executeRowMaterialize(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String[] fields, final String[] outNames, final int[] direct, final int[][] codes, final long[][] consts) {
+    return rowMaterialize(sourcePath, predicateOrNull, fields, outNames, direct, codes, consts, null);
+  }
+
+  /** Makes the value of one cell that the document holds as text without a type. */
+  @FunctionalInterface
+  interface UntypedCells {
+    /**
+     * @param kind the kind of the column
+     * @param number the cell of a column that is not a string column
+     * @param text the cell of a string column
+     */
+    Sequence value(byte kind, long number, @Nullable String text);
+  }
+
+  /**
+   * The rows of an XML projection, each as an object from a field's name to its value.
+   *
+   * @param cells makes the values
+   * @return the rows in document order, or {@code null} when they cannot be read from the projection
+   */
+  @Nullable
+  Sequence xmlRows(final String[] sourcePath, final @Nullable PredicateNode predicateOrNull, final String[] fields,
+      final UntypedCells cells) {
+    final int[] direct = new int[fields.length];
+    for (int field = 0; field < direct.length; field++) {
+      direct[field] = field;
+    }
+    return rowMaterialize(sourcePath, predicateOrNull, fields, fields, direct, new int[fields.length][],
+        new long[fields.length][], cells);
+  }
+
+  /** The resource whose projections this executor reads. */
+  ResourceSession<?, ?> resource() {
+    return resource;
+  }
+
+  /** The revision this executor reads. */
+  int revision() {
+    return revision;
+  }
+
+  /** The key of a resource in the catalog of projections, or {@code null} when it has none. */
+  static @Nullable String projectionRegistryKey(final ResourceSession<?, ?> session) {
+    return computeProjectionRegistryKey(session);
+  }
+
+  /** {@code [count, sum, min, max]} of a long column over the matching rows, or {@code null}. */
+  long @Nullable [] projectedLongs(final String[] sourcePath, final @Nullable PredicateNode predicateOrNull,
+      final String field, final String func) {
+    return tryProjectionAggregate(sourcePath, field, predicateOrNull, aggMaskFor(func));
+  }
+
+  /** An aggregate of a double column over the matching rows in document order, or {@code null}. */
+  @Nullable
+  Sequence projectedDoubles(final String[] sourcePath, final @Nullable PredicateNode predicateOrNull,
+      final String field, final String func) {
+    return tryServeDoubleAggregate(sourcePath, field, predicateOrNull, func);
+  }
+
+  /** The number of rows, or of matching rows; -1 when the projection cannot tell. */
+  long projectedCount(final String[] sourcePath, final @Nullable PredicateNode predicateOrNull) {
+    if (predicateOrNull == null) {
+      return ProjectionIndexCatalog.countRowsFromDescriptors(resource, projectionRegistryKey, revision, sourcePath);
+    }
+    final Sequence counted =
+        executeConstGroupAggregate(null, sourcePath, predicateOrNull, COUNT_ROWS, NO_FIELD, NO_OFFSET, COUNT_ROWS);
+    if (counted == null) {
+      return projectedTreeCount(sourcePath, predicateOrNull);
+    }
+    try (Iter records = counted.iterate()) {
+      // No matching row gives no group.
+      return records.next() instanceof ArrayObject record
+          ? ((Int64) record.value(0)).longValue()
+          : 0L;
+    }
+  }
+
+  /**
+   * As above for conditions with {@code or} and {@code not}, which the kernel of constant groups does
+   * not take.
+   */
+  private long projectedTreeCount(final String[] sourcePath, final PredicateNode predicate) {
+    final CompiledPredicate compiled = compile(predicate, false);
+    final ProjectionIndexRegistry.Handle handle = lookupProjection(sourcePath, compiled.fieldNames);
+    final Long count = handle == null
+        ? null
+        : tryTreeCount(compiled, handle, columnFetcher());
+    return count == null
+        ? -1L
+        : count;
+  }
+
+  private static final String[] COUNT_ROWS = {"count"};
+  private static final String[] NO_FIELD = {null};
+  private static final long[] NO_OFFSET = {0L};
+
+  /** The projection that {@code sourcePath} names, when it holds all of {@code fields}. */
+  ProjectionIndexRegistry.@Nullable Handle projection(final String[] sourcePath, final String[] fields) {
+    return lookupProjection(sourcePath, fields);
+  }
+
+  /** Whether every present cell of the column has its value in the projection. */
+  boolean holdsEveryValue(final ProjectionIndexRegistry.Handle projection, final int column) {
+    return projection.columnSparseClean(column, columnFetcher(), rowGroupMaterializer(projection));
+  }
+
+  /** Whether the text of every cell of a numeric column is the plain form of its number. */
+  boolean holdsPlainNumbers(final ProjectionIndexRegistry.Handle projection, final int column) {
+    return projection.numericColumnIsIntegral(column, columnFetcher());
+  }
+
+  private Sequence rowMaterialize(final String[] sourcePath, final @Nullable PredicateNode predicateOrNull,
+      final String[] fields, final String[] outNames, final int[] direct, final int[][] codes, final long[][] consts,
+      final @Nullable UntypedCells untyped) {
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -22422,6 +22571,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 // null) for a missing deref — not Null.INSTANCE. Serialization is
                 // identical, but composition (count((pipe).a)) observes the difference.
                 vals[e] = null;
+                continue;
+              }
+              if (untyped != null) {
+                vals[e] = untyped.value(kinds[d], longVals[d], stringVals[d]);
                 continue;
               }
               vals[e] = switch (kinds[d]) {
@@ -24189,6 +24342,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     Integer cached = fieldKeyCache.get(field);
     if (cached != null)
       return cached;
+    if (session == null) {
+      return 0; // the key finds a field in a document, and an XML document is not scanned here
+    }
     synchronized (fieldKeyCache) {
       cached = fieldKeyCache.get(field);
       if (cached != null)

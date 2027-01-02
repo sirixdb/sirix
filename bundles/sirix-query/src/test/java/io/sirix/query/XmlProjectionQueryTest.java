@@ -1,0 +1,333 @@
+package io.sirix.query;
+
+import io.brackit.query.Query;
+import io.brackit.query.QueryException;
+import io.brackit.query.node.parser.DocumentParser;
+import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.scan.XmlProjectionReader;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestInstance.Lifecycle;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * QRY-912: a query over XML records gives the same answer, or the same error, with a projection
+ * index as without one. Each query runs on a resource with an index and on a copy without; the
+ * counter of answers from an index says which of the two ways was taken.
+ */
+@Verifies("QRY-912")
+@TestInstance(Lifecycle.PER_CLASS)
+final class XmlProjectionQueryTest {
+
+  /** Every cell has one value of its type, or none. */
+  private static final String CLEAN = """
+      <rs xmlns:o="urn:o"><r id="1" k="x"><n>a</n><s>10</s><d>1.5</d><b>true</b><o:q>p</o:q><in><z>1</z></in></r>\
+      <r id="2" k="y"><n>b</n><s>2</s><d>0.1</d><b>false</b><o:q>q</o:q><q>none</q></r>\
+      <r id="3"><n>a</n><s>-4</s><d>0.2</d></r>\
+      <r id="10" k="x"><n></n><s>0</s><d>-7</d><b>true</b><in><z>5</z></in></r>\
+      <r id="11" k="it's"><n>B</n><d>1000000</d></r>\
+      <r id="12"/><r id="20" k="y"><n>a b</n><s>9007199254740992</s><d>0.3</d><in><z>12</z></in></r></rs>""";
+
+  /** Texts that are no number, that are written in another way, or that come more than once. */
+  private static final String ODD = """
+      <rs xmlns:o="urn:o"><r id="1" k="x"><n>a</n><s>10</s><d>1.50</d><b>1</b></r>\
+      <r id="02" k=""><n>b<i>c</i></n><s> 7 </s><d>1e2</d><b>false</b></r>\
+      <r id="3" k="z"><n>a</n><n>c</n><s>x</s><d>-0</d></r>\
+      <r id="4"><n> a </n><s>3</s><s>4</s><d>INF</d><in><z>1</z><z>2</z></in></r>\
+      <r id="5"><n>b</n><s>5</s><d>2</d></r></rs>""";
+
+  /** Written in other ways, but each a number. */
+  private static final String PADDED = """
+      <rs><r id="01"><n>a</n><s>010</s><d>1.50</d></r><r id=" 2"><n>b</n><s>+2</s><d>2.0</d></r>\
+      <r id="3"><n>a</n><s>3</s><d>1e1</d></r></rs>""";
+
+  /** A record in a record. */
+  private static final String NESTED = """
+      <rs><r id="1"><n>a</n><s>1</s><d>1</d><r id="2"><n>b</n><s>2</s><d>2</d></r></r><r id="3"><s>3</s></r></rs>""";
+
+  private static final String FIELDS = "'/rs/r/@id','/rs/r/@k','/rs/r/n','/rs/r/s','/rs/r/d','/rs/r/b','/rs/r/in/z'";
+  private static final String TYPED = "xn:create-projection-index($doc,'/rs/r',(" + FIELDS
+      + "),('long','string','string','long','double','boolean','long'))";
+  private static final String TEXT = "xn:create-projection-index($doc,'/rs/r',(" + FIELDS + "))";
+  private static final String BELOW = "xn:create-projection-index($doc,'//r',('//r/@id','//r//n','//r/s','//r/d'),"
+      + "('long','string','long','double'))";
+  private static final String NAMESPACE =
+      "xn:create-projection-index($doc,'/rs/r',('/rs/r/@id','/rs/r/o:q')," + "('long','string'))";
+
+  /**
+   * The queries over {@code $d}: {@code +} marks those that the index with types answers on
+   * {@link #CLEAN}.
+   */
+  private static final String QUERIES = """
+      + count(DOC/rs/r[?@id = 2])
+      + count(DOC/rs/r[?@k = "x"])
+      + count(DOC/rs/r[?s > 1])
+      + count(DOC/rs/r[?s > 1.5])
+      + count(DOC/rs/r[?s >= 9007199254740993])
+      + count(DOC/rs/r[?s = -4])
+      + count(DOC/rs/r[?2 < s])
+      + count(DOC/rs/r[?d = 0.1])
+      + count(DOC/rs/r[?d < 0.3 and s != 10])
+      ? count(DOC/rs/r[?d < 0.3 or n = "B"])
+      + count(DOC/rs/r[?s < 3 or @id > 11])
+      ? count(DOC/rs/r[?s < 3 or n = "B"])
+      + count(DOC/rs/r[?not(s = 10)])
+      + count(DOC/rs/r[?n = ""])
+      + count(DOC/rs/r[?n != "a"])
+      + count(DOC/rs/r[?n < "b"])
+      + count(DOC/rs/r[?n eq "a"])
+      + count(DOC/rs/r[?@k = "it's"])
+      + count(DOC/rs/r[?contains(n, "a")])
+      + count(DOC/rs/r[?xs:double(s) gt 1])
+      + count(DOC/rs/r[?in/z > 4])
+      + count(DOC/rs/r[?@id > 2][?s < 5])
+      ? count(DOC/rs/r[?s eq 2])
+      ? count(DOC/rs/r[?s = "2"])
+      ? count(DOC/rs/r[?s = "02"])
+      ? count(DOC/rs/r[?n = 2])
+      ? count(DOC/rs/r[?b = true()])
+      ? count(DOC/rs/r[?s])
+      ? count(DOC/rs/r[?n])
+      ? count(DOC/rs/r[?s and n])
+      ? count(DOC/rs/r[?s = s])
+      ? count(DOC/rs/r[?q = "none"])
+      ? count(DOC/rs/r[?s = (2, 10)])
+      ? count(DOC/rs/r[?string-length(n) = 1])
+      ? count(DOC/rs/r[?exists(s)])
+      ? count(DOC/rs/r)
+      ? count(DOC//r)
+      ? count(DOC//s)
+      + count(DOC/rs/r/s)
+      + sum(DOC/rs/r/s)
+      + sum(DOC/rs/r/d)
+      + avg(DOC/rs/r/d)
+      + min(DOC/rs/r/s)
+      + max(DOC/rs/r/s)
+      + min(DOC/rs/r/d)
+      + max(DOC/rs/r/d)
+      + sum(DOC/rs/r[?@id < 11]/s)
+      + avg(DOC/rs/r[?@id < 11]/s)
+      + sum(DOC/rs/r[?@id > 100]/s)
+      + avg(DOC/rs/r[?@id > 100]/s)
+      + min(DOC/rs/r[?@id > 100]/s)
+      + count(DOC/rs/r[?@id > 100]/s)
+      + sum(DOC/rs/r[?@id > 100]/d)
+      + min(DOC/rs/r[?@id > 100]/d)
+      + sum(DOC/rs/r[?@id > 100]/s) instance of xs:integer
+      + sum(DOC/rs/r[?@id < 11]/s) instance of xs:double
+      + min(DOC/rs/r/s) instance of xs:double
+      + sum(DOC/rs/r/in/z)
+      ? sum(DOC/rs/r/n)
+      ? sum(DOC/rs/r/b)
+      ? min(DOC/rs/r/n)
+      ? max(DOC/rs/r/@k)
+      ? sum(DOC//r/s)
+      ? sum(DOC//s)
+      ? count(DOC//r/n)
+      ? count(DOC//r[?s > 1]/n)
+      ? sum(DOC//r[?s > 1]/@id)
+      + sum(for $r in DOC/rs/r where $r/s < 11 return $r/s)
+      + sum(for $r in DOC/rs/r where $r/s < 11 return $r/data(d))
+      + count(for $r in DOC/rs/r where $r/@k = "x" return $r)
+      + count(for $r in DOC/rs/r let $s := $r/s where $s > 1 and $r/n = "a" return $s)
+      + sum(for $r in DOC/rs/r where $r/@id < 11 return $r/s * 2)
+      + sum(for $r in DOC/rs/r return $r/s + $r/d)
+      ? sum(for $r in DOC/rs/r return xs:double($r/d))
+      + distinct-values(DOC/rs/r/n)
+      + distinct-values(DOC/rs/r/@k)
+      ? distinct-values(DOC/rs/r/s)
+      + string-join(DOC/rs/r/n, "|")
+      + data(DOC/rs/r/@id)
+      + data(DOC/rs/r/d)
+      + DOC/rs/r[?@id = 2]
+      + DOC/rs/r[?s > 1]/n
+      + DOC/rs/r[?s > 1]/@k
+      + DOC/rs/r[?s > 1]/in/z
+      + DOC/rs/r[?@k = "x"][?string-length(n) = 1]/n
+      + DOC/rs/r[?@id = 1]/o:q
+      ? DOC//r[?s > 1]/n
+      ? DOC//r[?s > 1]//n
+      ? DOC//r[?s > 0]/r
+      ? DOC/rs/r[?s > 1]/../r/n
+      + for $r in DOC/rs/r where $r/s > 1 return $r
+      + for $r in DOC/rs/r where $r/s > 1 return $r/n
+      + for $r in DOC/rs/r where $r/s > 1 return string($r/n)
+      + for $r in DOC/rs/r where $r/s > 1 return <x n="{$r/n}">{string($r/@id)}</x>
+      + for $r in DOC/rs/r return <x n="{$r/n}">{string($r/d)}</x>
+      + for $r in DOC/rs/r where $r/s > 1 return <x>{$r/n}</x>
+      + for $r in DOC/rs/r where $r/s > 1 and $r/n = "a" return {"n": string($r/n), "s": $r/s * 2}
+      ? for $r in DOC/rs/r return {"n": $r/n}
+      + for $r in DOC/rs/r where $r/s > 1 and string-length($r/n) = 1 return data($r/@id)
+      + for $r in DOC/rs/r let $q := $r/q where $r/s > 1 return <x>{$q}</x>
+      + for $r in DOC/rs/r return if ($r/s > 1) then string($r/n) else "no"
+      + for $r in DOC/rs/r return if ($r/n) then string($r/@id) else "no"
+      + for $r in DOC/rs/r return if (exists($r/s)) then count($r/s) else empty($r/n)
+      + for $r in DOC/rs/r order by $r/n return string($r/@id)
+      + for $r in DOC/rs/r order by $r/@k descending, $r/n return string($r/@id)
+      + for $r in DOC/rs/r order by xs:double($r/s) return string($r/@id)
+      + for $r in DOC/rs/r order by xs:double($r/d) descending return string($r/@id)
+      + for $r in DOC/rs/r order by $r/n empty greatest return string($r/@id)
+      + for $r in DOC/rs/r where $r/s > 0 order by $r/@id return $r/n
+      + for $r in DOC/rs/r where $r/s > 0 order by $r/n return string($r/s)
+      ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) return $r, 1, 3)
+      + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) return $r, 1, 3)
+      ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) descending return $r, 1, 3)
+      + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) descending return $r, 1, 3)
+      ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) descending return $r, 2, 2)
+      + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) descending return $r, 2, 2)
+      ? subsequence(for $r in DOC/rs/r order by $r/n return <x>{$r/n}</x>, 1, 3)
+      + subsequence(for $r in DOC/rs/r where $r/n != "zz" order by $r/n return <x>{$r/n}</x>, 1, 3)
+      + subsequence(for $r in DOC/rs/r order by $r/n descending return string($r/@id), 1, 3)
+      ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) return $r/n, 1, 3)
+      + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) return $r/n, 1, 3)
+      + subsequence(for $r in DOC/rs/r where $r/s > 1 order by $r/n return $r/q, 1, 1)
+      + subsequence(for $r in DOC/rs/r where $r/s > 1 order by $r/@k return $r, 1, 2)
+      + for $r in DOC/rs/r let $k := $r/@k group by $k return <g>{count($r)}</g>
+      + for $r in DOC/rs/r let $k := $r/n group by $k return <g k="{$k}">{count($r)}</g>
+      + for $r in DOC/rs/r let $k := $r/n group by $k return <g>{data($k), sum($r/s), count($r/s), avg($r/s)}</g>
+      + for $r in DOC/rs/r let $k := $r/n group by $k return <g>{string($k), sum($r/d), min($r/d), max($r/d)}</g>
+      + for $r in DOC/rs/r let $k := $r/@k let $s := $r/s group by $k return <g k="{$k}">{min($s), max($s)}</g>
+      + for $r in DOC/rs/r where $r/@id < 11 let $k := $r/n group by $k return {"k": data($k), "s": sum($r/s)}
+      + for $r in DOC/rs/r let $k := $r/n group by $k order by $k return <g k="{$k}">{count($r)}</g>
+      + for $r in DOC/rs/r let $k := $r/n group by $k order by count($r) descending, $k return string($k)
+      + for $r in DOC/rs/r let $k := $r/n group by $k where count($r) > 1 return string($k)
+      + for $r in DOC/rs/r let $k := $r/n let $j := $r/@k group by $k, $j return <g k="{$k}" j="{$j}">{count($r)}</g>
+      + for $r in DOC/rs/r let $k := $r/s group by $k return <g k="{$k}">{count($r)}</g>
+      ? for $r in DOC/rs/r let $k := $r/d group by $k return <g k="{$k}">{count($r)}</g>
+      ? for $r in DOC/rs/r let $k := $r/b group by $k return <g k="{$k}">{count($r)}</g>
+      ? for $r in DOC/rs/r let $k := $r/n group by $k return <g>{$k}</g>
+      ? for $r in DOC/rs/r let $k := $r/n group by $k return $k
+      ? for $r in DOC/rs/r let $k := $r/n group by $k return <g>{$r/s}</g>
+      ? for $r in DOC//r let $k := $r/n group by $k return <g k="{$k}">{count($r), sum($r/s)}</g>
+      ? for $r in DOC//r order by $r/@id return string($r/n)
+      ? for $r in DOC//r where $r/s > 1 return $r/n
+      + let $d := DOC return count($d/rs/r[?s > 1])
+      + let $d := DOC for $r in $d/rs/r where $r/s > 1 return $r/n
+      + let $d := DOC return sum($d/rs/r/s) + count($d/rs/r[?n = "a"])
+      + for $x in (1, 2, 3) return count(DOC/rs/r[?s > 1]) + $x
+      + for $x in (1, 2) for $y in DOC/rs/r[?@id = 2] return <x>{$x, $y/n}</x>
+      ? for $x in (1, 2) return count(DOC/rs/r[?s > $x])
+      ? for $x in DOC/rs/r for $y in DOC/rs/r where $x/n = $y/n return string($y/@id)
+      ? for $r in DOC/rs/r where $r/s + 1 = 3 return $r/n
+      ? for $r in DOC/rs/r where $r/s > 1 return $r/..
+      ? for $r in DOC/rs/r where $r/s > 1 return $r is $r
+      ? for $r in DOC/rs/r where $r/s > 1 return name($r/n)
+      ? for $r in DOC/rs/r where $r/s > 1 return $r/n instance of element()
+      ? for $r in DOC/rs/r where $r/s > 1 return data($r/n) instance of xs:untypedAtomic
+      ? for $r in DOC/rs/r where $r/s > 1 return data($r/s) instance of xs:untypedAtomic
+      ? for $r in DOC/rs/r where $r/s > 1 return ($r/n, $r/s)
+      ? for $r in DOC/rs/r where $r/n = "a" and $r/s > 1 return $r/s eq 10
+      ? for $r in DOC/rs/r where $r/n = "a" return $r/s + "1"
+      ? for $r in DOC/rs/r return xs:integer($r/s)
+      ? for $r in DOC/rs/r return xs:integer($r/d)
+      ? for $r in DOC/rs/r return -$r/s
+      ? for $r in DOC/rs/r return $r/s idiv 3
+      ? for $r in DOC/rs/r return concat($r/n, "-", $r/s)
+      ? for $r in DOC/rs/r return upper-case($r/n)
+      ? for $r in DOC/rs/r return $r/n || "x"
+      ? for $r in DOC/rs/r where $r/n < $r/@k return string($r/@id)
+      ? for $r in DOC/rs/r where $r/s < $r/@id return string($r/@id)
+      ? for $r in DOC/rs/r where some $x in $r/n satisfies $x = "a" return string($r/@id)
+      ? for $r at $p in DOC/rs/r where $r/s > 1 return $p
+      ? (DOC/rs/r[?s > 1])[[1]]
+      ? sum(for $r in DOC/rs/r where $r/s > 1 order by $r/n return $r/d)
+      ? for $r in DOC/rs/r/in where $r/z > 1 return $r
+      ? count(DOC/rs/r[?@id])
+      ? DOC/rs/r[?@id = 2]/@id + 1
+      ? DOC/*/r[?s > 1]/n
+      ? DOC/rs/*[?s > 1]/n
+      ? DOC/rs/r[?s > 1]/*
+      ? DOC/rs/r[?s > 1]/n/text()
+      ? for $r in DOC/rs/r where $r/n/text() = "a" return string($r/@id)
+      """;
+
+  @TempDir
+  static Path directory;
+
+  private BasicXmlDBStore store;
+  private SirixCompileChain chain;
+  private SirixQueryContext ctx;
+
+  private final long failed = XmlProjectionReader.failedCount();
+
+  private record Resource(String name, String xml, List<String> indexes) {
+  }
+
+  private static final List<Resource> RESOURCES =
+      List.of(new Resource("clean", CLEAN, List.of(TYPED)), new Resource("clean-text", CLEAN, List.of(TEXT)),
+          new Resource("clean-both", CLEAN, List.of(TEXT, BELOW, NAMESPACE, TYPED)),
+          new Resource("odd", ODD, List.of(TYPED)), new Resource("odd-both", ODD, List.of(BELOW, TEXT, TYPED)),
+          new Resource("padded", PADDED, List.of(TYPED)), new Resource("padded-text", PADDED, List.of(TEXT, BELOW)),
+          new Resource("nested", NESTED, List.of(TYPED, BELOW)), new Resource("nested-below", NESTED, List.of(BELOW)));
+
+  @BeforeAll
+  void load() {
+    ProjectionIndexCatalog.clearCache();
+    store = BasicXmlDBStore.newBuilder().location(directory).buildPathSummary(true).build();
+    chain = SirixCompileChain.createWithNodeStore(store);
+    ctx = SirixQueryContext.createWithNodeStore(store);
+    for (final Resource resource : RESOURCES) {
+      store.create(resource.name, "r", new DocumentParser(resource.xml));
+      store.create(resource.name + "-plain", "r", new DocumentParser(resource.xml));
+      for (final String index : resource.indexes) {
+        new Query(chain, "declare namespace o = 'urn:o'; let $doc := xn:doc('" + resource.name + "','r') let $i := "
+            + index + " return sdb:commit($doc)").evaluate(ctx);
+      }
+    }
+  }
+
+  @AfterAll
+  void close() {
+    ctx.close();
+    chain.close();
+    store.close();
+  }
+
+  private static Stream<String> queries() {
+    return QUERIES.lines();
+  }
+
+  @ParameterizedTest
+  @MethodSource("queries")
+  void anIndexChangesNoAnswer(final String line) {
+    final String query = line.substring(2);
+    for (final Resource resource : RESOURCES) {
+      final String expected = run(query, resource.name + "-plain");
+      assertNotEquals("error err:XPST0003", expected, "the query is no query");
+      final long before = XmlProjectionReader.servedCount();
+      assertEquals(expected, run(query, resource.name), resource.name);
+      if (line.charAt(0) == '+' && resource.name.equals("clean")) {
+        assertTrue(XmlProjectionReader.servedCount() > before, () -> "read from the document: " + query);
+      }
+    }
+    assertEquals(failed, XmlProjectionReader.failedCount(), "an index could not be read");
+  }
+
+  /** The serialized answer, or the code of the error. */
+  private String run(final String query, final String database) {
+    final var out = new ByteArrayOutputStream();
+    final String text = "declare namespace o = 'urn:o'; " + query.replace("DOC", "xn:doc('" + database + "','r')");
+    try {
+      new Query(chain, text).serialize(ctx, new PrintStream(out, true, StandardCharsets.UTF_8));
+    } catch (final QueryException failed) {
+      return "error " + failed.getCode();
+    }
+    return out.toString(StandardCharsets.UTF_8);
+  }
+}

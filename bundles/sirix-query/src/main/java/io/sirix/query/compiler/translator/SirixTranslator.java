@@ -73,7 +73,12 @@ import io.brackit.query.module.Namespaces;
 import io.sirix.query.compiler.optimizer.ComputedAggregateDetectionStage;
 import io.sirix.query.compiler.optimizer.HashMembershipStage;
 import io.sirix.query.scan.SirixExecutorProvider;
+import io.sirix.query.compiler.optimizer.XmlProjectionPlan;
+import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Route;
+import io.sirix.query.compiler.optimizer.XmlProjectionStage;
 import io.sirix.query.scan.SirixVectorizedExecutor;
+import io.sirix.query.scan.XmlProjectionReader;
+import io.brackit.query.jdm.type.SequenceType;
 import io.brackit.query.expr.Accessor;
 import io.brackit.query.jdm.Axis;
 import io.brackit.query.jdm.Expr;
@@ -119,6 +124,8 @@ public class SirixTranslator extends TopDownTranslator {
    */
   public static final int DESCENDANT_THRESHOLD = Cfg.asInt("org.sirix.xquery.optimize.descendant.threshold", -1);
 
+  private final @Nullable XmlProjectionReader xmlProjections;
+
   /**
    * Constructor using sequential (default) pipeline strategy.
    *
@@ -138,9 +145,76 @@ public class SirixTranslator extends TopDownTranslator {
    *        {@link SirixPipelineStrategy}
    */
   public SirixTranslator(final Map<QNm, Str> options, final PipelineStrategy pipelineStrategy) {
+    this(options, pipelineStrategy, null);
+  }
+
+  /**
+   * Constructor that also lets expressions over XML be answered from projection indexes.
+   *
+   * @param options options map
+   * @param pipelineStrategy the strategy for pipelines without membership joins
+   * @param xmlProjections reads the projections of XML resources, or {@code null} to read the
+   *        document only
+   */
+  public SirixTranslator(final Map<QNm, Str> options, final PipelineStrategy pipelineStrategy,
+      final @Nullable XmlProjectionReader xmlProjections) {
     super(options, (node, compiler) -> SirixPipelineStrategy.hasMembershipJoin(node)
         ? new SirixPipelineStrategy().compilePipeExpr(node, compiler)
         : pipelineStrategy.compilePipeExpr(node, compiler));
+    this.xmlProjections = xmlProjections;
+  }
+
+  /**
+   * The expression over the document, and beside it what is left of it for each way to use an index.
+   */
+  private Expr xmlProjectionExpr(final AST node, final XmlProjectionPlan plan) {
+    final AST generic = node.copyTree();
+    generic.setStaticContext(node.getStaticContext());
+    generic.delProperty(XmlProjectionPlan.PROPERTY);
+    final AST documentNode = marked(generic);
+    if (documentNode == null) {
+      return super.anyExpr(generic);
+    }
+    documentNode.delProperty(XmlProjectionStage.DOCUMENT);
+    final Expr document = expr(documentNode, true);
+    documentNode.getParent()
+                .replaceChild(documentNode.getChildIndex(), new AST(XQ.VariableRef, XmlProjectionPlan.ROWS));
+    final List<Route> routes = plan.routes();
+    final Expr[] rests = new Expr[routes.size()];
+    for (int route = 0; route < rests.length; route++) {
+      final AST rest = routes.get(route).rest();
+      if (rest != null) {
+        final AST copy = rest.copyTree();
+        copy.setStaticContext(node.getStaticContext());
+        rests[route] = overRows(copy);
+      }
+    }
+    return new XmlProjectionExpr(xmlProjections, plan, document, rests, overRows(generic));
+  }
+
+  /**
+   * An expression whose tuple has one more value than the tuple here: that of the rows, or of the
+   * document.
+   */
+  private Expr overRows(final AST node) {
+    table.bind(XmlProjectionPlan.ROWS, SequenceType.ITEM_SEQUENCE);
+    table.resolve(XmlProjectionPlan.ROWS); // keep its place even where nothing reads it
+    final Expr expression = expr(node, false);
+    table.unbind();
+    return expression;
+  }
+
+  private static @Nullable AST marked(final AST node) {
+    if (node.checkProperty(XmlProjectionStage.DOCUMENT)) {
+      return node;
+    }
+    for (int child = 0; child < node.getChildCount(); child++) {
+      final AST found = marked(node.getChild(child));
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
   }
 
   @Override
@@ -167,6 +241,9 @@ public class SirixTranslator extends TopDownTranslator {
 
   @Override
   protected Expr anyExpr(AST node) throws QueryException {
+    if (xmlProjections != null && node.getProperty(XmlProjectionPlan.PROPERTY) instanceof XmlProjectionPlan plan) {
+      return xmlProjectionExpr(node, plan);
+    }
     if (node.getType() == XQExt.HashMembershipJoin) {
       // A marker outside a physical selection (e.g. a subsequently folded expression) remains exact.
       return expr(node.getChild(3), true);

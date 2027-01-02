@@ -7,6 +7,7 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.Path.Axis;
 import io.brackit.query.util.path.Path.Step;
+import io.sirix.index.IndexDef;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.NodeKind;
@@ -61,6 +62,47 @@ public final class XmlProjectionFields {
     final List<Step<QNm>> steps = first.steps();
     final List<Step<QNm>> others = second.steps();
     return steps.size() == others.size() && sameSteps(steps, others, steps.size());
+  }
+
+  /**
+   * The name of a column for a path from the record to its field. Equal names mean equal axes,
+   * namespace URIs and local names: a URI is written with its length, so that no two paths share a
+   * name.
+   */
+  public static String column(final Path<QNm> belowRecord) {
+    return column(belowRecord.steps(), 0);
+  }
+
+  /** The name of the column that holds a field of the definition. */
+  static String column(final IndexDef definition, final int field) {
+    return column(steps(definition.getProjectionFields().get(field)), steps(definition.getProjectionRootPath()).size());
+  }
+
+  private static String column(final List<Step<QNm>> steps, final int from) {
+    final StringBuilder name = new StringBuilder();
+    for (int index = from; index < steps.size(); index++) {
+      final Axis axis = steps.get(index).getAxis();
+      if (index > from) {
+        name.append('/');
+      }
+      if (axis == Axis.DESC || axis == Axis.DESC_ATTRIBUTE) {
+        name.append('/');
+      }
+      if (axis == Axis.CHILD_ATTRIBUTE || axis == Axis.DESC_ATTRIBUTE) {
+        name.append('@');
+      }
+      final QNm step = steps.get(index).getValue();
+      if (step == null) {
+        name.append('*');
+        continue;
+      }
+      final String uri = step.getNamespaceURI();
+      if (uri != null && !uri.isEmpty()) {
+        name.append('{').append(uri.length()).append(':').append(uri).append('}');
+      }
+      name.append(step.getLocalName());
+    }
+    return name.toString();
   }
 
   private static boolean beginsWith(final List<Step<QNm>> steps, final List<Step<QNm>> root) {

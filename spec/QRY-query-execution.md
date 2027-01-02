@@ -46,7 +46,8 @@ maintenance belong to FMT-501, CONF-110 and TXN-901 to TXN-908.
 It also covers how every read path resolves a revision that a query does not name (QRY-801), the
 engine side of the REST snapshot (REST-403), what the diff functions promise: the update script of
 `xn:diff` and the session both diff functions borrow (QRY-901, QRY-902), and the temporal functions of
-XML resources (QRY-910), whose records and paths belong to VER-402, VER-403 and CONF-112.
+XML resources (QRY-910), whose records and paths belong to VER-402, VER-403 and CONF-112. XML projection
+indexes have their functions in QRY-911 and the queries they answer in QRY-912; their rows are TXN-916.
 
 Last, it covers what a failed query releases in a session that outlives it, and what survives the
 failure for the next query (QRY-802), how long that release may wait (QRY-806), and who owns every
@@ -970,6 +971,44 @@ for a JSON document, with the same arguments in the same order:
    creates, as the JSON store does, and build the index in the pass that loads the document. The result
    MUST equal that of a creation after the load.
 
+### QRY-912 — XML queries answered from a projection index
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlProjectionStage.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/XmlProjectionStage.java); [XmlProjectionExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/XmlProjectionExpr.java); [XmlProjectionReader.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/XmlProjectionReader.java)
+- **Verified by:** [XmlProjectionQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlProjectionQueryTest.java); [XmlProjectionQueryHistoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlProjectionQueryHistoryTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** A record path other than the one the index declares is read from the document, even when both select the same elements.
+
+1. **Same answer.** With a projection index ([TXN-916](TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection))
+   every query MUST give the same items in the same order, with the same types and the same serialized
+   text, or fail with the same error code, as without the index. Whether an index was read shows only in the work.
+2. **Which queries.** The index SHOULD answer a path expression or a `for` loop over the records that the
+   index declares, when it reads the records only through fields of the index: filters, `count`, `sum`,
+   `avg`, `min` and `max`, grouping, ordering with and without a limit, and results built from the text
+   of fields. A filter on fields of the index SHOULD also select the records when the result
+   needs their nodes; only the selected records are then read from the document.
+3. **Names.** The path of the query and the path of the index are compared as in QRY-911, item 2, and fields
+   by the rest of their path after the record. No text form of a path decides.
+4. **Values without a type.** The text of an element or attribute is untyped, so the use decides what is
+   asked of a cell:
+
+   | Use in the query | Meaning | The column must be |
+   |---|---|---|
+   | general comparison with a number, arithmetic, `sum`, `avg`, `min`, `max`, `xs:double()` | the text cast to `xs:double` | long or double |
+   | comparison with a string, grouping, `order by` without a cast, output, string functions | the text | string; or a number whose text is the plain form in every row (FMT-312) |
+   | value comparison (`eq`, `lt`, …) with a number | no cast takes place | read from the document |
+
+   A column with a cell that is present without a value MUST NOT answer any of these. So a text that is no
+   number keeps its error, and several values in one field keep the meaning of a general comparison.
+5. **Errors.** The index MUST NOT suppress an error of the document, nor raise one that the document
+   does not.
+6. **Revisions.** A query reads the index of the revision it reads the document in. A document that
+   is open for writing MUST be read from its nodes.
+7. **No index, no cost.** For a resource without a projection index a query MUST NOT read a page more, and
+   the query MUST be evaluated as without this rule after one look at the revision's index catalog.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -1025,6 +1064,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
 | QRY-911 | `XmlProjectionIndexFunctionTest`; `ProjectionAccessPolicyTest` | partial |
+| QRY-912 | `XmlProjectionQueryTest`; `XmlProjectionQueryHistoryTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java
