@@ -14,3 +14,9 @@ bug with a repair of its own; the rule is
 - Symptom: writing `2 January` in a dateTime field made the edit fail.
 - Root cause: the canonical codec throws, as JSON wants it; for an XML text every form is legal.
 - Regression test: `DATE_IN_ANOTHER_FORM`.
+
+## An element or a comment in a field
+
+- Symptom: the old text stayed in the cell after an element was inserted in the field, and a comment took the value away.
+- Root cause: a JSON field has no children that matter to it, so the class of an element below a field touched no column.
+- Regression test: `CHILD_IN_FIELD`, `COMMENT_IN_FIELD`, `aCommentInAFieldLeavesItsValue`.

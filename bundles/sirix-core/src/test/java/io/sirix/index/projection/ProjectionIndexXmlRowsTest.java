@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -117,43 +118,58 @@ final class ProjectionIndexXmlRowsTest {
                                                                                                                                            trx -> element(
                                                                                                                                                trx,
                                                                                                                                                "x",
-                                                                                                                                               0).remove()), REPEATED_FIELD(
-                                                                                                                                                   "<rs><r><s>1</s><s>2</s></r></rs>",
+                                                                                                                                               0).remove()), CHILD_IN_FIELD(
+                                                                                                                                                   RECORDS,
                                                                                                                                                    "/rs/r",
                                                                                                                                                    trx -> element(
                                                                                                                                                        trx,
                                                                                                                                                        "s",
-                                                                                                                                                       0).remove()), FIELD_WITH_CHILDREN(
-                                                                                                                                                           "<rs><r><s>1<x/></s></r></rs>",
-                                                                                                                                                           "/rs/r",
-                                                                                                                                                           trx -> {
-                                                                                                                                                           }), EMPTY_FIELD(
-                                                                                                                                                               "<rs><r id=''><n/><s/></r></rs>",
-                                                                                                                                                               "/rs/r",
-                                                                                                                                                               trx -> {
-                                                                                                                                                               }), SPACE_AROUND_NUMBER(
-                                                                                                                                                                   "<rs><r id=' 3 '><s>\n4\n</s></r></rs>",
+                                                                                                                                                       0).insertElementAsFirstChild(
+                                                                                                                                                           new QNm(
+                                                                                                                                                               "x"))), COMMENT_IN_FIELD(
+                                                                                                                                                                   RECORDS,
                                                                                                                                                                    "/rs/r",
-                                                                                                                                                                   trx -> {
-                                                                                                                                                                   }), NOT_A_NUMBER(
-                                                                                                                                                                       "<rs><r id='x'><s>1d</s><d><e>0x1p3</e></d></r></rs>",
-                                                                                                                                                                       "/rs/r",
-                                                                                                                                                                       trx -> {
-                                                                                                                                                                       }), NEGATIVE_ZERO(
-                                                                                                                                                                           "<rs><r id='-0'/></rs>",
-                                                                                                                                                                           "/rs/r",
-                                                                                                                                                                           trx -> {
-                                                                                                                                                                           }), BEYOND_DOUBLE(
-                                                                                                                                                                               "<rs><r id='9007199254740993'/></rs>",
+                                                                                                                                                                   trx -> element(
+                                                                                                                                                                       trx,
+                                                                                                                                                                       "s",
+                                                                                                                                                                       0).insertCommentAsFirstChild(
+                                                                                                                                                                           "c")), REPEATED_FIELD(
+                                                                                                                                                                               "<rs><r><s>1</s><s>2</s></r></rs>",
                                                                                                                                                                                "/rs/r",
-                                                                                                                                                                               trx -> {
-                                                                                                                                                                               }), DATE_IN_ANOTHER_FORM(
-                                                                                                                                                                                   "<rs><r id='1'><t>2026-01-02T03:04:05</t></r></rs>",
-                                                                                                                                                                                   "/rs/r",
-                                                                                                                                                                                   trx -> text(
-                                                                                                                                                                                       trx,
-                                                                                                                                                                                       "2026-01-02T03:04:05").setValue(
-                                                                                                                                                                                           "2 January"));
+                                                                                                                                                                               trx -> element(
+                                                                                                                                                                                   trx,
+                                                                                                                                                                                   "s",
+                                                                                                                                                                                   0).remove()), FIELD_WITH_CHILDREN(
+                                                                                                                                                                                       "<rs><r><s>1<x/></s></r></rs>",
+                                                                                                                                                                                       "/rs/r",
+                                                                                                                                                                                       trx -> {
+                                                                                                                                                                                       }), EMPTY_FIELD(
+                                                                                                                                                                                           "<rs><r id=''><n/><s/></r></rs>",
+                                                                                                                                                                                           "/rs/r",
+                                                                                                                                                                                           trx -> {
+                                                                                                                                                                                           }), SPACE_AROUND_NUMBER(
+                                                                                                                                                                                               "<rs><r id=' 3 '><s>\n4\n</s></r></rs>",
+                                                                                                                                                                                               "/rs/r",
+                                                                                                                                                                                               trx -> {
+                                                                                                                                                                                               }), NOT_A_NUMBER(
+                                                                                                                                                                                                   "<rs><r id='x'><s>1d</s><d><e>0x1p3</e></d></r></rs>",
+                                                                                                                                                                                                   "/rs/r",
+                                                                                                                                                                                                   trx -> {
+                                                                                                                                                                                                   }), NEGATIVE_ZERO(
+                                                                                                                                                                                                       "<rs><r id='-0'/></rs>",
+                                                                                                                                                                                                       "/rs/r",
+                                                                                                                                                                                                       trx -> {
+                                                                                                                                                                                                       }), BEYOND_DOUBLE(
+                                                                                                                                                                                                           "<rs><r id='9007199254740993'/></rs>",
+                                                                                                                                                                                                           "/rs/r",
+                                                                                                                                                                                                           trx -> {
+                                                                                                                                                                                                           }), DATE_IN_ANOTHER_FORM(
+                                                                                                                                                                                                               "<rs><r id='1'><t>2026-01-02T03:04:05</t></r></rs>",
+                                                                                                                                                                                                               "/rs/r",
+                                                                                                                                                                                                               trx -> text(
+                                                                                                                                                                                                                   trx,
+                                                                                                                                                                                                                   "2026-01-02T03:04:05").setValue(
+                                                                                                                                                                                                                       "2 January"));
 
     private final String document;
     private final String recordPath;
@@ -189,6 +205,20 @@ final class ProjectionIndexXmlRowsTest {
       }
       XmlProjectionOracle.assertIndex(session, 2, definition, each.name());
       XmlProjectionOracle.assertIndex(session, 1, definition, each.name() + ", older revision");
+    }
+  }
+
+  @Test
+  void aCommentInAFieldLeavesItsValue() {
+    final IndexDef definition = definition("/rs/r", 0);
+    try (final var database = open(); final var session = database.beginResourceSession("r")) {
+      load(session, "<rs><r><s>1<!--c-->2</s></r></rs>", false, Set.of(definition));
+      ProjectionIndexCatalog.clearCache();
+      final var handle = ProjectionIndexCatalog.load(session, 1, definition);
+      final var page = ProjectionIndexRowGroupPage.deserialize(
+          handle.rowGroupPayloads(ProjectionIndexCatalog.rowGroupMaterializer(session, 1, 0, 1)).getFirst());
+      assertFalse(page.columnUnrepresentable(2));
+      assertEquals(12, page.numericColumn(2)[0]);
     }
   }
 
