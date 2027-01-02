@@ -24,7 +24,7 @@ another process compares every revision with the model. Product code is not chan
 | 9 | Two writers at the same time store compressed XML texts with the content of the other resource, or cut off; readers get wrong texts | yes | yes |
 | 10 | A bulk import that is not the first commit writes a change file that says nothing changed | yes | yes |
 | 11 | With FSST text compression, grouping and distinct values count texts twice: the column reader puts a wrong beginning before each compressed text | yes | yes |
-| 12 | A bulk import with more than 511 different field names counts one occurrence of a name for another; later a field loses its name, or the import is refused | yes | yes, the code is the same; not run |
+| 12 | A bulk import with more than 511 different field names counts one occurrence of a name for another; later a field loses its name, or the import is refused | yes | yes |
 
 ## Which cases still fail
 
@@ -45,6 +45,7 @@ Every test of `LossSearchFindingsTest` is enabled. Run on the joined format with
 | 9 | compressed XML texts of two writers mixed up | passes | **fails** |
 | 10 | change file of a bulk import that is not the first commit | **fails**, repaired since | **fails** |
 | 11 | FSST texts read wrong by a column scan | passes | **fails** |
+| 12 | bulk import with more than 511 field names (found on 2 January) | **fails**, repaired since | **fails** |
 
 Case 8 passes for the direct rename only because FMT-504 gives the new name its key before the old name is
 released. When the old name goes first, the new one gets its key, and neither hash nor diff changes. The test
