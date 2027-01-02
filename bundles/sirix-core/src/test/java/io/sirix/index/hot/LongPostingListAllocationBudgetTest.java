@@ -3,6 +3,7 @@
  */
 package io.sirix.index.hot;
 
+import com.sun.management.ThreadMXBean;
 import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.budget.ZeroAllocationBudget.Workload;
@@ -12,9 +13,12 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+
+import java.lang.management.ManagementFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,6 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class LongPostingListAllocationBudgetTest {
 
   private static final int OPERATIONS = 512;
+
+  /** Keeps an accumulator escaping, so that it is not taken apart into registers. */
+  @SuppressWarnings("unused")
+  private static volatile Object escaped;
 
   @ParameterizedTest(name = "{0} keys, {1} apart")
   @CsvSource({"65, 900, 1", "1000, 60, 1", "10000, 6, 1", "30000, 2, 2"})
@@ -76,6 +84,41 @@ final class LongPostingListAllocationBudgetTest {
             assertEquals((1L + 2L * count) * operations, result, "one key goes and one comes");
           }
         });
+  }
+
+  /**
+   * Most lists of an index are short, and each lookup of one makes an accumulator. It is as large as before there were
+   * packed gaps: 40 bytes and an array for eight keys. Only the first long list makes room for long lists.
+   */
+  @Test
+  @DisplayName("a lookup without a long list does not pay for the state of one")
+  void lookupsOfShortListsPayNothingForLongOnes() {
+    final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.CAS);
+    try {
+      assertTrue(leaf.put(new byte[] {1}, NodeReferencesSerializer.serialize(NodeReferences.ofSortedArray(new long[] {3, 5, 8}))));
+      assertTrue(leaf.put(new byte[] {2}, NodeReferencesSerializer.serialize(NodeReferences.ofSortedArray(new long[] {1, 9}))));
+      assertTrue(leaf.put(new byte[] {3}, NodeReferencesSerializer.serialize(NodeReferences.ofSortedArray(new long[] {4}))));
+      final long delta = Integer.toUnsignedLong(PostingDeltas.suffix(0, false));
+      final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+      final long thread = Thread.currentThread().threadId();
+      long least = Long.MAX_VALUE;
+      for (int window = 0; window < 20; window++) {
+        final long before = bean.getThreadAllocatedBytes(thread);
+        for (int operation = 0; operation < OPERATIONS; operation++) {
+          final ChunkAccumulator accumulator = new ChunkAccumulator();
+          accumulator.addChunk(leaf, leaf.valueRef(0), 0);
+          accumulator.applyDelta(leaf, leaf.valueRef(2), 0, delta, null);
+          accumulator.addChunk(leaf, leaf.valueRef(1), 1L << 16);
+          escaped = accumulator;
+          assertEquals(6, accumulator.compactCount());
+        }
+        least = Math.min(least, (bean.getThreadAllocatedBytes(thread) - before) / OPERATIONS);
+      }
+      assertTrue(least >= 80, "the accumulator escapes: " + least);
+      assertTrue(least <= 40 + 16 + 8 * Long.BYTES, "bytes of a lookup of short lists: " + least);
+    } finally {
+      leaf.close();
+    }
   }
 
   /** What a walk over an index does with a chunk: take it from its leaf with a change, count it, compare it, read it. */

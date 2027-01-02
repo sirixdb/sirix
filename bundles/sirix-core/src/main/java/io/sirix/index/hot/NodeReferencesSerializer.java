@@ -412,6 +412,65 @@ public final class NodeReferencesSerializer {
     }
   }
 
+  /** What a {@link ChunkAccumulator} needs for long lists. Its arrays keep the size of the longest one seen. */
+  private static final class LongList extends ChunkChanges {
+    private static final byte[] NO_BYTES = new byte[0];
+    private static final char[] NO_KEYS = new char[0];
+
+    /** The copy of a list that lies in a leaf, and the keys of a list. */
+    byte[] payload = NO_BYTES;
+    char[] chunkKeys = NO_KEYS;
+    /**
+     * The long list of a chunk lookup, which is not read before its keys are asked for. The changes are the deltas to
+     * it. While it is there, the run of the accumulator is empty.
+     */
+    byte @Nullable [] stored;
+    int length;
+    long high;
+    /** How far {@link ChunkAccumulator#nextRun} has read: parts, keys, the last of them, and the deltas that went in. */
+    int runPart;
+    int runRead;
+    int runLast;
+    int runDelta;
+    /** The keys of the part of a list that {@link ChunkAccumulator#nextPart} read. */
+    char[] part = NO_KEYS;
+    int partCount;
+    private PackedGaps.@Nullable Walk walk;
+
+    void keep(final byte[] bytes, final int lengthOfList, final long highBits) {
+      stored = bytes;
+      length = lengthOfList;
+      high = highBits;
+      forget();
+      runPart = 0;
+      runRead = 0;
+      runLast = -1;
+      runDelta = 0;
+    }
+
+    char[] ensureChunkKeys(final int size) {
+      if (chunkKeys.length < size) {
+        chunkKeys = new char[ChunkAccumulator.roomFor(size)];
+      }
+      return chunkKeys;
+    }
+
+    /** Room for the keys of a part and one place behind them, which {@link PackedGaps.Walk#meets} needs. */
+    char[] partKeys(final int size) {
+      if (part.length <= size) {
+        part = new char[ChunkAccumulator.roomFor(Math.max(size, PackedGaps.MAX_BLOCK) + 1)];
+      }
+      return part;
+    }
+
+    PackedGaps.Walk walk() {
+      if (walk == null) {
+        walk = new PackedGaps.Walk();
+      }
+      return walk;
+    }
+  }
+
   /**
    * Arrays for a change of a chunk. One thread uses an instance at a time; a change allocates nothing
    * once they have their size.
@@ -864,61 +923,55 @@ public final class NodeReferencesSerializer {
     /** Last appended key, kept as a scalar so the ordering guard needs no bounds-checked array read. */
     private long lastKey;
     private @Nullable Roaring64Bitmap bitmap;
-    /** A long list as it is stored, and its keys. Both keep the size of the longest one seen. */
-    private byte[] payload = new byte[0];
-    private char[] chunkKeys = new char[0];
-    /**
-     * The long list of a chunk lookup, which is not read before its keys are asked for, and the deltas to it. While it
-     * is there, the run above is empty.
-     */
-    private byte @Nullable [] list;
-    private int listLength;
-    /** How far {@link #nextRun} has read: parts, keys, the last of them, and the deltas that went in. */
-    private int runPart;
-    private int runRead;
-    private int runLast;
-    private int runDelta;
-    private long listHigh;
-    private final ChunkChanges deltas = new ChunkChanges();
-    /** The keys of the part of a list that {@link #nextPart} read. */
-    private char[] part = new char[0];
-    private int partCount;
-    private PackedGaps.@Nullable Walk walk;
+    /** Made by the first long list: most lookups never meet one, and each of them makes an accumulator. */
+    private @Nullable LongList longList;
 
     /** Drop all accumulated state (also called implicitly by {@link #toNodeReferencesAndReset}). */
     public void reset() {
       count = 0;
       bitmap = null;
-      list = null;
+      if (longList != null) {
+        longList.stored = null;
+      }
+    }
+
+    private LongList longList() {
+      LongList list = longList;
+      if (list == null) {
+        list = new LongList();
+        longList = list;
+      }
+      return list;
+    }
+
+    /** The long list that a chunk lookup kept as it is stored, with its deltas, or {@code null}. */
+    private @Nullable LongList kept() {
+      final LongList list = longList;
+      return list == null || list.stored == null
+          ? null
+          : list;
     }
 
     /** Turns a long list that was kept as it is stored into the run of its keys. */
     private void readList() {
-      final byte[] stored = list;
-      if (stored != null) {
-        list = null;
-        final int changed = deltas.changed;
-        final int all = PackedGaps.count(stored, 0) + changed;
-        ensureChunkKeys(all);
-        final char[] decoded = chunkKeys;
+      final LongList list = kept();
+      if (list != null) {
+        final byte[] stored = list.stored;
+        list.stored = null;
+        final int changed = list.changed;
+        final char[] decoded = list.ensureChunkKeys(PackedGaps.count(stored, 0) + changed);
         // The keys are read behind the free places, so that the merge never writes over an unread one.
-        int merged = PackedGaps.read(stored, 0, listLength, decoded, changed);
+        int merged = PackedGaps.read(stored, 0, list.length, decoded, changed);
         if (changed != 0) {
-          merged = PackedGaps.merge(decoded, 0, changed, merged, deltas.changes, deltas.removals, 0, changed);
+          merged = PackedGaps.merge(decoded, 0, changed, merged, list.changes, list.removals, 0, changed);
         }
-        append(decoded, merged, listHigh);
+        append(decoded, merged, list.high);
       }
     }
 
     /** The length of an array for a number of values: the next power of two, so that an array seldom grows. */
     static int roomFor(final int size) {
       return 1 << Integer.SIZE - Integer.numberOfLeadingZeros(size - 1);
-    }
-
-    private void ensureChunkKeys(final int size) {
-      if (chunkKeys.length < size) {
-        chunkKeys = new char[roomFor(size)];
-      }
     }
 
     /**
@@ -928,50 +981,50 @@ public final class NodeReferencesSerializer {
      * @return the number of keys, 0 behind the last one
      */
     public int nextRun() {
-      final byte[] stored = list;
-      if (stored == null) {
+      final LongList list = kept();
+      if (list == null) {
         final int all = count;
         count = 0;
         return all;
       }
-      final int changed = deltas.changed;
-      ensureChunkKeys(changed + RUN + PackedGaps.MAX_BLOCK);
-      final char[] decoded = chunkKeys;
-      final int parts = PackedGaps.parts(stored, listLength);
-      if (runPart == parts) {
+      final byte[] stored = list.stored;
+      final int changed = list.changed;
+      final char[] decoded = list.ensureChunkKeys(changed + RUN + PackedGaps.MAX_BLOCK);
+      final int parts = PackedGaps.parts(stored, list.length);
+      if (list.runPart == parts) {
         return 0;
       }
       int end = changed;
       do {
-        PackedGaps.requireNext(stored, listLength, runPart, runRead, runLast);
-        final int read = PackedGaps.readPart(stored, listLength, runPart++, decoded, end);
+        PackedGaps.requireNext(stored, list.length, list.runPart, list.runRead, list.runLast);
+        final int read = PackedGaps.readPart(stored, list.length, list.runPart++, decoded, end);
         if (read > 0) {
           end += read;
-          runRead += read;
-          runLast = decoded[end - 1];
+          list.runRead += read;
+          list.runLast = decoded[end - 1];
         }
-      } while (runPart < parts && end < changed + RUN);
-      final boolean last = runPart == parts;
+      } while (list.runPart < parts && end < changed + RUN);
+      final boolean last = list.runPart == parts;
       if (last) {
-        PackedGaps.requireNext(stored, listLength, parts, runRead, runLast);
+        PackedGaps.requireNext(stored, list.length, parts, list.runRead, list.runLast);
       }
-      int until = runDelta;
-      while (until < changed && (last || deltas.changes[until] <= runLast)) {
+      int until = list.runDelta;
+      while (until < changed && (last || list.changes[until] <= list.runLast)) {
         until++;
       }
       int from = changed;
       // A run has more keys than a chunk has deltas, so that only behind the last one nothing can be left.
       int size = end - changed;
-      if (until != runDelta) {
-        size = PackedGaps.merge(decoded, 0, changed, size, deltas.changes, deltas.removals, runDelta, until);
+      if (until != list.runDelta) {
+        size = PackedGaps.merge(decoded, 0, changed, size, list.changes, list.removals, list.runDelta, until);
         from = 0;
-        runDelta = until;
+        list.runDelta = until;
       }
       if (keys.length < size) {
         keys = new long[roomFor(size)];
       }
       final long[] target = keys;
-      final long high = listHigh;
+      final long high = list.high;
       for (int index = 0; index != size; index++) {
         target[index] = high | decoded[from + index];
       }
@@ -985,14 +1038,15 @@ public final class NodeReferencesSerializer {
 
     /** The number of keys of a chunk lookup. A long list is counted without reading its keys. */
     public int size() {
-      final byte[] stored = list;
-      if (stored == null) {
+      final LongList list = kept();
+      if (list == null) {
         return count;
       }
-      int size = PackedGaps.size(stored, listLength);
-      for (int index = 0; index < deltas.changed; index++) {
-        final boolean removal = deltas.removals[index];
-        if (PackedGaps.contains(stored, 0, listLength, deltas.changes[index]) == removal) {
+      final byte[] stored = list.stored;
+      int size = PackedGaps.size(stored, list.length);
+      for (int index = 0; index < list.changed; index++) {
+        final boolean removal = list.removals[index];
+        if (PackedGaps.contains(stored, 0, list.length, list.changes[index]) == removal) {
           size += removal
               ? -1
               : 1;
@@ -1011,9 +1065,10 @@ public final class NodeReferencesSerializer {
 
     /** Whether one of the deltas adds a key that the other chunk has. */
     private boolean addsKeyOf(final ChunkAccumulator other) {
+      final LongList list = kept();
       if (list != null) {
-        for (int index = 0; index < deltas.changed; index++) {
-          if (!deltas.removals[index] && other.has(deltas.changes[index])) {
+        for (int index = 0; index < list.changed; index++) {
+          if (!list.removals[index] && other.has(list.changes[index])) {
             return true;
           }
         }
@@ -1022,8 +1077,8 @@ public final class NodeReferencesSerializer {
     }
 
     private boolean has(final int key) {
-      final byte[] stored = list;
-      if (stored == null) {
+      final LongList list = kept();
+      if (list == null) {
         for (int index = 0; index < count; index++) {
           if ((char) keys[index] == key) {
             return true;
@@ -1031,12 +1086,12 @@ public final class NodeReferencesSerializer {
         }
         return false;
       }
-      for (int index = 0; index < deltas.changed; index++) {
-        if (deltas.changes[index] == key) {
-          return !deltas.removals[index];
+      for (int index = 0; index < list.changed; index++) {
+        if (list.changes[index] == key) {
+          return !list.removals[index];
         }
       }
-      return PackedGaps.contains(stored, 0, listLength, key);
+      return PackedGaps.contains(list.stored, 0, list.length, key);
     }
 
     /** Whether the lists without what the deltas add have a key in common. */
@@ -1050,7 +1105,8 @@ public final class NodeReferencesSerializer {
     }
 
     private boolean hasGaps() {
-      return list != null && list[0] == PackedGaps.GAPS_FORMAT;
+      final LongList list = kept();
+      return list != null && list.stored[0] == PackedGaps.GAPS_FORMAT;
     }
 
     /** {@link #sharesStored} with a list of packed gaps, whose keys are not written out. */
@@ -1059,17 +1115,19 @@ public final class NodeReferencesSerializer {
       if (part == -1) {
         return false;
       }
-      final char[] keysOfPart = this.part;
-      final PackedGaps.Walk walk = other.walk();
-      walk.start(other.list, other.listLength);
+      final LongList parts = longList();
+      final char[] keysOfPart = parts.part;
+      final LongList otherList = other.longList();
+      final PackedGaps.Walk walk = otherList.walk();
+      walk.start(otherList.stored, otherList.length);
       boolean inBlock = walk.nextBlock(keysOfPart[0]);
       while (inBlock) {
-        if (walk.meets(keysOfPart, partCount)) {
+        if (walk.meets(keysOfPart, parts.partCount)) {
           if (!removes(walk.key()) && !other.removes(walk.key())) {
             return true;
           }
           walk.at++;
-        } else if (walk.at == partCount) {
+        } else if (walk.at == parts.partCount) {
           part = nextPart(part, walk.key());
           if (part == -1) {
             return false;
@@ -1083,23 +1141,19 @@ public final class NodeReferencesSerializer {
     }
 
     private boolean removes(final int key) {
-      return list != null && deltas.removes(key);
-    }
-
-    private PackedGaps.Walk walk() {
-      if (walk == null) {
-        walk = new PackedGaps.Walk();
-      }
-      return walk;
+      final LongList list = kept();
+      return list != null && list.removes(key);
     }
 
     private boolean sharesPart(final ChunkAccumulator other) {
       int part = nextPart(-1, 0);
       int otherPart = other.nextPart(-1, 0);
-      final char[] keysOfPart = this.part;
-      final char[] otherKeys = other.part;
-      int count = partCount;
-      int otherCount = other.partCount;
+      final LongList parts = longList();
+      final LongList otherParts = other.longList();
+      final char[] keysOfPart = parts.part;
+      final char[] otherKeys = otherParts.part;
+      int count = parts.partCount;
+      int otherCount = otherParts.partCount;
       int at = 0;
       int otherAt = 0;
       while (part != -1 && otherPart != -1) {
@@ -1123,17 +1177,17 @@ public final class NodeReferencesSerializer {
         }
         if (at == count) {
           part = nextPart(part, otherKey);
-          count = partCount;
+          count = parts.partCount;
           at = 0;
         } else if (otherAt == otherCount) {
           otherPart = other.nextPart(otherPart, key);
-          otherCount = other.partCount;
+          otherCount = otherParts.partCount;
           otherAt = 0;
         } else if (!removes(key) && !other.removes(key)) {
           return true;
         } else if (++at == count) {
           part = nextPart(part, otherKey);
-          count = partCount;
+          count = parts.partCount;
           at = 0;
         }
       }
@@ -1147,25 +1201,26 @@ public final class NodeReferencesSerializer {
      * @return the part, or -1 if there is none
      */
     private int nextPart(final int before, final int from) {
-      final byte[] stored = list;
+      final LongList list = longList();
+      final byte[] stored = list.stored;
       if (stored == null) {
         // The run of a short list and its deltas is one part.
         if (before != -1 || count == 0) {
           return -1;
         }
-        final char[] run = partKeys(count);
+        final char[] run = list.partKeys(count);
         for (int index = 0; index < count; index++) {
           run[index] = (char) keys[index];
         }
-        partCount = count;
+        list.partCount = count;
         return 0;
       }
-      final char[] part = partKeys(PackedGaps.MAX_BLOCK);
-      final int parts = PackedGaps.parts(stored, listLength);
+      final char[] part = list.partKeys(PackedGaps.MAX_BLOCK);
+      final int parts = PackedGaps.parts(stored, list.length);
       for (int next = before + 1; next < parts; next++) {
         if (next + 1 == parts || PackedGaps.firstOf(stored, next + 1) > from) {
-          partCount = PackedGaps.readPart(stored, listLength, next, part, 0);
-          if (partCount > 0) {
+          list.partCount = PackedGaps.readPart(stored, list.length, next, part, 0);
+          if (list.partCount > 0) {
             return next;
           }
         }
@@ -1340,8 +1395,9 @@ public final class NodeReferencesSerializer {
         final long bit = readDeltaBit(leaf, ref);
         if (bit >= 0) {
           final long key = (chunkIdx << 16) | bit;
+          final LongList list = kept();
           if (list != null) {
-            deltas.change((int) bit, PostingDeltas.isRemove(suffix));
+            list.change((int) bit, PostingDeltas.isRemove(suffix));
           } else if (PostingDeltas.isRemove(suffix)) {
             remove(key);
           } else {
@@ -1442,12 +1498,13 @@ public final class NodeReferencesSerializer {
         return true;
       }
       if (PackedGaps.isLong(format)) {
-        if (payload.length < length) {
-          payload = new byte[roomFor(length)];
+        final LongList list = longList();
+        if (list.payload.length < length) {
+          list.payload = new byte[roomFor(length)];
         }
         // The list is read from the copy, so that bytes of a torn read are refused like a damaged list.
-        leaf.copyRefInto(ref, 0, payload, 0, length);
-        addLong(payload, length, high);
+        leaf.copyRefInto(ref, 0, list.payload, 0, length);
+        addLong(list.payload, length, high);
         return true;
       }
       if (format == REFERENCED_FORMAT) {
@@ -1495,14 +1552,7 @@ public final class NodeReferencesSerializer {
     /** Add a long list. A chunk lookup keeps it as it is stored until its keys are asked for. */
     private void addLong(final byte[] bytes, final int length, final long high) {
       if (compactLimit == CHUNK_KEYS && count == 0 && bitmap == null) {
-        list = bytes;
-        listLength = length;
-        listHigh = high;
-        deltas.forget();
-        runPart = 0;
-        runRead = 0;
-        runLast = -1;
-        runDelta = 0;
+        longList().keep(bytes, length, high);
         return;
       }
       final int stored = PackedGaps.count(bytes, 0);
@@ -1512,13 +1562,13 @@ public final class NodeReferencesSerializer {
             : spillToBitmap());
         return;
       }
-      ensureChunkKeys(stored);
-      append(chunkKeys, PackedGaps.read(bytes, 0, length, chunkKeys, 0), high);
+      final char[] decoded = longList().ensureChunkKeys(stored);
+      append(decoded, PackedGaps.read(bytes, 0, length, decoded, 0), high);
     }
 
     /** Block by block, so that the keys of a block are still in the nearest cache when they are added. */
     private void addToBitmap(final byte[] bytes, final int length, final long high, final Roaring64Bitmap target) {
-      final char[] decoded = partKeys(PackedGaps.MAX_BLOCK);
+      final char[] decoded = longList().partKeys(PackedGaps.MAX_BLOCK);
       final int parts = PackedGaps.parts(bytes, length);
       int read = 0;
       int last = -1;
@@ -1534,14 +1584,6 @@ public final class NodeReferencesSerializer {
         }
       }
       PackedGaps.requireNext(bytes, length, parts, read, last);
-    }
-
-    /** Room for the keys of a part and one place behind them, which {@link PackedGaps.Walk#meets} needs. */
-    private char[] partKeys(final int size) {
-      if (part.length <= size) {
-        part = new char[roomFor(Math.max(size, PackedGaps.MAX_BLOCK) + 1)];
-      }
-      return part;
     }
 
     /** Append the keys of a long list that fit behind the compact run. Without the order of a run it becomes a bitmap. */
