@@ -13,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -281,7 +282,7 @@ final class PackedGapsConformanceTest {
   /** Of ordinals with these gaps, the block that stays when one is removed: its width and its least gap. */
   @ParameterizedTest(name = "FMT-290: a block has width {2} and least gap {3} without ordinal {1}, one bit more than needed at most")
   @CsvSource({"'2,3', -1, 0, 2, 2", "'2,3,3', -1, 1, 2, 2", "'1,7,2,8,3', 1, 3, 2, 6", "'1,5,1,8,3', 1, 3, 1, 6", "'3,5,2,8,3', 1, 3, 2, 6",
-      "'1,9,2,3,3', 2, 4, 1, 9", "'1,9,20', -1, 5, 1, 9", "'1,9,40', -1, 4, 1, 9"})
+      "'1,9,2,3,3', 2, 4, 1, 9", "'1,9,20', -1, 5, 1, 9", "'1,9,32', -1, 5, 1, 9", "'1,9,40', -1, 4, 1, 9"})
   void aBlockHasTheWidthThatItsGapsNeed(final String gaps, final int removed, final int width, final int least,
       final int others) {
     // The first gaps are those given, or for -1 the last ones.
@@ -306,6 +307,45 @@ final class PackedGapsConformanceTest {
     System.arraycopy(keys, 0, left, 0, at);
     System.arraycopy(keys, at + 1, left, at, left.length - at);
     assertArrayEquals(left, read(Arrays.copyOf(target, length)));
+    assertEquals(width, target[10]);
+    assertEquals(least, target[11]);
+  }
+
+  /**
+   * Changes of one block in one call. In the first row they join two gaps to the widest one that fits and then cut it, so that
+   * the block needs one bit less; in the second one the joined gap does not fit, and the changes behind it must not be lost.
+   */
+  @ParameterizedTest(name = "FMT-290: a block with the gaps {0} and {1} after {2} has width {3} and least gap {4}")
+  @CsvSource({"'7,9,1', 8, '-7,+8', 4, 1", "'12,12,1', 9, '-12,+13,+14', 4, 1"})
+  void severalChangesOfABlock(final String gaps, final int others, final String changes, final int width, final int least) {
+    final int[] given = Arrays.stream(gaps.split(",")).mapToInt(Integer::parseInt).toArray();
+    final char[] keys = new char[100];
+    final BitSet left = new BitSet();
+    left.set(0);
+    for (int key = 1; key < keys.length; key++) {
+      keys[key] = (char) (keys[key - 1] + (key <= given.length
+          ? given[key - 1]
+          : others));
+      left.set(keys[key]);
+    }
+    final String[] each = changes.split(",");
+    final char[] changed = new char[each.length];
+    final boolean[] removals = new boolean[each.length];
+    for (int change = 0; change < each.length; change++) {
+      changed[change] = (char) Integer.parseInt(each[change].substring(1));
+      removals[change] = each[change].charAt(0) == '-';
+      left.set(changed[change], !removals[change]);
+    }
+    final byte[] list = stored(keys);
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    final int length = PackedGaps.change(list, 0, list.length, changed, removals, changed.length, target,
+        new char[PackedGaps.SCRATCH_LENGTH], 64);
+    final char[] expected = new char[left.cardinality()];
+    int next = 0;
+    for (int key = left.nextSetBit(0); key >= 0; key = left.nextSetBit(key + 1)) {
+      expected[next++] = (char) key;
+    }
+    assertArrayEquals(expected, read(Arrays.copyOf(target, length)));
     assertEquals(width, target[10]);
     assertEquals(least, target[11]);
   }

@@ -4520,6 +4520,19 @@ block plus a number that is not negative, and block() refuses a least gap of 0 (
 
 [[mutant]]
 class = "io.sirix.index.hot.PackedGaps"
+method = "isTight"
+descriptor = "([BIII)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [39]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "dc6b46b87348bbfb20fa4f999b90cc241cb077b3"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a
+block whose gaps fill its words exactly: the mutant looks at one more word, of which it takes the numbers left over, and
+none is left. Both masks are 0 then, so that neither answer changes. The word lies in the sixteen free bytes behind the block."""
+
+[[mutant]]
+class = "io.sirix.index.hot.PackedGaps"
 method = "join"
 descriptor = "([BIIIII)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
