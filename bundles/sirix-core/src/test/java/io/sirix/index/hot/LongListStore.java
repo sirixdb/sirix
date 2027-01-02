@@ -26,16 +26,20 @@ import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
 import io.sirix.index.cas.CASFilter;
+import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.interval.IntervalDomain;
 import io.sirix.index.interval.ValidTimeIntervalIndexFactory;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.io.StorageType;
 import io.sirix.page.PageConstants;
+import io.sirix.page.PageReference;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import org.roaringbitmap.longlong.LongIterator;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -49,6 +53,7 @@ import java.util.SplittableRandom;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * FMT-290: a JSON store whose PATH, CAS, NAME and VALIDTIME indexes have lists above and below the
@@ -525,6 +530,40 @@ public final class LongListStore implements ModelledHistory {
       leaves += LongListPagesTest.leafPages(storage, HOTInvariantValidator.resolveRootRef(storage, type, 0));
     }
     return leaves;
+  }
+
+  /** Where the leaf pages of the indexes of every revision begin in the data file. */
+  Set<Long> leafPagesInFile() {
+    final Set<Long> offsets = new TreeSet<>();
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      for (int revision = 1; revision <= newestRevision(); revision++) {
+        try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+          final StorageEngineReader storage = reader.getStorageEngineReader();
+          for (final IndexType type : List.of(IndexType.PATH, IndexType.CAS, IndexType.VALIDTIME)) {
+            leafPagesInFile(storage, HOTInvariantValidator.resolveRootRef(storage, type, 0), offsets);
+          }
+        }
+      }
+    }
+    return offsets;
+  }
+
+  private static void leafPagesInFile(final StorageEngineReader storage, final PageReference reference,
+      final Set<Long> offsets) {
+    if (!(storage.loadHOTPage(reference) instanceof HOTIndirectPage node)) {
+      offsets.add(reference.getKey());
+      return;
+    }
+    for (int child = 0; child < node.getNumChildren(); child++) {
+      leafPagesInFile(storage, node.getChildReference(child), offsets);
+    }
+  }
+
+  java.nio.file.Path dataFile() throws IOException {
+    try (Stream<java.nio.file.Path> files = Files.walk(location)) {
+      return files.filter(file -> file.endsWith("sirix.data")).findFirst().orElseThrow();
+    }
   }
 
   private static Map<String, Set<Long>> values(final TreeMap<Long, Entry> state) {

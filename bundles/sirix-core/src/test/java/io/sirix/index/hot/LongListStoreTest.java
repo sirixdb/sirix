@@ -16,11 +16,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.SplittableRandom;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class LongListStoreTest {
 
   private static final int HISTORIES = Integer.getInteger("sirix.lists.histories", 1);
+  private static final int DAMAGES = Integer.getInteger("sirix.lists.damages", 120);
   private static final long SEED = Long.getLong("sirix.lists.seed", 1);
   private static final int STEPS = Integer.getInteger("sirix.lists.steps", 9);
 
@@ -67,6 +72,48 @@ final class LongListStoreTest {
       }
     }
     return stores.stream();
+  }
+
+  /**
+   * One bit of the stored pages is changed, in a leaf page or anywhere in the file. A read through the
+   * indexes is refused, or the answers are those of the model because nothing read that byte.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @DisplayName("a changed bit in the file never gives other keys")
+  void aChangedBitInTheFileNeverGivesOtherKeys(final VersioningType versioning) throws IOException {
+    final Path location = directory.resolve("damaged");
+    final LongListStore store = new LongListStore(new Plan(versioning, 3, 5, 300, 0), location);
+    store.create();
+    for (int step = 0; step < 4; step++) {
+      store.step();
+    }
+    final List<Long> leaves = List.copyOf(store.leafPagesInFile());
+    final Path file = store.dataFile();
+    final byte[] bytes = Files.readAllBytes(file);
+    final SplittableRandom random = new SplittableRandom(versioning.ordinal());
+    int refused = 0;
+    for (int damage = 0; damage < DAMAGES; damage++) {
+      // Three of four in the first bytes of a leaf page, whose length is not known here.
+      final int at = damage % 4 == 0
+          ? random.nextInt(bytes.length)
+          : (int) Math.min(bytes.length - 1, leaves.get(random.nextInt(leaves.size())) + random.nextInt(400));
+      final byte[] damaged = bytes.clone();
+      damaged[at] ^= (byte) (1 << random.nextInt(8));
+      Files.write(file, damaged);
+      try {
+        store.everyRevision(location, store.newestRevision(), "bit changed in byte " + at, false);
+      } catch (final RuntimeException refusal) {
+        refused++;
+      } finally {
+        Databases.clearGlobalCaches();
+        Files.write(file, bytes);
+      }
+    }
+    store.everyRevision(location, store.newestRevision(), "the file as it was", false);
+    System.out.printf("LONG-LISTS %s: %d of %d changed bits refused, %d leaf pages%n", versioning, refused, DAMAGES,
+        leaves.size());
+    assertTrue(refused > DAMAGES / 2, refused + " of " + DAMAGES + " were refused");
   }
 
   @ParameterizedTest(name = "{0}, {1} revisions to restore")

@@ -12,6 +12,7 @@ import io.sirix.durability.StoredHistory.Plan;
 import io.sirix.durability.StoredXmlHistory;
 import io.sirix.durability.XmlTypeNameHistory;
 import io.sirix.index.hot.ExhaustiveStructuralChecks;
+import io.sirix.index.hot.LongListStore;
 import io.sirix.index.name.CollidingNamesStore;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -57,7 +58,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The small files beside the two data files are taken as they were at the moment of the crash;
  * {@link DirectoryCrashModel} is about losing those. {@code -Dsirix.history.crashes=N} crashes
  * every step of N histories for JSON and XML with each versioning type and each of the windows 1,
- * 2, 3 and 8, {@code -Dsirix.history.seed} is the first seed.
+ * 2, 3 and 8, {@code -Dsirix.history.seed} is the first seed. It does the same for the stores with
+ * long posting lists.
  */
 @Isolated
 @ExtendWith(ExhaustiveStructuralChecks.class)
@@ -225,6 +227,44 @@ final class StoredHistoryPowerLossTest {
     record(recorded);
     crash(versioning + ", repeated names", new RepeatedNamesHistory(versioning, recorded), recorded,
         RepeatedNamesHistory.STEPS, true);
+  }
+
+  /**
+   * Lists above and below the limit of a plain posting in the PATH, CAS, NAME and VALIDTIME index.
+   * Each kind of step is stopped at every write: an edit, a load, a removal of most records, a
+   * revert, a truncation, a rollback and two or more commits that run into each other.
+   */
+  @ParameterizedTest(name = "{0}, window {1}")
+  @MethodSource("storesWithLongLists")
+  @Verifies("FMT-290")
+  void longPostingListsAreWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window)
+      throws IOException {
+    for (int i = 0; i < Math.max(1, COUNT); i++) {
+      final Path recorded = directory.resolve("recorded-lists-" + i);
+      record(recorded);
+      final LongListStore.Plan plan =
+          new LongListStore.Plan(versioning, window, SEED + 100L * i + 10L * versioning.ordinal() + window, 160, 0);
+      final LongListStore store = new LongListStore(plan, recorded);
+      crash(plan.toString(), store, recorded, LongListStore.KINDS_OF_STEPS, true);
+      PowerLossRecordingStorage.uninstall();
+      Databases.clearGlobalCaches();
+      recorders.clear();
+      smallFiles.clear();
+      System.out.printf("LONG-LISTS %s: %d crashed stores read so far, %s%n", plan, states, store.seen());
+    }
+  }
+
+  /** One window for each type in every build, all of them when asked to. */
+  static Stream<Arguments> storesWithLongLists() {
+    final List<Arguments> stores = new ArrayList<>();
+    for (final VersioningType versioning : VersioningType.values()) {
+      for (final int window : EVERY_WINDOW) {
+        if (COUNT > 0 || window == EVERY_WINDOW[versioning.ordinal()]) {
+          stores.add(Arguments.of(versioning, window));
+        }
+      }
+    }
+    return stores.stream();
   }
 
   private void histories(final VersioningType versioning, final int window, final boolean valuePage, final boolean xml)
@@ -407,10 +447,13 @@ final class StoredHistoryPowerLossTest {
       final ModelledHistory after) {
     try {
       final int newest = after.recoveredRevision(crashed);
-      assertTrue(newest == before.newestRevision() || newest == after.newestRevision(),
+      // Commits that run into each other are one step: a crash can leave the first ones of them.
+      assertTrue(
+          newest == before.newestRevision() || newest == after.newestRevision()
+              || before.newestRevision() < newest && newest < after.newestRevision(),
           what + ": the store opened at revision " + newest + " instead of " + before.newestRevision() + " or "
               + after.newestRevision());
-      final ModelledHistory history = (newest == after.newestRevision()
+      final ModelledHistory history = (newest == after.newestRevision() || newest > before.newestRevision()
           ? after
           : before).continuedAt(crashed, newest);
       history.everyRevision(crashed, newest, what, true);
