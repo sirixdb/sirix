@@ -5,12 +5,15 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.access.trx.page.StorageEpochTestSupport;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -191,6 +194,120 @@ final class ProjectionBuildThenEditTest {
       assertEquals(2, session.getMostRecentRevisionNumber());
     }
     assertEquals(3, rows(store, 2, 0).size());
+  }
+
+  /**
+   * Record pages and pages of the build are written in the background while a field is renamed. The index
+   * brings its row groups up to date first, and replaces a page of the build that is not written yet. It
+   * must not end the flush for that: the writer stands on a record page that the end of it gives back.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 100, 300, GROUP, 2 * GROUP - 1})
+  void aRenameDuringABackgroundFlushKeepsItsRecord(final int renamed) {
+    // What is given back is overwritten at once, so that a read of it cannot be right by luck.
+    FrameSlotAllocator.setPoisonOnReleaseForTesting(true);
+    try {
+      for (final HashType hashes : new HashType[] {HashType.ROLLING, HashType.NONE}) {
+        for (final int changed : new int[] {0, 1, GROUP, 2 * GROUP - 1}) {
+          final String name = "flush" + renamed + '-' + changed + hashes;
+          assertEquals(nodesAfterARename(name + "-plain", hashes, changed, renamed, false),
+              nodesAfterARename(name, hashes, changed, renamed, true), name);
+        }
+      }
+    } finally {
+      FrameSlotAllocator.setPoisonOnReleaseForTesting(false);
+    }
+  }
+
+  /** All nodes after a change of one record and a rename in another, with an index and a flush or without. */
+  private String nodesAfterARename(final String name, final HashType hashes, final int changed, final int renamed,
+      final boolean indexed) {
+    final Path store = directory.resolve(name);
+    create(store, settings().hashType(hashes));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
+         JsonResourceSession session = database.beginResourceSession("resource")) {
+      try (JsonNodeTrx trx = session.beginNodeTrx()) {
+        load(trx, 2 * GROUP, 20);
+        // The writer reads a record of an earlier commit in place, one of its own from the heap.
+        trx.commit();
+        if (indexed) {
+          build(session, trx, 1);
+        }
+        value(trx, changed);
+        trx.setStringValue("changed");
+        value(trx, renamed);
+        trx.moveToRightSibling();
+        trx.setNumberValue(-5);
+        value(trx, renamed);
+        final long field = trx.getNodeKey();
+        if (indexed) {
+          StorageEpochTestSupport.startFlush(trx);
+        }
+        trx.moveTo(field);
+        trx.setObjectKeyName("renamed");
+        trx.commit();
+      }
+      final StringBuilder nodes = new StringBuilder();
+      try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        for (long key = 1; key <= reader.getMaxNodeKey(); key++) {
+          reader.moveTo(key);
+          nodes.append(key).append(' ').append(reader.getKind()).append(' ').append(reader.getName()).append(' ')
+               .append(reader.getValue()).append(' ').append(reader.getParentKey()).append(' ')
+               .append(reader.getLeftSiblingKey()).append(' ').append(reader.getRightSiblingKey()).append(' ')
+               .append(reader.getHash()).append('\n');
+        }
+      }
+      return nodes.toString();
+    }
+  }
+
+  /**
+   * A build that fills the append batch several times starts flushes itself, and each ends the one before.
+   * The record pages of that one are given back while the build still walks over the records.
+   */
+  @Test
+  void aBuildDuringABackgroundFlushReadsItsRecords() {
+    final int records = 30 * GROUP;
+    final List<List<byte[]>> projections = new ArrayList<>();
+    FrameSlotAllocator.setPoisonOnReleaseForTesting(true);
+    try {
+      for (final boolean flushing : new boolean[] {false, true}) {
+        final Path store = directory.resolve("build" + flushing);
+        create(store, settings());
+        try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
+             JsonResourceSession session = database.beginResourceSession("resource");
+             JsonNodeTrx trx = session.beginNodeTrx()) {
+          load(trx, records, 200);
+          trx.commit();
+          array(trx);
+          trx.moveToFirstChild();
+          do {
+            trx.moveToLastChild();
+            trx.setNumberValue(trx.getNodeKey() % 1_000);
+            trx.moveToParent();
+          } while (trx.moveToRightSibling());
+          if (flushing) {
+            StorageEpochTestSupport.startFlush(trx);
+          }
+          build(session, trx, 1);
+          value(trx, records / 2);
+          if (flushing) {
+            StorageEpochTestSupport.startFlush(trx);
+          }
+          trx.setObjectKeyName("renamed");
+          assertEquals("renamed", trx.getName().getLocalName());
+          trx.commit();
+        }
+        projections.add(rowGroups(store, 2, 0));
+        assertEquals(records, rows(store, 2, 0).size());
+      }
+    } finally {
+      FrameSlotAllocator.setPoisonOnReleaseForTesting(false);
+    }
+    assertEquals(projections.get(0).size(), projections.get(1).size());
+    for (int group = 0; group < projections.get(0).size(); group++) {
+      assertArrayEquals(projections.get(0).get(group), projections.get(1).get(group), "row group " + (group + 1));
+    }
   }
 
   private void compare(final String name, final ResourceConfiguration.Builder settings, final int records,

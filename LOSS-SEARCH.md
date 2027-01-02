@@ -25,7 +25,7 @@ another process compares every revision with the model. Product code is not chan
 | 10 | A bulk import that is not the first commit writes a change file that says nothing changed | yes | yes |
 | 11 | With FSST text compression, grouping and distinct values count texts twice: the column reader puts a wrong beginning before each compressed text | yes | yes |
 | 12 | A bulk import with more than 511 different field names counts one occurrence of a name for another; later a field loses its name, or the import is refused | yes | yes |
-| 13 | A rename below a projection index reads its record from memory that is no longer its own, and goes on with a foreign name key, path class and neighbours (found on 2 January; being examined) | yes | not run yet |
+| 13 | A rename below a projection index reads its record from memory that is no longer its own, and goes on with a foreign name key, path class and neighbours; the transaction breaks off | since the first repair of case 3, repaired | no, case 3 comes first |
 
 ## Which cases still fail
 
@@ -90,7 +90,7 @@ released. When the old name goes first, the new one gets its key, and neither ha
   `ProjectionIndexChangeListener.beforeCommit` write the same row group again, and
   `index/projection/ProjectionIndexHOTStorage.java` refuses to replace a side page that is staged
   and not yet published. Nothing is wrong on disk; a commit between the two steps avoids it.
-- Repaired: the storage has the staged page written before it replaces it (TXN-914,
+- Repaired: the storage replaces the reference and leaves the staged page to the batch (TXN-914,
   [write-up](docs/postmortems/projection-build-then-edit.md)). The stored form does not change.
 
 ### 4. A merged text keeps its entry in the value index
