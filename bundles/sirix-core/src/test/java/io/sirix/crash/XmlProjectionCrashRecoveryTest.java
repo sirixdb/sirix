@@ -26,8 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * A process that edits an XML resource with projection indexes is killed at a random point. Every revision
- * that is left has the indexes of its document, and so have the commits made after the recovery.
+ * A process that edits an XML resource with projection indexes is killed at a random point. Every
+ * revision that is left has the indexes of its document, and so have the commits made after the
+ * recovery.
  */
 @Verifies("TXN-916")
 final class XmlProjectionCrashRecoveryTest {

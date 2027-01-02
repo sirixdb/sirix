@@ -36,9 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 /**
- * QRY-912, item 2: which ways through an index a query is offered, the one with the least work first.
- * The answers are the matter of XmlProjectionQueryTest; an answer from a worse way is right as well,
- * so only the plan shows it.
+ * QRY-912, item 2: which ways through an index a query is offered, the one with the least work
+ * first. The answers are the matter of XmlProjectionQueryTest; an answer from a worse way is right
+ * as well, so only the plan shows it.
  */
 @Verifies("QRY-912")
 final class XmlProjectionPlanTest {
@@ -67,8 +67,7 @@ final class XmlProjectionPlanTest {
     return Stream.of(
         // The path itself may be one of records, or of a field of the records above.
         arguments("count(R)", "count /rs/r | count(r) /rs r | rows /rs r"),
-        arguments("count(R/n)",
-            "count /rs/r/n | count(n) /rs/r n | rows /rs/r n | count(r/n) /rs r/n | rows /rs r/n"),
+        arguments("count(R/n)", "count /rs/r/n | count(n) /rs/r n | rows /rs/r n | count(r/n) /rs r/n | rows /rs r/n"),
         arguments("count(R[?s > 1 and n = \"a\"])",
             "count /rs/r s:number= n:text= if s gt 1 and n = a | rows /rs/r s:number= n:text= if s gt 1 and n = a"
                 + " | records /rs/r s:number= n:text= if s gt 1 and n = a"),
@@ -79,8 +78,8 @@ final class XmlProjectionPlanTest {
         arguments("count(R[?not(s = 10)])",
             "count /rs/r s:number= if not(s eq 10) | rows /rs/r s:number= if not(s eq 10)"
                 + " | records /rs/r s:number= if not(s eq 10)"),
-        arguments("sum(R/s)", "sum(s) /rs/r s:number= | rows /rs/r s:number"
-            + " | sum(r/s) /rs r/s:number= | rows /rs r/s:number"),
+        arguments("sum(R/s)",
+            "sum(s) /rs/r s:number= | rows /rs/r s:number" + " | sum(r/s) /rs r/s:number= | rows /rs r/s:number"),
         arguments("avg(for $r in R where $r/n = \"a\" return $r/d)",
             "avg(d) /rs/r n:text= d:number= if n = a | rows /rs/r n:text= d:number if n = a"
                 + " | records /rs/r n:text= if n = a"),
@@ -94,6 +93,8 @@ final class XmlProjectionPlanTest {
             + " return <g k=\"{$k}\">{$c}</g>", "groups by n: count() /rs/r n:text | rows /rs/r n:text"),
         arguments("for $r in R let $k := $r/n let $j := $r/@k group by $k, $j return <g k=\"{$k}\">{max($r/d)}</g>",
             "groups by n @k: max(d) /rs/r n:text @k:text d:whole | rows /rs/r n:text @k:text d:number"),
+        arguments("for $r in R let $k := $r/n group by $k return <g>{count($r), count($r) * 2, sum($r/s)}</g>",
+            "groups by n: count() sum(s) /rs/r n:text s:whole | rows /rs/r n:text s:number"),
         // The kernels count the rows of a group, not the cells of a field.
         arguments("for $r in R where $r/s > 1 let $k := $r/n group by $k return <g>{count($r/s)}</g>",
             "rows /rs/r s:number= n:text if s gt 1"),
@@ -175,7 +176,13 @@ final class XmlProjectionPlanTest {
     final StringBuilder text = new StringBuilder("groups by ").append(String.join(" ", groups.keys())).append(':');
     for (int part = 0; part < groups.functions().length; part++) {
       final String column = groups.columns()[part];
-      text.append(' ').append(groups.functions()[part]).append('(').append(column == null ? "" : column).append(')');
+      text.append(' ')
+          .append(groups.functions()[part])
+          .append('(')
+          .append(column == null
+              ? ""
+              : column)
+          .append(')');
     }
     return text.toString();
   }
@@ -186,7 +193,11 @@ final class XmlProjectionPlanTest {
     }
     final StringBuilder text = new StringBuilder("records by");
     for (int key = 0; key < records.sortedBy().length; key++) {
-      text.append(' ').append(records.sortedBy()[key]).append(records.descending()[key] ? " descending" : "");
+      text.append(' ')
+          .append(records.sortedBy()[key])
+          .append(records.descending()[key]
+              ? " descending"
+              : "");
     }
     return text.append(" to ").append(records.limit()).toString();
   }
@@ -205,10 +216,10 @@ final class XmlProjectionPlanTest {
 
   private static String predicate(final PredicateNode node) {
     return switch (node) {
-      case PredicateNode.And and -> String.join(" and ", and.children().stream().map(XmlProjectionPlanTest::predicate)
-                                                            .toList());
-      case PredicateNode.Or or -> "(" + String.join(" or ", or.children().stream().map(XmlProjectionPlanTest::predicate)
-                                                              .toList()) + ")";
+      case PredicateNode.And and ->
+        String.join(" and ", and.children().stream().map(XmlProjectionPlanTest::predicate).toList());
+      case PredicateNode.Or or ->
+        "(" + String.join(" or ", or.children().stream().map(XmlProjectionPlanTest::predicate).toList()) + ")";
       case PredicateNode.Not not -> "not(" + predicate(not.child()) + ")";
       case PredicateNode.NumCmp compare -> compare.field() + " " + compare.op() + " " + compare.value();
       case PredicateNode.StrEq equal -> equal.field() + " = " + equal.value();

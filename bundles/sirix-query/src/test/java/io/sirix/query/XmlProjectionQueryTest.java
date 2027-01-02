@@ -76,202 +76,255 @@ final class XmlProjectionQueryTest {
    * The queries over {@code $d}: {@code +} marks those that the index with types answers on
    * {@link #CLEAN}.
    */
-  private static final String QUERIES = """
-      + count(DOC/rs/r[?@id = 2])
-      + count(DOC/rs/r[?@k = "x"])
-      + count(DOC/rs/r[?s > 1])
-      + count(DOC/rs/r[?s > 1.5])
-      + count(DOC/rs/r[?s >= 9007199254740993])
-      + count(DOC/rs/r[?s = -4])
-      + count(DOC/rs/r[?2 < s])
-      + count(DOC/rs/r[?d = 0.1])
-      + count(DOC/rs/r[?d < 0.3 and s != 10])
-      ? count(DOC/rs/r[?d < 0.3 or n = "B"])
-      + count(DOC/rs/r[?s < 3 or @id > 11])
-      ? count(DOC/rs/r[?s < 3 or n = "B"])
-      + count(DOC/rs/r[?not(s = 10)])
-      ? sum(for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 return $r/s)
-      ? max(for $r in DOC/rs/r where not($r/n = "a") return $r/s)
-      ? for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 return string($r/n)
-      ? DOC/rs/r[?s < 3 or @id > 11]/n
-      ? DOC/rs/r[?not(s = 10)]/@id/string()
-      ? for $r in DOC/rs/r where not($r/n = "a") and $r/@id > 1 order by $r/n return string($r/@id)
-      ? for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 let $k := $r/n group by $k return <g>{count($r)}</g>
-      + count(DOC/rs/r[?n = ""])
-      + count(DOC/rs/r[?n != "a"])
-      + count(DOC/rs/r[?n < "b"])
-      + count(DOC/rs/r[?n eq "a"])
-      + count(DOC/rs/r[?@k = "it's"])
-      + count(DOC/rs/r[?contains(n, "a")])
-      + count(DOC/rs/r[?xs:double(s) gt 1])
-      + count(DOC/rs/r[?in/z > 4])
-      + count(DOC/rs/r[?@id > 2][?s < 5])
-      ? count(DOC/rs/r[?s eq 2])
-      ? count(DOC/rs/r[?s = "2"])
-      ? count(DOC/rs/r[?s = "02"])
-      ? count(DOC/rs/r[?n = 2])
-      ? count(DOC/rs/r[?b = true()])
-      ? count(DOC/rs/r[?s])
-      ? count(DOC/rs/r[?n])
-      ? count(DOC/rs/r[?s and n])
-      ? count(DOC/rs/r[?s = s])
-      ? count(DOC/rs/r[?q = "none"])
-      ? count(DOC/rs/r[?s = (2, 10)])
-      ? count(DOC/rs/r[?string-length(n) = 1])
-      ? count(DOC/rs/r[?exists(s)])
-      ? count(DOC/rs/r)
-      ? count(DOC//r)
-      ? count(DOC//s)
-      + count(DOC/rs/r/s)
-      + sum(DOC/rs/r/s)
-      + sum(DOC/rs/r/d)
-      + avg(DOC/rs/r/d)
-      + min(DOC/rs/r/s)
-      + max(DOC/rs/r/s)
-      + min(DOC/rs/r/d)
-      + max(DOC/rs/r/d)
-      + sum(DOC/rs/r[?@id < 11]/s)
-      + avg(DOC/rs/r[?@id < 11]/s)
-      + sum(DOC/rs/r[?@id > 100]/s)
-      + avg(DOC/rs/r[?@id > 100]/s)
-      + min(DOC/rs/r[?@id > 100]/s)
-      + count(DOC/rs/r[?@id > 100]/s)
-      + sum(DOC/rs/r[?@id > 100]/d)
-      + min(DOC/rs/r[?@id > 100]/d)
-      + sum(DOC/rs/r[?@id > 100]/s) instance of xs:integer
-      + sum(DOC/rs/r[?@id < 11]/s) instance of xs:double
-      + min(DOC/rs/r/s) instance of xs:double
-      + sum(DOC/rs/r/in/z)
-      ? sum(DOC/rs/r/n)
-      ? sum(DOC/rs/r/b)
-      ? min(DOC/rs/r/n)
-      ? max(DOC/rs/r/@k)
-      ? sum(DOC//r/s)
-      ? sum(DOC//s)
-      ? count(DOC//r/n)
-      ? count(DOC//r[?s > 1]/n)
-      ? sum(DOC//r[?s > 1]/@id)
-      + sum(for $r in DOC/rs/r where $r/s < 11 return $r/s)
-      + sum(for $r in DOC/rs/r where $r/s < 11 return $r/data(d))
-      + count(for $r in DOC/rs/r where $r/@k = "x" return $r)
-      + count(for $r in DOC/rs/r let $s := $r/s where $s > 1 and $r/n = "a" return $s)
-      + sum(for $r in DOC/rs/r where $r/@id < 11 return $r/s * 2)
-      + sum(for $r in DOC/rs/r return $r/s + $r/d)
-      ? sum(for $r in DOC/rs/r return xs:double($r/d))
-      + distinct-values(DOC/rs/r/n)
-      + distinct-values(DOC/rs/r/@k)
-      ? distinct-values(DOC/rs/r/s)
-      + string-join(DOC/rs/r/n, "|")
-      + data(DOC/rs/r/@id)
-      + data(DOC/rs/r/d)
-      + DOC/rs/r[?@id = 2]
-      + DOC/rs/r[?s > 1]/n
-      + DOC/rs/r[?s > 1]/@k
-      + DOC/rs/r[?s > 1]/in/z
-      + DOC/rs/r[?@k = "x"][?string-length(n) = 1]/n
-      + DOC/rs/r[?@id = 1]/o:q
-      ? DOC//r[?s > 1]/n
-      ? DOC//r[?s > 1]//n
-      ? DOC//r[?s > 0]/r
-      ? DOC/rs/r[?s > 1]/../r/n
-      + for $r in DOC/rs/r where $r/s > 1 return $r
-      + for $r in DOC/rs/r where $r/s > 1 return $r/n
-      + for $r in DOC/rs/r where $r/s > 1 return string($r/n)
-      + for $r in DOC/rs/r where $r/s > 1 return <x n="{$r/n}">{string($r/@id)}</x>
-      + for $r in DOC/rs/r return <x n="{$r/n}">{string($r/d)}</x>
-      + for $r in DOC/rs/r where $r/s > 1 return <x>{$r/n}</x>
-      + for $r in DOC/rs/r where $r/s > 1 and $r/n = "a" return {"n": string($r/n), "s": $r/s * 2}
-      ? for $r in DOC/rs/r return {"n": $r/n}
-      + for $r in DOC/rs/r where $r/s > 1 and string-length($r/n) = 1 return data($r/@id)
-      + for $r in DOC/rs/r let $q := $r/q where $r/s > 1 return <x>{$q}</x>
-      + for $r in DOC/rs/r return if ($r/s > 1) then string($r/n) else "no"
-      + for $r in DOC/rs/r return if ($r/n) then string($r/@id) else "no"
-      + for $r in DOC/rs/r return if (exists($r/s)) then count($r/s) else empty($r/n)
-      + for $r in DOC/rs/r order by $r/n return string($r/@id)
-      + for $r in DOC/rs/r order by $r/@k descending, $r/n return string($r/@id)
-      + for $r in DOC/rs/r order by xs:double($r/s) return string($r/@id)
-      + for $r in DOC/rs/r order by xs:double($r/d) descending return string($r/@id)
-      + for $r in DOC/rs/r order by $r/n empty greatest return string($r/@id)
-      + for $r in DOC/rs/r where $r/s > 0 order by $r/@id return $r/n
-      + for $r in DOC/rs/r where $r/s > 0 order by $r/n return string($r/s)
-      ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) return $r, 1, 3)
-      + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) return $r, 1, 3)
-      ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) descending return $r, 1, 3)
-      + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) descending return $r, 1, 3)
-      ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) descending return $r, 2, 2)
-      + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) descending return $r, 2, 2)
-      ? subsequence(for $r in DOC/rs/r order by $r/n return <x>{$r/n}</x>, 1, 3)
-      + subsequence(for $r in DOC/rs/r where $r/n != "zz" order by $r/n return <x>{$r/n}</x>, 1, 3)
-      + subsequence(for $r in DOC/rs/r order by $r/n descending return string($r/@id), 1, 3)
-      ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) return $r/n, 1, 3)
-      + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) return $r/n, 1, 3)
-      + subsequence(for $r in DOC/rs/r where $r/s > 1 order by $r/n return $r/q, 1, 1)
-      + subsequence(for $r in DOC/rs/r where $r/s > 1 order by $r/@k return $r, 1, 2)
-      + for $r in DOC/rs/r let $k := $r/@k group by $k return <g>{count($r)}</g>
-      + for $r in DOC/rs/r let $k := $r/n group by $k return <g k="{$k}">{count($r)}</g>
-      + for $r in DOC/rs/r let $k := $r/n group by $k return <g>{data($k), sum($r/s), count($r/s), avg($r/s)}</g>
-      + for $r in DOC/rs/r let $k := $r/n group by $k return <g>{string($k), sum($r/d), min($r/d), max($r/d)}</g>
-      + for $r in DOC/rs/r let $k := $r/@k let $s := $r/s group by $k return <g k="{$k}">{min($s), max($s)}</g>
-      + for $r in DOC/rs/r where $r/@id < 11 let $k := $r/n group by $k return {"k": data($k), "s": sum($r/s)}
-      + for $r in DOC/rs/r let $k := $r/n group by $k order by $k return <g k="{$k}">{count($r)}</g>
-      + for $r in DOC/rs/r let $k := $r/n group by $k order by count($r) descending, $k return string($k)
-      + for $r in DOC/rs/r let $k := $r/n group by $k where count($r) > 1 return string($k)
-      + for $r in DOC/rs/r let $k := $r/n let $j := $r/@k group by $k, $j return <g k="{$k}" j="{$j}">{count($r)}</g>
-      + for $r in DOC/rs/r let $k := $r/s group by $k return <g k="{$k}">{count($r)}</g>
-      ? for $r in DOC/rs/r let $k := $r/d group by $k return <g k="{$k}">{count($r)}</g>
-      ? for $r in DOC/rs/r let $k := $r/b group by $k return <g k="{$k}">{count($r)}</g>
-      ? for $r in DOC/rs/r let $k := $r/n group by $k return <g>{$k}</g>
-      ? for $r in DOC/rs/r let $k := $r/n group by $k return $k
-      ? for $r in DOC/rs/r let $k := $r/n group by $k return <g>{$r/s}</g>
-      ? for $r in DOC//r let $k := $r/n group by $k return <g k="{$k}">{count($r), sum($r/s)}</g>
-      ? for $r in DOC//r order by $r/@id return string($r/n)
-      ? for $r in DOC//r where $r/s > 1 return $r/n
-      + let $d := DOC return count($d/rs/r[?s > 1])
-      + let $d := DOC for $r in $d/rs/r where $r/s > 1 return $r/n
-      + let $d := DOC return sum($d/rs/r/s) + count($d/rs/r[?n = "a"])
-      + for $x in (1, 2, 3) return count(DOC/rs/r[?s > 1]) + $x
-      + for $x in (1, 2) for $y in DOC/rs/r[?@id = 2] return <x>{$x, $y/n}</x>
-      ? for $x in (1, 2) return count(DOC/rs/r[?s > $x])
-      ? for $x in DOC/rs/r for $y in DOC/rs/r where $x/n = $y/n return string($y/@id)
-      ? for $r in DOC/rs/r where $r/s + 1 = 3 return $r/n
-      ? for $r in DOC/rs/r where $r/s > 1 return $r/..
-      ? for $r in DOC/rs/r where $r/s > 1 return $r is $r
-      ? for $r in DOC/rs/r where $r/s > 1 return name($r/n)
-      ? for $r in DOC/rs/r where $r/s > 1 return $r/n instance of element()
-      ? for $r in DOC/rs/r where $r/s > 1 return data($r/n) instance of xs:untypedAtomic
-      ? for $r in DOC/rs/r where $r/s > 1 return data($r/s) instance of xs:untypedAtomic
-      ? for $r in DOC/rs/r where $r/s > 1 return ($r/n, $r/s)
-      ? for $r in DOC/rs/r where $r/n = "a" and $r/s > 1 return $r/s eq 10
-      ? for $r in DOC/rs/r where $r/n = "a" return $r/s + "1"
-      ? for $r in DOC/rs/r return xs:integer($r/s)
-      ? for $r in DOC/rs/r return xs:integer($r/d)
-      ? for $r in DOC/rs/r return -$r/s
-      ? for $r in DOC/rs/r return $r/s idiv 3
-      ? for $r in DOC/rs/r return concat($r/n, "-", $r/s)
-      ? for $r in DOC/rs/r return upper-case($r/n)
-      ? for $r in DOC/rs/r return $r/n || "x"
-      ? for $r in DOC/rs/r where $r/n < $r/@k return string($r/@id)
-      ? for $r in DOC/rs/r where $r/s < $r/@id return string($r/@id)
-      ? for $r in DOC/rs/r where some $x in $r/n satisfies $x = "a" return string($r/@id)
-      ? for $r at $p in DOC/rs/r where $r/s > 1 return $p
-      ? (DOC/rs/r[?s > 1])[[1]]
-      ? sum(for $r in DOC/rs/r where $r/s > 1 order by $r/n return $r/d)
-      ? for $r in DOC/rs/r/in where $r/z > 1 return $r
-      ? count(DOC/rs/r[?@id])
-      ? DOC/rs/r[?@id = 2]/@id + 1
-      ? DOC/*/r[?s > 1]/n
-      ? DOC/rs/*[?s > 1]/n
-      ? DOC/rs/r[?s > 1]/*
-      ? DOC/rs/r[?s > 1]/n/text()
-      ? for $r in DOC/rs/r where $r/n/text() = "a" return string($r/@id)
-      + fn:count(DOC/rs/r[?s > 1])
-      + for $r in DOC/rs/r where fn:not(fn:empty($r/s)) return fn:string($r/n)
-      ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
-      ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
-      ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
-      ? declare function local:not($x) { $x }; count(DOC/rs/r[?local:not(s = 10)])
-      ? declare function local:exists($x) { name($x) }; for $r in DOC/rs/r return local:exists($r/n)
-      """;
+  private static final String QUERIES =
+      """
+          + count(DOC/rs/r[?@id = 2])
+          + count(DOC/rs/r[?@k = "x"])
+          + count(DOC/rs/r[?s > 1])
+          + count(DOC/rs/r[?s > 1.5])
+          + count(DOC/rs/r[?s >= 9007199254740993])
+          + count(DOC/rs/r[?s = -4])
+          + count(DOC/rs/r[?2 < s])
+          + count(DOC/rs/r[?d = 0.1])
+          + count(DOC/rs/r[?d < 0.3 and s != 10])
+          ? count(DOC/rs/r[?d < 0.3 or n = "B"])
+          + count(DOC/rs/r[?s < 3 or @id > 11])
+          ? count(DOC/rs/r[?s < 3 or n = "B"])
+          + count(DOC/rs/r[?not(s = 10)])
+          ? sum(for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 return $r/s)
+          ? max(for $r in DOC/rs/r where not($r/n = "a") return $r/s)
+          ? for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 return string($r/n)
+          ? DOC/rs/r[?s < 3 or @id > 11]/n
+          ? DOC/rs/r[?not(s = 10)]/@id/string()
+          ? for $r in DOC/rs/r where not($r/n = "a") and $r/@id > 1 order by $r/n return string($r/@id)
+          ? for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 let $k := $r/n group by $k return <g>{count($r)}</g>
+          + count(DOC/rs/r[?n = ""])
+          + count(DOC/rs/r[?n != "a"])
+          + count(DOC/rs/r[?n < "b"])
+          + count(DOC/rs/r[?n eq "a"])
+          + count(DOC/rs/r[?@k = "it's"])
+          + count(DOC/rs/r[?contains(n, "a")])
+          + count(DOC/rs/r[?xs:double(s) gt 1])
+          + count(DOC/rs/r[?in/z > 4])
+          + count(DOC/rs/r[?@id > 2][?s < 5])
+          ? count(DOC/rs/r[?s eq 2])
+          ? count(DOC/rs/r[?s = "2"])
+          ? count(DOC/rs/r[?s = "02"])
+          ? count(DOC/rs/r[?n = 2])
+          ? count(DOC/rs/r[?b = true()])
+          ? count(DOC/rs/r[?s])
+          ? count(DOC/rs/r[?n])
+          ? count(DOC/rs/r[?s and n])
+          ? count(DOC/rs/r[?s = s])
+          ? count(DOC/rs/r[?q = "none"])
+          ? count(DOC/rs/r[?s = (2, 10)])
+          ? count(DOC/rs/r[?string-length(n) = 1])
+          ? count(DOC/rs/r[?exists(s)])
+          ? count(DOC/rs/r)
+          ? count(DOC//r)
+          ? count(DOC//s)
+          + count(DOC/rs/r/s)
+          + sum(DOC/rs/r/s)
+          + sum(DOC/rs/r/d)
+          + avg(DOC/rs/r/d)
+          + min(DOC/rs/r/s)
+          + max(DOC/rs/r/s)
+          + min(DOC/rs/r/d)
+          + max(DOC/rs/r/d)
+          + sum(DOC/rs/r[?@id < 11]/s)
+          + avg(DOC/rs/r[?@id < 11]/s)
+          + sum(DOC/rs/r[?@id > 100]/s)
+          + avg(DOC/rs/r[?@id > 100]/s)
+          + min(DOC/rs/r[?@id > 100]/s)
+          + count(DOC/rs/r[?@id > 100]/s)
+          + sum(DOC/rs/r[?@id > 100]/d)
+          + min(DOC/rs/r[?@id > 100]/d)
+          + sum(DOC/rs/r[?@id > 100]/s) instance of xs:integer
+          + sum(DOC/rs/r[?@id < 11]/s) instance of xs:double
+          + min(DOC/rs/r/s) instance of xs:double
+          + sum(DOC/rs/r/in/z)
+          ? sum(DOC/rs/r/n)
+          ? sum(DOC/rs/r/b)
+          ? min(DOC/rs/r/n)
+          ? max(DOC/rs/r/@k)
+          ? sum(DOC//r/s)
+          ? sum(DOC//s)
+          ? count(DOC//r/n)
+          ? count(DOC//r[?s > 1]/n)
+          ? sum(DOC//r[?s > 1]/@id)
+          + sum(for $r in DOC/rs/r where $r/s < 11 return $r/s)
+          + sum(for $r in DOC/rs/r where $r/s < 11 return $r/data(d))
+          + count(for $r in DOC/rs/r where $r/@k = "x" return $r)
+          + count(for $r in DOC/rs/r let $s := $r/s where $s > 1 and $r/n = "a" return $s)
+          + sum(for $r in DOC/rs/r where $r/@id < 11 return $r/s * 2)
+          + sum(for $r in DOC/rs/r return $r/s + $r/d)
+          ? sum(for $r in DOC/rs/r return xs:double($r/d))
+          + distinct-values(DOC/rs/r/n)
+          + distinct-values(DOC/rs/r/@k)
+          ? distinct-values(DOC/rs/r/s)
+          + string-join(DOC/rs/r/n, "|")
+          + data(DOC/rs/r/@id)
+          + data(DOC/rs/r/d)
+          + DOC/rs/r[?@id = 2]
+          + DOC/rs/r[?s > 1]/n
+          + DOC/rs/r[?s > 1]/@k
+          + DOC/rs/r[?s > 1]/in/z
+          + DOC/rs/r[?@k = "x"][?string-length(n) = 1]/n
+          + DOC/rs/r[?@id = 1]/o:q
+          ? DOC//r[?s > 1]/n
+          ? DOC//r[?s > 1]//n
+          ? DOC//r[?s > 0]/r
+          ? DOC/rs/r[?s > 1]/../r/n
+          + for $r in DOC/rs/r where $r/s > 1 return $r
+          + for $r in DOC/rs/r where $r/s > 1 return $r/n
+          + for $r in DOC/rs/r where $r/s > 1 return string($r/n)
+          + for $r in DOC/rs/r where $r/s > 1 return <x n="{$r/n}">{string($r/@id)}</x>
+          + for $r in DOC/rs/r return <x n="{$r/n}">{string($r/d)}</x>
+          + for $r in DOC/rs/r where $r/s > 1 return <x>{$r/n}</x>
+          + for $r in DOC/rs/r where $r/s > 1 and $r/n = "a" return {"n": string($r/n), "s": $r/s * 2}
+          ? for $r in DOC/rs/r return {"n": $r/n}
+          + for $r in DOC/rs/r where $r/s > 1 and string-length($r/n) = 1 return data($r/@id)
+          + for $r in DOC/rs/r let $q := $r/q where $r/s > 1 return <x>{$q}</x>
+          + for $r in DOC/rs/r return if ($r/s > 1) then string($r/n) else "no"
+          + for $r in DOC/rs/r return if ($r/n) then string($r/@id) else "no"
+          + for $r in DOC/rs/r return if (exists($r/s)) then count($r/s) else empty($r/n)
+          + for $r in DOC/rs/r order by $r/n return string($r/@id)
+          + for $r in DOC/rs/r order by $r/@k descending, $r/n return string($r/@id)
+          + for $r in DOC/rs/r order by xs:double($r/s) return string($r/@id)
+          + for $r in DOC/rs/r order by xs:double($r/d) descending return string($r/@id)
+          + for $r in DOC/rs/r order by $r/n empty greatest return string($r/@id)
+          + for $r in DOC/rs/r where $r/s > 0 order by $r/@id return $r/n
+          + for $r in DOC/rs/r where $r/s > 0 order by $r/n return string($r/s)
+          ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) return $r, 1, 3)
+          + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) return $r, 1, 3)
+          ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) descending return $r, 1, 3)
+          + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) descending return $r, 1, 3)
+          ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) descending return $r, 2, 2)
+          + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) descending return $r, 2, 2)
+          ? subsequence(for $r in DOC/rs/r order by $r/n return <x>{$r/n}</x>, 1, 3)
+          + subsequence(for $r in DOC/rs/r where $r/n != "zz" order by $r/n return <x>{$r/n}</x>, 1, 3)
+          + subsequence(for $r in DOC/rs/r order by $r/n descending return string($r/@id), 1, 3)
+          ? subsequence(for $r in DOC/rs/r order by xs:double($r/d) return $r/n, 1, 3)
+          + subsequence(for $r in DOC/rs/r where $r/d > -100 order by xs:double($r/d) return $r/n, 1, 3)
+          + subsequence(for $r in DOC/rs/r where $r/s > 1 order by $r/n return $r/q, 1, 1)
+          + subsequence(for $r in DOC/rs/r where $r/s > 1 order by $r/@k return $r, 1, 2)
+          + for $r in DOC/rs/r let $k := $r/@k group by $k return <g>{count($r)}</g>
+          + for $r in DOC/rs/r let $k := $r/n group by $k return <g k="{$k}">{count($r)}</g>
+          + for $r in DOC/rs/r let $k := $r/n group by $k return <g>{data($k), sum($r/s), count($r/s), avg($r/s)}</g>
+          + for $r in DOC/rs/r let $k := $r/n group by $k return <g>{string($k), sum($r/d), min($r/d), max($r/d)}</g>
+          + for $r in DOC/rs/r let $k := $r/@k let $s := $r/s group by $k return <g k="{$k}">{min($s), max($s)}</g>
+          + for $r in DOC/rs/r where $r/@id < 11 let $k := $r/n group by $k return {"k": data($k), "s": sum($r/s)}
+          + for $r in DOC/rs/r let $k := $r/n group by $k order by $k return <g k="{$k}">{count($r)}</g>
+          + for $r in DOC/rs/r let $k := $r/n group by $k order by count($r) descending, $k return string($k)
+          + for $r in DOC/rs/r let $k := $r/n group by $k where count($r) > 1 return string($k)
+          + for $r in DOC/rs/r let $k := $r/n let $j := $r/@k group by $k, $j return <g k="{$k}" j="{$j}">{count($r)}</g>
+          + for $r in DOC/rs/r let $k := $r/s group by $k return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r let $k := $r/d group by $k return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r let $k := $r/b group by $k return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k return <g>{$k}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k return $k
+          ? for $r in DOC/rs/r let $k := $r/n group by $k return <g>{$r/s}</g>
+          ? for $r in DOC//r let $k := $r/n group by $k return <g k="{$k}">{count($r), sum($r/s)}</g>
+          ? for $r in DOC//r order by $r/@id return string($r/n)
+          ? for $r in DOC//r where $r/s > 1 return $r/n
+          + let $d := DOC return count($d/rs/r[?s > 1])
+          + let $d := DOC for $r in $d/rs/r where $r/s > 1 return $r/n
+          + let $d := DOC return sum($d/rs/r/s) + count($d/rs/r[?n = "a"])
+          + for $x in (1, 2, 3) return count(DOC/rs/r[?s > 1]) + $x
+          + for $x in (1, 2) for $y in DOC/rs/r[?@id = 2] return <x>{$x, $y/n}</x>
+          ? for $x in (1, 2) return count(DOC/rs/r[?s > $x])
+          ? for $x in DOC/rs/r for $y in DOC/rs/r where $x/n = $y/n return string($y/@id)
+          ? for $r in DOC/rs/r where $r/s + 1 = 3 return $r/n
+          ? for $r in DOC/rs/r where $r/s > 1 return $r/..
+          ? for $r in DOC/rs/r where $r/s > 1 return $r is $r
+          ? for $r in DOC/rs/r where $r/s > 1 return name($r/n)
+          ? for $r in DOC/rs/r where $r/s > 1 return $r/n instance of element()
+          ? for $r in DOC/rs/r where $r/s > 1 return data($r/n) instance of xs:untypedAtomic
+          ? for $r in DOC/rs/r where $r/s > 1 return data($r/s) instance of xs:untypedAtomic
+          ? for $r in DOC/rs/r where $r/s > 1 return ($r/n, $r/s)
+          ? for $r in DOC/rs/r where $r/n = "a" and $r/s > 1 return $r/s eq 10
+          ? for $r in DOC/rs/r where $r/n = "a" return $r/s + "1"
+          ? for $r in DOC/rs/r return xs:integer($r/s)
+          ? for $r in DOC/rs/r return xs:integer($r/d)
+          ? for $r in DOC/rs/r return -$r/s
+          ? for $r in DOC/rs/r return $r/s idiv 3
+          ? for $r in DOC/rs/r return concat($r/n, "-", $r/s)
+          ? for $r in DOC/rs/r return upper-case($r/n)
+          ? for $r in DOC/rs/r return $r/n || "x"
+          ? for $r in DOC/rs/r where $r/n < $r/@k return string($r/@id)
+          ? for $r in DOC/rs/r where $r/s < $r/@id return string($r/@id)
+          ? for $r in DOC/rs/r where some $x in $r/n satisfies $x = "a" return string($r/@id)
+          ? for $r at $p in DOC/rs/r where $r/s > 1 return $p
+          ? (DOC/rs/r[?s > 1])[[1]]
+          ? sum(for $r in DOC/rs/r where $r/s > 1 order by $r/n return $r/d)
+          ? for $r in DOC/rs/r/in where $r/z > 1 return $r
+          ? count(DOC/rs/r[?@id])
+          ? DOC/rs/r[?@id = 2]/@id + 1
+          ? DOC/*/r[?s > 1]/n
+          ? DOC/rs/*[?s > 1]/n
+          ? DOC/rs/r[?s > 1]/*
+          ? DOC/rs/r[?s > 1]/n/text()
+          ? for $r in DOC/rs/r where $r/n/text() = "a" return string($r/@id)
+          + for $r in DOC/rs/r let $k := $r/n group by $k let $c := count($r) where $c > 1 order by $k return <g k="{$k}">{$c, $c + 1}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k let $k := count($r) return <g>{$k}</g>
+          ? for $r in DOC/rs/r let $k := $r/s group by $k return <g>{sum($k), max($k), count($k)}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k let $f := $r/s return <g>{count($r), $f}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k return <g>{count($r) * 2, count($r), max($r/s), max($r/d)}</g>
+          + fn:count(DOC/rs/r[?s > 1])
+          ? for $r in DOC/rs/r return count($r/n/text())
+          ? for $r in DOC/rs/r where exists($r/n/text()) return string($r/@id)
+          ? for $r in DOC/rs/r return count($r/n/node())
+          ? for $r in DOC/rs/r return count($r/n/*)
+          ? for $r in DOC/rs/r return string($r/n/../@id)
+          ? for $r in DOC/rs/r return string($r/n/following-sibling::s)
+          ? for $r in DOC/rs/r return string($r/n[?1])
+          ? for $r in DOC/rs/r return string($r/in/z[?$$ > 1])
+          ? count(DOC//@id)
+          ? count(DOC/rs//@id)
+          ? sum(DOC//r/@id)
+          ? for $r in DOC/rs/r where not($r/n) return string($r/@id)
+          ? for $r in DOC/rs/r return boolean($r/n)
+          ? for $r in DOC/rs/r return not($r/n)
+          ? for $r in DOC/rs/r return if ($r/n) then 1 else 2
+          ? for $r in DOC/rs/r where $r/n and $r/s return string($r/@id)
+          ? for $r in DOC/rs/r where $r/n return string($r/@id)
+          ? count(DOC/rs/r[?n])
+          ? count(DOC/rs/r[?not(n)])
+          ? for $r in DOC/rs/r return xs:string($r/s)
+          ? for $r in DOC/rs/r return xs:string($r/d)
+          ? for $r in DOC/rs/r return xs:integer($r/s)
+          ? for $r in DOC/rs/r return xs:decimal($r/d)
+          ? for $r in DOC/rs/r return $r/s > -5
+          ? for $r in DOC/rs/r return -5.5 < $r/d
+          ? for $r in DOC/rs/r return $r/s >= 10
+          ? for $r in DOC/rs/r return $r/s = 10
+          ? for $r in DOC/rs/r return $r/n ge "a"
+          ? for $r in DOC/rs/r return $r/n >= "a"
+          ? for $r in DOC/rs/r return $r/n eq "a"
+          ? for $r in DOC/rs/r return $r/s << $r/d
+          ? for $r in DOC/rs/r return $r is $r
+          ? DOC/rs/r[?position() = 2]/@id/string()
+          ? count(DOC/rs/r[?s > 1][?position() = 1])
+          ? count(DOC/rs/r[?position() = 1][?s > 1])
+          ? DOC/rs/r[?last() > 2 and s > 1]/n/string()
+          ? count(DOC/rs/r[?contains($$, "a")])
+          ? count(DOC/rs/r[?contains(string(), "a")])
+          ? count(DOC/rs/r[?string-length(string(n)) = 1])
+          ? count(DOC/rs/r[?$$/s > 1])
+          ? count(DOC/rs/r[?$$/@id = 2])
+          ? count(DOC/rs/r[?$$ = "a"])
+          ? for $r in DOC/rs/r group by $r return count($r)
+          ? for $r in DOC/rs/r where exists($r) return string($r/n)
+          ? for $r in DOC/rs/r return count($r)
+          ? for $r in DOC/rs/r return string($r)
+          ? for $r in DOC/rs/r return name($r)
+          + for $r in DOC/rs/r where fn:not(fn:empty($r/s)) return fn:string($r/n)
+          ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
+          ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
+          ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
+          ? declare function local:not($x) { $x }; count(DOC/rs/r[?local:not(s = 10)])
+          ? declare function local:exists($x) { name($x) }; for $r in DOC/rs/r return local:exists($r/n)
+          """;
 
   @TempDir
   static Path directory;
@@ -336,8 +389,8 @@ final class XmlProjectionQueryTest {
   }
 
   /**
-   * A parallel chain leaves the order of groups and of equal sort keys open, with and without an index, so
-   * the contents are compared. A limit may cut equal keys differently and is left out.
+   * A parallel chain leaves the order of groups and of equal sort keys open, with and without an
+   * index, so the contents are compared. A limit may cut equal keys differently and is left out.
    */
   @ParameterizedTest
   @MethodSource("queriesWithoutALimit")

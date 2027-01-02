@@ -977,7 +977,7 @@ for a JSON document, with the same arguments in the same order:
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [XmlProjectionStage.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/XmlProjectionStage.java); [XmlProjectionExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/XmlProjectionExpr.java); [XmlProjectionReader.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/XmlProjectionReader.java)
-- **Verified by:** [XmlProjectionQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlProjectionQueryTest.java); [XmlProjectionQueryHistoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlProjectionQueryHistoryTest.java)
+- **Verified by:** [XmlProjectionQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlProjectionQueryTest.java); [XmlProjectionQueryHistoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlProjectionQueryHistoryTest.java); [XmlProjectionUpdateQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlProjectionUpdateQueryTest.java); [XmlProjectionPlanTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/XmlProjectionPlanTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** A record path other than the one the index declares is read from the document, even when both select the same elements.
 
@@ -990,7 +990,8 @@ for a JSON document, with the same arguments in the same order:
    index declares, when it reads the records only through fields of the index: filters, `count`, `sum`,
    `avg`, `min` and `max`, grouping, ordering with and without a limit, and results built from the text
    of fields. A filter on fields of the index SHOULD also select the records when the result
-   needs their nodes; only the selected records are then read from the document.
+   needs their nodes; only the selected records are then read from the document. The targets of an
+   update are found in the same way.
 3. **Names.** The path of the query and the path of the index are compared as in QRY-911, item 2, and fields
    by the rest of their path after the record. No text form of a path decides.
 4. **Values without a type.** The text of an element or attribute is untyped, so the use decides what is

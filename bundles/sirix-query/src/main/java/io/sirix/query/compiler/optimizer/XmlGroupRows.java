@@ -8,7 +8,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -32,11 +31,6 @@ final class XmlGroupRows extends XmlRowTranslation {
     super(before);
     this.before = before;
     this.group = group;
-  }
-
-  @Override
-  Map<String, Integer> uses() {
-    return before.uses();
   }
 
   void key(final AST variable) {

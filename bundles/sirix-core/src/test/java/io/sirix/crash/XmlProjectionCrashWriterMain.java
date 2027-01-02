@@ -28,9 +28,9 @@ import java.util.Random;
 import java.util.Set;
 
 /**
- * The process that {@link XmlProjectionCrashRecoveryTest} kills: random edits of an XML resource with two
- * projection indexes, one commit after the other. Each commit that has returned is written to the ack
- * file and forced.
+ * The process that {@link XmlProjectionCrashRecoveryTest} kills: random edits of an XML resource
+ * with two projection indexes, one commit after the other. Each commit that has returned is written
+ * to the ack file and forced.
  */
 public final class XmlProjectionCrashWriterMain {
 
@@ -49,11 +49,11 @@ public final class XmlProjectionCrashWriterMain {
     try (final var opened = Databases.openXmlDatabase(database);
         final FileChannel ack = FileChannel.open(Paths.get(args[1]), StandardOpenOption.CREATE,
             StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
-      opened.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-                                                 .versioningApproach(
-                                                     VersioningType.values()[seed % VersioningType.values().length])
-                                                 .buildPathSummary(true)
-                                                 .build());
+      opened.createResource(
+          ResourceConfiguration.newBuilder(RESOURCE)
+                               .versioningApproach(VersioningType.values()[seed % VersioningType.values().length])
+                               .buildPathSummary(true)
+                               .build());
       try (final XmlResourceSession session = opened.beginResourceSession(RESOURCE);
           final XmlNodeTrx trx = session.beginNodeTrx()) {
         new XmlShredder.Builder(trx, XmlShredder.createStringReader(edits.document(history)),
