@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -90,6 +91,36 @@ final class HashAccessesEquivalenceTest {
         }
       }
     }
+  }
+
+  @Test
+  @DisplayName("every length to 1,100 and large ones match at every offset within a 16-byte lane")
+  void everyShortLengthMatchesDefaultAlignedAndNot() {
+    final int lanes = 16;
+    final int longest = 1 << 18;
+    final byte[] bytes = new byte[lanes + longest];
+    new Random(0x1100_0016L).nextBytes(bytes);
+    try (Arena arena = Arena.ofConfined()) {
+      final MemorySegment nativeBuffer = arena.allocate(bytes.length, 64);
+      MemorySegment.copy(bytes, 0, nativeBuffer, ValueLayout.JAVA_BYTE, 0, bytes.length);
+      for (int offset = 0; offset < lanes; offset++) {
+        for (int length = 0; length <= 1_100; length++) {
+          assertEveryShapeMatchesDefault(bytes, nativeBuffer, offset, length);
+        }
+        for (final int length : new int[] {2_047, 2_048, 2_049, 32_768, 65_543, longest}) {
+          assertEveryShapeMatchesDefault(bytes, nativeBuffer, offset, length);
+        }
+      }
+    }
+  }
+
+  private static void assertEveryShapeMatchesDefault(final byte[] bytes, final MemorySegment nativeBuffer,
+      final int offset, final int length) {
+    final long expected = XX3.hashBytes(bytes, offset, length);
+    final Supplier<String> where = () -> "length=" + length + " offset=" + offset;
+    assertEquals(expected, XX3.hash(bytes, HashAccesses.BYTES, offset, length), where);
+    assertEquals(expected, XX3.hash(nativeBuffer.asSlice(offset, length), HashAccesses.SEGMENT, 0, length), where);
+    assertEquals(expected, XX3.hash(MemorySegment.ofArray(bytes), HashAccesses.SEGMENT, offset, length), where);
   }
 
   @Test

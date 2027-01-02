@@ -38,6 +38,9 @@ ENGINE = r'''
 #include "libsirix_smoke.h"
 /* The image payload: large enough that a link without it is told apart by its section sizes. */
 static const unsigned char image_heap[IMAGE_BYTES] = {42};
+/* The processor features the image requires, as GraalVM writes them. */
+__attribute__((used)) static const char image_features[] =
+    "CX8, CMOV, FXSR, MMX, SSE, SSE2, SSE4_2, AVX, AVX2, " FEATURES "BMI1, BMI2";
 int graal_create_isolate(void *parameters, graal_isolate_t **isolate, graal_isolatethread_t **thread) {
   (void)parameters; *isolate = (graal_isolate_t *)1; *thread = (graal_isolatethread_t *)1; return 0;
 }
@@ -109,7 +112,8 @@ class Build:
         source.write_text(FACADE.read_text() if facade is None else facade)
         engine = self.directory / 'engine.c'
         engine.write_text(ENGINE)
-        defines = {'TEARDOWN': '0', 'CORE': '42', 'SHAPES': '16', 'IMAGE_BYTES': '262144'}
+        defines = {'TEARDOWN': '0', 'CORE': '42', 'SHAPES': '16', 'IMAGE_BYTES': '262144',
+                   'FEATURES': '"CLMUL, "'}
         defines.update(dict(engine_defines))
         cc('-fPIC', '-I', self.probe, *(f'-D{key}={value}' for key, value in defines.items()),
            '-c', engine, '-o', self.directory / 'engine.o')
@@ -1032,10 +1036,10 @@ class ToolchainTest(Fixtures):
         directory = self.directory()
         directory.mkdir()
         cases = {
-            'implicit': 'Args = --shared \\\n  -H:+VectorAPISupport\n',
-            'native': 'Args = --shared \\\n  -march=native\n',
-            'two': 'Args = -march=x86-64-v3 \\\n  -march=native\n',
-            'commented': '# -march=x86-64-v3\nArgs = --shared\n',
+            'implicit': 'Args = --shared \\\n  -H:CPUFeatures=CLMUL\n',
+            'native': 'Args = -march=native -H:CPUFeatures=CLMUL\n',
+            'two': 'Args = -march=x86-64-v3 -H:CPUFeatures=CLMUL \\\n  -march=native\n',
+            'commented': '# -march=x86-64-v3\nArgs = -H:CPUFeatures=CLMUL\n',
         }
         for name, content in cases.items():
             with self.subTest(name):
@@ -1044,6 +1048,21 @@ class ToolchainTest(Fixtures):
                 problems = list(checker.check_toolchain(self.toolchain(), '25.6.5.1', properties))
                 self.assertEqual(1, len(problems), problems)
                 self.assertIn('declares CPU targets', problems[0])
+
+    def test_a_target_without_the_crc32c_instruction_is_rejected(self):
+        directory = self.directory()
+        directory.mkdir()
+        cases = {
+            'lost': 'Args = -march=x86-64-v3\n',
+            'another feature': 'Args = -march=x86-64-v3 -H:CPUFeatures=AES\n',
+            'commented': '# -H:CPUFeatures=CLMUL\nArgs = -march=x86-64-v3\n',
+        }
+        for name, content in cases.items():
+            with self.subTest(name):
+                properties = directory / 'native-image.properties'
+                properties.write_text(content)
+                problem, = checker.check_toolchain(self.toolchain(), '25.6.5.1', properties)
+                self.assertIn('declares CPU features', problem)
 
 
 class InputsTest(DependencyFixtures):
@@ -1261,7 +1280,8 @@ class CommandLineTest(DependencyFixtures):
         self.assertEqual((0, ''), (status, stderr), stdout)
         self.assertEqual(
             ['PASS NATIVE-502 build inputs', 'PASS NATIVE-503 toolchain',
-             'PASS NATIVE-503 dependency records', 'PASS NATIVE-504 exported symbols',
+             'PASS NATIVE-503 processor features', 'PASS NATIVE-503 dependency records',
+             'PASS NATIVE-504 exported symbols',
              'PASS NATIVE-504 preview identity', 'PASS NATIVE-505 host paths',
              'PASS NATIVE-505 dynamic section', 'PASS NATIVE-506 manifest',
              'PASS NATIVE-504/507 loader clients', 'PASS NATIVE-507 engine probe',
@@ -1279,6 +1299,14 @@ class CommandLineTest(DependencyFixtures):
         self.assertIn('PASS NATIVE-505 dynamic section', stdout)
         self.assertNotIn('PASS: NativeLibraryArtifact', stdout)
         self.assertFalse((base / 'summary.md').exists())
+
+    def test_a_library_without_the_crc32c_instruction_fails(self):
+        """NATIVE-503: the built image decides, although the properties name the option."""
+        _, arguments = self.arrange(self.build(engine_defines=[('FEATURES', '""')]))
+        status, stdout, _ = self.run_checker(arguments)
+        self.assertEqual(1, status, stdout)
+        self.assertIn('FAIL NATIVE-503 processor features: libsirix.so.0 is compiled without CLMUL', stdout)
+        self.assertIn('PASS NATIVE-503 toolchain', stdout)
 
     def test_a_forbidden_dependency_record_fails_the_build_input_check(self):
         """NATIVE-502: no record of the image classpath names a REST, CLI or example module."""

@@ -36,6 +36,9 @@ for file in "$stage/$name/$binary" "$stage/$name"/*.so; do
   fi
 done
 
+# An x64 image that lost the processor's CRC32C instruction gives the same results, only slower.
+python3 "$root/tests/native/cpu_features.py" "$stage/$name/$binary" || exit 1
+
 mkdir -p "$output"
 output=$(cd "$output" && pwd)
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$output/$name.tar.gz" "$name"

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""NATIVE-508: a shipped executable names no location of its build host and still logs at run time.
+"""NATIVE-508 and OPS-101: a shipped executable names no location of its build host, still logs at
+run time and, on x64, is compiled for the processor's CRC32C instruction (cpu_features.py).
 
 usage: check_executable.py [--server] EXECUTABLE
 
@@ -21,6 +22,8 @@ import sys
 import tempfile
 import time
 import zlib
+
+from cpu_features import missing_cpu_features
 
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -202,9 +205,13 @@ def main(arguments):
                 *attempted((check_server_logging if options.server else check_logging)(executable), 'the logging check')]
     for failure in failures:
         print(f'NATIVE-508: {failure}', file=sys.stderr)
+    features = [*attempted(missing_cpu_features(executable.read_bytes(), executable.name),
+                           'the scan for processor features')]
+    for failure in features:
+        print(f'OPS-101: {failure}', file=sys.stderr)
     print(f'NATIVE-508: scanned {", ".join(file.name for file in files)} for {", ".join(paths)}: '
           f'{len(failures)} failure(s)')
-    return 1 if failures else 0
+    return 1 if failures or features else 0
 
 
 if __name__ == '__main__':

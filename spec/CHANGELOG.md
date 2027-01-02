@@ -109,6 +109,11 @@
   document without the definitions it names outside itself. No stored byte changes its form.
 - Extend [TXN-701](TXN-transactions-durability.md#txn-701--async-flush-semantics): an import writes at most a fixed
   number of record pages more than it makes, by the rule of TXN-314. No stored byte changes its form.
+- Extend [OPS-101](OPS-operations.md#ops-101--supported-platforms) and
+  [NATIVE-503](NATIVE-embedded-c-api.md#native-503--pinned-toolchain-dependencies-and-cpu-target).
+  The native x64 binaries and the shared library require CLMUL beside x86-64-v3, run CRC32C on the
+  processor's instruction, and are checked for it on the built file. arm64 is unchanged.
+
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.

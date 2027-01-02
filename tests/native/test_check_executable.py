@@ -12,14 +12,20 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import check_executable  # noqa: E402
+import cpu_features  # noqa: E402
 
 CORRUPT = 'Both UberPage beacons are corrupt — unrecoverable'
 EVENT = f'10:11:12.345 [main] ERROR io.sirix.io.filechannel.FileChannelReader - {CORRUPT}'
 
 CREATE = "data.parent.mkdir(parents=True); data.write_bytes(bytes(16384))"
 
+# The list GraalVM writes into an x64 image built with -H:CPUFeatures=CLMUL.
+FEATURES = ('CX8, CMOV, FXSR, MMX, SSE, SSE2, SSE3, SSSE3, SSE4_1, SSE4_2, POPCNT, LZCNT, AVX, AVX2, '
+            'CLMUL, BMI1, BMI2, FMA, F16C')
+
 # A stand-in for sirix-cli: 'create' writes a store file, 'query' reads its two header slots.
 FAKE_CLI = """#!{python}
+# [{features}]
 import os, pathlib, sys
 location, command, arguments = pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4:]
 data = location / 'resources' / 'resource' / 'data' / 'sirix.data'
@@ -49,6 +55,7 @@ STOPPED = '10:11:14.345 ' + LOGGER.format('INFO ') + 'Graceful shutdown complete
 
 # A stand-in for sirix-rest-api: it serves the configured port until it is terminated.
 FAKE_SERVER = """#!{python}
+# [{features}]
 import http.server, json, os, pathlib, signal, sys
 if 'HOME' in os.environ:
     sys.exit('the environment of the builder is visible')
@@ -175,10 +182,10 @@ class LoggingTest(unittest.TestCase):
 
     @staticmethod
     def executable(directory, corrupt=f'print({EVENT!r}, file=sys.stderr)', healthy=HEALTHY,
-                   create_status=0, create=CREATE):
+                   create_status=0, create=CREATE, features=FEATURES):
         file = Path(directory, 'sirix-cli')
         file.write_text(FAKE_CLI.format(python=sys.executable, corrupt=corrupt, healthy=healthy,
-                                        create_status=create_status, create=create), encoding='utf-8')
+                                        create_status=create_status, create=create, features=features), encoding='utf-8')
         file.chmod(0o755)
         return file
 
@@ -229,10 +236,10 @@ class ServerLoggingTest(unittest.TestCase):
             return list(check_executable.check_server_logging(self.executable(directory, **fixture)))
 
     @staticmethod
-    def executable(directory, start=START, refuse=REFUSE, status=404, stopped=STOPPED):
+    def executable(directory, start=START, refuse=REFUSE, status=404, stopped=STOPPED, features=FEATURES):
         file = Path(directory, 'sirix-rest-api')
         file.write_text(FAKE_SERVER.format(python=sys.executable, start=start, refuse=refuse, status=status,
-                                           stopped=stopped), encoding='utf-8')
+                                           stopped=stopped, features=features), encoding='utf-8')
         file.chmod(0o755)
         return file
 
@@ -270,6 +277,56 @@ class ServerLoggingTest(unittest.TestCase):
             self.assertIn('answered None', self.check(start='import time; time.sleep(60)')[0])
 
 
+class CpuFeaturesTest(unittest.TestCase):
+    """OPS-101: what an image names as required decides, not what the build was told."""
+
+    def missing(self, text):
+        return list(cpu_features.missing_cpu_features(b'\x7f\x00' + text.encode('ascii') + b'N\x00', 'image'))
+
+    def test_a_list_with_both_features_passes(self):
+        self.assertEqual([], self.missing(FEATURES))
+
+    def test_each_lost_feature_is_named(self):
+        for feature in ('SSE4_2', 'CLMUL'):
+            with self.subTest(feature):
+                finding, = self.missing(FEATURES.replace(f'{feature}, ', ''))
+                self.assertIn(f'image is compiled without {feature}:', finding)
+
+    def test_the_lowest_x64_target_lacks_both(self):
+        self.assertEqual(2, len(self.missing('CX8, CMOV, FXSR, MMX, SSE, SSE2')))
+
+    def test_another_feature_or_a_word_elsewhere_does_not_stand_for_clmul(self):
+        lost = FEATURES.replace('CLMUL, ', '')
+        for text in (f'{lost}, AVX512_VPCLMULQDQ', f'{lost}\0CLMUL'):
+            with self.subTest(text):
+                self.assertEqual(1, len(self.missing(text)))
+
+    def test_every_list_of_the_image_must_hold_it(self):
+        for first, second in ((FEATURES, 'CX8, CMOV, FXSR, MMX, SSE, SSE2, SSE4_2, AVX'),
+                              ('CX8, CMOV, FXSR, MMX, SSE, SSE2, SSE4_2, AVX', FEATURES)):
+            with self.subTest(first):
+                self.assertEqual(1, len(self.missing(f'[{first}]\0{second}')))
+
+    def test_an_arm64_image_needs_nothing(self):
+        self.assertEqual([], self.missing('FP, ASIMD, CRC32, LSE'))
+
+    def test_an_image_without_a_list_cannot_pass(self):
+        finding, = self.missing('SSE4_2\0CLMUL')
+        self.assertIn('image names no required processor features', finding)
+
+    def test_the_command_checks_every_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            good, bad = Path(directory, 'good'), Path(directory, 'bad')
+            good.write_text(FEATURES)
+            bad.write_text(FEATURES.replace('CLMUL, ', ''))
+            for files, status in (([good], 0), ([good, bad], 1), ([bad, good], 1), ([], 2)):
+                with self.subTest([file.name for file in files]):
+                    result = subprocess.run([sys.executable, cpu_features.__file__, *map(str, files)],
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(status, result.returncode, result.stderr)
+                    self.assertEqual(bad in files, 'bad is compiled without CLMUL' in result.stderr)
+
+
 class CommandTest(unittest.TestCase):
     def run_check(self, content_after='', **fixture):
         with tempfile.TemporaryDirectory() as directory:
@@ -299,6 +356,16 @@ class CommandTest(unittest.TestCase):
         self.assertIn('NATIVE-508: sirix-cli contains the build-host path /srv/user/x\n', errors)
         self.assertIn('NATIVE-508: the logging check did not finish: ValueError(', errors)
         self.assertIn('3 failure(s)', output)
+
+    def test_an_x64_executable_without_the_crc32c_instruction_fails(self):
+        status, output, errors = self.run_check(features=FEATURES.replace('CLMUL, ', ''))
+        self.assertEqual(1, status)
+        self.assertEqual('OPS-101: sirix-cli is compiled without CLMUL: java.util.zip.CRC32C runs as a table '
+                         'loop (x64 images need -H:CPUFeatures=CLMUL)\n', errors)
+        self.assertIn('0 failure(s)', output)
+
+    def test_an_arm64_executable_is_asked_for_nothing(self):
+        self.assertEqual((0, ''), self.run_check(features='FP, ASIMD, CRC32, LSE')[::2])
 
     def test_run_as_a_script_its_exit_status_is_the_verdict(self):
         for corrupt, status in (('pass', 1), (f'print({EVENT!r}, file=sys.stderr)', 0)):

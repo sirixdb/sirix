@@ -67,6 +67,14 @@ def graalvmTool = { String tool ->
     new File(home, "bin/${tool}").absolutePath
 }
 def graalvmHome = { new File(graalvmTool('native-image')).parentFile.parentFile.absolutePath }
+// A task that runs a GraalVM tool names the installation by its `release` file as an input: vendor,
+// version and commit. Without it Gradle takes the result of another GraalVM for up to date. The
+// location does not count, and a build without such a task needs no GraalVM.
+def graalvmRelease = { Task task ->
+    task.inputs.file(task.project.provider { new File(graalvmHome(), 'release') })
+        .withPropertyName('graalvmRelease')
+        .withPathSensitivity(PathSensitivity.NONE)
+}
 // The link driver receives the real compiler as an absolute path: native-image clears PATH.
 def cCompiler = {
     def name = System.getenv('CC') ?: 'cc'
@@ -150,6 +158,7 @@ def compileNativeFacade = tasks.register('compileNativeFacade', Exec) {
 def compileNativeEngineProbe = tasks.register('compileNativeEngineProbe', Exec) {
     group = 'build'
     description = 'NATIVE-507: compiles the I2 engine-probe entry points against the image classpath.'
+    graalvmRelease(it)
     inputs.files(probeSources)
     inputs.files(sourceSets.main.runtimeClasspath)
     outputs.dir(probeClasses)
@@ -191,6 +200,7 @@ def nativeSharedLibrary = tasks.register('nativeSharedLibrary', Exec) {
     description = 'NATIVE-502: builds the libsirix shared image and its probe link.'
     dependsOn generateNativeLibraryExports, compileNativeFacade, compileNativeEngineProbe, nativeLibraryDependencies
     def driver = file('src/main/sh/link-driver.sh')
+    graalvmRelease(it)
     inputs.file(driver)
     inputs.files(exportList, facadeObject)
     inputs.files(sourceSets.main.runtimeClasspath)

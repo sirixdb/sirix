@@ -10,6 +10,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.lang.foreign.MemorySegment;
+import java.util.Random;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -29,6 +32,36 @@ class DiscriminativeBitComputerTest {
   @Nested
   @DisplayName("computeDifferingBit tests")
   class ComputeDifferingBitTests {
+
+    @Test
+    @DisplayName("Every form finds every single differing bit, and the first of two")
+    void testEverySegmentFormFindsTheFirstDifferingBit() {
+      final int keyLength = 19; // two whole words and a tail
+      final byte[] left = new byte[keyLength];
+      new Random(0xD1FFL).nextBytes(left);
+      for (int bit = 0; bit < keyLength * Byte.SIZE; bit++) {
+        final byte[] right = left.clone();
+        right[bit >>> 3] ^= (byte) (0x80 >>> (bit & 7));
+        right[keyLength - 1] ^= 1; // a later difference in the last byte
+        final int expected = bit == keyLength * Byte.SIZE - 1
+            ? -1
+            : bit;
+        assertEquals(expected, DiscriminativeBitComputer.computeDifferingBit(left, right), "byte arrays, bit " + bit);
+
+        final MemorySegment leftKey = MemorySegment.ofArray(left);
+        final MemorySegment rightKey = MemorySegment.ofArray(right);
+        assertEquals(expected, DiscriminativeBitComputer.computeDifferingBit(leftKey, rightKey),
+            "segments, bit " + bit);
+        assertEquals(expected, DiscriminativeBitComputer.computeDifferingBit(leftKey, right), "mixed, bit " + bit);
+
+        final MemorySegment both = MemorySegment.ofArray(new byte[2 * keyLength + 3]);
+        MemorySegment.copy(leftKey, 0, both, 1, keyLength);
+        MemorySegment.copy(rightKey, 0, both, keyLength + 3, keyLength);
+        assertEquals(expected,
+            DiscriminativeBitComputer.computeDifferingBit(both, 1, keyLength, keyLength + 3, keyLength),
+            "one segment, bit " + bit);
+      }
+    }
 
     @Test
     @DisplayName("CC-1: Empty keys return -1")
