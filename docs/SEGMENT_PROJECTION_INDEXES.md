@@ -148,14 +148,14 @@ JSONiq: `jn:create-projection-index($doc, $rootPath, $fields [, $types [, $sortC
 (`query/function/jn/index/create/CreateProjectionIndex.java#CreateProjectionIndex`). Each `$sortColumns` entry names
 one of `$fields`, spelled as a path that parses to the same canonical path; a name that is not a
 declared field, or a name declared twice, is a `QueryException`, and the check runs before any write
-transaction is begun (`#sortedSpec`). Sort columns refine a projection's identity only when given: a call
+transaction is begun (`query/function/projection/ProjectionIndexDdl.java#sortedSpec`). Sort columns refine a projection's identity only when given: a call
 with sort columns reuses only a same-shape projection with exactly those sort columns, a call without
-them reuses any same-shape projection, sorted or not (`#CreateProjectionIndex`, `#execute`). Type names map as `long|integer|int`
+them reuses any same-shape projection, sorted or not (`#create`). Type names map as `long|integer|int`
 → LON, `double|float` → DBL, `decimal|dec` → DEC, `boolean|bool` → BOOL, `string|str` → STR,
 `timestamp|datetime` → DATI, `date` → DATE (`#mapType`); without types they are inferred from path-summary
-statistics (`#execute`, `#inferFieldType`). A path ending in an array step (`/[]/genres/[]`) declares a set
-column (`#execute`). The resource needs a path summary (`#execute`). An existing but unusable store is
-never rebuilt in place: the caller must drop, commit and recreate it (`#execute`). All three signatures
+statistics (`query/function/projection/JsonProjectionDialect.java#inferFieldType`). A path ending in an array step (`/[]/genres/[]`) declares a set
+column (`#withoutTrailingArraySteps`). The resource needs a path summary (`query/function/projection/ProjectionIndexDdl.java#create`). An existing but unusable store is
+never rebuilt in place: the caller must drop, commit and recreate it (`#create`). All three signatures
 are registered in `query/function/jn/JNFun.java#JNFun`; the five-argument one is first.
 
 ### 2.2 Rows and row identity
@@ -1809,7 +1809,7 @@ What reading the merged code shows:
   only unrelated error messages. The literal wording "Main code never mentions ClickBench" is contradicted at the
   comment level: ClickBench, JSONBench or Bluesky appear in measurement comments in more than 20 main files (e.g.
   `proj/ProjectionColumnStore.java#stringValueExtrema` "ClickBench q25", `proj/ProjectionIndexByteScan.java#conjunctiveAggregateByGroupStringFlat` "This is the JSONBench
-  Q2", `query/function/jn/index/create/CreateProjectionIndex.java#assertUnambiguousFieldNames` Bluesky `did`). A full audit of all 76 000
+  Q2", `query/function/projection/JsonProjectionDialect.java#assertUnambiguousFieldNames` Bluesky `did`). A full audit of all 76 000
   lines of `proj/` was not done.
 - **Workload-specific declarations live in the harness, and they are now column lists.** `JsonBenchProjection`
   declares the five columns and a sorted view over `kind, operation, collection, did, time_us`
