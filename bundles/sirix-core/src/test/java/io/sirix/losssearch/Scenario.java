@@ -50,6 +50,8 @@ final class Scenario {
    * while the document is loaded; files that are appended; and moves and copies from record to record.
    */
   static final boolean FORMS = Boolean.getBoolean("loss.forms");
+  /** Documents and fragments come in through each of the loaders. */
+  static final boolean WAYS = Boolean.getBoolean("loss.ways");
   /** One of so many steps goes back to an older revision. */
   static final int REVERTING = Integer.getInteger("loss.reverting", 0);
 

@@ -3,8 +3,20 @@
  */
 package io.sirix.losssearch;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonWriter;
+import io.brackit.query.atomic.Bool;
+import io.brackit.query.atomic.Dbl;
+import io.brackit.query.atomic.Dec;
+import io.brackit.query.atomic.Int32;
+import io.brackit.query.atomic.Null;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.jdm.Item;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jsonitem.array.DArray;
+import io.brackit.query.jsonitem.object.CompactObject;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.JsonIndexController;
@@ -22,11 +34,13 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonNodeTrx.CheckParentNode;
 import io.sirix.api.json.JsonNodeTrx.Commit;
+import io.sirix.api.json.JsonNodeTrx.LdjsonResult;
 import io.sirix.api.json.JsonNodeTrx.SkipRootToken;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.losssearch.Model.Node;
 import io.sirix.losssearch.Model.Rec;
+import io.sirix.service.json.shredder.JacksonJsonShredder;
 import io.sirix.service.json.shredder.JsonShredder;
 
 import java.io.IOException;
@@ -34,6 +48,7 @@ import java.io.OutputStream;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -356,13 +371,9 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
           ? "behind"
           : "before") + " the " + root.children.size() + " of " + root.key);
       w.moveTo(root.key);
-      if (behind) {
-        w.insertSubtreeAsLastChild(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES,
-            SkipRootToken.YES);
-      } else {
-        w.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES,
-            SkipRootToken.YES);
-      }
+      load(text, behind
+          ? LAST
+          : FIRST, SkipRootToken.YES, around, random);
       arrived(List.copyOf(around.children), root, behind
           ? root.children.size()
           : 0, true);
@@ -617,17 +628,85 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     trace("import " + (text.length() < Integer.getInteger("loss.long", 3_000)
         ? text
         : Model.brief(text)) + " at " + at + " of " + parent.key + " as " + how);
-    switch (how) {
-      case FIRST ->
-        w.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES, skip);
-      case LAST ->
-        w.insertSubtreeAsLastChild(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES, skip);
-      case RIGHT ->
-        w.insertSubtreeAsRightSibling(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES, skip);
-      default ->
-        w.insertSubtreeAsLeftSibling(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES, skip);
-    }
+    load(text, how, skip, node, random);
     arrived(node, parent, at, true);
+  }
+
+  /** Inserts a text, with {@link Scenario#WAYS} through any of the loaders: each has to make the same nodes. */
+  private void load(final String text, final int how, final SkipRootToken skip, final Node node, final Random random) {
+    final int way = Scenario.WAYS
+        ? random.nextInt(4)
+        : 0;
+    final boolean container = text.charAt(0) == '{' || text.charAt(0) == '[';
+    if (way == 1 && container) {
+      trace("as an item");
+      final Item item = text.charAt(0) == '{' && node.name != null
+          ? new CompactObject(new QNm[] {new QNm(node.name)}, new Sequence[] {item(node)})
+          : item(node);
+      switch (how) {
+        case FIRST -> w.insertSubtreeAsFirstChild(item, Commit.NO, CheckParentNode.YES, skip);
+        case LAST -> w.insertSubtreeAsLastChild(item, Commit.NO, CheckParentNode.YES, skip);
+        case RIGHT -> w.insertSubtreeAsRightSibling(item, Commit.NO, CheckParentNode.YES, skip);
+        default -> w.insertSubtreeAsLeftSibling(item, Commit.NO, CheckParentNode.YES, skip);
+      }
+    } else if (way == 2 && skip == SkipRootToken.NO && node.kind == Model.ARRAY && (how == FIRST || how == LAST)
+        && node.children.stream().allMatch(child -> child.kind == Model.OBJECT || child.kind == Model.ARRAY)) {
+      trace("as lines");
+      final StringBuilder lines = new StringBuilder();
+      node.children.forEach(child -> lines.append(json(child)).append('\n'));
+      try (JsonParser parser = JacksonJsonShredder.createStringParser(lines.toString())) {
+        final LdjsonResult result = how == FIRST
+            ? w.insertLdjsonAsFirstChild(parser, Commit.NO)
+            : w.insertLdjsonAsLastChild(parser, Commit.NO);
+        Checker.same((long) node.children.size(), result.documentCount(), "lines that were loaded");
+      } catch (final IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    } else if (way > 0) {
+      trace("with the other parser");
+      try (JsonParser parser = JacksonJsonShredder.createStringParser(text)) {
+        switch (how) {
+          case FIRST -> w.insertSubtreeAsFirstChild(parser, Commit.NO, CheckParentNode.YES, skip);
+          case LAST -> w.insertSubtreeAsLastChild(parser, Commit.NO, CheckParentNode.YES, skip);
+          case RIGHT -> w.insertSubtreeAsRightSibling(parser, Commit.NO, CheckParentNode.YES, skip);
+          default -> w.insertSubtreeAsLeftSibling(parser, Commit.NO, CheckParentNode.YES, skip);
+        }
+      } catch (final IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    } else {
+      switch (how) {
+        case FIRST ->
+          w.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES, skip);
+        case LAST ->
+          w.insertSubtreeAsLastChild(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES, skip);
+        case RIGHT ->
+          w.insertSubtreeAsRightSibling(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES, skip);
+        default ->
+          w.insertSubtreeAsLeftSibling(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES, skip);
+      }
+    }
+  }
+
+  /** The value of a node as an item of a query, without its name. */
+  private static Item item(final Node node) {
+    return switch (node.kind) {
+      case Model.OBJECT -> new CompactObject(node.children.stream().map(child -> new QNm(child.name)).toArray(QNm[]::new),
+          node.children.stream().map(JsonStory::item).toArray(Sequence[]::new));
+      case Model.ARRAY -> {
+        final List<Sequence> values = new ArrayList<>();
+        node.children.forEach(child -> values.add(item(child)));
+        yield new DArray(values);
+      }
+      case Model.STRING -> new Str((String) node.value);
+      case Model.NUMBER -> switch ((Number) node.value) {
+        case final BigDecimal number -> new Dec(number);
+        case final Double number -> new Dbl(number);
+        case final Number number -> Int32.parse(number.toString());
+      };
+      case Model.BOOLEAN -> new Bool((boolean) node.value);
+      default -> new Null();
+    };
   }
 
   private static String member(final Node node) {
