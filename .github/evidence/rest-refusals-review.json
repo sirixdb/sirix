@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-refusalstatushttptest",
       "kind": "fail-before",
-      "commit": "a5d1a68921e0846b82d739bada8f91c5930cb2e9",
+      "commit": "43fc643ca618b658726f394cc34f30e0a0baf864",
       "base": "d35c020e2cad2e4c5c0a105bc77f9594667bbe8e",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "*RefusalStatusHttpTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-multipartresourceuploadtest.anuploadintheotherdatabaseformatisrefused",
       "kind": "fail-before",
-      "commit": "a5d1a68921e0846b82d739bada8f91c5930cb2e9",
+      "commit": "43fc643ca618b658726f394cc34f30e0a0baf864",
       "base": "d35c020e2cad2e4c5c0a105bc77f9594667bbe8e",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "*MultipartResourceUploadTest.anUploadInTheOtherDatabaseFormatIsRefused",
