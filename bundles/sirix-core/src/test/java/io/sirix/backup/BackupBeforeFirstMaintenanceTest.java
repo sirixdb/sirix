@@ -8,22 +8,28 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -37,9 +43,11 @@ final class BackupBeforeFirstMaintenanceTest {
   @TempDir
   private Path directory;
 
-  @Test
-  void theFirstPassOfTheMaintenanceRemovesNothingThatABackupCopies() {
-    final Path path = directory.resolve("db");
+  private Path path;
+
+  @BeforeEach
+  void createTwoResourcesWithCompanions() {
+    path = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       for (final String name : new String[] {"first", "second"}) {
@@ -57,6 +65,10 @@ final class BackupBeforeFirstMaintenanceTest {
       }
     }
     Databases.clearGlobalCaches();
+  }
+
+  @Test
+  void theFirstPassOfTheMaintenanceRemovesNothingThatABackupCopies() {
     final Path backup = directory.resolve("backup");
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession first = database.beginResourceSession("first")) {
@@ -83,6 +95,56 @@ final class BackupBeforeFirstMaintenanceTest {
         assertTrue(passed.get());
       }
     }
+    restores(backup);
+  }
+
+  /** What has to go is still read: the backup does not start, as with any history that has to go back. */
+  @Test
+  void aCompanionWhoseHistoryCannotGoBackYetIsNotCopied() {
+    final Path backup = directory.resolve("backup");
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession first = database.beginResourceSession("first")) {
+      companion(first).pause();
+      try (JsonResourceSession second = database.beginResourceSession("second")) {
+        try (StorageEngineReader _ = companion(second).openSummaryReader()) {
+          final SirixIOException refused =
+              assertThrows(SirixIOException.class, () -> BackupManager.backupDatabase(path, backup));
+          assertTrue(refused.getMessage().contains("has a pending history rewind"), refused.getMessage());
+          assertFalse(Files.exists(backup));
+        }
+        drain(companion(second));
+        BackupManager.backupDatabase(path, backup);
+      }
+    }
+    restores(backup);
+  }
+
+  /** The source went back and the maintenance has not followed yet: the backup does not start. */
+  @Test
+  void aCompanionThatHasToFollowItsSourceBackIsNotCopied() {
+    final Path backup = directory.resolve("backup");
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession second = database.beginResourceSession("second")) {
+      final DerivedIndexMaintainer.Resource maintained = companion(second);
+      try (JsonNodeTrx writer = second.beginNodeTrx()) {
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        writer.insertNumberValueAsFirstChild(1);
+        writer.commit();
+        drain(maintained);
+        writer.truncateTo(1);
+      }
+      final SirixIOException refused =
+          assertThrows(SirixIOException.class, () -> BackupManager.backupDatabase(path, backup));
+      assertTrue(refused.getMessage().contains("has a pending history rewind"), refused.getMessage());
+      assertFalse(Files.exists(backup));
+      drain(maintained);
+      BackupManager.backupDatabase(path, backup);
+    }
+    restores(backup);
+  }
+
+  private void restores(final Path backup) {
     final Path restored = directory.resolve("restored");
     BackupManager.restoreDatabase(backup, restored);
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(restored);

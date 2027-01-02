@@ -372,7 +372,7 @@ tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.p
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.DerivedRevisionMappingTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.index.aggregate.DerivedMaintainerCloseTest", "io.sirix.index.aggregate.DerivedIndexTruncateFenceTest", "io.sirix.index.aggregate.DerivedMaintenanceYieldTest"]
+tests = ["io.sirix.backup.BackupBeforeFirstMaintenanceTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.DerivedRevisionMappingTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.index.aggregate.DerivedMaintainerCloseTest", "io.sirix.index.aggregate.DerivedIndexTruncateFenceTest", "io.sirix.index.aggregate.DerivedMaintenanceYieldTest"]
 
 [[association]]
 class = "io.sirix.io.IOStorage"

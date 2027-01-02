@@ -43,7 +43,7 @@ another process compares every revision with the model. Product code is not chan
 | 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 | 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 | 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, repaired | the companion stays there too; storing as one step does not exist there |
-| 31 | A backup that starts right after the database was opened fails now and then with "Revision ... was removed ... while it was copied", if a resource has a hidden companion for temporal aggregates | yes, since a backup copies without holding its resources (30 December); open | no: the companion is locked there during the copy |
+| 31 | A backup that starts right after the database was opened fails now and then with "Revision ... was removed ... while it was copied", if a resource has a hidden companion for temporal aggregates | yes, since a backup copies without holding its resources (30 December); repaired | no: the companion is locked there during the copy |
 | 32 | An index stores a wrong number: a column of whole numbers over XML holds 9007199254740992 for the text `9007199254740993`, and says that this is the text. The document is right | yes, since XML projections came with the joined branch; open | no: it has no such rule |
 
 ## Which cases still fail
@@ -612,6 +612,9 @@ rest. There is something to remove after a crash, and always if no temporal aggr
 pass the answer is no, for nobody has looked.
 
 What is lost: nothing. The backup says that it failed and removes its target, and the next one mostly succeeds.
+
+Repaired: if nobody has looked yet, the question looks itself and removes what has to go, under the same lock. 500 backups of a closed
+database, none failed ([write-up](docs/postmortems/backup-before-first-maintenance.md)).
 
 ### 32. A column of whole numbers over XML holds the wrong number
 

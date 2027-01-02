@@ -388,9 +388,27 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       }
     }
 
+    /**
+     * Whether a part of the derived history still has to go. Before the first pass of the maintenance
+     * nobody has looked; then this call looks, and removes what has to go unless somebody reads it.
+     * {@code spec: TXN-613}
+     */
     public boolean hasPendingTruncate() {
       if (!historyLock.isHeldByCurrentThread()) {
         throw new IllegalStateException("Backup validation must hold the derived history lock");
+      }
+      if (!initialized && !closed && poisonedRevision < 0) {
+        callersWaiting.incrementAndGet(); // the caller holds writers, so this does not wait for commits
+        try {
+          initializeFrontier();
+          rewindToFrontier();
+        } catch (final SirixRevisionInUseException refused) {
+          LOGGER.debug("Derived rewind postponed for {}", source.getResourcePath(), refused);
+        } catch (final RuntimeException | Error exception) {
+          poison(exception);
+        } finally {
+          callersWaiting.decrementAndGet();
+        }
       }
       return truncatePending;
     }

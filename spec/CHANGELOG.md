@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-613](TXN-transactions-durability.md#txn-613--backups-include-derived-resources). A backup decides itself whether the
+  history of a companion has to go back, if its maintenance has not done so yet. The stored form is unchanged.
 - Amend [TXN-616](TXN-transactions-durability.md#txn-616--directory-entry-durability). A removal takes the `$derived` companion
   before its resource, so that no crash leaves a companion alone. The stored form is unchanged.
 - Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log), clause 1.1. The top
