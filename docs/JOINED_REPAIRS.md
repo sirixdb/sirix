@@ -55,7 +55,7 @@ After the first join was accepted:
 | `441ca5bba` | `claude/crc32c-native-image-perf-exdtfh`, `d08fc1ea6e`, as signed-off copies of its 20 commits | CRC32C on the processor's instruction in the native programs, which need CLMUL now (decided by the project owner); memory layouts as constants of the image |
 | `8eb2ed646` | `claude/sirixdb-1-0-faults-ssyveq`, `e185211c74` | No file: it takes the numbers TXN-915 and FMT-506, which are in use here |
 | `63ca8386c`, `b0775ec52` | `claude/sirixdb-rest-rollback-zl4b3p`, `853dc5fbc3`, and `claude/sirixdb-1-0-faults-ssyveq`, `06d421f523` | No file |
-| the merge behind them | #1740, `ffafe62c60` | An insert into a HOT index is refused if a node misleads the first key of its first child or the last key of its last one (FMT-311), with the tests of each check |
+| `12a1beebe` | #1740, `ffafe62c60` | An insert into a HOT index is refused if a node misleads the first key of its first child or the last key of its last one (FMT-311), with the tests of each check |
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
 that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).
@@ -173,6 +173,9 @@ just before is gone from the newest revision, by JAPI-118, and stays in the hist
 - **The lists of tests had come apart.** A merge by lines had mixed eleven entries of the mutation associations, and one wrong entry voids the whole file. Seven work
   budgets of three branches were missing from the inventory, and the change scope of the CI did not know the module of the API manifest. The branches, too, lacked the budgets; the tests of the
   scripts find all of it now.
+- **Two tests broke the rules that another branch had made stricter.** `BulkLoadCrashTest` reads from an endless `Reader` that returned 0 when it was asked for one character, which a `Reader` must not do. The
+  check for a byte order mark asks for exactly one, and nine loads ended with "unexpected character". `RestPathSummaryHistoryProperty` wrote a line break into a name of a JSON text without escaping it, and every
+  import refuses that now (TXN-922). Both tests are corrected; the product was right.
 
 ## The locks
 
