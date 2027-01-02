@@ -179,8 +179,27 @@ It is packed again when its least gap is gone or its width is more than one bit 
 | remove from 100,000, gaps 1 to 15 | 40,707 → 36,092 | 5,524 → 903 | 446 → 300 |
 
 What is allocated belongs to the pages that the writer changes; the change of the list itself allocates nothing. The rows for 100,000 are counted after 430,000 changes.
-A list of that length is packed again so rarely that the compiler takes that long: after the first 115,000 changes the same case took 31,498 instructions today and 40,971
-with packed gaps, the mean of adding and removing. So until its code is compiled, a writer that changes long lists is slower than today.
+
+**The first commits.** A new process opens a store with two lists of 100,000 keys, gaps 1 to 15, and changes keys of one of them. The counts are instructions for one commit, the mean of the first one, ten or
+hundred, with everything that the process loads on the way. "First level" is the code of the first compiler, which a process runs with counters until the second compiler has done its work:
+
+| Code | Change | Keys a commit | First commit | First 10 | First 100 |
+|---|---|---:|---:|---:|---:|
+| interpreter | add | 1 | 386.0 → 367.1 M | 71.3 → 64.0 M | 41.5 → 33.1 M |
+| interpreter | add | 100 | 467.9 → 443.1 M | 809.4 → 532.2 M | 826.3 → 547.5 M |
+| interpreter | remove | 1 | 367.4 → 354.0 M | 68.9 → 60.8 M | 41.9 → 33.4 M |
+| interpreter | remove | 100 | 468.5 → 443.4 M | 825.1 → 557.3 M | 859.0 → 579.7 M |
+| first level, with counters | add | 100 | 392.4 → 373.8 M | 254.4 → 224.9 M | 100.5 → 80.0 M |
+| first level, with counters | add | 1,000 | 1,432.2 → 1,275.8 M | 547.2 → 458.5 M | 216.7 → 190.3 M |
+| first level, with counters | remove | 100 | 384.5 → 373.7 M | 255.4 → 229.0 M | 102.2 → 82.5 M |
+| first level | add | 1 | 241.1 → 237.9 M | 52.1 → 51.2 M | 19.5 → 18.6 M |
+| first level | add | 100 | 331.3 → 323.3 M | 161.4 → 144.9 M | 48.0 → 39.7 M |
+| first level | remove | 1 | 235.9 → 233.2 M | 50.3 → 49.4 M | 19.5 → 18.4 M |
+| first level | remove | 100 | 331.1 → 323.3 M | 162.1 → 147.1 M | 48.8 → 40.5 M |
+
+Every pair also allocates less, writes fewer bytes or as many, and has fewer cache misses: 100 commits of 100 added keys in the interpreter allocate 1,220,310 → 581,782 bytes each, write 47,989 → 30,537 and miss 5.78 M → 5.09 M times.
+Changes one after another in one transaction, without a commit in between, were counted with 31,498 instructions today and 40,971 with packed gaps after 115,000 of them; what that comes from is being looked at.
+A first commit can also look dearer than it is where the same process has built the lists before: building them today loads the classes of RoaringBitmap, which packed gaps load with the first change (22 to 29 ms and 35 to 41 ms in the interpreter). In a process that only opens the store both load them then.
 
 | A commit that changes 100 lists | Instructions | Allocated | Bytes written | Cache misses |
 |---|---:|---:|---:|---:|
