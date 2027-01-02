@@ -97,6 +97,7 @@ public final class ProjectionBulkLoad {
   private static final ConcurrentMap<String, ProjectionBulkLoad> ACTIVE = new ConcurrentHashMap<>();
 
   private final IndexDef indexDef;
+  private final boolean xml;
   private final String key;
   /**
    * Identity of the one write transaction whose successful intermediate epochs may feed this load.
@@ -171,6 +172,15 @@ public final class ProjectionBulkLoad {
    * 16,384-node bound — and drained at every commit or storage-only rotation.
    */
   private final LongArrayList completedRecordKeys = new LongArrayList();
+
+  /** XML only: the records inside the open one, in document order. */
+  private final LongArrayList nestedRecordKeys = new LongArrayList();
+
+  /** XML only: the label of the last row, also across row groups. */
+  private byte[] lastXmlOrderLabel;
+
+  /** Last record whose row has been built, or {@link Long#MIN_VALUE}. */
+  private long lastExtractedRecordKey = Long.MIN_VALUE;
 
   /** Highest record key ever closed — the append-only contract's witness. */
   private long lastClosedRecordKey = Long.MIN_VALUE;
@@ -258,6 +268,7 @@ public final class ProjectionBulkLoad {
   private ProjectionBulkLoad(final IndexDef indexDef, final String key, final Object ownerToken,
       final PathSummaryReader pathSummary, final RowGroupPublisher rowGroupPublisher) {
     this.indexDef = indexDef;
+    this.xml = indexDef.getDbType() == IndexDef.DbType.XML;
     this.key = key;
     this.ownerToken = Objects.requireNonNull(ownerToken, "ownerToken must not be null");
     final RowGroupPublisher checkedPublisher =
@@ -603,6 +614,41 @@ public final class ProjectionBulkLoad {
   }
 
   /**
+   * A record of an XML load was written to. A record inside another one is kept until the outermost
+   * one is complete, because its row comes after the rows of all records around it.
+   *
+   * @return {@code false} when the change reaches back to a record that is already complete
+   */
+  boolean observeXmlRecord(final long outermostRecordKey, final long recordKey) {
+    if (outermostRecordKey != currentRecordKey) {
+      if (outermostRecordKey <= lastClosedRecordKey) {
+        return false;
+      }
+      closeCurrentRecord();
+      currentRecordKey = outermostRecordKey;
+    }
+    if (recordKey != outermostRecordKey) {
+      final int nested = nestedRecordKeys.size();
+      if (nested == 0 || recordKey > nestedRecordKeys.getLong(nested - 1)) {
+        nestedRecordKeys.add(recordKey);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether a change below {@code parentKey} can reach a row that is already built. Node keys grow,
+   * so a parent that is not older than the open record cannot lie in an older record.
+   */
+  boolean mayReachBehind(final long parentKey) {
+    return lastExtractedRecordKey != Long.MIN_VALUE && parentKey < currentRecordKey;
+  }
+
+  boolean isExtracted(final long recordKey) {
+    return recordKey <= lastExtractedRecordKey;
+  }
+
+  /**
    * Append one worker-extracted row, in document order — the coordinator-fed replacement for the
    * {@link #observeRecord}/{@link #drain} pair: the row's values come from the batch instead of a
    * record re-read, and its order label from the in-order append lane instead of an ancestry walk, so
@@ -711,6 +757,11 @@ public final class ProjectionBulkLoad {
     if (currentRecordKey >= 0) {
       completedRecordKeys.add(currentRecordKey);
       lastClosedRecordKey = currentRecordKey;
+      if (!nestedRecordKeys.isEmpty()) {
+        completedRecordKeys.addAll(nestedRecordKeys);
+        lastClosedRecordKey = nestedRecordKeys.getLong(nestedRecordKeys.size() - 1);
+        nestedRecordKeys.clear();
+      }
       diagClosed++;
       currentRecordKey = -1L;
     }
@@ -764,6 +815,9 @@ public final class ProjectionBulkLoad {
           directArrayElementRoot && arrayRootInstanceCount == 1 && activeArrayRootKey >= 0;
       for (int i = 0; i < completedRecordKeys.size(); i++) {
         final long recordKey = completedRecordKeys.getLong(i);
+        if (xml && !rtx.moveTo(recordKey)) {
+          continue; // removed again before its row was built
+        }
         final SirixDeweyID orderLabel;
         if (inOrderTopLevelAppend) {
           orderLabel = structuralOrderDirectory.fullLabelForInOrderAppend(recordKey, activeArrayRootKey,
@@ -772,6 +826,9 @@ public final class ProjectionBulkLoad {
         } else {
           orderLabel = structuralOrderDirectory.fullLabel(recordKey, documentNodeLookup,
               ProjectionStructuralOrderDirectory.RelabelSink.SEALED);
+        }
+        if (xml) {
+          requireDocumentOrder(recordKey, orderLabel);
         }
         if (!appendRecord(rtx, recordKey, orderLabel)) {
           diagExtractFailures++;
@@ -782,6 +839,7 @@ public final class ProjectionBulkLoad {
       // go out in full generations, which intern() closes when the next value does not fit, and the
       // lookup index is written once by finish(). The resident probe front answers for every value of
       // the load in between; dictProbes=0 in the load banner is the witness.
+      lastExtractedRecordKey = completedRecordKeys.getLong(completedRecordKeys.size() - 1);
       builder.endStreamingDictionaryEpoch(storageEngineWriter);
     } catch (final Throwable failure) {
       primaryFailure = failure;
@@ -1077,6 +1135,9 @@ public final class ProjectionBulkLoad {
    * data, so the load-time builder runs it at the end of the load.
    */
   private void assertRecordSetShape(final PathSummaryReader pathSummary) {
+    if (indexDef.getDbType() == IndexDef.DbType.XML) {
+      return; // records inside records have their own rows (TXN-916)
+    }
     final Path<QNm> rootPath = indexDef.getProjectionRootPath();
     final LongSet rootPcrs = pathSummary.getPCRsForPaths(Set.of(rootPath));
     if (rootPcrs.isEmpty()) {
@@ -1119,6 +1180,15 @@ public final class ProjectionBulkLoad {
           "Projection bulk load for " + key + " emitted a leaf outside a drain — no storage is bound");
     }
     return current;
+  }
+
+  private void requireDocumentOrder(final long recordKey, final SirixDeweyID orderLabel) {
+    final byte[] label = orderLabel.toBytes();
+    if (lastXmlOrderLabel != null && ProjectionIndexRowGroupPage.compareOrderLabels(lastXmlOrderLabel, 0,
+        lastXmlOrderLabel.length, label, 0, label.length) >= 0) {
+      throw new XmlLoadOrderException(recordKey);
+    }
+    lastXmlOrderLabel = label;
   }
 
   private boolean appendRecord(final NodeReadOnlyTrx rtx, final long recordKey, final SirixDeweyID orderLabel) {

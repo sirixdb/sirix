@@ -224,6 +224,12 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    */
   private final boolean bulkSkipsNamedKinds;
   private final boolean arrayElementRoot;
+  private final boolean xml;
+
+  /** XML only: some record class lies below another, so one change can touch several records. */
+  private boolean nestedRoots;
+  /** XML only: the classes that hold a field; an element directly below one takes its value away. */
+  private LongOpenHashSet xmlFieldPcrs;
 
   /** Root PCRs of the record set; new matches are learned by {@link #classifyUnseenPcr(long)}. */
   private LongOpenHashSet rootPcrs;
@@ -428,6 +434,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     this.maintenanceTrx = Objects.requireNonNull(maintenanceTrx, "maintenanceTrx");
     this.bulkLoad = injectedBulkLoad;
     this.bulkSkipsNamedKinds = injectedBulkLoad != null && injectedBulkLoad.isArrayElementRoot();
+    this.xml = maintenanceTrx instanceof XmlNodeReadOnlyTrx;
     this.arrayElementRoot = maintenanceTrx instanceof JsonNodeReadOnlyTrx
         && ProjectionIndexBuilder.isArrayLayerPath(indexDef.getProjectionRootPath());
   }
@@ -826,7 +833,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
 
   @Override
   public void validateStructuralChange() {
-    if (activeBulkLoad() != null) {
+    // A move or rename in an XML load is not refused: it gives the index up (beforeStructuralChange).
+    if (!xml && activeBulkLoad() != null) {
       throw new IllegalStateException("Subtree move rejected: projection index " + indexDef.getID()
           + " is being built by the running load; load-time projection construction is append-only");
     }
@@ -835,6 +843,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   @Override
   public void beforeStructuralChange(final long movedNodeKey) {
     validateStructuralChange();
+    final ProjectionBulkLoad load = activeBulkLoad();
+    if (load != null) {
+      abandonXmlLoad(load, "node " + movedNodeKey + " was moved or renamed");
+    }
     if (invalidated) {
       return;
     }
@@ -873,10 +885,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       removeStructuralExits(before);
       applyStructuralEntries(movedNodeKey, after);
       if (before.enclosingRecordKey() >= 0) {
-        markDirty(before.enclosingRecordKey(), allColumnWords);
+        markDirtyWithOuterRecords(before.enclosingRecordKey(), allColumnWords);
       }
       if (after.enclosingRecordKey() >= 0 && after.enclosingRecordKey() != before.enclosingRecordKey()) {
-        markDirty(after.enclosingRecordKey(), allColumnWords);
+        markDirtyWithOuterRecords(after.enclosingRecordKey(), allColumnWords);
       }
       applyPendingMaintenance();
     } catch (final RuntimeException | Error failure) {
@@ -892,7 +904,115 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     arrayRootInstances = null;
   }
 
+  /**
+   * The records around and in a moved or renamed XML subtree. Records inside records count, in
+   * document order.
+   */
+  private StructuralRange collectXmlStructuralRange(final long movedNodeKey) {
+    final ImmutableNode moved = readNode(movedNodeKey);
+    if (!(moved instanceof StructNode)) {
+      throw new IllegalStateException(
+          "Projection index " + indexDef.getID() + " cannot read moved subtree node " + movedNodeKey);
+    }
+    final long enclosingRecordKey = rootPcrs.isEmpty()
+        ? NO_RECORD_KEY
+        : xmlRecordAround(moved.getParentKey());
+    long firstContainedRecordKey = NO_RECORD_KEY;
+    long lastContainedRecordKey = NO_RECORD_KEY;
+    long containedRecordCount = 0L;
+    long currentKey = movedNodeKey;
+    while (currentKey >= 0) {
+      final ImmutableNode node = readNode(currentKey);
+      if (!(node instanceof final StructNode structural)) {
+        throw new IllegalStateException(
+            "Projection index " + indexDef.getID() + " cannot read moved subtree node " + currentKey);
+      }
+      final long pathNodeKey = pathNodeKeyOf(node);
+      if (pathNodeKey > 0 && !relevantPcrs.contains(pathNodeKey) && !irrelevantPcrs.contains(pathNodeKey)) {
+        classifyUnseenPcr(pathNodeKey);
+      }
+      final boolean record = node.getKind() == NodeKind.ELEMENT && rootPcrs.contains(pathNodeKey);
+      if (record) {
+        if (firstContainedRecordKey < 0) {
+          firstContainedRecordKey = currentKey;
+        }
+        lastContainedRecordKey = currentKey;
+        containedRecordCount++;
+      }
+      // Without nested record classes there is no record below a record, and a class that the record
+      // path cannot pass through has none either.
+      final boolean descend = structural.hasFirstChild() && (record || enclosingRecordKey >= 0
+          ? nestedRoots
+          : relevantPcrs.contains(pathNodeKey));
+      currentKey = descend
+          ? structural.getFirstChildKey()
+          : nextNodeAfterSubtreeWithin(currentKey, movedNodeKey);
+    }
+    return new StructuralRange(enclosingRecordKey, firstContainedRecordKey, lastContainedRecordKey,
+        containedRecordCount);
+  }
+
+  /** Collect every record in a subtree, also those inside records; the labels of all begin alike. */
+  private long collectXmlRecordsWithin(final long subtreeKey, final LongOpenHashSet records) {
+    long count = 0L;
+    long currentKey = subtreeKey;
+    while (currentKey >= 0) {
+      final ImmutableNode node = readNode(currentKey);
+      if (!(node instanceof final StructNode structural)) {
+        return count;
+      }
+      if (node.getKind() == NodeKind.ELEMENT && rootPcrs.contains(pathNodeKeyOf(node))) {
+        records.add(currentKey);
+        count++;
+      }
+      currentKey = structural.hasFirstChild()
+          ? structural.getFirstChildKey()
+          : nextNodeAfterSubtreeWithin(currentKey, subtreeKey);
+    }
+    return count;
+  }
+
+  /** The innermost XML record that the node is or lies in, or {@link #NO_RECORD_KEY}. */
+  private long xmlRecordAround(final long nodeKey) {
+    long currentKey = nodeKey;
+    while (currentKey > 0) {
+      final ImmutableNode node = readNode(currentKey);
+      if (node == null) {
+        throw new IllegalStateException(
+            "Projection index " + indexDef.getID() + " cannot read the ancestor " + currentKey);
+      }
+      if (node.getKind() == NodeKind.ELEMENT && rootPcrs.contains(pathNodeKeyOf(node))) {
+        return currentKey;
+      }
+      currentKey = node.getParentKey();
+    }
+    return NO_RECORD_KEY;
+  }
+
+  /** Mark a record, and the XML records it lies in, whose fields can reach into it. */
+  private void markDirtyWithOuterRecords(final long recordKey, final long[] changedColumnWords) {
+    markDirty(recordKey, changedColumnWords);
+    if (!nestedRoots) {
+      return;
+    }
+    long inner = recordKey;
+    for (;;) {
+      final ImmutableNode record = readNode(inner);
+      final long outer = record == null
+          ? NO_RECORD_KEY
+          : xmlRecordAround(record.getParentKey());
+      if (outer < 0) {
+        return;
+      }
+      markDirty(outer, changedColumnWords);
+      inner = outer;
+    }
+  }
+
   private StructuralRange collectStructuralRange(final long movedNodeKey) {
+    if (xml) {
+      return collectXmlStructuralRange(movedNodeKey);
+    }
     long enclosingRecordKey = NO_RECORD_KEY;
     long firstContainedRecordKey = NO_RECORD_KEY;
     long lastContainedRecordKey = NO_RECORD_KEY;
@@ -1087,9 +1207,12 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
       final long pathNodeKey = pathNodeKeyOf(node);
       final long recordKey = resolveRecordKey(currentKey, node.getKind(), node.getParentKey(), pathNodeKey);
-      if (recordKey >= 0 && recordKey != currentKey) {
+      if (recordKey >= 0 && recordKey != currentKey && !nestedRoots) {
         return;
       }
+      final long firstChildKey = structural.hasFirstChild()
+          ? structural.getFirstChildKey()
+          : NO_RECORD_KEY;
       if (recordKey == currentKey) {
         final byte[] encodedLabel = orderDirectory.fullLabelBytes(recordKey, orderLookup, orderRelabelSink());
         if (!entries.isEmpty()
@@ -1114,7 +1237,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
           arrayRootInstances = null;
           recordsSinceMemoReset = 0;
         }
-        currentKey = nextNodeAfterSubtreeWithin(currentKey, movedNodeKey);
+        currentKey = nestedRoots && firstChildKey >= 0
+            ? firstChildKey
+            : nextNodeAfterSubtreeWithin(currentKey, movedNodeKey);
         if (currentKey < 0) {
           break;
         }
@@ -1124,8 +1249,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         throw new IllegalStateException(
             "Projection index " + indexDef.getID() + " cannot attribute moved subtree node " + currentKey);
       }
-      if (structural.hasFirstChild()) {
-        currentKey = structural.getFirstChildKey();
+      if (firstChildKey >= 0) {
+        currentKey = firstChildKey;
         continue;
       }
       currentKey = nextNodeAfterSubtreeWithin(currentKey, movedNodeKey);
@@ -1293,7 +1418,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     final long[] changedColumns = pathNodeKey > 0
         ? columnWordsByPcr.get(pathNodeKey)
         : null;
-    markDirty(recordKey, changedColumns == null
+    markDirtyWithOuterRecords(recordKey, changedColumns == null
         ? allColumnWords
         : changedColumns);
   }
@@ -1366,6 +1491,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
             ? ProjectionBulkLoad.DIAG_SKIPPED_NAMED_KIND
             : ProjectionBulkLoad.DIAG_SKIPPED_PATH_CLASS);
       }
+      if (xml && load.mayReachBehind(parentKey) && !irrelevantPcrs.contains(pathNodeKey)) {
+        abandonXmlLoadAfterEditBehind(load, nodeKey);
+      }
       return;
     }
     final long recordKey = resolveRecordKeyDuringBulkLoad(load, nodeKey, kind, parentKey, pathNodeKey);
@@ -1383,7 +1511,50 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       // build fails loudly there rather than persisting a short index.
       return;
     }
-    load.observeRecord(recordKey);
+    if (xml) {
+      observeXmlRecord(load, recordKey);
+    } else {
+      load.observeRecord(recordKey);
+    }
+  }
+
+  /** A record of an XML load starts or changes; one inside another belongs to the outermost one. */
+  private void observeXmlRecord(final ProjectionBulkLoad load, final long recordKey) {
+    long outermost = recordKey;
+    if (nestedRoots) {
+      for (long record = recordKey; record >= 0; record = xmlRecordAround(readNode(record).getParentKey())) {
+        outermost = record;
+      }
+    }
+    if (!load.observeXmlRecord(outermost, recordKey)) {
+      abandonXmlLoad(load, "record " + recordKey + " was changed after later records had begun");
+    }
+  }
+
+  /** The load builds each row once. A field that changes in a record read before would be missed. */
+  private void abandonXmlLoadAfterEditBehind(final ProjectionBulkLoad load, final long nodeKey) {
+    long outermost = NO_RECORD_KEY;
+    for (long record = xmlRecordAround(nodeKey); record >= 0; record =
+        xmlRecordAround(readNode(record).getParentKey())) {
+      outermost = record;
+    }
+    if (outermost >= 0 && load.isExtracted(outermost)) {
+      abandonXmlLoad(load, "record " + outermost + " was changed after its row had been built");
+    }
+  }
+
+  /**
+   * The load goes on without its index (TXN-916, item 6): queries read the document until the
+   * definition is dropped and created again.
+   */
+  private void abandonXmlLoad(final ProjectionBulkLoad load, final String cause) {
+    // As for an oversized dictionary: a lost index must be told even where the log level hides it.
+    System.err.println("[proj] PROJECTION ABANDONED during the load: index " + indexDef.getID() + ", " + cause
+        + ". The load completes; queries read the document until the index is dropped and created again.");
+    LOGGER.warn("Projection index " + indexDef.getID() + " ABANDONED during the load: " + cause + ". "
+        + ProjectionIndexMetadata.StaleReason.UNSPECIFIED.remedy());
+    load.abort();
+    invalidate(ProjectionIndexMetadata.StaleReason.UNSPECIFIED);
   }
 
   /**
@@ -1530,6 +1701,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     relevantPcrs = new LongOpenHashSet();
     irrelevantPcrs = new LongOpenHashSet();
     columnWordsByPcr = new Long2ObjectOpenHashMap<>();
+    nestedRoots = false;
+    xmlFieldPcrs = new LongOpenHashSet();
     final int columnCount = indexDef.getProjectionFields().size();
     allColumnWords = new long[(columnCount + Long.SIZE - 1) / Long.SIZE];
     Arrays.fill(allColumnWords, -1L);
@@ -1570,9 +1743,38 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       for (final LongIterator it = fieldPcrs.iterator(); it.hasNext();) {
         final long pcr = it.nextLong();
         registerColumnPcrAndAncestors(pcr, column);
-        registerNamedArrayColumn(pcr, column);
+        if (xml) {
+          xmlFieldPcrs.add(pcr);
+        } else {
+          registerNamedArrayColumn(pcr, column);
+        }
       }
       column++;
+    }
+    if (xml) {
+      for (final long pcr : relevantPcrs.toLongArray()) {
+        inheritColumnsOfFieldAbove(pcr);
+      }
+    }
+  }
+
+  /**
+   * An element directly below a field takes the field's value away, or gives it back when it goes. So
+   * its class touches the columns of the field too.
+   */
+  private void inheritColumnsOfFieldAbove(final long pathNodeKey) {
+    final PathNode node = pathSummary.getPathNodeForPathNodeKey(pathNodeKey);
+    if (node == null || node.getPathKind() != NodeKind.ELEMENT || !xmlFieldPcrs.contains(node.getParentKey())) {
+      return;
+    }
+    final long[] above = columnWordsByPcr.get(node.getParentKey());
+    final long[] own = columnWordsByPcr.get(pathNodeKey);
+    if (own == null) {
+      columnWordsByPcr.put(pathNodeKey, above.clone());
+      return;
+    }
+    for (int word = 0; word < own.length; word++) {
+      own[word] |= above[word];
     }
   }
 
@@ -1619,6 +1821,16 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    */
   private boolean classifyUnseenPcr(final long pathNodeKey) {
     registerMatchingColumns(pathNodeKey);
+    if (xml) {
+      final PathNode node = pathSummary.getPathNodeForPathNodeKey(pathNodeKey);
+      final long parent = node == null
+          ? -1L
+          : node.getParentKey();
+      if (parent > 0 && !relevantPcrs.contains(parent) && !irrelevantPcrs.contains(parent)) {
+        classifyUnseenPcr(parent);
+      }
+      inheritColumnsOfFieldAbove(pathNodeKey);
+    }
     boolean relevant = columnWordsByPcr.containsKey(pathNodeKey);
     if (matchesRootPath(pathNodeKey)) {
       registerRootPcr(pathNodeKey);
@@ -1667,6 +1879,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
             break;
           }
           if (rootPcrs.contains(ancestor)) {
+            if (xml) {
+              nestedRoots = true;
+              break;
+            }
             throw new IllegalStateException("Projection ROOT path '" + indexDef.getProjectionRootPath()
                 + "' resolves to overlapping nested root matches (matched pathNodeKey " + pathNodeKey
                 + " lies below matched root pathNodeKey " + ancestor + ")");
@@ -1712,6 +1928,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         if (fieldPaths.get(column).matches(path)
             || namedArrayPath != null && fieldPaths.get(column).matches(namedArrayPath)) {
           registerColumnPcrAndAncestors(pathNodeKey, column);
+          if (xml) {
+            xmlFieldPcrs.add(pathNodeKey);
+          }
         }
       }
     } finally {
@@ -1977,6 +2196,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
           if (relabels == null) {
             relabels = new LongOpenHashSet();
             orderRelabels = relabels;
+          }
+          if (nestedRoots) {
+            return Math.max(1L, collectXmlRecordsWithin(nodeKey, relabels));
           }
           if (isCurrentRecordRoot(nodeKey)) {
             relabels.add(nodeKey);
@@ -2256,6 +2478,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         }
       } catch (final GlobalDictionaryBudgetExceededException tooBig) {
         abandonForOversizedDictionary(load, tooBig);
+      } catch (final XmlLoadOrderException outOfOrder) {
+        abandonXmlLoad(load, outOfOrder.getMessage());
       } catch (final RuntimeException | Error failure) {
         failMaintenance(failure);
         throw failure;
@@ -2348,6 +2572,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         load.drain(storageEngineWriter, pathSummary, maintenanceTrx);
       } catch (final GlobalDictionaryBudgetExceededException tooBig) {
         abandonForOversizedDictionary(load, tooBig);
+      } catch (final XmlLoadOrderException outOfOrder) {
+        abandonXmlLoad(load, outOfOrder.getMessage());
       } catch (final RuntimeException | Error failure) {
         failMaintenance(failure);
         throw failure;

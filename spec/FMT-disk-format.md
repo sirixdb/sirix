@@ -2907,6 +2907,48 @@ the more leaves the index had, although it changed one of them.
    one uses scratch space of the writer which does not grow with the index, and which holds no page
    and no reference once the put has ended, whether it was taken, refused or failed.
 
+### FMT-312 — Column flags, row keys and labels of an XML projection
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [RowGroupDescriptor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/RowGroupDescriptor.java)
+- **Verified by:** [XmlProjectionFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlProjectionFormatTest.java); [XmlNumberTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlNumberTextTest.java); [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** No XML query reads the flags yet.
+
+An XML projection is stored in the same bytes as a JSON projection: the same definition record,
+metadata, row groups, column kinds, order labels and dictionaries. The database type in
+the index definition tells them apart. The flags of a column in a row group mean for XML:
+
+| Flag | Column | Set when, in this row group |
+|---|---|---|
+| `0x01` | every kind | some present cell has no value (TXN-916, items 3 and 4) |
+| `0x02` | long, double | some cell has a value whose text is not the plain form of the number |
+| `0x04` | double | every cell with a value was cast to `xs:double`; always set for XML when no other source contributes |
+| `0x01` | dateTime | also when some cell has an instant whose text ends in `Z`, as for JSON |
+| `0x04` | dateTime | every cell is a canonical text that ends in `Z`, as for JSON |
+
+The instant of a dateTime column does not say whether its text ended in `Z`. So such a text sets `0x01`, and
+together with `0x04` it means: the instants are right, the texts are in the document.
+
+The plain form of a number is `-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?`, with at most 15 significant digits
+in a double column, and not `-0`. The number and this flag together give back the text. For a long
+column a cell with a value is integral, so `0x02` never means a truncated number as it does for JSON.
+A writer MAY set `0x01` or `0x02` in a row group where no cell needs it any more; it MUST NOT
+leave one clear that a cell needs.
+
+The index definition is the authority on the names in the paths: it stores the namespace URI, the prefix
+and the local name of each step. The path texts in the projection's metadata carry the prefix alone and
+MUST NOT be used to decide whether two XML paths are the same.
+
+The record key of a row is the node key of the record's element. It identifies the row as long as the element
+exists, whatever is changed in, around or about it, and it says nothing about the order of the rows.
+
+The label of a record inside another record begins with the label of the outer record
+([FMT-310](#fmt-310--order-labels-of-projection-rows)); the shorter label sorts first, which is document
+order.
+
 ### FMT-401 — 1.0 format baseline
 
 - **Level:** MUST
@@ -4124,6 +4166,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-309 | [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java); [HOTUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUpperHalfTest.java); [HOTNodeCutPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTNodeCutPropertyTest.java); [HOTSmallValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSmallValueInsertTest.java); [HOTSubInsertAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertAllocationTest.java); [HOTStoredNodeSpliceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredNodeSpliceTest.java); [HOTKeyInFrontOfUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeyInFrontOfUpperHalfTest.java) | partial |
 | FMT-310 | See [Order labels of projection rows](#fmt-310--order-labels-of-projection-rows) for verification and remaining gaps. | partial |
 | FMT-311 | See [What a HOT insert checks before its pages enter the transaction log](#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log) for verification and remaining gaps. | partial |
+| FMT-312 | See [FMT-312](#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection). | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
