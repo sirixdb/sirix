@@ -31,14 +31,9 @@ import io.sirix.diff.DiffFactory;
 import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffFactory.DiffType;
 import io.sirix.diff.DiffObserver;
-import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.page.ForcedForms;
-import io.sirix.page.PageKind;
-import io.sirix.page.PageReference;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.service.json.BasicJsonDiff;
-import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterAll;
@@ -50,8 +45,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -117,8 +110,12 @@ final class MixedFormOperationsConformanceTest {
     void check(Path path, JsonResourceSession session, ModelHistory history) throws IOException;
   }
 
-  /** Every kind of change in an order that depends on the seed, with new commits after a truncation and after a revert. */
-  private static void write(final Path path, final ModelHistory history, final VersioningType versioning, final int window,
+  /**
+   * Every kind of change in an order that depends on the seed, with new commits after a truncation and after a revert.
+   *
+   * @return how many node keys the truncation took back and the commits behind it gave away again
+   */
+  private static int write(final Path path, final ModelHistory history, final VersioningType versioning, final int window,
       final long seed) {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
@@ -136,9 +133,12 @@ final class MixedFormOperationsConformanceTest {
             history.step(writer);
           }
         }
+        final Set<Long> dropped = keys(history, 1);
         try (final JsonNodeTrx writer = session.beginNodeTrx()) {
           history.truncate(writer);
         }
+        dropped.removeAll(keys(history, 1));
+        final int kept = history.newest();
         try (final JsonNodeTrx writer = writer(session, window, seed)) {
           for (int round = 0; round < ROUNDS; round++) {
             history.step(writer);
@@ -148,8 +148,18 @@ final class MixedFormOperationsConformanceTest {
           history.changeWholeRow(writer);
           history.step(writer);
         }
+        dropped.retainAll(keys(history, kept + 1));
+        return dropped.size();
       }
     }
+  }
+
+  private static Set<Long> keys(final ModelHistory history, final int from) {
+    final Set<Long> keys = new TreeSet<>();
+    for (int revision = from; revision <= history.newest(); revision++) {
+      keys.addAll(document(history, revision).byKey().keySet());
+    }
+    return keys;
   }
 
   private static JsonNodeTrx writer(final JsonResourceSession session, final int window, final long seed) {
@@ -165,12 +175,15 @@ final class MixedFormOperationsConformanceTest {
       final ModelHistory history = new ModelHistory(3_000_000 + seed, versioning, window, Epochs.of(window, seed), Values.ANY);
       final Path path = directory.resolve("mixed-" + seed);
       try (final ForcedForms _ = Form.MIXED.on(seed)) {
-        write(path, history, versioning, window, seed);
+        count(versioning + " keys used again", write(path, history, versioning, window, seed));
         Databases.clearGlobalCaches();
         try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
             final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
           history.requireEveryRevision(session);
-          mixed += chainsOfBothForms(path, session, versioning);
+          final FragmentChains chains = FragmentChains.of(path, RESOURCE, session);
+          mixed += chains.ofBothForms();
+          count(versioning + " chains", chains.all());
+          count(versioning + " chains of both forms", chains.ofBothForms());
           Databases.clearGlobalCaches();
           check.check(path, session, history);
         }
@@ -191,48 +204,6 @@ final class MixedFormOperationsConformanceTest {
       assertTrue(done.get(operation) > 0, () -> "no history has: " + operation);
     }
     assertTrue(versioning == VersioningType.FULL || mixed > 0, "no chain has fragments of both forms");
-  }
-
-  /** How many pages, each in one revision, are made of fragments of both forms. */
-  private static int chainsOfBothForms(final Path path, final JsonResourceSession session, final VersioningType versioning)
-      throws IOException {
-    int chains = 0;
-    int mixed = 0;
-    try (final FileChannel file = FileChannel.open(data(path))) {
-      for (int revision = 1; revision <= session.getMostRecentRevisionNumber(); revision++) {
-        try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
-          for (long page = 0; page <= reader.getMaxNodeKey() >> Constants.NDP_NODE_COUNT_EXPONENT; page++) {
-            final PageReference reference =
-                reader.getStorageEngineReader().getLeafPageReference(page, 0, IndexType.DOCUMENT);
-            if (!reference.getPageFragments().isEmpty()) {
-              final Set<Boolean> forms = new TreeSet<>();
-              forms.add(isOfRows(file, reference.getKey()));
-              for (final PageFragmentKey fragment : reference.getPageFragments()) {
-                forms.add(isOfRows(file, fragment.key()));
-              }
-              chains++;
-              mixed += forms.size() - 1;
-            }
-          }
-        }
-      }
-    }
-    count(versioning + " chains", chains);
-    count(versioning + " chains of both forms", mixed);
-    return mixed;
-  }
-
-  private static boolean isOfRows(final FileChannel file, final long offset) throws IOException {
-    final ByteBuffer kind = ByteBuffer.allocate(1);
-    file.read(kind, offset + Integer.BYTES);
-    return kind.get(0) != PageKind.KEYVALUELEAFPAGE.getID();
-  }
-
-  private static Path data(final Path database) {
-    return database.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
-                   .resolve(RESOURCE)
-                   .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-                   .resolve("sirix.data");
   }
 
   // ----- The history of a node

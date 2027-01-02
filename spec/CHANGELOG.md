@@ -4,6 +4,11 @@
 
 - Amend [FMT-263](FMT-disk-format.md#fmt-263--value-classes): what a read of a stored time may cost, and that a comparison
   with one makes no array. No image changes.
+- Amend [FMT-260](FMT-disk-format.md#fmt-260--row-page), FMT-261, FMT-262, FMT-265 and FMT-266: pages of XML documents have the row form
+  too. A shape can have the record kinds 1, 2, 3, 7, 8, 9 and 13 with names of three keys and the keys of attributes and namespaces, and a
+  list of a page the value `7`, the key of an attribute or namespace. No image of a JSON page or of a shape of JSON changes.
+- Amend [FMT-269](FMT-disk-format.md#fmt-269--room-left-in-the-row-form): header flags `0x10` and `0x20` are reserved by name for labels and
+  hashes. They were refused before; the refusal says now what they are for. No image changes.
 - Add [FMT-280](FMT-disk-format.md#fmt-280--what-a-change-costs): what a change of a stored document may cost in bytes, pages and
   fragments. No image changes.
 - Amend [QRY-208](QRY-query-execution.md), rule 10: a column that its index marks because a record holds an array in it

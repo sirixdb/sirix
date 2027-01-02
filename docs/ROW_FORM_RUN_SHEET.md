@@ -107,7 +107,34 @@ done; done
 
 Each file has 100 single runs in `rawData`. Expected: run 1 equal (0.99 in instructions), runs 10 to 20 about 0.9, the last ones equal. Before the repair of 31 December runs 10 to 20 were at 1.09 to 1.12.
 
+## The latency of an update
+
+`commit` of the kit has one changed number. This part times every kind of change of [What an update costs](ROW_FORM_BUILD.md#what-an-update-costs), with its commit: the median and the 99th percentile of the first 100 commits of a process, and of 1,000 commits (100 for 200 and 5,000 records)
+after it has run for 20 seconds. It needs the two jars of `build` and, for its events, the stage `stores`. Both arms run the program of the new commit, which uses only what main has too.
+
+```bash
+UPD="$OUT/updates"; T=bundles/sirix-core/src/test/java/io/sirix/budget; mkdir -p "$UPD"
+FLAGS="--enable-preview --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED -Xms4g -Xmx4g"
+declare -A LINES=([EVENTS]="$OUT/main/events/events.jsonl" [CLICKBENCH]="$UPD/hits.ndjson" [JSONBENCH]="$JSONBENCH")
+head -n 6000 "$CLICKBENCH" | sed -E 's/^\[//; s/[],]+$//' | grep '^{' > "$UPD/hits.ndjson"   # an array with one record in a line
+for arm in baseline candidate; do
+  "$JAVA_HOME/bin/javac" -nowarn --release 25 --enable-preview --add-modules jdk.incubator.vector -cp "$OUT/main/$arm.jar" -d "$UPD/classes-$arm" "$T/RowUpdateCounts.java" "$T/RowReadCounts.java"
+  run() { "$JAVA_HOME/bin/java" $FLAGS -cp "$UPD/classes-$arm:$OUT/main/$arm.jar" "$@"; }
+  for data in CONTRACTS ORDERS; do run io.sirix.budget.RowUpdateCounts STORE "$UPD/$arm-$data" $data 6000; done
+  for data in EVENTS CLICKBENCH JSONBENCH; do run "-Drow.write.file=${LINES[$data]}" io.sirix.budget.RowUpdateCounts STORE "$UPD/$arm-$data" FILE 6000; done
+done
+
+for i in $(seq 10); do for data in CONTRACTS EVENTS ORDERS CLICKBENCH JSONBENCH; do for n in 1 200 5000; do
+  for case in NUMBER TEXT WIDTH TYPE APPEND INSERT DELETE RENAME FIELD; do for arm in $( ((i % 2)) && echo baseline candidate || echo candidate baseline); do
+    taskset -c 0-11 "$JAVA_HOME/bin/java" $FLAGS -cp "$UPD/classes-$arm:$OUT/main/$arm.jar" io.sirix.budget.RowUpdateCounts LATENCY "$UPD/$arm-$data" SLIDING_SNAPSHOT $case $n 20 \
+      | grep '^@L' | sed "s/^/$i $arm $data /" | tee -a "$UPD/latency.txt"
+  done; done; done; done; done
+```
+
+The warm part alone is 15 hours for all of it (2,700 processes of 20 seconds); `for n in 1` and `seq 5` make a first answer of 2.5 hours. For the other versioning types put `FULL`, `INCREMENTAL` or `DIFFERENTIAL` in the place of `SLIDING_SNAPSHOT`; the stores have all four. An arm is better or worse where its ten values
+lie on one side of the ten of the other. The loop ran here once for each arm with one case, with the classes of a build in the place of the jars, to see that it works; its times were not kept.
+
 ## What to send back
 
-`sizes.txt`, `failed.txt` if there is one, the report of each stage (`python3 bundles/sirix-query/bench/common/bench_ledger.py report --run <directory>/<stage>` prints it again), and the lines that the run added to the ledger. With them the table of
+`updates/latency.txt`, `sizes.txt`, `failed.txt` if there is one, the report of each stage (`python3 bundles/sirix-query/bench/common/bench_ledger.py report --run <directory>/<stage>` prints it again), and the lines that the run added to the ledger. With them the table of
 [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md) gets its last column.

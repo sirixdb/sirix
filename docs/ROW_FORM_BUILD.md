@@ -221,11 +221,11 @@ Counts and not times. *Base* is `2e59ba5c`, where every page is slotted.
 | Generated contracts: near the limit. One record per commit, a commit | 44.1 → 30.3 (−31.3 %) | 62.6 → 55.4 | 469,514 → 377,154 | 4,192 → 3,674 |
 | One record on each page, a page | 69.0 → 65.5 (−5.2 %) | 53.6 → 44.0 | 171,517 → 67,791 | 2,339 → 2,174 |
 | Every tenth object, a page of the store | 68.5 → 64.2 (−6.2 %) | 63.4 → 50.9 | 271,199 → 129,894 | 2,114 → 1,821 |
-| Load, a page | 60.7 → 68.4 (+12.8 %) | 186.4 → 157.3 | 185,231 → 188,386 | 5,582 → 5,282 |
+| Load, a page | 61.4 → 55.4 (−9.7 %), see below | 186.4 → 157.3 | 185,231 → 188,386 | 5,582 → 5,282 |
 | JSONBench posts: full pages stay slotted. One record per commit, a commit | 42.9 → 43.9 (+2.3 %) | 68.8 → 60.7 | 523,951 → 440,702 | 6,672 → 6,430 |
 | One record on each page, a page | 69.4 → 65.9 (−5.1 %) | 68.3 → 57.6 | 183,912 → 85,330 | 6,618 → 6,470 |
 | Every tenth object, a page of the store | 65.4 → 64.7 (−1.0 %) | 70.4 → 57.6 | 241,892 → 114,664 | 4,726 → 4,364 |
-| Load, a page | 65.3 → 67.8 (+3.9 %) | 164.8 → 164.1 | 231,676 → 231,749 | 16,972 → 16,961 |
+| Load, a page | 65.0 → 62.3 (−4.2 %), see below | 164.8 → 164.1 | 231,676 → 231,749 | 16,972 → 16,961 |
 
 Callgrind counted the native code of the first compiler, which gives the same code in both builds. The optimising compiler moves the shares by a few points.
 
@@ -269,12 +269,15 @@ in it. A profile by method showed that both were wrong. The load was counted aga
 So the load saves 550 million instructions and pays with 0.3 to 1.1 million lines that come from the second level. Whether that costs time is for the measurement on the quiet machine;
 the counts do not say that it does.
 
-Five numbers of the table are above the base. All have one of three reasons:
+The table was made when a page had to become a tenth smaller. Its other rows were not made again, for [What an update costs](#what-an-update-costs) counts the same work on the code of today.
 
-- **Pages near the limit are made in both forms.** The rule compares two sizes, and where they are nearly equal no bound can tell which is
-  smaller. This is the load of generated contracts (+12.8 %; 92 of 100 pages lie there) and of JSONBench posts
-  (+3.9 %; 11 % of the pages). In JSONBench 5 of 22 full pages of the store are of this kind, which is most of the +2.3 % of small commits;
-  the rest is fragments of one or two records, which become rows from the first commit on.
+**The two loads near the limit are below main.** They had +12.8 % (generated contracts, 92 of 100 pages near the limit) and +3.9 % (JSONBench) because those pages were made in both forms. [No tenth has to be saved](#why-no-tenth-has-to-be-saved)
+any more, so a page is made once unless the two sizes really lie together. Counted again on 2 January, main `622ca4405` against this branch, loads of 3,400 records in the first compiler tier, a page: 61.36 → 55.39 million instructions for the contracts and 65.03 → 62.28 million for JSONBench.
+Nothing has to be decided from the first pages of a load and remembered, so the rule for the form and the stored bytes stay as they are.
+
+What was above the base then, and why:
+
+- **Pages near the limit were made in both forms.** That was most of the +2.3 % of small commits of JSONBench too.
 - **The accounts of the shapes.** A resource that declines a page because of its shapes takes 64 kB for them, once for each session
   (FMT-265). The load of generated contracts makes 24 pages for each new resource, so the table shows +3,155 bytes for each. It is 69 kB for each
   load, with a warm process too. A load of 100,000 objects allocates 0.1 % more for JSONBench posts and less for the other data.
@@ -297,11 +300,84 @@ A load of 100,000 objects, for each page, in an ordinary process:
 
 Encoding alone, instructions for each page, made by the optimising compiler: SH1 1,234,795 → 1,125,356, ClickBench 4,864,296 → 4,268,703.
 The tables were made before the joined format branch (`143e8279e`) was merged in. Counted again as that branch without and with the writer,
-the twelve rows keep their sign and size. Instructions, in the order of the table: −45.2, −70.8, −64.6 and −5.6 %; −31.4, −5.1, −6.2 and
-+13.1 %; +2.6, −5.0, −0.8 and +4.3 %. The stored bytes are the same as in the table.
+the twelve rows kept their sign and size. Instructions, in the order of the table: −45.2, −70.8, −64.6 and −5.6 %; −31.4, −5.1, −6.2 and
++13.1 % (now −9.7); +2.6, −5.0, −0.8 and +4.3 % (now −4.2). The stored bytes were the same as in the table.
 
 A commit that adds a shape writes one page more, the table page. Any other writes and reads the same number of pages as before
 (`ShapeTableUnusedWorkBudgetTest`).
+
+### What an update costs
+
+[FMT-280](../spec/FMT-disk-format.md#fmt-280--what-a-change-costs) asks that a change costs no more stored bytes than in the slotted form. `RowUpdateCounts` counts one commit of 1, 200 and 5,000 changed
+records on five stores of 6,000 records (ClickBench 5,000), each in the four versioning types with 3 revisions to restore; main is `622ca4405`, and each form works on a store of its own with the same document. Under 5,000 a commit takes all records that a case leaves, where these are fewer.
+
+**Stored bytes of the commit as a percentage of main,** for 1 · 200 · 5,000 records: data pages, the page of the shape table and all pages above them. The same in bytes stands in
+[ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md#stored-bytes-of-an-update).
+
+| Data | Versioning | number | text | other size | other type | record at the end | record in the middle | record deleted | field renamed | field added |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| contracts | FULL | 81 · 88 · 90 | 80 · 88 · 90 | 77 · 82 · 90 | 49 · 33 · 50 | 84 · 83 · 85 | 86 · 90 · 95 | 35 · 32 · 33 | 83 · 87 · 90 | 90 · 93 · 98 |
+| contracts | INCREMENTAL | 51 · 76 · 80 | 51 · 76 · 82 | 51 · 72 · 83 | 78 · 34 · 62 | 81 · 75 · 84 | 79 · 83 · 88 | 43 · 32 · 41 | 65 · 76 · 79 | 84 · 87 · 98 |
+| contracts | DIFFERENTIAL | 68 · 76 · 83 | 68 · 75 · 85 | 66 · 71 · 86 | 51 · 33 · 63 | 74 · 77 · 85 | 76 · 83 · 89 | 40 · 32 · 41 | 73 · 75 · 82 | 81 · 86 · 97 |
+| contracts | SLIDING | 51 · 73 · 87 | 51 · 73 · 89 | 51 · 69 · 90 | 67 · 33 · 86 | 74 · 75 · 84 | 72 · 83 · 88 | 72 · 32 · 41 | 62 · 73 · 85 | 76 · 82 · 97 |
+| events | FULL | 50 · 40 · 67 | 50 · 40 · 68 | 50 · 39 · 75 | 29 · 11 · 31 | 54 · 46 · 35 | 52 · 43 · 60 | 21 · 11 · 22 | 59 · 39 · 66 | 56 · 47 · 96 |
+| events | INCREMENTAL | 53 · 37 · 60 | 53 · 36 · 61 | 53 · 36 · 75 | 59 · 15 · 47 | 57 · 45 · 35 | 56 · 42 · 50 | 38 · 15 · 38 | 65 · 36 · 58 | 61 · 49 · 97 |
+| events | DIFFERENTIAL | 52 · 34 · 59 | 52 · 34 · 59 | 52 · 34 · 74 | 40 · 14 · 48 | 57 · 46 · 35 | 55 · 41 · 53 | 33 · 13 · 39 | 61 · 34 · 57 | 58 · 46 · 96 |
+| events | SLIDING | 53 · 34 · 61 | 53 · 35 · 62 | 53 · 34 · 73 | 57 · 15 · 78 | 58 · 45 · 35 | 56 · 41 · 50 | 61 · 14 · 38 | 62 · 35 · 58 | 59 · 43 · 95 |
+| orders | FULL | 51 · 47 · 49 | 52 · 47 · 49 | 51 · 46 · 51 | 41 · 26 · 35 | 52 · 49 · 47 | 51 · 49 · 57 | 32 · 26 · 25 | 56 · 47 · 49 | 54 · 50 · 67 |
+| orders | INCREMENTAL | 55 · 44 · 48 | 55 · 44 · 51 | 55 · 43 · 52 | 58 · 27 · 46 | 54 · 49 · 47 | 54 · 49 · 55 | 43 · 27 · 39 | 64 · 44 · 47 | 58 · 49 · 76 |
+| orders | DIFFERENTIAL | 53 · 44 · 47 | 53 · 44 · 51 | 53 · 43 · 51 | 46 · 26 · 46 | 55 · 49 · 47 | 53 · 48 · 56 | 40 · 26 · 39 | 59 · 44 · 46 | 56 · 48 · 75 |
+| orders | SLIDING | 55 · 44 · 47 | 55 · 43 · 50 | 55 · 43 · 51 | 58 · 26 · 62 | 55 · 48 · 47 | 55 · 48 · 54 | 59 · 26 · 39 | 62 · 44 · 46 | 57 · 47 · 73 |
+| ClickBench | FULL | 62 · 65 · 69 | 63 · 70 · 69 | 62 · 65 · 69 | 54 · 21 · 23 | 66 · 77 · 64 | 66 · 70 · 69 | 47 · 23 · 18 | 70 · 65 · 69 | 68 · 70 · 76 |
+| ClickBench | INCREMENTAL | 60 · 28 · 61 | 60 · 45 · 73 | 60 · 28 · 60 | 68 · 36 · 29 | 67 · 77 · 64 | 66 · 65 · 66 | 60 · 37 · 22 | 69 · 30 · 61 | 68 · 40 · 78 |
+| ClickBench | DIFFERENTIAL | 61 · 57 · 60 | 61 · 64 · 72 | 61 · 57 · 59 | 58 · 23 · 29 | 66 · 77 · 64 | 65 · 69 · 67 | 55 · 24 · 22 | 66 · 57 · 60 | 66 · 66 · 77 |
+| ClickBench | SLIDING | 60 · 27 · 61 | 60 · 44 · 73 | 60 · 28 · 60 | 64 · 35 · 75 | 65 · 77 · 64 | 64 · 65 · 66 | 68 · 37 · 22 | 65 · 29 · 61 | 64 · 38 · 76 |
+| JSONBench | FULL | 55 · 55 · 58 | 55 · 55 · 58 | 56 · 56 · 59 | 41 · 26 · 31 | 59 · 57 · 55 | 58 · 56 · 58 | 32 · 26 · 29 | 66 · 55 · 58 | 60 · 57 · 67 |
+| JSONBench | INCREMENTAL | 56 · 53 · 57 | 56 · 53 · 56 | 56 · 54 · 59 | 66 · 26 · 35 | 62 · 58 · 55 | 61 · 56 · 57 | 45 · 26 · 41 | 80 · 53 · 56 | 63 · 56 · 73 |
+| JSONBench | DIFFERENTIAL | 56 · 53 · 57 | 56 · 53 · 56 | 56 · 54 · 58 | 45 · 26 · 36 | 61 · 58 · 55 | 60 · 56 · 57 | 37 · 26 · 42 | 66 · 53 · 56 | 60 · 56 · 72 |
+| JSONBench | SLIDING | 56 · 53 · 56 | 56 · 53 · 56 | 56 · 54 · 58 | 63 · 26 · 55 | 61 · 57 · 55 | 60 · 55 · 57 | 64 · 26 · 41 | 71 · 53 · 56 | 61 · 55 · 71 |
+
+None of the 540 cases is above main. What a change does to the form:
+
+- **Same type and size, another size:** the row keeps its shape. Only the changed record goes into the fragment, as a row of its own.
+- **Another type, a new name, a new field:** the row needs another shape. If no record had it yet, the commit writes a page of the shape table, 3 to 690 bytes for the shapes of one record here (ClickBench has 105 fields), once. All later records of that shape use it.
+- **A commit that adds a shape writes one page more** than main, in 310 of the 540 cases; the others write exactly as many. It reads as many pages as main (374 cases), one or two fewer (72) or one more (94), which is the newest page of the shape table.
+- **Allocation:** no commit with its changes allocates more than main. The change by itself, before the commit, allocates up to 5 % more in 81 cases and 8 % more when 200 rows of ClickBench are appended; the commit gives back more than that.
+- **The first read after the commit** allocates 0.13 to 0.98 of main, and 1.006 in one case. It reads as many pages in every case.
+
+**One case is above main, in a store smaller than these:** all 600 records of a store get another field name in one commit, `FULL`. Four such commits store 94,240 bytes and main 94,152 (+88, 0.09 %). It is the page that holds the new shape, paid once for a name that no record had. FMT-280 names this
+price and bounds it by 96 bytes for a commit.
+
+**200 commits in a row,** each of one record, always the same one (*one*) or each time another one of the same page (*page*). Bytes are those of all 200 commits:
+
+| Data | Versioning | Data pages, one | All pages, one | Data pages, page | All pages, page | Written whole | Fragments a reader joins |
+|---|---|---:|---:|---:|---:|---:|---:|
+| contracts | FULL | 1,009,712 → 920,592 | 1,484,712 → 1,189,344 | 1,097,984 → 1,086,688 | 1,665,240 → 1,441,640 | every commit | 1 |
+| contracts | INCREMENTAL | 530,528 → 464,032 | 1,016,056 → 742,208 | 574,520 → 546,928 | 1,105,016 → 867,776 | every second commit | 3 |
+| contracts | DIFFERENTIAL | 378,680 → 316,240 | 853,904 → 589,464 | 409,904 → 372,320 | 916,208 → 674,320 | every third commit | 2 |
+| contracts | SLIDING | 373,952 → 313,816 | 856,512 → 591,904 | 450,696 → 370,424 | 960,640 → 686,256 | every third commit | 3 |
+| orders | FULL | 1,396,080 → 685,384 | 2,213,480 → 1,165,152 | 1,491,552 → 823,688 | 2,462,440 → 1,363,344 | every commit | 1 |
+| orders | INCREMENTAL | 721,736 → 348,112 | 1,546,480 → 834,128 | 769,712 → 417,008 | 1,670,328 → 932,872 | every second commit | 3 |
+| orders | DIFFERENTIAL | 508,128 → 238,120 | 1,324,680 → 720,880 | 542,312 → 284,616 | 1,410,896 → 787,568 | every third commit | 2 |
+| orders | SLIDING | 501,424 → 236,872 | 1,323,200 → 722,848 | 564,512 → 279,864 | 1,422,424 → 791,200 | every third commit | 3 |
+| events | FULL | 421,704 → 167,488 | 1,072,712 → 543,064 | 495,368 → 350,400 | 1,232,808 → 798,880 | every commit | 1 |
+| events | INCREMENTAL | 239,608 → 91,792 | 897,960 → 475,256 | 276,184 → 182,160 | 976,680 → 601,912 | every second commit | 3 |
+| events | DIFFERENTIAL | 181,712 → 63,936 | 831,872 → 444,144 | 207,624 → 125,480 | 887,064 → 530,296 | every third commit | 2 |
+| events | SLIDING | 179,896 → 65,288 | 835,280 → 448,712 | 233,160 → 124,944 | 917,384 → 539,016 | every third commit | 3 |
+| JSONBench | FULL | 3,058,072 → 1,872,000 | 3,875,584 → 2,360,080 | 3,114,472 → 2,002,552 | 4,070,912 → 2,545,560 | every commit | 1 |
+| JSONBench | INCREMENTAL | 1,545,240 → 936,072 | 2,370,096 → 1,422,800 | 1,573,504 → 1,000,656 | 2,467,112 → 1,516,240 | every second commit | 3 |
+| JSONBench | DIFFERENTIAL | 1,065,960 → 636,016 | 1,882,624 → 1,119,056 | 1,086,560 → 680,040 | 1,950,736 → 1,183,584 | every third commit | 2 |
+| JSONBench | SLIDING | 1,050,952 → 629,040 | 1,872,840 → 1,115,288 | 1,107,000 → 668,560 | 1,964,304 → 1,179,336 | every third commit | 3 |
+| ClickBench | FULL | 864,104 → 574,984 | 4,753,824 → 3,034,816 | 869,224 → 613,360 | 4,784,000 → 3,089,256 | every commit | 1 |
+| ClickBench | INCREMENTAL | 459,816 → 293,760 | 4,360,064 → 2,750,912 | 462,376 → 312,888 | 4,374,920 → 2,778,392 | every second commit | 3 |
+| ClickBench | DIFFERENTIAL | 331,712 → 201,520 | 4,221,680 → 2,649,232 | 336,408 → 215,752 | 4,235,848 → 2,669,600 | every third commit | 2 |
+| ClickBench | SLIDING | 327,712 → 200,832 | 4,225,040 → 2,653,528 | 351,048 → 213,784 | 4,259,008 → 2,672,992 | every third commit | 3 |
+
+The chains are the same as on main in all 40 series: the same commits write the page whole, and a reader joins the same number of fragments. The first cold read after a series reads one page fewer than main and allocates 0.19 to 0.91 of it.
+
+**How the page grows.** A change of one number stores a fragment of 56 to 88 bytes, 304 to 312 on main. A record whose field was changed in another revision than its neighbours has two rows, so a page of rows gets larger until every record was changed once, and then
+stays. With a different record each time the whole page of contracts goes from 4,632 to 5,768 bytes (main 5,040 to 5,768), and that of JSONBench from 9,400 to 10,168 (main 15,320 to 15,600). It cannot go on without end: a page that would be larger than its slotted form is stored in that one
+([FMT-265](../spec/FMT-disk-format.md#fmt-265--when-the-writer-uses-the-row-form)). A single commit stored at most 24 bytes more for the page itself than main (contracts, `INCREMENTAL`), and about 1,000 fewer for the pages above it.
 
 ### Order and equal bytes
 
@@ -1551,6 +1627,40 @@ other, so nearly every page had one form in all its revisions
 
 No difference was found. The log of a long run has errors of `JsonDiffSidecar`: a power loss can leave half of a file of update
 diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it.
+
+### Every operation on chains that have both forms
+
+With `Form.MIXED` each page gets its form at random in each revision, so a reader joins fragments of both. What compares with the model or with a slotted store there, for each versioning type; 2, 3 and 8 revisions to restore in the new tests of the store, 1, 2, 3 and 8 in `ModelHistoryConformanceTest`:
+
+| Operation | `FULL` | `INCREMENTAL` | `DIFFERENTIAL` | `SLIDING_SNAPSHOT` | Test |
+|---|:-:|:-:|:-:|:-:|---|
+| One record of a row changed | yes | yes | yes | yes | `ModelHistoryConformanceTest`, `MixedFormOperationsConformanceTest` |
+| All records of a row changed | yes | yes | yes | yes | `MixedFormOperationsConformanceTest` (new) |
+| A record added to or removed from a row | yes | yes | yes | yes | both |
+| A whole row removed | yes | yes | yes | yes | both, counted in the second |
+| A node key used again after a truncation | yes | yes | yes | yes | `MixedFormOperationsConformanceTest` (new; counted) |
+| A move | yes | yes | yes | yes | both |
+| `truncateTo` and `revertTo`, each with new commits behind it | yes | yes | yes | yes | both; the second has both in every history |
+| A page flushed in the middle of a transaction and changed again | yes | yes | yes | yes | both, `SpilledRowPagesConformanceTest` |
+| The history of one node over the revisions, on every time axis | yes | yes | yes | yes | `MixedFormOperationsConformanceTest#theHistoryOfEachNodeIsThatOfTheModel` (new) |
+| The differences of two revisions | yes | yes | yes | yes | `#theDifferencesOfTwoRevisionsAreThoseOfTheModelAndOfASlottedStore` (new) |
+| A scan of columns, with and without a projection | yes | yes | yes | yes | `RowPageQueryConformanceTest#scansOfChainsInBothFormsAnswerAsTheModel` (new), `RowScanValuesConformanceTest` |
+| An index built from such pages | yes | yes | yes | yes | `#indexesThatAreBuiltFromSuchPagesFindWhatTheModelHas` (new) |
+| A backup and its restore | yes | yes | yes | yes | `#aRestoredBackupHasEveryRevision` (new) |
+
+`FULL` has no chain: each page is one image, and only the revisions of a page differ in their form. A node key is given away again only after a truncation; a key that was removed and never truncated is not used twice, in both forms.
+
+What the default run has in it, seeds 1 and 2, 24 histories for each versioning type:
+
+| | `FULL` | `INCREMENTAL` | `DIFFERENTIAL` | `SLIDING_SNAPSHOT` |
+|---|---:|---:|---:|---:|
+| Pages made of more than one fragment, in all revisions | 0 | 552 | 512 | 336 |
+| of these with both forms in them | 0 | 352 | 236 | 248 |
+| Whole rows changed, moves, records removed with all below | 192, 113, 102 | 192, 63, 119 | 192, 46, 98 | 192, 110, 56 |
+| Truncations, reverts, rollbacks, pages flushed in between | 24, 36, 20, 264 | 24, 44, 12, 56 | 24, 36, 12, 241 | 24, 44, 32, 159 |
+| Node keys used again | 56 | 32 | 44 | 84 |
+| Histories of a node, differences of two revisions | 1,974, 378 | 6,717, 352 | 9,067, 399 | 3,170, 273 |
+| Indexes built late, backups restored | 24, 6 | 24, 6 | 24, 6 | 24, 6 |
 
 **All tests with rows.** The tests of `sirix-core` and `sirix-query` ran with a storage that writes every page as rows that can be one, for the first
 reader and again for the late copies at `de26e0fa`: 21,396 tests, of which 242 failed and none with a wrong answer. In `sirix-query` they are the same 49 as

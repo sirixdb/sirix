@@ -99,6 +99,11 @@ final class RowPageDamageConformanceTest {
       0100021e005e04 | 0100081e000000000000000010 | an overflow page has the frame number 1152921504606846976
       0100021e005e04 | 0100081e000000000000000080 | an overflow page has the frame number 9223372036854775808
       5e040e00   | 5e044e00         | a bit that is not assigned
+      5e040e00   | 5e048e00         | a bit that is not assigned
+      5e040e00   | 5e041e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
+      5e040e00   | 5e042e00         | flag 0x20 of the header of a row page is reserved for hashes and is not supported in this version
+      5e040e00   | 5e043e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
+      5e040e00   | 5e045e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
       5e040e00   | 5e040e01         | a bit that is not assigned
       0d0c00000000 | 0d0c00400000   | a bit that is not assigned
       0d0c00000000 | 0d0c00800000   | a bit that is not assigned
@@ -127,6 +132,9 @@ final class RowPageDamageConformanceTest {
       03409401   | 03409301         | its list of values does not fit its shapes
       034094019501 | 034094019601   | its list of values does not fit its shapes
       f61eb80b581b | f61eb88b581b   | a listed count is negative
+      9501960    | 9501970          | its list of values does not fit its shapes
+      0340940195 | 0340970195       | its list of values does not fit its shapes
+      9501960    | 9501950          | its list of values does not fit its shapes
       687469746a746b746c | '' | the width of its text starts does not fit its texts
       581b05     | 581b00           | a text column has an impossible width
       0504d4fe   | 0d04d4fe         | a number column has an unknown form

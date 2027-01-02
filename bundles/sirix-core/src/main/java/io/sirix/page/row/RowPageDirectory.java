@@ -31,6 +31,7 @@ final class RowPageDirectory {
   // What a message about a damaged body names.
   private static final String REVISION_LANES = "revision lanes";
   private static final String COLUMNS = "columns";
+  private static final String LIST_DOES_NOT_FIT = "its list of values does not fit its shapes";
   private static final String UNKNOWN_TEXT_COLUMN = "a text column has an unknown form";
   private static final String DICTIONARIES = "dictionaries";
   private static final String LETTERS = "letters";
@@ -172,8 +173,9 @@ final class RowPageDirectory {
     final long header = bitsAt(0, Long.SIZE);
     at = RowPageLayout.HEADER_BYTES;
     flags = (int) header & 0xFF;
-    require((header & RowPageLayout.ZERO_HEADER_BITS) == 0 && (flags & ~RowPageLayout.KNOWN_FLAGS) == 0,
-        "its header has a bit that is not assigned");
+    if ((header & RowPageLayout.ZERO_HEADER_BITS) != 0 || (flags & ~RowPageLayout.KNOWN_FLAGS) != 0) {
+      throw damage(FormatReservations.refusedRowHeaderMessage(flags));
+    }
     rows = ((int) (header >>> RowPageLayout.ROWS_SHIFT) & RowPageLayout.TEN_BITS) + 1;
     shapes = RowPageLayout.shapesOf(header);
     readShapes(table);
@@ -454,12 +456,12 @@ final class RowPageDirectory {
         }
       }
     }
-    require(next == listed, "its list of values does not fit its shapes");
+    require(next == listed, LIST_DOES_NOT_FIT);
   }
 
   private void requireListed(final int place, final int key) {
     require(place < listed && unsigned(listedAt + place * Short.BYTES, Short.BYTES) == key,
-        "its list of values does not fit its shapes");
+        LIST_DOES_NOT_FIT);
   }
 
   /** The entries for the namespaces and attributes of an element that its shape does not have; they all have one key. */

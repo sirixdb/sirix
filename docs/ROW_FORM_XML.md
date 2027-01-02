@@ -4,8 +4,9 @@ The row form of document pages ([ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), 
 [FMT-260 to FMT-278](../spec/FMT-disk-format.md#fmt-260--row-page)) was built for JSON. This document says what it needs for XML, for stored
 node hashes and for stored DeweyIDs (*labels* below). It decides nothing by itself: what is accepted here goes into the specification before code.
 
-**State:** design, before the specification and before code. Part 1 is the answer for the freeze of 10 January 2027. All sizes are counts of
-stored bytes, see [part 5](#5-what-it-saves); nothing here was timed.
+**State on 2 January 2027:** rows of XML are written, read, changed and kept over revisions on this branch. Labels and hashes are designed here and not built; a resource
+with them keeps the slotted form. This branch is a new function, so it is merged after the freeze of 10 January 2027 and after a full week of searching that finds no new lost or
+wrong data. What the freeze needs of it is [a part of its own](#the-format-part). Sizes are counts of stored bytes; nothing here was timed.
 
 In short:
 
@@ -74,7 +75,7 @@ The order of attributes and of namespaces is the order of this list, which is th
 
 The list of a page has one entry for each *listed* of a shape and each of its rows. An element can have several listed attributes, so a page can have
 several entries with the same u16 (slot times 8 plus 7). They stand one after the other in the order of the element, namespaces first. All other
-keys still ascend strictly. The limit of 7,168 entries becomes 16,383, which is what the 14 bits of the count hold; a page with more keeps the slotted form.
+keys still ascend strictly. The limit of 7,168 entries becomes 15,168: a page has at most 8,000 namespaces and attributes together, and one with more keeps the slotted form.
 
 ### Labels: flag `0x10`
 
@@ -113,10 +114,21 @@ within a row in the order of the shape. Its length follows from the shapes and t
 
 The flag is set exactly when a hash of the page is not 0. Without the flag every stored hash is 0, which is what a resource without hashes has in its records.
 
-### If it does not get into 1.0
+### The format part
 
-Reserve by name in FMT-269, with a refusal that says the purpose: header flags `0x10` (labels) and `0x20` (hashes), listed value `7`, and the seven record kinds in a shape.
-Ten values, no layout. That is all the freeze needs.
+What has to be in main before 10 January 2027 is ten reserved values, by name and without a layout: header flags `0x10` (labels) and `0x20` (hashes), listed value `7`, and the
+record kinds `1`, `2`, `3`, `7`, `8`, `9` and `13` in a shape. A 1.0 reader refuses each and says what it is for ([FMT-269](../spec/FMT-disk-format.md#fmt-269--room-left-in-the-row-form)).
+
+| Commit | What it has | Who merges it |
+|---|---|---|
+| `468fa46f` *spec: reserve the values for XML, labels and hashes in the row form by name (FMT-269)* | the ten values in FMT-269, their refusals, and the tests of both | the branch of the row form for JSON, where it was made |
+
+Main had no row form at all on 2 January 2027 (`622ca440`), so the ten values reach it together with FMT-260 to FMT-269 of that branch.
+
+It holds no code of XML rows. Nothing else of this branch is needed for the freeze: no JSON page and no shape of JSON has another byte because of it. On this branch FMT-269 reserves only the two flags,
+because the seven kinds and the listed value are in use here. So that text of FMT-269 must not go to main before the rows of XML do.
+
+Repairs of faults that main has today: none so far. The one wrong read that the histories found, keys of listed attributes, was in the reader of XML rows, which main does not have.
 
 ## 2. What is neutral and what is bound to JSON
 
@@ -265,7 +277,7 @@ read by itself. General compression would save more, but a read of one text woul
 
 Open for the project owner:
 
-- **In 1.0 or not.** If XML rows are not ready on 10 January, ten values are reserved and nothing else is lost. Labels and hashes also keep JSON resources slotted, and could come first.
+- **In 1.0 or not:** decided on 2 January 2027. The ten values are reserved, the function comes later. Labels and hashes also keep JSON resources slotted, and could come first.
 - **Labels on by default in queries.** They cost 3.7 to 7.1 bytes a node in slotted pages. Rows take that down to a few tenths; switching them off where no query needs them would do it at once.
 - **Coded texts.** For documents of text they are worth more than the rest of this design without labels. They would serve JSON as well, and no byte has to be decided for them now.
 - **The limit 4** of elements with one path: 2 gives fewer shapes, 8 longer rows; between them lie 3 % of the bytes.
