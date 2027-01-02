@@ -12,6 +12,10 @@
   30 of 1,000 records; the page before it, where the parent or the left sibling of the next record is; and the
   page of the root element or array, whose last child and count change with every record. A page that is taken
   cannot be changed any more, so each was copied and written again. What was written first stays in the file.
+- The first version of the repair left the newest page of an index open also when the import had gone on and
+  only read it, or when the page came back from an epoch that had written its large values first. The test that a
+  closed dictionary generation leaves the memory found that. Only a change in the same epoch counts now. The newest
+  page of such a generation still leaves the memory one epoch later than before.
 - What did not help: a longer interval. With 131,072 and 1,048,576 nodes the XML file was the same to the byte,
   because the limit of 16 pages always comes first. With a limit of 256 pages it came to 164 MB, and the process
   needed more memory.

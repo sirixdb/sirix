@@ -108,6 +108,9 @@ final class TransactionIntentLogOpenPageTest {
     }
     assertEquals(4, log.liveEntryCount());
 
+    for (final Entry entry : List.of(second, name, revisions, third)) {
+      log.noteChangedInEpoch(entry.container);
+    }
     final Entry fourth = open(IndexType.DOCUMENT);
     final Entry fifth = open(IndexType.DOCUMENT);
     assertEquals(List.of(second.container, third.container), endEpoch(PLENTY), "two newer pages took their place");
@@ -117,12 +120,37 @@ final class TransactionIntentLogOpenPageTest {
   }
 
   @Test
+  void theNewestPagesAreTakenByAnEpochThatDoesNotChangeThem() {
+    final Entry document = open(IndexType.DOCUMENT);
+    final Entry name = open(IndexType.NAME);
+    assertEquals(List.of(), endEpoch(PLENTY));
+    log.noteChangedInEpoch(name.container);
+    assertEquals(List.of(document.container), endEpoch(PLENTY));
+    assertStaysOpen(name);
+    assertEquals(List.of(name.container), endEpoch(PLENTY));
+    assertEquals(0, log.liveEntryCount());
+  }
+
+  @Test
+  void aPageThatWaitsForItsLargeValuesIsTakenByTheNextEpoch() {
+    final Entry page = open(IndexType.NAME);
+    assertEquals(List.of(page.container), endEpoch(0));
+    // The epoch writes the large values of the page first and hands the page back.
+    log.setSnapshotDiskOffset(0, TransactionIntentLog.SNAPSHOT_RETRY_NEXT_EPOCH);
+    log.markSnapshotFlushComplete();
+    log.cleanupSnapshot();
+    assertStaysOpen(page);
+    assertEquals(List.of(page.container), endEpoch(PLENTY), "the transaction did not change it");
+  }
+
+  @Test
   void everyCopyOfAReferenceFollowsThePageThatStaysOpen() {
     final Entry page = open(IndexType.DOCUMENT);
     final PageReference copy = new PageReference(page.reference);
     assertEquals(List.of(), endEpoch(PLENTY));
     assertSame(page.container, log.get(copy));
     final PageReference laterCopy = new PageReference(page.reference);
+    log.noteChangedInEpoch(page.container);
 
     open(IndexType.DOCUMENT);
     open(IndexType.DOCUMENT);
@@ -136,7 +164,7 @@ final class TransactionIntentLogOpenPageTest {
   }
 
   @Test
-  void aPageThatIsChangedAgainStaysOpenAsLongAsEveryEpochUsesIt() {
+  void aPageThatIsChangedAgainStaysOpenAsLongAsEveryEpochChangesIt() {
     final Entry root = open(IndexType.DOCUMENT);
     open(IndexType.DOCUMENT);
     open(IndexType.DOCUMENT);
@@ -149,19 +177,19 @@ final class TransactionIntentLogOpenPageTest {
       assertFalse(endEpoch(PLENTY).contains(changed.container), "epoch " + epoch);
       assertStaysOpen(changed);
       if (epoch < 2) {
-        log.noteUsedInEpoch(changed.container);
+        log.noteChangedInEpoch(changed.container);
       }
     }
     open(IndexType.DOCUMENT);
     open(IndexType.DOCUMENT);
-    assertTrue(endEpoch(PLENTY).contains(changed.container), "the last epoch did not use it");
+    assertTrue(endEpoch(PLENTY).contains(changed.container), "the last epoch did not change it");
   }
 
   @Test
-  void aPageThatWasOpenOnlyBecauseItWasNewIsTakenThoughItIsUsed() {
+  void aPageThatWasOpenOnlyBecauseItWasNewIsTakenThoughItIsChanged() {
     final Entry page = open(IndexType.DOCUMENT);
     endEpoch(PLENTY);
-    log.noteUsedInEpoch(page.container);
+    log.noteChangedInEpoch(page.container);
     open(IndexType.DOCUMENT);
     open(IndexType.DOCUMENT);
     assertEquals(List.of(page.container), endEpoch(PLENTY));

@@ -1127,7 +1127,9 @@ Inside the transaction, before and after each threshold, every read through its 
 
 An epoch MUST leave a record page out that the transaction is going to change again, as far as the writer can
 tell: the page opened last in each index, for the document also the one before it, and a page that was changed
-again right after an epoch had taken it, for as long as every epoch uses it. Such a page stays open in the
+again right after an epoch had taken it. It MUST take such a page nevertheless when the transaction has not
+changed it since the epoch began; reading it is no reason to keep it, and neither is that the page came back from
+the epoch before because its large values had to be written first. A page that is left out stays open in the
 intent log and counts there. An epoch leaves out at most half as many pages as the log may hold, and together
 with the root pages of the indexes at most three quarters, so that every epoch takes new pages. A page that is
 written too early is written again, and the first copy stays in the file as space nobody can use. The record

@@ -75,8 +75,11 @@ public final class PageContainer {
    */
   boolean changedAfterWrite;
 
-  /** The transaction has asked for the page since the current epoch began. Set by the owning log. */
-  boolean usedInEpoch;
+  /**
+   * The transaction has asked for the page to change it since the current epoch began. Set by the
+   * owning log.
+   */
+  boolean changedInEpoch;
 
   /** The epoch that ends next leaves the page out. Set by the owning log. */
   boolean leftOpen;

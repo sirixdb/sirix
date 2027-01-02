@@ -5831,7 +5831,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // Frozen results are returned (their content is current until the CoW) but resolved fresh on
     // each call; the container is cached once the write path has CoW'd it into the current TIL.
     if (resolved != null && !log.isFrozen(reference)) {
-      log.noteUsedInEpoch(resolved);
       pageContainerCache.put(new IndexLogKey(indexType, recordPageKey, indexNumber, revision), resolved);
     }
     if (resolved != null) {
@@ -5961,8 +5960,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           // the synchronous CoW path never fires. Without this, every read for the rest of the
           // epoch returns the frozen (stale) page while writes go into the copy (#1077).
           storageEngineReader.invalidateMostRecentlyReadRecordPage(indexType, indexNumber);
-        } else {
-          log.noteUsedInEpoch(pageContainer);
         }
         return attachDocumentStringResolver(pageContainer, recordPageKey, indexType);
       }
@@ -5989,6 +5986,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       currPageContainer = pageContainerCache.computeIfAbsent(
           new IndexLogKey(indexType, recordPageKey, indexNumber, revision), fetchPageContainer);
     }
+    log.noteChangedInEpoch(currPageContainer);
 
     if (indexType == IndexType.PATH_SUMMARY) {
       mostRecentPathSummaryPageContainer.set(indexType, recordPageKey, indexNumber, newRevisionRootPage.getRevision(),

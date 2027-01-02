@@ -90,6 +90,7 @@ final class StreamingDictionaryOverflowRetentionTest {
     int maxResidentRecordPages = 0;
     int maxResidentAfterAQuietEpoch = 0;
     int epochs = 0;
+    int quietEpochs = 0;
     int generationsWritten = 0;
     boolean wroteThisEpoch = false;
     long pinnedAfterFinish = -1L;
@@ -99,6 +100,13 @@ final class StreamingDictionaryOverflowRetentionTest {
             session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
       transaction.insertObjectAsFirstChild();
       final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      // The page of the object is no dictionary page: one epoch leaves it open because it is the newest
+      // (TXN-701), the next one takes it because nothing changes it.
+      for (int epoch = 0; epoch < 2; epoch++) {
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+      }
+      assertEquals(0, residentRecordPages(writer), "no record page is resident before the first value");
       long durableRecords = 0L;
       while (epochs < MINIMUM_EPOCHS || generationsWritten < REQUIRED_GENERATIONS || wroteThisEpoch) {
         assertTrue(epochs < MAXIMUM_EPOCHS, "the budget stopped closing generations inside the loop: "
@@ -119,10 +127,17 @@ final class StreamingDictionaryOverflowRetentionTest {
         if (wroteThisEpoch) {
           generationsWritten++;
           durableRecords = records;
+          quietEpochs = 0;
+        } else {
+          quietEpochs++;
         }
         final int residentRecordPages = residentRecordPages(writer);
         maxResidentRecordPages = Math.max(maxResidentRecordPages, residentRecordPages);
-        if (!wroteThisEpoch) {
+        // The epoch that writes a generation leaves the newest page open (TXN-701). The first quiet epoch
+        // takes it and writes its large values, the second one writes the page.
+        if (quietEpochs == 1) {
+          assertTrue(residentRecordPages <= 1, "only the newest page may wait: " + residentRecordPages);
+        } else if (quietEpochs > 1) {
           maxResidentAfterAQuietEpoch = Math.max(maxResidentAfterAQuietEpoch, residentRecordPages);
         }
         final long activeBytes = Allocators.getInstance() instanceof FrameSlotAllocator allocator
@@ -163,7 +178,7 @@ final class StreamingDictionaryOverflowRetentionTest {
     assertTrue(generationsWritten >= REQUIRED_GENERATIONS, "the measured epochs wrote only " + generationsWritten
         + " generations, so they measured no released record page");
     assertEquals(0, maxResidentAfterAQuietEpoch,
-        "a closed generation's record pages must not outlive the epoch that wrote them: "
+        "a closed generation's record pages must not outlive the second epoch after it: "
             + maxResidentAfterAQuietEpoch);
     assertEquals(0L, pinnedAfterFinish, "the final lookup pass must not pin record pages either");
     assertEquals(0L, pinnedPages, "ordinary overflow records must not pin their pages until final commit");

@@ -846,6 +846,7 @@ public final class TransactionIntentLog implements AutoCloseable {
   public void put(final PageReference ref, final PageContainer value) {
     HftBoundaryTelemetry.tilWrite();
     noteDocumentPagePut(value);
+    value.changedInEpoch = true;
     // Clear cached hash before modifying key properties
     ref.clearCachedHash();
 
@@ -1425,23 +1426,25 @@ public final class TransactionIntentLog implements AutoCloseable {
   public void putCopyOfFrozen(final PageReference ref, final PageContainer copy) {
     put(ref, copy);
     copy.changedAfterWrite = true;
-    copy.usedInEpoch = true;
   }
 
   /**
-   * Note that the transaction asks for a page of this log for the first time in the current epoch.
-   * The writer's own caches answer after that, so this is no work per record.
+   * Note that the transaction asks for a page to change it. The writer's shortcut to the page it
+   * changed last answers after that, so this is no work per record.
+   *
+   * @param container the page as the transaction changes it
    */
-  public void noteUsedInEpoch(final PageContainer container) {
-    container.usedInEpoch = true;
+  public void noteChangedInEpoch(final PageContainer container) {
+    container.changedInEpoch = true;
   }
 
   /**
    * Choose the record pages that the next {@link #snapshot()} leaves in the live log, because the
    * transaction is going to change them again ({@code spec: TXN-701}): the page opened last in each
    * index, for the document also the one before it, where the record began that is being written; and
-   * every page that was changed again after an epoch had taken it and that this epoch used, such as
-   * the page of the root, whose last child changes with every record.
+   * every page that was changed again after an epoch had taken it, such as the page of the root, whose
+   * last child changes with every record. A page that this epoch has not changed is not among them, so
+   * that nothing stays in memory for an import that has gone on to other pages.
    *
    * @param most the most pages to leave open; none if it is not positive
    */
@@ -1465,18 +1468,21 @@ public final class TransactionIntentLog implements AutoCloseable {
       }
     }
     for (int i = size - 1; i >= 0 && left > 0; i--) {
-      if (changeablePage(i) != null && entries[i].changedAfterWrite && entries[i].usedInEpoch) {
+      if (changeablePage(i) != null && entries[i].changedAfterWrite) {
         entries[i].leftOpen = true;
         left--;
       }
     }
   }
 
-  /** The record page of a live entry that is the current version of its page and may still change. */
+  /**
+   * The record page of a live entry that the transaction changed in this epoch, that is the current
+   * version of its page and that may still change.
+   */
   private @Nullable KeyValueLeafPage changeablePage(final int index) {
     final PageContainer container = entries[index];
     final PageReference ref = entryRefs[index];
-    return container != null && ref != null && ref.getLogKey() == index
+    return container != null && container.changedInEpoch && ref != null && ref.getLogKey() == index
         && ref.getActiveTilGeneration() == currentGeneration
         && container.getModified() instanceof final KeyValueLeafPage page && !page.isAdoptedImmutableForFlush()
             ? page
@@ -1495,7 +1501,7 @@ public final class TransactionIntentLog implements AutoCloseable {
         continue;
       }
       container.leftOpen = false;
-      container.usedInEpoch = false;
+      container.changedInEpoch = false;
       noteDocumentPagePut(container);
       appendEntry(snapshotRefs[i], container, i, snapshotGeneration, true);
       snapshotEntries[i] = null;
@@ -2201,6 +2207,7 @@ public final class TransactionIntentLog implements AutoCloseable {
             // forwarding link exactly as a pre-pinning promotion did.
             if (refStillIdentifiesSlot && ref.getActiveTilGeneration() != currentGeneration) {
               put(ref, container);
+              container.changedInEpoch = false; // the page came back, the transaction did not change it
               KVL_PAGES_RETRIED_NEXT_EPOCH.increment();
             } else {
               closePageContainer(container);
