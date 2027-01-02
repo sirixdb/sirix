@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-924](TXN-transactions-durability.md#txn-924--what-the-cursor-of-a-writer-reads). The cursor of a writer never reads
+  memory that its page has given back or that the flush writes over. The stored form is unchanged.
 - Amend [TXN-703](TXN-transactions-durability.md#txn-703--depth-one-async-commit-pipeline). An operation that reads the state
   of a commit that is still being hardened waits for it, and does not fail.
 - Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). The value of a

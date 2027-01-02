@@ -2841,6 +2841,37 @@ after the store was opened again and while older readers are open, a walk over a
 with the flag. Histories without a repeated name whose objects fit into a page have no flag at all. Count the members read:
 none for the cases of clause 4, each member twice at most for 10,000 inserts one after the other into one object.
 
+### TXN-924 — What the cursor of a writer reads
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToSingletonWrite`, `frameReplaced`; [PageCursor.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageCursor.java); [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`growSlottedPage`, `setCursor`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`getModifiedPageForRead`
+- **Verified by:** [WriterCursorInAGrowingPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriterCursorInAGrowingPageTest.java); [MoveInAFullPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/MoveInAFullPageTest.java); [CursorOnAdoptedPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/CursorOnAdoptedPagesTest.java); [AdoptedPageRefusalTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AdoptedPageRefusalTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** A cursor that stands on the record that is changed may read the field from before the change until it is moved again. Code that needs the new value moves to the record once more.
+
+The cursor of a read-write transaction reads a record where it lies in the page, without a copy. It MUST NOT read memory that
+the page has given back, or that holds something else than records.
+
+1. **A page that grows.** A change can make a page too small, and the page moves to a larger block of memory. A cursor that
+   stands on a record of this page MUST read the same from every field as before, whichever record was changed, without another
+   move. This holds for every kind of node and for a record in its general form. The former block is given back after the
+   cursor has left it.
+2. **A page that the flush writes over.** A page that a bulk import has finished is encoded in place, over its records. From the
+   start of this flush until it has ended the cursor MUST NOT read the page. A move to one of its records waits
+   for the end of the flush and then reads what was written.
+3. **A finished page before its flush.** Between a bulk import and its commit a move of the cursor MUST reach every record of
+   the import, also one that is too long for a slot. To prepare a record of such a page for a change stays refused.
+4. **Work.** A move inside a page does nothing for clause 1, and a move to another page stores one reference. A growth
+   reads no record. Clause 2 waits only for a flush that holds the page.
+
+**Acceptance criteria.** For every kind of XML and JSON node: put the cursor on it, change another record of the page until the
+page has grown, and compare every field, with the memory of released blocks overwritten. Move and rename elements with attributes
+in pages that are almost full: the classes of the attributes are below the class of their element after every change. Import
+records on one page, on some and on many, with values that are short, too long for a slot and too long for a page; read them
+with the importing transaction before, during and after a flush, and with a new one after the commit.
+
 ### TXN-921 — A value is stored exactly, or the call fails
 
 - **Level:** MUST
@@ -3145,3 +3176,4 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-914 | See [TXN-914 verification](#txn-914--json-array-projection-membership-and-maintenance). | partial |
 | TXN-915 | See [TXN-915 verification](#txn-915--who-sets-the-flag-of-a-repeated-name). | partial |
 | TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |
+| TXN-924 | See [TXN-924 verification](#txn-924--what-the-cursor-of-a-writer-reads). | partial |
