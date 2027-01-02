@@ -153,7 +153,8 @@ Still open:
    VER-208 was decided on 2026-12-24. The code depends on all three.
 3. **Two faults of main that the random histories found** and that no part touches: half a surrogate pair in JSON text
    is stored as `?`, and two siblings can get the same Dewey ID
-   ([examples](FORMAT_INTEGRATION.md#found-on-main-as-well)). They are not repaired here.
+   ([examples and repairs](FORMAT_INTEGRATION.md#found-on-main-as-well)). That pull request did not repair them; the
+   [joined repairs](JOINED_REPAIRS.md) do.
 
 ## Validation
 

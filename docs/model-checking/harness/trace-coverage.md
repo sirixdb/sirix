@@ -10,7 +10,7 @@ that takes the same steps with the same states, and [coverage.py](coverage.py) c
 | Model | Written by | Traces | Actions taken | Read from the code after each event |
 |---|---|---|---|---|
 | `commit` | `CommitModelTraceTest` | 30 | 48 of 48 | both beacons, the ring in both slots, every record and every root page, once as a process sees the files and once as the device holds them; the marker; the head |
-| `pipeline` | `PipelineModelTraceTest` | 9 | 31 of 37 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
+| `pipeline` | `PipelineModelTraceTest` | 10 | 31 of 37 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
 | `truncate` | `TruncateModelTraceTest` | 5 | 16 of 17 | the root of every revision past all caches, the same root in the cache, the head, the answers of the readers |
 | `publication` | `PublicationModelTraceTest` | 3 | 17 of 17 | the newest beacon, the head, the revision a reader got; a second real process |
 | `flush` | `FlushModelTraceTest` | 8 | 18 of 20 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
@@ -64,7 +64,7 @@ Left out of the count: `Finished`, the end of a finite program.
 - `commit` allows zeros behind the last record or page at any time; they change no state of the model.
 
 The recorded traces are beside the models. To record them again, set `SIRIX_MODEL_TRACES` to an empty
-directory and run the five tests. The eighth trace of the pipeline is a second order of `force-fails`; the test records the one that comes. `serializer-dies-helped` is to be recorded on a machine with a free core: where the first thread of the pool gets no time, the coordinator
+directory and run the five tests. `force-fails-before-the-next-change` is a second order of `force-fails`; the test records the one that comes. `serializer-dies-helped` is to be recorded on a machine with a free core: where the first thread of the pool gets no time, the coordinator
 writes the whole window itself before that thread dies, and the model knows its death only while the window waits. One of six recordings beside full test suites was of that kind. With the same setting, `FlushTraceTest` checks the new executions of the flush.
 
 ## A second check of the flush without TLC

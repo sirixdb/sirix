@@ -28,6 +28,7 @@ import org.mockito.MockedStatic;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -197,6 +198,36 @@ final class BackgroundCommitTest {
       store.assertPublished(2);
       store.insertUntilPipelined(2);
       store.wtx.commit();
+      assertEquals(1, store.slot().availablePermits());
+    }
+  }
+
+  /**
+   * Whatever ends the part gives its slot back: an error at its very end, after a part that went well
+   * and after one that failed. The next commit would wait for the slot for ever.
+   */
+  @ParameterizedTest
+  @CsvSource({"JSON,false", "XML,false", "JSON,true", "XML,true"})
+  void anErrorAtTheEndOfThePartGivesTheSlotBack(final Flavor flavor, final boolean failed) throws Exception {
+    try (BackgroundCommitFixture store = new BackgroundCommitFixture(flavor, VersioningType.INCREMENTAL, 3)) {
+      store.onCommit(1, stage -> {
+        if ("part-finished".equals(stage) || failed && "before-harden".equals(stage)) {
+          throw new AssertionError(stage);
+        }
+      });
+      store.insertUntilPipelined(1);
+      assertTrue(store.slot().tryAcquire(1, TimeUnit.MINUTES), "the slot came back");
+      store.slot().release();
+      if (failed) {
+        assertThrows(RuntimeException.class, store.wtx::awaitPendingAsyncCommit);
+        store.assertPublished(1);
+        store.close(store.wtx);
+      } else {
+        store.wtx.awaitPendingAsyncCommit();
+        store.assertPublished(2);
+        store.insertUntilPipelined(2);
+        store.wtx.commit();
+      }
       assertEquals(1, store.slot().availablePermits());
     }
   }

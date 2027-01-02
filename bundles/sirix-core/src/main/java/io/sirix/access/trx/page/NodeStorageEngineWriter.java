@@ -6809,10 +6809,21 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (pc != null) {
       final var modified = pc.getModified();
       if (modified instanceof KeyValueLeafPage kvl && !kvl.isClosed()) {
+        if (kvl.isAdoptedImmutableForFlush() && isFlushedInPlace(recordPageKey)) {
+          // The flush writes the encoded page over these very bytes. What it has written is read instead.
+          awaitInFlightAsyncFlushOnly();
+          clearLocalContainerCaches();
+          return getModifiedPageForRead(recordPageKey, indexType, index);
+        }
         return kvl;
       }
     }
     return null;
+  }
+
+  /** Whether the flush that is under way has the last put page of this key. */
+  private boolean isFlushedInPlace(final long recordPageKey) {
+    return asyncFlushInFlight && log.documentPagePutGeneration(recordPageKey) == log.getSnapshotGeneration();
   }
 
   private KeyValueLeafPage cursorPageFromExactReference(final PageReference reference, final IndexType indexType) {
