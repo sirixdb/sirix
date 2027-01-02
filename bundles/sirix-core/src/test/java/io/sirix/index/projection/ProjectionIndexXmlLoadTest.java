@@ -190,6 +190,35 @@ final class ProjectionIndexXmlLoadTest {
     }
   }
 
+  /** A load builds each row once: a text that arrives for an earlier record must not be lost. */
+  @Test
+  void aTextForARecordBeforeTheOpenOne() {
+    final IndexDef definition = definition("/rs/r");
+    try (final var database = open(); final var session = database.beginResourceSession("r")) {
+      try (final XmlNodeTrx trx = session.beginNodeTrx()) {
+        final var controller = (XmlIndexController) session.getWtxIndexController(trx.getRevisionNumber());
+        controller.createProjectionIndexesAtLoadStart(Set.of(definition), trx, -1);
+        trx.insertElementAsFirstChild(new QNm("rs"));
+        trx.insertElementAsFirstChild(new QNm("r"));
+        final long first = trx.getNodeKey();
+        trx.insertElementAsFirstChild(new QNm("n"));
+        final long field = trx.getNodeKey();
+        assertTrue(trx.moveTo(first));
+        trx.insertElementAsRightSibling(new QNm("r"));
+        assertTrue(trx.moveTo(field));
+        trx.insertTextAsFirstChild("late");
+        trx.commit();
+      }
+      ProjectionIndexCatalog.clearCache();
+      if (ProjectionIndexCatalog.load(session, 1, definition) != null) {
+        XmlProjectionOracle.assertIndex(session, 1, definition, "late text");
+      }
+      try (final var trx = session.beginNodeReadOnlyTrx(1)) {
+        assertEquals(2, XmlProjectionOracle.rows(trx, definition).size());
+      }
+    }
+  }
+
   @Test
   void severalRowGroupsAreBuilt() {
     final IndexDef definition = definition("//r");

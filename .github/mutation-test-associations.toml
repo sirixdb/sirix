@@ -1031,7 +1031,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 # TXN-921: a scan finds the key of a field in the name dictionary, with and without a projection.
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.CollidingFieldNamesQueryTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest", "io.sirix.query.PageSkipRevisionPropertyTest", "io.sirix.query.VectorizedAnswersAfterTruncateTest", "io.sirix.query.scan.GroupByManyValuesTest", "io.sirix.query.scan.MembershipBehindAggregatesTest", "io.sirix.query.scan.WhereConditionTest", "io.sirix.query.scan.WhereConditionWorkBudgetTest", "io.sirix.query.ReissuedRevisionAnswersTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.VectorizedSourceRefServingTest", "io.sirix.query.RevisionOriginTest", "io.sirix.query.scan.RepeatedNamesEntryPointsTest", "io.sirix.query.scan.RepeatedNamesTest", "io.sirix.query.scan.NotEqualNullGateTest", "io.sirix.query.scan.PredicateTreeCountIntegrationTest", "io.sirix.query.ArrayContainsScopeDifferentialTest", "io.sirix.query.budget.RootArrayGateWorkBudgetTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.StringDistinctGroupServingTest", "io.sirix.query.scan.RegionOnlyPredicateCountTest", "io.sirix.query.scan.LiveWriterArrayFieldRegressionTest", "io.sirix.query.scan.PathSummaryArrayChildPropertyTest"]
+tests = ["io.sirix.query.CollidingFieldNamesQueryTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest", "io.sirix.query.PageSkipRevisionPropertyTest", "io.sirix.query.VectorizedAnswersAfterTruncateTest", "io.sirix.query.scan.GroupByManyValuesTest", "io.sirix.query.scan.MembershipBehindAggregatesTest", "io.sirix.query.scan.WhereConditionTest", "io.sirix.query.scan.WhereConditionWorkBudgetTest", "io.sirix.query.ReissuedRevisionAnswersTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.VectorizedSourceRefServingTest", "io.sirix.query.RevisionOriginTest", "io.sirix.query.scan.RepeatedNamesEntryPointsTest", "io.sirix.query.scan.RepeatedNamesTest", "io.sirix.query.scan.NotEqualNullGateTest", "io.sirix.query.scan.PredicateTreeCountIntegrationTest", "io.sirix.query.ArrayContainsScopeDifferentialTest", "io.sirix.query.budget.RootArrayGateWorkBudgetTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.StringDistinctGroupServingTest", "io.sirix.query.scan.RegionOnlyPredicateCountTest", "io.sirix.query.scan.LiveWriterArrayFieldRegressionTest", "io.sirix.query.scan.PathSummaryArrayChildPropertyTest", "io.sirix.query.JsonProjectionRecordPathQueryTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
@@ -1226,15 +1226,15 @@ tests = ["io.sirix.index.projection.PackedDictionaryPredicateTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexBuilder"
-tests = ["io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest"]
+tests = ["io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest", "io.sirix.access.trx.node.json.JsonProjectionRecordPathTest", "io.sirix.budget.ProjectionBuildWalkWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionBulkLoad"
-tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexParentKeyNotificationTest", "io.sirix.index.projection.ProjectionBulkLoadFailureTest", "io.sirix.index.projection.ProjectionBulkLoadTransactionLifecycleTest"]
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexParentKeyNotificationTest", "io.sirix.index.projection.ProjectionBulkLoadFailureTest", "io.sirix.index.projection.ProjectionBulkLoadTransactionLifecycleTest", "io.sirix.access.trx.node.json.JsonProjectionRecordPathTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"
-tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.RefusedMutationTest", "io.sirix.index.projection.ProjectionDefinitionTextTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest", "io.sirix.index.projection.ProjectionIndexParentKeyNotificationTest"]
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.RefusedMutationTest", "io.sirix.index.projection.ProjectionDefinitionTextTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest", "io.sirix.index.projection.ProjectionIndexParentKeyNotificationTest", "io.sirix.access.trx.node.json.JsonProjectionRecordPathTest", "io.sirix.index.projection.ProjectionBulkLoadFailureTest"]
 
 # FMT-240: where a column segment lies is tested through slots written one by one.
 [[association]]
@@ -1720,7 +1720,7 @@ tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.Ex
 
 [[association]]
 class = "io.sirix.access.trx.node.json.JsonIndexController"
-tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest"]
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest", "io.sirix.access.trx.node.json.JsonProjectionRecordPathTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.InternalJsonNodeTrx"
@@ -1920,7 +1920,7 @@ tests = ["io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.function.jn.
 
 [[association]]
 class = "io.sirix.query.function.jn.index.create.CreateProjectionIndex"
-tests = ["io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.StaleUpdateTest"]
+tests = ["io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.JsonProjectionRecordPathQueryTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.find.FindPathIndex"
@@ -2530,8 +2530,17 @@ tests = ["io.sirix.index.path.summary.RepeatedNameFlagTest"]
 
 [[association]]
 class = "io.sirix.index.IndexDef"
-tests = ["io.sirix.index.IndexDefPersistedDefinitionTest"]
+tests = ["io.sirix.index.IndexDefPersistedDefinitionTest", "io.sirix.access.trx.node.json.JsonProjectionRecordPathTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexRowExtractor"
-tests = ["io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest"]
+tests = ["io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest", "io.sirix.access.trx.node.json.JsonProjectionRecordPathTest"]
+
+# TXN-914: the record path of a JSON projection is refused by every class that takes one.
+[[association]]
+class = "io.sirix.index.IndexDefs"
+tests = ["io.sirix.access.trx.node.json.JsonProjectionRecordPathTest"]
+
+[[association]]
+class = "io.sirix.query.json.ProjectionSpec"
+tests = ["io.sirix.query.JsonProjectionRecordPathQueryTest"]

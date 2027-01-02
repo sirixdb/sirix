@@ -56,9 +56,9 @@ public final class ProjectionIndexRowExtractor {
    * MULTIPLE pathNodeKeys (same shape under different roots) contributes one pair per eligible PCR —
    * {@link #nextFieldMapping(long, long[], int)} matches all of them. A field whose path resolves to
    * nothing contributes no pair: such records carry only {@code present == false} for that column.
-   * For array-element roots, eligibility follows TXN-914 in
-   * {@code spec/TXN-transactions-durability.md}; {@link #underArrayElement} filters descendant PCRs
-   * during mapping refresh rather than during each row's extraction.
+   * For JSON, eligibility follows TXN-914 in {@code spec/TXN-transactions-durability.md};
+   * {@link #underArrayElement} filters descendant PCRs during mapping refresh rather than during each
+   * row's extraction.
    *
    * <p>
    * Non-final because an INCREMENTAL (load-time) build resolves them against a path summary that is
@@ -207,7 +207,7 @@ public final class ProjectionIndexRowExtractor {
       return;
     }
     this.rootPcrKeys = pathSummary.getPCRsForPath(rootPath).toLongArray();
-    final boolean arrayElementRoot = ProjectionIndexBuilder.isArrayLayerPath(rootPath);
+    final boolean json = ProjectionIndexBuilder.isArrayLayerPath(rootPath);
     final LongArrayList pcrKeys = new LongArrayList();
     final IntArrayList pcrCols = new IntArrayList();
     for (int i = 0; i < fieldPaths.size(); i++) {
@@ -217,7 +217,7 @@ public final class ProjectionIndexRowExtractor {
       for (final LongIterator it = fieldPcrs.iterator(); it.hasNext();) {
         final long pcr = it.nextLong();
         final PathNode field = pathSummary.getPathNodeForPathNodeKey(pcr);
-        if (arrayElementRoot && underArrayElement(pathSummary, field)) {
+        if (json && underArrayElement(pathSummary, field)) {
           continue;
         }
         pcrKeys.add(pcr);

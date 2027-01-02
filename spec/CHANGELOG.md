@@ -119,6 +119,10 @@
   of the declared type gives. Add
   [FMT-312](FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection): what the column flags,
   row keys and order labels mean on an XML projection. No stored byte changes its form.
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
+  The record path of a JSON projection must end in an array. Every way to define a projection refuses
+  another path before anything is written. XML projections are not affected. No stored byte changes
+  its form.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.

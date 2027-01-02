@@ -331,20 +331,20 @@ public final class ProjectionLoadTimeBuildEquivalenceTest {
   }
 
   @Test
-  public void objectRootAllowsDescendantColumnsAtDifferentDepths() throws IOException {
+  public void nestedRecordArrayAllowsDescendantColumnsAtDifferentDepths() throws IOException {
     final String json = """
-        {"root":{"bla":{"blubb":{"b":{"a":{"c":17}},"c":{"d":23}}}}}
+        {"root":{"bla":{"blubb":[{"b":{"a":{"c":17}},"c":{"d":23}}]}}}
         """;
     try (final BasicJsonDBStore store = openStore("nested-columns");
         final JsonReader reader = new JsonReader(new StringReader(json))) {
-      store.create("coll", "res.jn", reader, new ProjectionSpec("/root/bla/blubb",
-          List.of("/root/bla/blubb/b/a/c", "/root/bla/blubb/c/d"), List.of("long", "long")));
+      store.create("coll", "res.jn", reader, new ProjectionSpec("/root/bla/blubb/[]",
+          List.of("/root/bla/blubb/[]/b/a/c", "/root/bla/blubb/[]/c/d"), List.of("long", "long")));
     }
 
     final Snapshot snapshot = snapshot("nested-columns");
-    Assertions.assertEquals(1, snapshot.rowGroupCount(), "the exact object root must produce one row group");
+    Assertions.assertEquals(1, snapshot.rowGroupCount(), "the nested record array must produce one row group");
     final ProjectionIndexRowGroupPage leaf = ProjectionIndexRowGroupPage.deserialize(snapshot.rowGroups().get(0));
-    Assertions.assertEquals(1, leaf.getRowCount(), "the exact object root denotes one projected row");
+    Assertions.assertEquals(1, leaf.getRowCount(), "its only element denotes one projected row");
     Assertions.assertTrue((leaf.presenceColumnBits(0)[0] & 1L) != 0, "the deeper b/a/c descendant must be present");
     Assertions.assertTrue((leaf.presenceColumnBits(1)[0] & 1L) != 0, "the shallower c/d descendant must be present");
     Assertions.assertEquals(17L, leaf.numericColumn(0)[0]);
