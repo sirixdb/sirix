@@ -532,11 +532,12 @@ final class XmlHistory implements AutoCloseable {
    * What the grammar of a comment and of a processing instruction can hold; XML has no escape in
    * them.
    */
+  /** A text that a node of the kind can have. No replacement makes a new end of the node: "?>>" has one behind the first. */
   private String content(final Kind kind) {
     final String text = RandomText.text(random, bad);
     return switch (kind) {
       case COMMENT -> text.replace('-', '_').replace('\r', ' ');
-      case PI -> text.replace("?>", "??").replace('\r', ' ').stripLeading();
+      case PI -> text.replace("?>", "?_").replace('\r', ' ').stripLeading();
       default -> text;
     };
   }
