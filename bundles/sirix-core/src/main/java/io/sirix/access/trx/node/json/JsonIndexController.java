@@ -147,6 +147,10 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
         ProjectionIndexMetadata.requireReady(nodeWriteTrx.getStorageEngineWriter(), projection.getID());
       }
     }
+    buildOrForget(indexDefs, nodeWriteTrx, () -> buildValidated(indexDefs, nodeWriteTrx));
+  }
+
+  private void buildValidated(final Set<IndexDef> indexDefs, final JsonNodeTrx nodeWriteTrx) {
     if (indexDefs.stream().anyMatch(IndexDef::isTemporalAggregateIndex)) {
       // Publish existing projection deltas before registering the new dependent definition.
       // Its initial build must see the transaction's current rows, not the last maintenance epoch.

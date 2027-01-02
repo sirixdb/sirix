@@ -384,6 +384,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private DataRecord[] records;
 
+  /**
+   * The cursor that reads records where they lie in {@link #slottedPage}, if a writer has one here.
+   */
+  private PageCursor cursor;
+
   private static final DataRecord[] EMPTY_RECORDS = new DataRecord[0];
 
   private void ensureRecords() {
@@ -2234,6 +2239,14 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * Names the cursor of the writer that stands on a record of this page (TXN-924). A cursor that left
+   * the page stays named until the next one comes: it ignores the call.
+   */
+  public void setCursor(final PageCursor cursor) {
+    this.cursor = cursor;
+  }
+
+  /**
    * Grow the slotted page by doubling its size. Copies all existing data (header + bitmap + directory
    * + heap) to the new segment.
    */
@@ -2281,8 +2294,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // binding still certifies reads of them. Publishing first means every such reader has already
     // been invalidated by the rebind. Costs one extra live slot for the duration of the copy.
     // (Reinterpret back to the actual size for the allocator.)
+    if (cursor != null) {
+      cursor.frameReplaced(previous, slottedPage);
+    }
     segmentAllocator.release(previous.reinterpret(currentSize));
-    // No rebind needed: the caller (serializeToHeap) will rebind the active flyweight.
+    // The caller (serializeToHeap) will rebind the active flyweight.
     // Cached header values remain valid — grow copies all data including header.
   }
 
