@@ -66,8 +66,15 @@ The second round of repairs, on `38159d7d4`:
 | `cd7cf0b4e` | the same branch, `755f6f3c4e`, picked alone | A mutation entry for a method that is gone is deleted |
 | `d134f43ce` | `claude/sirix-format-validation-jk2htk`, `7156f95a97`, as signed-off copies | The repairs of the [search for lost data](../LOSS-SEARCH.md) that its list marks as done: cases 3, 8, 10, 12, 13, 14 and 15. Cases 1, 2, 4, 5, 6, 7, 9 and 11 were repaired here before |
 
-Of the last branch these stay out, because its session goes on with them: the search programs in the two packages `losssearch` with `recorder.c`, and the newer numbers of its list. Its repair of
-`BulkLoadCrashTest` was here already. The empty "turn ended" commits of the three branches are not in the history.
+| `395313094` | `claude/sirixdb-rest-rollback-zl4b3p`, `73c86afcd8` | No product code: its rule for pages that an import still changes is TXN-314 here ([where they met](#where-two-branches-met)). One test, `WriterRecordPageCacheTest.aHeldPageThatIsOnlyReadIsWrittenByTheNextFlush` |
+| `0ea3f7f07`, `db9a3ba98` | `claude/sirixdb-integrate-repairs-7bxmsm`, `7e66a36be1`, picked alone | The trace of the pipeline lets a writer learn of a failed hardening before its next commit; the second commit binds the event of the publication to the published head |
+| `df9e9f2ae` | `claude/sirix-format-validation-jk2htk`, `95c9a62027`, picked alone | Case 16 of the search: a background commit that has just finished is not taken for one whose thread has died (TXN-707 clause 3) |
+| `436e69dc2` | written here | TXN-914: an edit may replace or remove a side page that the batch of its own build still owns. Five tests that asked for the earlier refusal are written again from the requirement, and a power-loss test is new |
+| `66589e7b6`, `535bfc704` | `claude/sirix-format-validation-jk2htk`, `a8739d07d1` and the parts of `226897c54c` about cases 15 and 17 | Case 17: samples for a symbol table no longer change the page, so a flushed bulk load with FSST text keeps its long values |
+
+Of the branch of the search these stay out, because they are no repair and its session goes on with them: the search programs in the two packages `losssearch` with `recorder.c`, and the numbers of its second search
+(`a488a957f8`, the rest of `226897c54c`). All 17 cases of its list are repaired here. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
+(TXN-701 there, with `TransactionIntentLogOpenPageTest` and its write-up) stays out. The empty "turn ended" commits are not in the history.
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
 that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).
@@ -376,6 +383,28 @@ Every difference above 0.5 % comes from the hash that covers the text of a name 
 - **A rename with hashes, +0.85 % of a JSON member and +0.58 % of an element.** The writer hashes the former and the present name. With the library of the hash function counted as well it is +1.15 % and +0.85 %. Other rows change by less than 0.3
   points when the libraries count.
 
+#### 1,000 steps to the right sibling in code of the simple compiler
+
+One count with callgrind had given 1,417,319 → 1,607,568 instructions, +13.4 %, at equal bytecodes. It is the moment of the compilation and no change of the code. The simple compiler translates a method once, with the
+classes that are loaded and the callees that are known at that moment, and never again, so what the process did before decides what the method contains. Counted again on the calling thread, each number the least of
+5 to 10 runs in a process of its own, `38159d7d4` against `535bfc704`:
+
+| What the process did before | Base | Here | Difference |
+|---|---:|---:|---:|
+| Nothing; the base twice, this branch twice | 1,723,659 and 1,714,862 | 1,708,573 and 1,701,957 | −0.8 % |
+| A writer, point reads, a scan; the base twice | 1,622,745 and 1,623,814 | 1,623,232 | 0 % |
+| Inserts, 32 commits, point reads; each twice | 1,582,448 and 1,582,596 | 1,582,598 and 1,582,764 | 0.01 % |
+| All that [Operations](model-checking/cost/Operations.java) does before; each twice | 1,669,291 and 1,669,510 | 1,669,512 and 1,669,293 | 0 % |
+| Nothing, `-XX:CompileThresholdScaling=0.02` | 1,386,560 | 1,408,396 | +1.6 % |
+| the same with 0.2 | 1,388,944 | 1,390,112 | +0.08 % |
+| the same with 5 | 1,699,751 | 1,701,103 | +0.08 % |
+| the same with 20 | 1,729,726 | 1,730,457 | +0.04 % |
+| **Optimizing compiler, warm**, after inserts, commits and point reads | 453,232 | 453,393 | **+0.04 %** |
+
+The last setting changes nothing but when a method is translated, and the same classes of the base take 1.39 to 1.73 million instructions with it, 25 % apart. Both numbers of the first count lie in that range. At each
+setting the two sides are equal but for the first one, where the runs of one process are still 10 % apart. 1,000 point reads in the same processes: 1,438,355 → 1,438,513 with the optimizing compiler (+0.01 %), 5,504,194 → 5,492,937 with the simple
+one. A count with the simple compiler is therefore worth something only if both sides do the same before, and if it was done twice.
+
 ## Tests
 
 After each merge the tests of both sides, the allocation and work budgets and the models of the part ran. At the end:
@@ -486,7 +515,7 @@ Against `main` at `622ca44054`. 1.0 has one format: no reader for earlier bytes,
 
 **The same format, but other pages or records for the same call.** They need no reader of their own, yet a comparison of two stores byte for byte finds them: a commit stores no index page that did
 not change (TXN-313, already in `main`) and a flush writes fewer pages twice (TXN-314); the links of a vector index keep every vector reachable (VER-501); the path statistics of an XML resource follow moves and renames (JAPI-321); a moved
-text leaves the indexes at its old place (JAPI-316); a bulk import with 512 or more field names stores the counts of names and paths that an ordinary load stores (FMT-502), and its change file names the document (FMT-218);
+text leaves the indexes at its old place (JAPI-316); a bulk import with 512 or more field names stores the counts of names and paths that an ordinary load stores (FMT-502), and its change file names the document (FMT-218); a flushed bulk load with FSST text stores the long values that `main` loses (case 17);
 an object whose neighbour lost a member no longer gives the name the flag of a repeated one (TXN-915); the counts of descendants, hashes and links are right after a flush that could not write a page (TXN-314); an XML import stores what the document type says (JAPI-310 and its neighbours, #1744 in `main` has the first part).
 
 **Files that are not part of a committed revision.** While a store or load runs, its resources lie under `$create-…`, and the first of them holds `.sirix-create-publish` while several are published
@@ -511,6 +540,11 @@ Neither adds a byte: the first stores other numbers in the same fields of four b
 
 ## Open
 
+- **A failed force in the background can show a read error first.** With `KEEP_OPEN_ASYNC_COMMIT`, a mutation that runs while the force of the commit before it fails can meet bytes that the force has lost. It then fails with
+  "Page … cannot be read: Corrupt page reference", and only the rollback, the close or the next commit names the failed commit with `CommitOutcomeUnknownException`. TXN-705 clause 2 allows it, and
+  [the known limits](KNOWN_LIMITATIONS.md) tell users to roll back before they judge the error. It is older than this round and no small repair: a failed read is reported in 22 places, optional
+  routes decline on exactly that type of exception, and the failure may not be recorded yet, so the read would have to wait for the background part while its writer holds the lock. The way to do it: let the
+  mutation, where it marks itself as failed, wait for the background part and report its failure with the read error as suppressed, and change "MAY" in clause 2 to "MUST NOT".
 - **Time** was not measured; a quiet machine has to do that.
 - **Segment dictionaries with a restore window** cannot be read back ([storage base](STORAGE_BASE.md#segment-dictionaries-with-a-restore-window)); off by default.
 - **A timed commit and a cursor that moves.** The timer's commit comes from another thread and puts the cursor back where it stood. If the owner moves it meanwhile outside
