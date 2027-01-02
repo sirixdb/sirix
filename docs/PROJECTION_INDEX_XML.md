@@ -17,7 +17,7 @@ they decide which of the existing bytes are written. FMT-312 describes them.
 | Column kinds | none | XML uses string (local, global, segment), long, double, boolean, dateTime and date. Kind 4, a set of strings, is free for repeated fields later: a new declaration would use it, no byte would change. |
 | Row keys | none | The node key of the record element. |
 | Order labels | none | A record inside a record has a label that begins with the outer one. The shorter label sorts first. |
-| Column flags | none | `0x01`: a present cell without a value. `0x02`: for XML, a number whose text is not its plain form, for example ` 3 `, `007` or `1.50`. `0x04` on a double column: for XML the values were cast to `xs:double`. |
+| Column flags | none | `0x01`: a present cell without a value. `0x02`: for XML, a number whose text is not its plain form, for example ` 3 `, `007` or `1.50`. `0x04` on a double column: for XML the values were cast to `xs:double`. On a dateTime column `0x01` and `0x04` mean what they mean for JSON. |
 
 `0x02` is the one new meaning. For JSON it says that a number was cut to a long or rounded to a double. XML never
 stores such a number, so the bit would be unused there. Without it an index could not tell `1.50` from `1.5`,
@@ -34,6 +34,7 @@ holds a new function. The branch `claude/projection-indexes-xml-dtjdvs` joins th
 | Commit | Content |
 |---|---|
 | d5bd9524c6 | FMT-312 (column flags `0x02` and `0x04`, row keys and order labels of XML) and TXN-916 with the tests of these rules: `XmlProjectionFormatTest`, `XmlNumberTextTest` and the cases of `ProjectionIndexXmlRowsTest`. It also corrects how a number is read from an XML text, because that decides which flags and values are written: `1d` and `0x1p3` are no numbers, `-0` and whole numbers beyond 2^53 are in no long column. |
+| c674d04850 | FMT-312, one detail that the first text left out: a dateTime that ends in `Z` sets `0x01` and `0x04`, as for JSON. Text and tests only; the bytes written are the same. It stands after the repairs below and the histories, and needs the first commit only. |
 
 **Repairs of faults that main has today**, one commit each. They build on the format commit, in this order.
 
@@ -146,3 +147,44 @@ Measured on documents without an index. These are the answers an index has to gi
 | `order by @id` | by text: 1, 10, 2 |
 | `group by`, `distinct-values` | by text |
 | `data(@id)` | the text, unchanged |
+
+## Queries that read the index
+
+The rule is [QRY-912](../spec/QRY-query-execution.md#qry-912--xml-queries-answered-from-a-projection-index): the same
+answer or the same error as without an index, and in every doubtful case the document.
+
+The compiler looks for a path or a loop over the records of an index (`XmlProjectionStage`), writes the part that reads
+them as a query over JSON-like rows, and hands that query to the detection and the kernels that JSON queries use. So
+filters, aggregates, groups, sorting with a limit and reading a few fields have one implementation. The original
+expression stays in the plan. `XmlProjectionReader` decides at run time, from the flags of the columns in the revision
+that is read, whether the index can answer; if not, the original expression is evaluated.
+
+What is read from the document although an index is there:
+
+- a record path that is not written as the index declares it, for example `//r` with an index on `/rs/r`;
+- a comparison, sum or sort on a column in which any cell is present without a value (FMT-312, `0x01`);
+- a use of the text of a number column in which any text is not the plain form (`0x02`), for example grouping by `007`.
+  The filters on such a whole-number column are read from the document too, although the value would do;
+- sums of whole numbers that could exceed 2^53, because the document adds doubles;
+- a sort with a limit when a selected record has no sort key;
+- a query in a transaction that is open for writing.
+
+`or` and `not` in a filter are answered from the index for a count, and for the other aggregates of a whole-number
+column, when every compared column holds whole numbers. That is what the scan code takes today. Every other query with
+such a filter reads the document.
+
+A fault while reading an index is logged, and the query reads the document.
+
+## Cost
+
+The table follows with the last counts.
+
+## Proof
+
+| What | How |
+|---|---|
+| Rows of every revision | `XmlProjectionHistoryTest`: random edits; each index after each commit against the document and an index built fresh |
+| Queries | `XmlProjectionQueryTest`: 325 queries on thirteen resources with and without an index, also with a parallel chain |
+| Queries over histories | `XmlProjectionQueryHistoryTest`: random indexes, edits and queries; each answer against the same query on the document |
+| Updates | `XmlProjectionUpdateQueryTest`: updates whose targets the index finds, against the same update without an index |
+| A killed process | `XmlProjectionCrashRecoveryTest`: a writer killed while it commits; every revision left, and the commits after the recovery |
