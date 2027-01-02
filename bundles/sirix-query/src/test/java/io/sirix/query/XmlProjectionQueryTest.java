@@ -411,6 +411,43 @@ final class XmlProjectionQueryTest {
           ? min(for $r in DOC/rs/r where $r/@id > 1000 return $r/s)
           ? count(for $r in DOC/rs/r where $r/@id > 1000 return $r/s)
           ? for $r in DOC/rs/r let $k := $r/n group by $k return <g k="{$k}">{max($r/s), count($r), min($r/s)}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k where $r/s > 1 return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k where not($r/s > 1) return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r where $r/s * 2 > 3 let $k := $r/n group by $k return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r where $r/s > 1 and string-length($r/n) = 1 let $k := $r/n group by $k return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r let $x := $r/s * 2 let $k := $r/n group by $k return <g k="{$k}">{sum($x)}</g>
+          ? for $r in DOC/rs/r let $k := $r/n let $k := $r/@k group by $k return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r[?s > 1][?string-length(n) = 1] return $r
+          ? for $r in DOC/rs/r[?string-length(n) = 1][?s > 1] return $r/n
+          ? for $r in DOC/rs/r[?s > 1][?string-length(n) = 1] where $r/@id > 2 return $r/n
+          ? subsequence(for $r in DOC/rs/r[?@id > 0][?string-length(n) = 1] order by $r/n return $r, 1, 2)
+          ? count(for $r in DOC/rs/r[?s > 1][?string-length(n) = 1] return $r)
+          ? count(DOC/rs/r[?@id > 1][?count(n)])
+          ? DOC/rs/r[?@id > 1][?count(n)]/@id/string()
+          ? DOC/rs/r[?@id > 1][?2]/@id/string()
+          ? DOC/rs/r[?@id > 1][?n/string-length($$)]/@id/string()
+          ? DOC/rs/r[?@id > 1][?xs:integer("1")]/@id/string()
+          ? DOC/rs/r[?@id > 1][?(s, n)]/@id/string()
+          ? DOC/rs/r[?@id > 1][?(1)]/@id/string()
+          ? count(DOC/rs/self::node()/r[?s > 1])
+          ? count(DOC/rs/self::rs/r[?s > 1])
+          ? count(DOC/rs/descendant-or-self::*/r[?s > 1])
+          ? count(DOC/rs/descendant-or-self::rs/r[?s > 1])
+          ? count(DOC/rs/descendant::node()/r[?s > 1])
+          ? count(DOC/rs/descendant-or-self::node()/r[?s > 1])
+          ? count(DOC/rs/descendant-or-self::node()[?s]/r[?s > 1])
+          ? count(DOC//r//s)
+          ? sum(DOC//r//s)
+          ? avg(DOC//r//s)
+          ? min(DOC//r//s)
+          ? max(DOC//r//@id)
+          ? count(DOC//r[?s > 1]//s)
+          ? sum(DOC//r[?@id > 0]//s)
+          ? DOC//r[?@id > 0]/..
+          ? DOC//r[?@id > 0]/../@id/string()
+          ? DOC//r[?@id > 0]//s/string()
+          ? count(DOC/rs/r/n/string())
+          ? sum(DOC/rs/r/n/string-length($$))
           ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
           ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
           ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
