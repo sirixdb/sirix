@@ -2977,6 +2977,8 @@ how many pages were encoded in both forms, and the allocated bytes.
 1. *Same answer.* For each of the 1,024 node keys of a page a reader MUST give from a row page the
    answer that it gives from the slotted form of the same records: the kind, every link, both counts, the
    name, the path, both revisions, and the value with its type and its exact bytes.
+   Who reads records in the memory of the slotted form itself, as TXN-915 does on the pages of the log, which hold no
+   rows, MUST be refused or find none on a page that has rows only, and MUST NOT get another answer.
 
 2. *States of a slot.*
 

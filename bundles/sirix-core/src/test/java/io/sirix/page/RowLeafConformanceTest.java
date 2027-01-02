@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -100,6 +101,11 @@ final class RowLeafConformanceTest {
   /** Overloads that get an address in the slotted form. Only who has asked for that form knows one. */
   private static final Set<String> WITH_AN_ADDRESS = Set.of(
       "public boolean io.sirix.page.KeyValueLeafPage.isFusedOverflowDescriptor(int,long,boolean)");
+
+  /** They read a record in the slotted page itself, for who knows that there is one. Tested below. */
+  private static final Set<String> IN_THE_SLOTTED_PAGE =
+      Set.of("getInlineRecords", "getSlotNameKey", "getSlotSiblingKey");
+
   /** FMT-279, rule 1: a scan asks these of a page of rows, and the page does not make its slots for it. */
   private static final Set<String> FOR_SCANS = Set.of("bulkDecodeObjectKeyColumns",
       "bulkDecodeObjectKeyParentAndChildKeys", "forEachPopulatedSlot", "getCachedPopulatedCount",
@@ -157,6 +163,7 @@ final class RowLeafConformanceTest {
                  .filter(method -> !Modifier.isStatic(method.getModifiers()) && !method.isBridge()
                      && !CHANGES.contains(method.getName()) && !ABOUT_THE_FORM.contains(method.getName())
                       && !REGIONS.contains(method.getName()) && !WITH_ARGUMENTS.contains(method.getName())
+                      && !IN_THE_SLOTTED_PAGE.contains(method.getName())
                       && !WITH_AN_ADDRESS.contains(method.toString()))
                  .sorted(Comparator.comparing(Method::getName));
   }
@@ -413,6 +420,37 @@ final class RowLeafConformanceTest {
         }
       }
     });
+  }
+
+  /** TXN-915 reads the pages of the log, which hold no rows. On a page of rows nobody gets a wrong answer from it. */
+  @Test
+  void whoReadsInTheSlottedPageIsRefusedOnRowsAndNeverMisled() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> records = RowPageReaderConformanceTest.objects(3, 2);
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 1, records);
+    final KeyValueLeafPage rows =
+        RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+    try {
+      assertTrue(rows.holdsRowsAlone(), "the control");
+      for (final RowRecordFixture record : records) {
+        final int slot = record.slot();
+        assertEquals(1L, slotted.getInlineRecords(slot >>> 6) >>> slot & 1L, "the control");
+        assertEquals(0L, rows.getInlineRecords(slot >>> 6), "no record lies in a slotted page");
+        assertThrows(IllegalStateException.class, () -> rows.getSlotNameKey(slot));
+        assertThrows(IllegalStateException.class, () -> rows.getSlotSiblingKey(slot, true));
+        assertThrows(IllegalStateException.class, () -> rows.getSlotSiblingKey(slot, false));
+      }
+      assertNotNull(rows.getSlottedPage(), "now there is one, with the same records");
+      for (final RowRecordFixture record : records) {
+        final int slot = record.slot();
+        assertEquals(slotted.getInlineRecords(slot >>> 6), rows.getInlineRecords(slot >>> 6));
+        assertEquals(slotted.getSlotSiblingKey(slot, true), rows.getSlotSiblingKey(slot, true));
+        assertEquals(slotted.getSlotSiblingKey(slot, false), rows.getSlotSiblingKey(slot, false));
+      }
+    } finally {
+      slotted.close();
+      rows.close();
+    }
   }
 
   /** The question that a cursor asks first: a slotted page gives its frame, a page of rows has none until one is made. */
