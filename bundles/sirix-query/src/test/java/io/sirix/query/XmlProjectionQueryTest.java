@@ -63,6 +63,10 @@ final class XmlProjectionQueryTest {
   private static final String NESTED = """
       <rs><r id="1"><n>a</n><s>1</s><d>1</d><r id="2"><n>b</n><s>2</s><d>2</d></r></r><r id="3"><s>3</s></r></rs>""";
 
+  /** Records inside records whose numbers add up to another sum in the order of the records. */
+  private static final String ORDERED = """
+      <rs><r id="1"><r id="2"><r id="4"><d>1</d></r><d>-10000000000000000</d></r><d>10000000000000000</d></r></rs>""";
+
   private static final String FIELDS = "'/rs/r/@id','/rs/r/@k','/rs/r/n','/rs/r/s','/rs/r/d','/rs/r/b','/rs/r/in/z'";
   private static final String TYPED = "xn:create-projection-index($doc,'/rs/r',(" + FIELDS
       + "),('long','string','string','long','double','boolean','long'))";
@@ -319,6 +323,67 @@ final class XmlProjectionQueryTest {
           ? for $r in DOC/rs/r return string($r)
           ? for $r in DOC/rs/r return name($r)
           + for $r in DOC/rs/r where fn:not(fn:empty($r/s)) return fn:string($r/n)
+          ? for $r in DOC/rs/r let $k := $r/s group by $k return <g>{sum($k), count($r)}</g>
+          ? for $r in DOC/rs/r let $k := $r/s group by $k return <g>{max($k), min($k), avg($k)}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k let $k := "x" return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k let $c := count($r) where $c > 1 return <g k="{$k}">{$c}</g>
+          ? for $r in DOC/rs/r let $k := $r/n group by $k let $m := max($r/s) order by $m descending, $k return string($k)
+          ? for $r in DOC/rs/r let $k := $r/n group by $k let $q := $r/s return <g k="{$k}">{count($q)}</g>
+          ? string-join(DOC//r/d, ",")
+          ? string-join(DOC//r//d, ",")
+          ? string-join(DOC/rs/r/in/z, ",")
+          ? sum(DOC//r/d)
+          ? avg(DOC//r//d)
+          ? sum(for $r in DOC//r return $r/d)
+          ? count(DOC/rs/r[?n]/s)
+          ? sum(DOC/rs/r[?s > 1]/in/z)
+          ? sum(DOC/rs/r/in[?z > 1]/z)
+          ? count(DOC/rs/*/s)
+          ? sum(DOC/rs/r/following-sibling::r/s)
+          ? sum(DOC/rs/r/in/../s)
+          ? let $u := 2 for $r in DOC/rs/r where $r/s > $u return string($r/@id)
+          ? let $doc := DOC let $u := 2 for $r in $doc/rs/r where $r/s > $u return string($r/@id)
+          ? let $doc := DOC let $u := 2 for $r in $doc/rs/r where $r/s > 1 return string($r/@id)
+          ? let $doc := DOC for $r in $doc/rs/r where $r/s > 1 return name($doc/*)
+          ? let $doc := DOC for $r in $doc/rs/r let $x := count($doc/rs/r) where $r/s > 1 return $x
+          ? for $r in DOC/rs/r where ($r/s > 1) return string($r/@id)
+          ? for $r in DOC/rs/r where (($r/s > 1) and ($r/n = "a")) return string($r/@id)
+          ? DOC/rs/r[?(n)]/@id/string()
+          ? DOC/rs/r[?(s > 1)]/@id/string()
+          ? DOC/rs/r[?(2)]/@id/string()
+          ? DOC/rs/r[?in/z]/@id/string()
+          ? DOC/rs/r[?string-length(n)]/@id/string()
+          ? DOC/rs/r[?count(n)]/@id/string()
+          ? DOC/rs/r[?s > last()]/@id/string()
+          ? DOC/rs/r[?s > 1 and position() < 3]/@id/string()
+          ? count(DOC/rs/r[?@id > 1 and @id = "2"])
+          ? count(DOC/rs/r[?contains(n, "a") and n = "a"])
+          ? count(DOC/rs/r[?contains(n, k)])
+          ? count(DOC/rs/r[?contains("abc", n)])
+          ? count(DOC/rs/r[?starts-with(n, "a")])
+          ? count(DOC/rs/r[?1 = 1])
+          ? count(DOC/rs/r[?1 = 2])
+          ? count(DOC/rs/r[?s << d])
+          ? count(DOC/rs/r[?s is d])
+          ? count(DOC/rs/r[?xs:double(n) = "a"])
+          ? count(DOC/rs/r[?xs:double(s) eq 2])
+          ? count(DOC/rs/r[?s >= 9007199254740992])
+          ? count(DOC/rs/r[?s > -9007199254740992])
+          ? for $r in DOC/rs/r where $r/s > 0 let $x := xs:double($r/n) where $r/@id = 1000 return $x
+          ? for $r in DOC/rs/r where xs:double($r/n) > 1 and $r/@id = 1000 return $r
+          ? for $r in DOC/rs/r where $r/@id = 1000 and xs:double($r/n) > 1 return $r
+          ? for $r in DOC/rs/r where xs:double($r/n) > 1 where $r/@id = 1000 return string($r/@id)
+          ? for $r in DOC/rs/r order by $r/n where $r/@id > 2 return string($r/@id)
+          ? for $r in DOC/rs/r order by xs:double($r/n) where $r/@id = 1000 return string($r/@id)
+          ? for $r in DOC/rs/r let $s := $r/s where $s > 1 return <x>{$s}</x>
+          ? for $r in DOC/rs/r let $s := $r/s + 1 where $s > 1 and $r/@id > 1 return $s
+          ? for $r in DOC/rs/r let $r := $r/n return string($r)
+          ? subsequence(for $r in DOC/rs/r where $r/@id < 9 order by $r/@id return $r/n, 1, 0)
+          ? subsequence(for $r in DOC/rs/r order by xs:double($r/@id) return string($r/n), 1, 1)
+          ? subsequence(DOC/rs/r[?s > 1], 1, 1)
+          ? subsequence(DOC/rs/r/n, 2, 2)
+          ? count(DOC/rs/r[?s > 1000000])
+          ? DOC/rs/r[?s > 1000000]/n
           ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
           ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
           ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
@@ -343,7 +408,8 @@ final class XmlProjectionQueryTest {
           new Resource("clean-both", CLEAN, List.of(TEXT, BELOW, NAMESPACE, TYPED)),
           new Resource("odd", ODD, List.of(TYPED)), new Resource("odd-both", ODD, List.of(BELOW, TEXT, TYPED)),
           new Resource("padded", PADDED, List.of(TYPED)), new Resource("padded-text", PADDED, List.of(TEXT, BELOW)),
-          new Resource("nested", NESTED, List.of(TYPED, BELOW)), new Resource("nested-below", NESTED, List.of(BELOW)));
+          new Resource("nested", NESTED, List.of(TYPED, BELOW)), new Resource("nested-below", NESTED, List.of(BELOW)),
+          new Resource("ordered", ORDERED, List.of(BELOW)));
 
   @BeforeAll
   void load() {
@@ -390,7 +456,9 @@ final class XmlProjectionQueryTest {
 
   /**
    * A parallel chain leaves the order of groups and of equal sort keys open, with and without an
-   * index, so the contents are compared. A limit may cut equal keys differently and is left out.
+   * index, so the contents are compared. A limit may cut equal keys differently and is left out. So is
+   * a condition behind a sort whose key is an error: there Brackit's parallel sort throws a
+   * NullPointerException, without an index too.
    */
   @ParameterizedTest
   @MethodSource("queriesWithoutALimit")
@@ -404,7 +472,8 @@ final class XmlProjectionQueryTest {
   }
 
   private static Stream<String> queriesWithoutALimit() {
-    return queries().map(line -> line.substring(2)).filter(query -> !query.contains("subsequence"));
+    return queries().map(line -> line.substring(2))
+                    .filter(query -> !query.contains("subsequence") && !query.contains("order by xs:double($r/n) where"));
   }
 
   private static char[] sortedText(final String answer) {
