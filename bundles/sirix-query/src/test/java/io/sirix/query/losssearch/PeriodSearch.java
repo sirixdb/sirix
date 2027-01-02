@@ -4,6 +4,8 @@
 package io.sirix.query.losssearch;
 
 import io.brackit.query.Query;
+import io.sirix.losssearch.PageForms;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -86,12 +88,14 @@ public final class PeriodSearch {
       final Random random = new Random(seed * 0x9E3779B97F4A7C15L + 7);
       final VersioningType versioning = VersioningType.valueOf(System.getProperty("loss.versioning",
           VersioningType.values()[random.nextInt(4)].name()));
-      final boolean json = random.nextInt(4) != 0;
+      final boolean drawn = random.nextInt(4) != 0;
+      final boolean json = Boolean.parseBoolean(System.getProperty("loss.json", String.valueOf(drawn)));
       final String plan = "seed " + seed + ' ' + versioning + (json
           ? " json"
           : " xml");
       final PeriodSearch[] search = new PeriodSearch[1];
-      try {
+      final PageForms forms = PageForms.of(seed);
+      try (ForcedForms _ = forms.force(seed)) {
         if (json) {
           try (var store = BasicJsonDBStore.newBuilder().location(directory).versioningType(versioning).build();
               var context = SirixQueryContext.createWithJsonStore(store);
@@ -108,12 +112,12 @@ public final class PeriodSearch {
           }
         }
         System.out.println("OK periods histories=1 commits=" + search[0].revisions.size() + " queries=" + search[0].queries.size()
-            + " asked=" + search[0].asked + " | " + plan + " indexed " + search[0].indexed);
+            + " asked=" + search[0].asked + ' ' + PageForms.counts() + " | " + plan + ' ' + forms + " indexed " + search[0].indexed);
       } catch (final Exception | AssertionError e) {
         failed = true;
         final StringWriter text = new StringWriter();
         e.printStackTrace(new PrintWriter(text));
-        System.out.println("FAILED periods | " + plan + "\nlast queries:\n" + (search[0] == null
+        System.out.println("FAILED periods | " + plan + ' ' + forms + "\nlast queries:\n" + (search[0] == null
             ? ""
             : String.join("\n",
                 search[0].queries.subList(Math.max(0, search[0].queries.size() - 4), search[0].queries.size())))

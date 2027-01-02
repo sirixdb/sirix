@@ -7,6 +7,8 @@ import io.brackit.query.Query;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.losssearch.PageForms;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.node.BasicXmlDBStore;
@@ -111,7 +113,9 @@ public final class XmlUpdateQuerySearch {
       final HashType hashes = HashType.values()[random.nextInt(HashType.values().length)];
       final String plan = "seed " + seed + ' ' + versioning + " summary " + summary + " dewey " + dewey + " hashes " + hashes;
       XmlUpdateQuerySearch search = null;
-      try (var store = BasicXmlDBStore.newBuilder()
+      final PageForms forms = PageForms.of(seed);
+      try (ForcedForms _ = forms.force(seed);
+          var store = BasicXmlDBStore.newBuilder()
                                       .location(directory)
                                       .versioningType(versioning)
                                       .buildPathSummary(summary)
@@ -128,12 +132,12 @@ public final class XmlUpdateQuerySearch {
           search.compare(session);
         }
         System.out.println("OK xmlupdates histories=1 commits=" + search.revisions.size() + " queries=" + search.queries.size()
-            + " counted=" + search.counted + " | " + plan);
+            + " counted=" + search.counted + ' ' + PageForms.counts() + " | " + plan + ' ' + forms);
       } catch (final Exception | AssertionError e) {
         failed = true;
         final StringWriter text = new StringWriter();
         e.printStackTrace(new PrintWriter(text));
-        System.out.println("FAILED xmlupdates | " + plan + "\nlast queries:\n" + (search == null
+        System.out.println("FAILED xmlupdates | " + plan + ' ' + forms + "\nlast queries:\n" + (search == null
             ? ""
             : String.join("\n", search.queries.subList(Math.max(0, search.queries.size() - 4), search.queries.size())))
             + '\n' + text);
