@@ -334,13 +334,10 @@ class XmlRowTranslation {
         : XmlProjectionPlan.TEXT);
   }
 
-  /** A numeric literal, also with the sign that the parser makes a multiplication by -1. */
+  /** A numeric literal; earlier stages have put the sign of a negative one into it. */
   static boolean isNumber(final AST node) {
     final int type = node.getType();
-    return type == XQ.Int || type == XQ.Dec || type == XQ.Dbl
-        || type == XQ.ArithmeticExpr && node.getChildCount() == 3 && node.getChild(0).getType() == XQ.MultiplyOp
-            && node.getChild(1).getType() == XQ.Int && node.getChild(2).getType() != XQ.ArithmeticExpr
-            && isNumber(node.getChild(2));
+    return type == XQ.Int || type == XQ.Dec || type == XQ.Dbl;
   }
 
   /** What a built-in function takes from its first argument; {@link #NODE} when that is not known. */

@@ -108,7 +108,8 @@ final class XmlProjectionReaderTest {
       // Texts are no numbers: the texts of the rows are added, which gives the error of the document.
       // A number column holds no texts to compare.
       "plain | count(R[?n = 2]) | -1", "plain | count(R[?s = '2']) | -1", "plain | sum(R/n) | 1",
-      "plain | count(R[?b = 'true']) | -1", "plain | count(R[?missing = 1]) | -1",
+      "plain | count(R[?b = 'true']) | -1", "plain | count(R[?missing = 1]) | -1", "plain | count(R[?s > -5]) | 0",
+      "plain | count(R[?-5.5 < d]) | 0", "plain | count(R[?s = -4e0]) | 0", "plain | count(R[?d >= +1]) | 0",
       "plain | count(R[?contains(n, 'a')]) | 0", "plain | count(R[?contains(s, '1')]) | -1",
       "plain | count(R[?s > 1 or s = '2']) | -1",
       // The kernel that counts under `or` and `not` takes whole numbers only.
