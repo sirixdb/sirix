@@ -6,6 +6,7 @@ package io.sirix.losssearch;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.page.StorageEpochTestSupport;
+import io.sirix.api.Axis;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -13,11 +14,11 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.backup.BackupManager;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.io.StorageType;
 import io.sirix.losssearch.Model.In;
-import io.sirix.losssearch.Model.Revision;
 import io.sirix.page.ForcedForms;
 import io.sirix.transfer.HistoryExport;
 import io.sirix.transfer.HistoryImport;
@@ -299,7 +300,7 @@ public final class LossSearch {
         stories.add(story(plan, store, name, new Model()));
         stories.getLast().open(database);
       }
-      if (Scenario.READERS > 0) {
+      if (Scenario.READERS > 0 || Readers.GIVERS > 0) {
         readers = new Readers(stories, plan.seed);
       }
       if (Scenario.APART) {
@@ -346,7 +347,9 @@ public final class LossSearch {
         readings += readers.stop();
       }
       counts = "histories=1 resources=" + stories.size() + " commits=" + commits + " edits=" + edits + " midReads="
-          + readings + " bulkImports=" + bulks;
+          + readings + " bulkImports=" + bulks + (readers == null
+              ? ""
+              : " givenBack=" + readers.givenBack());
       if (plan.storage == StorageType.IN_MEMORY) {
         for (final Story<?, ?> story : stories) {
           counts += ' ' + everything(story.session, story.model, plan.seed);
@@ -401,10 +404,8 @@ public final class LossSearch {
     try (Database<?> database = database(plan, store)) {
       for (int i = 0; i < plan.resources; i++) {
         final In in = model(store, "r" + i);
-        final Revision pending = in.pending;
-        if (pending != null) {
-          throw new IllegalStateException("the model ends in the middle of revision " + pending.number());
-        }
+        // The end of the history waited for the commits in the background.
+        in.pending.forEach(in.model::add);
         if (plan.json) {
           try (JsonResourceSession session = (JsonResourceSession) database.beginResourceSession("r" + i)) {
             counts.append(everything(session, in.model, plan.seed)).append(' ');
@@ -451,12 +452,12 @@ public final class LossSearch {
         final Model model = in.model;
         if (plan.json) {
           try (JsonResourceSession session = (JsonResourceSession) database.beginResourceSession("r" + i)) {
-            settle(in, session.getMostRecentRevisionNumber(), counts);
+            settle(plan, in, session, counts);
             counts.append(everything(session, model, plan.seed)).append(' ');
           }
         } else {
           try (XmlResourceSession session = (XmlResourceSession) database.beginResourceSession("r" + i)) {
-            settle(in, session.getMostRecentRevisionNumber(), counts);
+            settle(plan, in, session, counts);
             counts.append(everything(session, model, plan.seed)).append(' ');
           }
         }
@@ -544,24 +545,48 @@ public final class LossSearch {
         : 1);
   }
 
-  private static void settle(final In in, final int head, final StringBuilder counts) {
+  private static <R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> void settle(final Scenario plan,
+      final In in, final ResourceSession<R, W> session, final StringBuilder counts) {
     final Model model = in.model;
+    final int head = session.getMostRecentRevisionNumber();
+    final boolean waiting = !in.pending.isEmpty();
+    boolean there = false;
+    while (head > model.head() && !in.pending.isEmpty()) {
+      model.add(in.pending.removeFirst());
+      model.restore(model.head());
+      there = true;
+    }
     if (head == model.head()) {
-      counts.append(in.pending == null
-          ? "quiet=1 "
-          : "pendingGone=1 ");
-    } else if (in.pending != null && head == model.head() + 1) {
-      model.add(in.pending);
-      model.restore(head);
-      counts.append("pendingThere=1 ");
+      counts.append(there
+          ? "pendingThere=1 "
+          : waiting
+              ? "pendingGone=1 "
+              : "quiet=1 ");
+    } else if (plan.autoCommit > 0 && head > model.head() && in.truncating < 0) {
+      // Commits that a step made by itself before it was interrupted: nobody has said what is in them. They can be read, and
+      // the history goes on before them.
+      for (int revision = model.head() + 1; revision <= head; revision++) {
+        try (R reader = session.beginNodeReadOnlyTrx(revision)) {
+          final Axis axis = new DescendantAxis(reader);
+          while (axis.hasNext()) {
+            axis.nextLong();
+            reader.getName();
+            reader.getValue();
+          }
+        }
+      }
+      try (W writer = session.beginNodeTrx()) {
+        writer.truncateTo(model.head());
+      }
+      counts.append("unannounced=").append(head - model.head()).append(' ');
     } else if (in.truncating == head) {
       model.truncate(head);
       counts.append("truncated=1 ");
     } else {
       throw new Checker.Wrong("the store ends at revision " + head + ", acknowledged is " + model.head() + ", pending "
-          + (in.pending == null
+          + (in.pending.isEmpty()
               ? "none"
-              : in.pending.number())
+              : in.pending.getFirst().number())
           + ", truncating to " + in.truncating);
     }
   }

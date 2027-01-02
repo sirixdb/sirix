@@ -3,16 +3,21 @@
  */
 package io.sirix.losssearch;
 
+import io.sirix.access.Databases;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
+import io.sirix.cache.BufferManager;
+import io.sirix.cache.Cache;
+import io.sirix.cache.ShardedPageCache;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 /** Threads that read random committed revisions, and compare them, while the history is written. */
 final class Readers {
@@ -23,7 +28,11 @@ final class Readers {
   /** How often a reader reads through the same transaction; 0 for a new one each time. */
   private static final int HELD = Integer.getInteger("loss.held", 0);
 
+  /** So many threads give pages back all the time, as a store does that runs out of memory. */
+  static final int GIVERS = Integer.getInteger("loss.giveBack", 0);
+
   private final AtomicLong readings = new AtomicLong();
+  private final AtomicLong givenBack = new AtomicLong();
   private final List<Thread> threads = new ArrayList<>();
   private volatile boolean stopped;
 
@@ -34,6 +43,31 @@ final class Readers {
       final Random random = new Random(seed * 31 + i);
       threads.add(Thread.ofPlatform().daemon().name("reader-" + i).start(() -> read(random)));
     }
+    for (int i = 0; i < GIVERS; i++) {
+      final Random random = new Random(seed * 37 + i);
+      threads.add(Thread.ofPlatform().daemon().name("giver-" + i).start(() -> giveBack(random)));
+    }
+  }
+
+  private void giveBack(final Random random) {
+    try {
+      while (!stopped) {
+        final BufferManager buffers = Databases.getGlobalBufferManager();
+        for (final Cache<?, ?> cache : List.of(buffers.getRecordPageCache(), buffers.getRecordPageFragmentCache())) {
+          if (cache instanceof final ShardedPageCache<?> pages) {
+            givenBack.addAndGet(pages.evictBytesUnderPressure(1 + random.nextInt(1 << 20)));
+          }
+        }
+        LockSupport.parkNanos(random.nextInt(200_000));
+      }
+    } catch (final Throwable e) {
+      failure.compareAndSet(null, e);
+    }
+  }
+
+  /** How many bytes of pages were given back while somebody read or wrote. */
+  long givenBack() {
+    return givenBack.get();
   }
 
   /** Called by the writer: what is committed now may be read from now on. */

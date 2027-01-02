@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -392,8 +393,8 @@ final class Model {
     final Model model = new Model();
     /** The newest revision whose commit returned. */
     int acknowledged;
-    /** A revision whose commit was called and did not return. */
-    Revision pending;
+    /** Revisions whose commit was called and did not return, or returned before the revision was on the disk. */
+    final ArrayDeque<Revision> pending = new ArrayDeque<>();
     /** The target of a truncation that did not return, or -1. */
     int truncating = -1;
 
@@ -408,12 +409,11 @@ final class Model {
       try {
         for (int mark = in.read(); mark >= 0; mark = in.read()) {
           switch (mark) {
-            case 'S' -> pending = revision();
+            case 'S' -> pending.add(revision());
             case 'A' -> {
               acknowledged = in.readInt();
-              if (pending != null && pending.number() == acknowledged) {
-                model.add(pending);
-                pending = null;
+              while (!pending.isEmpty() && pending.getFirst().number() <= acknowledged) {
+                model.add(pending.removeFirst());
               }
             }
             case 'U' -> truncating = in.readInt();

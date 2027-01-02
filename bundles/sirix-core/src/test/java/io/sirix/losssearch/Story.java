@@ -255,7 +255,10 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     reverted = false;
     try {
       out.announce(revision);
-      out.acknowledge(revision.number());
+      // A commit in the background may still be on its way to the disk; the next one that is there says so for both.
+      if (session.getMostRecentRevisionNumber() >= revision.number()) {
+        out.acknowledge(revision.number());
+      }
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
