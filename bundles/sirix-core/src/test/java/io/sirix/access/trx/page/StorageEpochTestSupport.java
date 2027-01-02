@@ -55,6 +55,11 @@ public final class StorageEpochTestSupport {
     writer.awaitPendingAsyncFlush();
   }
 
+  /** Start to write out the changed pages in the background, as a transaction does before a change. */
+  public static void startFlush(final NodeTrx trx) {
+    ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).asyncFlushStorageEpoch();
+  }
+
   /** Storage epochs the transaction has rotated so far (its intent-log generation). */
   public static int rotatedEpochs(final NodeTrx trx) {
     return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().getCurrentGeneration();

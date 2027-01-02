@@ -2763,9 +2763,11 @@ Previously committed revisions retain their own projection state.
 
 One transaction may build a projection and edit the document before its commit, in any order and any
 number of times; the committed projection is the one that two transactions, one for the build and one
-for the edits, leave. A side page that the build already handed to the append batch is written before
-it is replaced or removed, never edited in the batch. Its bytes then stay in the file without a
-reference, as a commit between the two steps leaves them with one. The size of a value decides
+for the edits, leave. A side page that the build already handed to the append batch is replaced or
+removed by its reference in the leaf alone, never edited in the batch. The batch still writes its bytes,
+which then stay in the file without a reference, as a commit between the two steps leaves them with one.
+Index maintenance in the middle of an operation MUST NOT wait for the background flush: the end of a flush
+gives back record pages, and the writer of the operation stands on one of them. The size of a value decides
 whether its page is such a side page; it MUST NOT decide whether the transaction can commit.
 
 Whether the source is an array, and whether a compared field holds arrays, is decided once for each

@@ -5222,9 +5222,8 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
           + " attaching its segments, or the reference cannot follow it across splits.");
     }
     final PageReference previousReference = leaf.getPageReference(refKey);
-    if (previousReference != null && previousReference.hasPendingPageWrite()) {
-      settlePendingSidePage(previousReference, ownerSlotKey, columnSegmentId);
-    }
+    // The append batch may still own the previous reference. It completes that object, which the leaf no
+    // longer holds then; waiting for it here would end a flush in the middle of an operation (TXN-914).
     final PageReference ref = new PageReference();
     ref.setPage(OverflowPage.forProjectionPayload(bytes));
     try {
@@ -5296,25 +5295,8 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
     } finally {
       releaseLeafReadGuard(probeLeaf, guardedFailure);
     }
-    if (existingReference.hasPendingPageWrite()) {
-      settlePendingSidePage(existingReference, ownerSlotKey, columnSegmentId);
-    }
     final LeafNavigationResult navResult = prepareLeafOfTree(rootReference, keyBuf, 8);
     navResult.leaf().removePageReference(refKey);
-  }
-
-  /**
-   * Have the append batch write a side page that is about to be replaced or removed, so that the batch
-   * no longer owns its reference. The batch is written as a whole: the pages of a build are settled by
-   * the first edit after it, and the edits after that find none. {@code spec: TXN-914}
-   */
-  private void settlePendingSidePage(final PageReference reference, final long ownerSlotKey,
-      final int columnSegmentId) {
-    storageEngineWriter.awaitPendingAsyncFlush();
-    if (reference.hasPendingPageWrite()) {
-      throw new IllegalStateException("The append batch left a projection side page unwritten (ownerSlotKey="
-          + ownerSlotKey + ", columnSegmentId=" + columnSegmentId + ", indexNumber=" + indexNumber + ')');
-    }
   }
 
   /**
