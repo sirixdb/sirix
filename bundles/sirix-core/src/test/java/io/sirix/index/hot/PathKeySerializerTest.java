@@ -7,6 +7,9 @@ package io.sirix.index.hot;
 
 import org.junit.jupiter.api.Test;
 
+import java.lang.foreign.MemorySegment;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +32,20 @@ class PathKeySerializerTest {
 
     long result = serializer.deserialize(buf, 0, 8);
     assertEquals(42L, result);
+  }
+
+  @Test
+  void testSegmentFormWritesAndReadsTheBytesOfTheArrayForm() {
+    final int offset = 3;
+    for (final long key : new long[] {0L, 1L, -1L, 0x0102_0304_0506_0708L, Long.MIN_VALUE, Long.MAX_VALUE}) {
+      final byte[] expected = new byte[offset + Long.BYTES];
+      serializer.serialize(key, expected, offset);
+
+      final byte[] actual = new byte[offset + Long.BYTES];
+      assertEquals(Long.BYTES, serializer.serializeTo(key, MemorySegment.ofArray(actual), offset));
+      assertArrayEquals(expected, actual);
+      assertEquals(key, serializer.deserializeFrom(MemorySegment.ofArray(expected), offset));
+    }
   }
 
   @Test

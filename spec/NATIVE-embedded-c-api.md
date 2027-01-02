@@ -551,14 +551,18 @@ metadata.
 - **Status:** partial
 - **Since:** 1.0 / native ABI 1.0
 - **Code:** [`bundles/sirix-native/build.gradle`](../bundles/sirix-native/build.gradle) `nativeSharedLibrary`, `nativeLibraryDependencies`; [`native-image.properties`](../bundles/sirix-native/src/main/resources/META-INF/native-image/io.sirix/sirix-native/native-image.properties); the toolchain pin of [NATIVE_IMAGE](../docs/NATIVE_IMAGE.md#toolchain)
-- **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `toolchain_pin`, `check_toolchain`, `check_dependencies`; [`test_check_library.py`](../tests/native/test_check_library.py) `ToolchainTest`, `DependenciesTest`
+- **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `toolchain_pin`, `check_toolchain`, `check_dependencies`; [`cpu_features.py`](../tests/native/cpu_features.py); [`test_check_library.py`](../tests/native/test_check_library.py) `ToolchainTest`, `DependenciesTest`, `CommandLineTest`
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
 - **Gap/note:** Dependency versions are pinned by `libraries.gradle` and none is a SNAPSHOT: Brackit is the released `1.0-alpha10`. The manifest still records and marks one a development build resolves. Dependency hash locking against a reviewed lock file is NATIVE-501 release work (I9/I11).
 
 The image MUST be built by the single GraalVM release the repository pins for native builds: every
 `graalvm/setup-graalvm` step of the workflows names one version, and a build by another version
 MUST be rejected. The CPU target MUST be the explicit portable level `x86-64-v3`, never `native`
-and never the builder's default left implicit. The manifest (NATIVE-506) MUST record the SHA-256
+and never the builder's default left implicit, with the one feature `CLMUL` added to it. SSE4.2 of
+that level and CLMUL together are what the builder needs to compile `java.util.zip.CRC32C` to the
+processor's instruction instead of a table loop; the built library MUST name both among the
+features it requires. On a processor without one of them, creating the isolate MUST fail with an
+error and leave the host process running. The manifest (NATIVE-506) MUST record the SHA-256
 of every classpath artifact, with its coordinates when it has them, and MUST mark each artifact
 whose version ends in `-SNAPSHOT`. The build records and marks it; a release refuses to publish
 while any module resolves one ([`release-dependencies.gradle`](../gradle/release-dependencies.gradle)).
@@ -950,7 +954,7 @@ constructed nodes and typed XQuery atomics.
 | NATIVE-407 | NativeMemoryEnvelope; NativeHeaderContract (default constants only) | Effective limits, no persisted override, quota/admission exhaustion, accounting baseline, overflow/options; remove charge/refund or use global arena |
 | NATIVE-501 | NativePackageMatrix | Native execution on each claimed platform, all four languages, frozen format round-trip with JVM oracle, reproducible pins/SBOM/metadata/examples; remove package component |
 | NATIVE-502 | NativeLibraryArtifact (delivered) | Classpath without REST/CLI/Kotlin API/MCP/benchmark/example modules or a logging backend, metadata inventory equality, no dependent module; add a forbidden module, a logging backend or an unlisted metadata directory. The clause that the existing executable targets are unchanged has no standing automated test: each change verifies it by dumping those targets' native-image options and classpaths at its base and at its head and comparing them |
-| NATIVE-503 | NativeLibraryArtifact (delivered) | Builder version equals the single workflow pin, explicit `x86-64-v3`, hashed dependency records, SNAPSHOT marked; disagreeing pins, another builder, `native` CPU target, altered hash, unmarked SNAPSHOT |
+| NATIVE-503 | NativeLibraryArtifact (delivered) | Builder version equals the single workflow pin, explicit `x86-64-v3` with `CLMUL`, required features of the built library, hashed dependency records, SNAPSHOT marked; disagreeing pins, another builder, `native` CPU target, lost `CLMUL`, altered hash, unmarked SNAPSHOT |
 | NATIVE-504 | NativeLibraryArtifact (delivered) | Exact export set and symbol kinds, preview SONAME/version/capabilities, every preview function with canary buffers and records; add or drop an export, keep GraalVM's export list, stable SONAME or major, nonzero capability, return OK, leave an output, write a buffer, chunk or error record |
 | NATIVE-505 | NativeLibraryArtifact (delivered) | Host prefixes absent from binary and manifest as UTF-8, UTF-16 and gzip, searched as given and resolved with every occurrence reported, `DT_NEEDED` equality, no RPATH/RUNPATH/TEXTREL/executable stack; plant a prefix in the raw bytes, as UTF-16, inside a gzip member, twice, or behind a symbolic link, add a dependency or a run path |
 | NATIVE-506 | NativeLibraryArtifact (delivered) | Manifest schema and every derived value recomputed from the file; alter size, hash, SONAME, dependency or export, drop a field |
