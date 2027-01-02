@@ -8,9 +8,11 @@ import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.Cache;
 import io.sirix.cache.ShardedPageCache;
+import io.sirix.index.path.summary.PathSummaryReader;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +32,9 @@ final class Readers {
 
   /** So many threads give pages back all the time, as a store does that runs out of memory. */
   static final int GIVERS = Integer.getInteger("loss.giveBack", 0);
+
+  /** The readers open nothing but path summaries, each time from the pages. */
+  private static final boolean SUMMARIES = Boolean.getBoolean("loss.summaries");
 
   private final AtomicLong readings = new AtomicLong();
   private final AtomicLong givenBack = new AtomicLong();
@@ -60,6 +65,8 @@ final class Readers {
             givenBack.addAndGet(pages.evictBytesUnderPressure(1 + random.nextInt(1 << 20)));
           }
         }
+        // A summary that is there is never read from its pages again.
+        buffers.getPathSummaryCache().clear();
         LockSupport.parkNanos(random.nextInt(200_000));
       }
     } catch (final Throwable e) {
@@ -114,7 +121,9 @@ final class Readers {
         final int revision = random.nextBoolean()
             ? Math.max(1, newest - random.nextInt(3))
             : 1 + random.nextInt(newest);
-        if (HELD > 0) {
+        if (SUMMARIES && story.session.getResourceConfig().withPathSummary) {
+          openSummaries(story.session, newest, random);
+        } else if (HELD > 0) {
           hold(story, model, revision, random);
         } else {
           final Checker<?, ?> checker = new Checker<>(story.session, model, random.nextLong());
@@ -125,6 +134,20 @@ final class Readers {
       }
     } catch (final Throwable e) {
       failure.compareAndSet(null, e);
+    }
+  }
+
+  /** A summary is checked while it is loaded: each link has to lead to a node. */
+  private void openSummaries(final ResourceSession<?, ?> session, final int newest, final Random random) {
+    for (int i = 0; i < 50 && !stopped; i++) {
+      final int revision = Math.max(1, newest - random.nextInt(3));
+      try (PathSummaryReader summary = session.openPathSummary(revision)) {
+        if (!summary.moveToDocumentRoot()) {
+          throw new IllegalStateException("the path summary of revision " + revision + " has no root");
+        }
+        readings.incrementAndGet();
+      }
+      Databases.getGlobalBufferManager().getPathSummaryCache().clear();
     }
   }
 
