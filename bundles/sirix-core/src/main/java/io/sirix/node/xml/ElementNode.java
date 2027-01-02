@@ -30,6 +30,7 @@ package io.sirix.node.xml;
 
 import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.node.DescendantCountCodec;
+import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
@@ -257,6 +258,9 @@ public final class ElementNode extends AbstractFlyweightNode
   @Override
   public void unbind() {
     if (page == null) {
+      if (lazySource instanceof RowPage) {
+        parseLazyFields();
+      }
       return;
     }
     // Materialize all fields from page to Java primitives
@@ -283,6 +287,9 @@ public final class ElementNode extends AbstractFlyweightNode
 
   @Override
   public void clearBinding() {
+    if (lazySource instanceof RowPage) {
+      lazySource = null;
+    }
     this.ownerPage = null;
     this.page = null;
   }
@@ -292,6 +299,15 @@ public final class ElementNode extends AbstractFlyweightNode
     readRowLinks(rowRecord);
     lazyFieldsParsed = false;
     lazySource = rowRecord;
+  }
+
+  @Override
+  public void referToRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    readRowCounts(rowRecord);
+    lazyFieldsParsed = false; // the keys of its attributes and namespaces, for which it needs lists
+    lazySource = rowRecord.page();
+    lazyOffset = rowRecord.run();
   }
 
   @Override
@@ -317,22 +333,26 @@ public final class ElementNode extends AbstractFlyweightNode
     hash = 0;
   }
 
-  /** Everything of a record of a row page that is read later. */
-  private void readRowFields(final RowRecord rowRecord) {
+  private void readRowCounts(final RowRecord rowRecord) {
     final long revisions = rowRecord.revisions();
     previousRevision = (int) revisions;
     lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
     childCount = rowRecord.childCount();
     descendantCount = rowRecord.descendantCount();
+  }
+
+  /** Everything of a record of a row page that is read later. */
+  private void readRowFields(final RowRecord rowRecord) {
+    readRowCounts(rowRecord);
     final int attributes = rowRecord.attributeCount();
     attributeKeys = emptied(attributeKeys, attributes);
-    for (int i = 0; i < attributes; i++) {
-      attributeKeys.add(rowRecord.attributeKey(i));
+    if (attributes != 0) {
+      rowRecord.addKeys(true, attributeKeys);
     }
     final int namespaces = rowRecord.namespaceCount();
     namespaceKeys = emptied(namespaceKeys, namespaces);
-    for (int i = 0; i < namespaces; i++) {
-      namespaceKeys.add(rowRecord.namespaceKey(i));
+    if (namespaces != 0) {
+      rowRecord.addKeys(false, namespaceKeys);
     }
     lazyFieldsParsed = true;
   }
@@ -348,7 +368,7 @@ public final class ElementNode extends AbstractFlyweightNode
   /** Check if this node is bound to a page MemorySegment. */
   @Override
   public boolean isBound() {
-    return page != null;
+    return page != null || lazySource instanceof RowPage;
   }
 
   @Override
@@ -1037,9 +1057,7 @@ public final class ElementNode extends AbstractFlyweightNode
     if (page != null) {
       return readSignedField(NodeFieldLayout.ELEM_PREV_REVISION);
     }
-    if (!lazyFieldsParsed) {
-      parseLazyFields();
-    }
+    requireCounts();
     return previousRevision;
   }
 
@@ -1069,9 +1087,7 @@ public final class ElementNode extends AbstractFlyweightNode
     if (page != null) {
       return readSignedField(NodeFieldLayout.ELEM_LAST_MOD_REVISION);
     }
-    if (!lazyFieldsParsed) {
-      parseLazyFields();
-    }
+    requireCounts();
     return lastModifiedRevision;
   }
 
@@ -1102,9 +1118,7 @@ public final class ElementNode extends AbstractFlyweightNode
     if (page != null) {
       return readSignedLongField(NodeFieldLayout.ELEM_CHILD_COUNT);
     }
-    if (!lazyFieldsParsed) {
-      parseLazyFields();
-    }
+    requireCounts();
     return childCount;
   }
 
@@ -1135,9 +1149,7 @@ public final class ElementNode extends AbstractFlyweightNode
     if (page != null) {
       return readDescendantCountField();
     }
-    if (!lazyFieldsParsed) {
-      parseLazyFields();
-    }
+    requireCounts();
     return descendantCount;
   }
 
@@ -1313,6 +1325,8 @@ public final class ElementNode extends AbstractFlyweightNode
         // no need to materialize the key lists.
         return DeltaVarIntCodec.decodeSignedFromSegment(page, payloadStart());
       }
+    } else if (lazySource instanceof RowPage rows) {
+      return rows.attributesOfCopy(lazyOffset, nodeKey);
     } else if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -1372,6 +1386,8 @@ public final class ElementNode extends AbstractFlyweightNode
         }
         return DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
       }
+    } else if (lazySource instanceof RowPage rows) {
+      return rows.namespacesOfCopy(lazyOffset, nodeKey);
     } else if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -1487,6 +1503,13 @@ public final class ElementNode extends AbstractFlyweightNode
     this.descendantCount = 0;
   }
 
+  /** The counts and revisions. A copy of a record of a row has them from the start, and only its keys are read later. */
+  private void requireCounts() {
+    if (!lazyFieldsParsed && !(lazySource instanceof RowPage)) {
+      parseLazyFields();
+    }
+  }
+
   private void parseLazyFields() {
     if (lazyFieldsParsed) {
       return;
@@ -1497,6 +1520,14 @@ public final class ElementNode extends AbstractFlyweightNode
       return;
     }
 
+    if (lazySource instanceof RowPage rows) {
+      attributeKeys = emptied(attributeKeys, rows.attributesOfCopy(lazyOffset, nodeKey));
+      namespaceKeys = emptied(namespaceKeys, rows.namespacesOfCopy(lazyOffset, nodeKey));
+      rows.addKeysOfCopy(lazyOffset, nodeKey, namespaceKeys, attributeKeys);
+      lazyFieldsParsed = true;
+      lazySource = null;
+      return;
+    }
     if (lazySource instanceof RowRecord rowRecord) {
       readRowFields(rowRecord.at(nodeKey));
       return;

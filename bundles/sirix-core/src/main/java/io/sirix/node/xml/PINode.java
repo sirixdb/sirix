@@ -29,6 +29,7 @@
 package io.sirix.node.xml;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
@@ -236,6 +237,9 @@ public final class PINode extends AbstractFlyweightNode
    */
   public void unbind() {
     if (page == null) {
+      if (lazyValueSource instanceof RowPage) {
+        parseLazyValue();
+      }
       return;
     }
     // Materialize all fields from page to Java primitives
@@ -264,6 +268,9 @@ public final class PINode extends AbstractFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+    if (lazyValueSource instanceof RowPage) {
+      lazyValueSource = null;
+    }
   }
 
   @Override
@@ -290,6 +297,13 @@ public final class PINode extends AbstractFlyweightNode
   }
 
   @Override
+  public void referToRow(final RowRecord rowRecord) {
+    bindRow(rowRecord);
+    lazyValueSource = rowRecord.page();
+    lazyValueOffset = rowRecord.run();
+  }
+
+  @Override
   public void copyRow(final RowRecord rowRecord) {
     bindRow(rowRecord);
     parseLazyValue();
@@ -297,7 +311,7 @@ public final class PINode extends AbstractFlyweightNode
 
   /** Check if this node is bound to a page MemorySegment. */
   public boolean isBound() {
-    return page != null;
+    return page != null || lazyValueSource instanceof RowPage;
   }
 
   @Override
@@ -1155,6 +1169,12 @@ public final class PINode extends AbstractFlyweightNode
       return;
     }
 
+    if (lazyValueSource instanceof RowPage rows) {
+      value = rows.textOfCopy(lazyValueOffset, nodeKey);
+      valueParsed = true;
+      lazyValueSource = null;
+      return;
+    }
     if (lazyValueSource instanceof RowRecord rowRecord) {
       value = rowRecord.at(nodeKey).text();
       valueParsed = true;

@@ -498,18 +498,23 @@ public final class XmlNodeReadOnlyTrxImpl extends
         : null;
   }
 
-  /** Whether the current node has a name. Its kind tells, so that no node has to be made for that. */
+  /** Whether the current node has a name. A record of a row needs no node to tell that. */
   private boolean hasName() {
+    final ImmutableNode view = viewUnlessOnRow();
+    if (view != null) {
+      return view instanceof NameNode;
+    }
     final NodeKind kind = getKind();
     return kind == NodeKind.ELEMENT || kind == NodeKind.ATTRIBUTE || kind == NodeKind.NAMESPACE
         || kind == NodeKind.PROCESSING_INSTRUCTION;
   }
 
-  /** Whether the current node has a value of its own. */
+  /** Whether the current node has a value of its own, which an item of a sequence can have too. */
   private boolean hasValue() {
-    final NodeKind kind = getKind();
-    return kind == NodeKind.TEXT || kind == NodeKind.ATTRIBUTE || kind == NodeKind.COMMENT
-        || kind == NodeKind.PROCESSING_INSTRUCTION;
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().hasText()
+        : view instanceof ValueNode;
   }
 
   @Override

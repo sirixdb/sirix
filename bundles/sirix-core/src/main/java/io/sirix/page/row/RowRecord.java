@@ -1,5 +1,6 @@
 package io.sirix.page.row;
 
+import it.unimi.dsi.fastutil.longs.LongList;
 import io.sirix.node.LE;
 import org.jspecify.annotations.Nullable;
 
@@ -331,14 +332,14 @@ public final class RowRecord {
     if (stored != ShapeEntry.LISTED) {
       return nodeKey + stored;
     }
-    // An attribute stands behind its element, so its key is listed only after an element has changed for some time.
-    int listedInFront = 0;
-    for (int front = 0; front < index; front++) {
-      listedInFront += ShapeExtension.key(entries, entry, front) == ShapeEntry.LISTED
-          ? 1
-          : 0;
-    }
-    return nodeKey + pageWithPlaces().listedKey(lanes, body, (int) nodeKey & RowRecords.SLOTS - 1, listedInFront);
+    final RowPage current = pageWithPlaces();
+    return nodeKey + current.listedKey(lanes, body, (int) nodeKey & RowRecords.SLOTS - 1, current.listedInFront(entry, index));
+  }
+
+  /** Add the node keys of the namespaces or of the attributes of an element to a list. */
+  public void addKeys(final boolean attributes, final LongList target) {
+    final RowPage current = pageWithPlaces();
+    current.addKeys(entry, body << 32 | lanes, nodeKey, attributes, target);
   }
 
   /** The previous revision. */
@@ -510,6 +511,12 @@ public final class RowRecord {
     return valueClass == ValueClass.TEXT
         ? current.copyTextOfPlace(findText(current), target)
         : current.copyText(valueClass, valueAt(), body, RowPage.rank(run), target);
+  }
+
+  /** Whether the record has a text, which may also be kept as a time. */
+  public boolean hasText() {
+    final int valueClass = ShapeEntry.valueClass(head);
+    return valueClass == ValueClass.TEXT || ValueClass.isTime(valueClass);
   }
 
   /**

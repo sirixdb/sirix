@@ -544,7 +544,7 @@ public final class RowUpdateCounts {
     }
   }
 
-  private static Path data(final Path database) throws IOException {
+  static Path data(final Path database) throws IOException {
     try (Stream<Path> files = Files.walk(database)) {
       return files.filter(path -> path.endsWith("sirix.data")).findFirst().orElseThrow();
     }

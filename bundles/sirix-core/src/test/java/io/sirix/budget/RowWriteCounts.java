@@ -240,7 +240,7 @@ public final class RowWriteCounts {
     control("--instr=on");
   }
 
-  private static void control(final String command) throws IOException, InterruptedException {
+  static void control(final String command) throws IOException, InterruptedException {
     final Process process =
         new ProcessBuilder("callgrind_control", command, Long.toString(ProcessHandle.current().pid())).inheritIO()
                                                                                                       .start();

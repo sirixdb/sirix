@@ -1,5 +1,6 @@
 package io.sirix.page.row;
 
+import it.unimi.dsi.fastutil.longs.LongList;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.LE;
 import io.sirix.node.MemorySegmentBytesIn;
@@ -636,6 +637,67 @@ public final class RowPage {
         : placeOfListed(here, keys, count, key);
     reader.listedFound(place);
     return listedValue(here, list, keys, count, place);
+  }
+
+  /**
+   * Add the node keys of the namespaces or of the attributes of an element to a list.
+   *
+   * @param lanesAndBody from {@link #lanesAt}
+   */
+  public void addKeys(final int entry, final long lanesAndBody, final long key, final boolean attributes, final LongList target) {
+    final int namespaces = ShapeExtension.namespaces(entries, entry);
+    final int from = attributes
+        ? namespaces
+        : 0;
+    final int to = attributes
+        ? namespaces + ShapeExtension.attributes(entries, entry)
+        : namespaces;
+    int listed = -1; // the list is rarely asked, and then it is asked how many keys in front are in it too
+    for (int i = from; i < to; i++) {
+      final int stored = ShapeExtension.key(entries, entry, i);
+      if (stored != ShapeEntry.LISTED) {
+        target.add(key + stored);
+        continue;
+      }
+      listed = listed < 0
+          ? listedInFront(entry, i)
+          : listed + 1;
+      target.add(key + listedKey((int) lanesAndBody, lanesAndBody >>> 32, (int) key & RowRecords.SLOTS - 1, listed));
+    }
+  }
+
+  /** How many of the first keys of an element are in the list. */
+  int listedInFront(final int entry, final int end) {
+    int listed = 0;
+    for (int i = 0; i < end; i++) {
+      listed += ShapeExtension.key(entries, entry, i) == ShapeEntry.LISTED
+          ? 1
+          : 0;
+    }
+    return listed;
+  }
+
+  /** {@link #addKeys} for a copy. */
+  public void addKeysOfCopy(final long run, final long key, final LongList namespaces, final LongList attributes) {
+    try {
+      final int entry = entryAt(run, key);
+      final long lanes = lanesAt(run);
+      addKeys(entry, lanes, key, false, namespaces);
+      addKeys(entry, lanes, key, true, attributes);
+      requireOpen();
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The number of attributes of an element, without their keys. */
+  public int attributesOfCopy(final long run, final long key) {
+    return ShapeExtension.attributes(entries, entryAt(run, key));
+  }
+
+  /** The number of namespaces of an element, without their keys. */
+  public int namespacesOfCopy(final long run, final long key) {
+    return ShapeExtension.namespaces(entries, entryAt(run, key));
   }
 
   /**

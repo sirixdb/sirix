@@ -29,6 +29,7 @@
 package io.sirix.node.xml;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
@@ -548,8 +549,12 @@ public final class AttributeNode extends AbstractFlyweightNode
 
   @Override
   public void unbind() {
-    if (page == null)
+    if (page == null) {
+      if (lazyValueSource instanceof RowPage) {
+        parseLazyValue();
+      }
       return;
+    }
     final long nk = this.nodeKey;
     this.parentKey = readDeltaField(NodeFieldLayout.ATTR_PARENT_KEY, nk);
     this.pathNodeKey = readDeltaField(NodeFieldLayout.ATTR_PATH_NODE_KEY, nk);
@@ -569,6 +574,9 @@ public final class AttributeNode extends AbstractFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+    if (lazyValueSource instanceof RowPage) {
+      lazyValueSource = null;
+    }
   }
 
   @Override
@@ -589,6 +597,13 @@ public final class AttributeNode extends AbstractFlyweightNode
   }
 
   @Override
+  public void referToRow(final RowRecord rowRecord) {
+    bindRow(rowRecord);
+    lazyValueSource = rowRecord.page();
+    lazyValueOffset = rowRecord.run();
+  }
+
+  @Override
   public void copyRow(final RowRecord rowRecord) {
     bindRow(rowRecord);
     parseLazyValue();
@@ -596,7 +611,7 @@ public final class AttributeNode extends AbstractFlyweightNode
 
   @Override
   public boolean isBound() {
-    return page != null;
+    return page != null || lazyValueSource instanceof RowPage;
   }
 
   @Override
@@ -870,6 +885,12 @@ public final class AttributeNode extends AbstractFlyweightNode
       return;
     }
 
+    if (lazyValueSource instanceof RowPage rows) {
+      value = rows.textOfCopy(lazyValueOffset, nodeKey);
+      valueParsed = true;
+      lazyValueSource = null;
+      return;
+    }
     if (lazyValueSource instanceof RowRecord rowRecord) {
       value = rowRecord.at(nodeKey).text();
       valueParsed = true;
