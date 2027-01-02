@@ -18,3 +18,17 @@
 - Regression test: `PathSummaryOffTest`, paths and updates with and without a path summary. Five of them fail without the repair.
 - Lesson: a setting that takes a structure away is tested with the whole set of queries
   ([lesson](../LESSONS.md), fragment `query-without-path-summary`).
+
+## The same with a name index
+
+- Fix / issue: case 26 of the [loss search](../../LOSS-SEARCH.md); the same rule.
+- Symptom: with a name index on `b`, `$d.a[1].b` and every update of such a place end with the same error. `$d.b` at the top does not,
+  as it does not use the index.
+- Root cause: a name index is the only kind that can exist without a path summary. `IndexExpr.lookup` takes it and asks the path
+  summary which of the nodes with the name are on the path.
+- Repair: without a path summary the lookup leaves the query to the scan, as it does for every index that cannot answer alone.
+- Why the first repair missed it: its "other places" were the ones that open the path summary by that name. This one opens it through
+  `JsonPCRCollector`, two calls away. All its callers are read now: the others belong to CAS and path indexes, which
+  cannot exist in such a resource (TXN-912, clause 3), or to functions that scan one of them.
+- Cost: one read of a field per lookup.
+- Regression test: `PathSummaryOffTest.aNameIndexGivesTheSameWithAndWithoutAPathSummary`. Four of its six cases fail without the repair.

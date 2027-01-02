@@ -73,6 +73,30 @@ public final class PathSummaryOffTest {
     }
   }
 
+  /** QRY-940: only a name index can exist without a path summary, and alone it knows no paths. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+      "$d.a[1].b                                 | [2]",
+      "$d.a[1].b[0]                              | 2",
+      "$d.a[].b                                  | [2]",
+      "$d.a[].b[]                                | 2",
+      "$d.b                                      | 4",
+      "count(for $i in $d.a[] where $i.b[0] eq 2 return $i) | 1"})
+  public void aNameIndexGivesTheSameWithAndWithoutAPathSummary(final String path, final String expected) {
+    for (final boolean summary : new boolean[] {true, false}) {
+      JsonTestHelper.deleteEverything();
+      try (final BasicJsonDBStore store = store(summary);
+           final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+           final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        new Query(chain, "jn:store('json-path1','a.jn','{\"a\":[1,{\"b\":[2],\"c\":3}],\"b\":4}')").evaluate(ctx);
+        answer(chain, ctx, "let $d := jn:doc('json-path1','a.jn') return {\"index\": jn:create-name-index($d, 'b'), "
+            + "\"revision\": sdb:commit($d)}");
+        assertEquals(expected, answer(chain, ctx, "let $d := jn:doc('json-path1','a.jn') return " + path),
+            "path summary " + summary);
+      }
+    }
+  }
+
   @Test
   public void anUpdateBelowAnArrayIsDoneWithoutAPathSummary() {
     try (final BasicJsonDBStore store = store(false);
