@@ -39,6 +39,25 @@
   that adds the fence and the exception without calling them, where the behaviour is still the old
   one, and fail there; they pass with the fence in use. `MappedTruncateRefusalConformanceTest` takes the
   decision of the platform that locks mapped files on every platform, and is the real case on Windows.
+  The runs, by `fail_before.py`, with the repair at `775292351` and without it at `dfaa60235`. They are
+  kept here and not as an evidence manifest: the proof belongs to those two commits, and the tests of
+  the joined branch do not compile without its other changes
+  ([CONV-308](../../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)).
+
+  | Test | Tests | Failed with the repair | Failed without it |
+  |---|---:|---:|---:|
+  | `TruncateReaderFenceConformanceTest` | 76 | 0 | 66 |
+  | `TruncateReaderFencePropertyTest` | 1 | 0 | 1 |
+  | `DerivedIndexTruncateFenceTest` | 6 | 0 | 5 |
+  | `ReaderOpenWorkBudgetTest` | 5 | 0 | 2 |
+  | `MappedTruncateRefusalConformanceTest` | 7 | 0 | 2 |
+  | `TruncatedHistoryReadPropertyTest` | 1 | 0 | 1 |
+  | `PageSkipRegistryTest` | 9 | 0 | 3 |
+  | `ProjectionTruncateRaceConformanceTest` | 1 | 0 | 1 |
+  | `RevisionStateInvalidationTest` | 2 | 0 | 2 |
+  | `TruncatedHistoryQueryConformanceTest` | 6 | 0 | 5 |
+  | `TruncatedHistoryQueryPropertyTest` | 1 | 0 | 1 |
+
 - Siblings:
   - The fence covers readers, not what a process keeps after its readers are closed. That is a fault
     of its own with six places:
