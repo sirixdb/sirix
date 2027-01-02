@@ -494,32 +494,16 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 
 ## What changes a stored byte against main
 
-Against `main` at `622ca44054`. 1.0 has one format: no reader for earlier bytes, no migration. Sizes of the joined format are in [its own document](FORMAT_INTEGRATION.md#bytes).
-
-**From the joined page format (#1740)**
-
-| What | Requirement | Bytes |
-|---|---|---|
-| Leaves of HOT indexes: key and value sections instead of a slot directory | FMT-210, FMT-211, FMT-233 to FMT-236 | fewer |
-| Change log: columns, flag blocks, integer lanes; slab format 5 | FMT-237 to FMT-239 | fewer |
-| Projection columns: integer forms | FMT-240 | fewer |
-| Temporal aggregates: narrow columns, slot keys, part chunks; format 6 | FMT-601 to FMT-605 | fewer |
-| Node history: a page kind of its own, with joined lists | FMT-241 to FMT-244 | fewer |
-| Child references: a compact block instead of fixed width | FMT-228 to FMT-230 | fewer |
-| Checksums for the children of HOT nodes, older fragments and overflow pages | FMT-249 | more: 8 per HOT child and, once for each stored page, 8 per older fragment |
-| Routable key bound: positions count from the leading bit; keys for the empty name and for names with U+0000 | FMT-305 | 0 per node, fewer nodes for long keys |
-| Counts of paths and names: variable length instead of four bytes | FMT-502 | 0 to 3 fewer each |
-| The entry of a removed name stays while the next key is in use | FMT-503 | 4 and the name, only for colliding names |
-| Revision root and name page without retired slots and counters | FMT-224 | 27 and 4 fewer, and one record page per store |
-| Settings name formats, not Java classes or places | CONF-113 | fewer |
-| A checksum at the end of settings files and index catalogues; a version in a catalogue | CONF-114, CONF-115 | 30 per file, 12 per catalogue |
+Against `main` at `c4f6733d7`, which has the 1.0 format of #1740. 1.0 has one format: no reader for earlier bytes, no migration. A store that `main` wrote since then is therefore refused where a
+row below says so, and has to be loaded again. Sizes of the joined format are in [its own document](FORMAT_INTEGRATION.md#bytes).
 
 **From the storage base**
 
 | What | Requirement | Bytes |
 |---|---|---|
+| The checksums of older fragments stand once in the page that follows them, behind its envelope (flag `0x40`), and no longer in every parent that names them. Hash form 1 of a reference block gives way to form 3 and is refused | FMT-201, FMT-228 to FMT-230, FMT-249 | [fewer](FRAGMENT_CHECKSUMS.md): at most 12 per older fragment in a parent, not 20 |
 | The value page in slot 15 of the revision root: symbol tables and whole values of projections leave the name page; the first NAME index gets a lower number | FMT-274 to FMT-277 | [its counts](VALUE_PAGE.md) |
-| A reference to an overflow page: CRC32C in four bytes and frame numbers of a shared width, hash form 4 | FMT-249 | fewer than in #1740 alone |
+| A reference to an overflow page: CRC32C in four bytes and frame numbers of a shared width, hash form 4 | FMT-249 | fewer: 4 per reference, not 8, and narrower frame numbers; the former form is refused |
 | A value that has no exact form is refused. JSON stored `?` for half a surrogate pair | TXN-921 | 0 |
 
 **From the branches joined here**
@@ -533,12 +517,22 @@ Against `main` at `622ca44054`. 1.0 has one format: no reader for earlier bytes,
 | Projections over XML: a number whose text is not its plain form sets flag `0x02`, a text that only Java takes for a number has no value, and a record inside a record has a row | FMT-312, TXN-916 | 0 in the form; a row for each inner record |
 
 **The same format, but other pages or records for the same call.** They need no reader of their own, yet a comparison of two stores byte for byte finds them: a commit stores no index page that did
-not change (TXN-313, already in `main`) and a flush writes fewer pages twice (TXN-314); the links of a vector index keep every vector reachable (VER-501); the path statistics of an XML resource follow moves and renames (JAPI-321); a moved
+not change (TXN-313, in `main`) and here a flush writes fewer pages twice (TXN-314); the links of a vector index keep every vector reachable (VER-501); the path statistics of an XML resource follow moves and renames (JAPI-321); a moved
 text leaves the indexes at its old place (JAPI-316); a bulk import with 512 or more field names stores the counts of names and paths that an ordinary load stores (FMT-502), and its change file names the document (FMT-218); a flushed bulk load with FSST text stores the long values that `main` loses (case 17);
 an object whose neighbour lost a member no longer gives the name the flag of a repeated one (TXN-915); the counts of descendants, hashes and links are right after a flush that could not write a page (TXN-314); an XML import stores what the document type says (JAPI-310 and its neighbours, #1744 in `main` has the first part).
 
 **Files that are not part of a committed revision.** While a store or load runs, its resources lie under `$create-…`, and the first of them holds `.sirix-create-publish` while several are published
 (TXN-407). Both are gone afterwards, and the next opening of the database resolves what a crash leaves. The exported form of a history (FMT-701) is new, and `nameRepeated` is a member of its `path` lines; an export is a file and no store.
+
+### Which cases of the loss search change what is written
+
+No case changes the form of a stored byte. By what was wrong before, the 26 cases of [the search](../LOSS-SEARCH.md) are:
+
+| | Cases |
+|---|---|
+| **Something wrong was stored, or a value was lost; now other bytes are written** | 1 (message of a commit), 2, 9 and 17 (texts and long values), 4, 6, 19 and 21 (rows and entries of an index), 8 (hash and change file after a rename), 10 (change file), 12 (count of a name), 14 (mark of a repeated name), 15 (descendants, hash and links of a record), 23 (path classes of attributes and their index entries), 25 (definition of an index that does not exist) |
+| **A change or a commit failed, with an error; now it is stored.** Nothing wrong was stored | 3, 7, 13, 16, 18, 20, 22 and the rename of the outer element in 21 |
+| **Only answers were wrong or failed** | 5, 11, 24, 26; also the reads inside an import in 22 |
 
 ## Two changes of stored bytes
 
