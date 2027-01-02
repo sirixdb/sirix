@@ -6242,55 +6242,6 @@ justification = """The programs differ for a list without an item. ItemListImpl.
 method goes on as it does when the list is not asked."""
 
 [[mutant]]
-class = "io.sirix.page.row.RowRecord"
-method = "textAsString"
-descriptor = "(Ljava/nio/charset/Charset;)Ljava/lang/String;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [11]
-description = "changed conditional boundary"
-kind = "killed-out-of-lane"
-checked_at = "f6e9c5a27c89f0ac565875a74fdcdfd30a98e919"
-test = "io.sirix.page.RowReadAllocationBudgetTest#anEmptyTextBetweenLongOnesTakesNoBuffer"
-justification = """The text is the same. With the mutant every empty text takes a new short buffer, and the next long one
-a new long buffer: 248 bytes for each empty text, where the string alone takes 24. The allocation test, which runs in a
-process of its own outside the PIT lane, fails on it (evidence below)."""
-
-[mutant.evidence]
-patch = '''
---- a/bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java
-+++ b/bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java
-@@ -467,7 +467,7 @@
-   /** The text of the record, whose bytes are read as characters of {@code charset}. */
-   public String textAsString(final Charset charset) {
-     int length = copyText(textBytes);
--    if (length < 0) {
-+    if (length <= 0) {
-       // The next power of two, so that texts that become longer one by one do not need an array each.
-       textBytes = new byte[Math.max(SHORT_TEXT, Integer.highestOneBit(-2 - length) << 1)];
-       length = copyText(textBytes);
-'''
-command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.RowReadAllocationBudgetTest"]
-baseline_exit = 0
-injected_exit = 1
-failure = '''
-9 tests completed, 1 failed
-
-FAILURE: Build failed with an exception.
-
-* What went wrong:
-Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
-> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:zeroAllocationBudgetTest run>
-
-* Try:
-> Run with --scan to get full insights from a Build Scan (powered by Develocity).
-
-BUILD FAILED in 21s'''
-
-[[mutant.evidence.sources]]
-path = "bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java"
-sha256 = "d145e25f4d418def1621b617194884b8055561a731e0e1863ff261437dafec21"
-
-[[mutant]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
 method = "anyFieldHoldsNonArrayValues"
 descriptor = "([Ljava/lang/String;Ljava/util/Set;Lio/brackit/query/compiler/optimizer/PredicateNode;)Z"
@@ -6322,3 +6273,29 @@ The original and mutant both return null after exactly one decline, or propagate
 exception from the call. The extra stack operations introduce no page operations or allocation;
 all application work, persisted state and answers are identical. The direct SPI refusal regression
 checks the counter as well as the null result."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "copyText"
+descriptor = "(IJJI[B)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "7dcb59c0c7563dd044802f3b27e4d316c94bbfa6"
+justification = """The two differ for an array of exactly TimestampText.MAX_LENGTH bytes. The mutant asks then for the length of the
+class, which is MAX_LENGTH at most, so the array is never too short and the same bytes are written. The mutant reads one
+more constant, no page and no memory of its own."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecord"
+method = "timeAsString"
+descriptor = "(I)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [16]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "7dcb59c0c7563dd044802f3b27e4d316c94bbfa6"
+justification = """The two differ for a buffer of exactly TimestampText.MAX_LENGTH bytes. A cursor begins with an empty buffer and
+replaces it by one of SHORT_TEXT bytes or more, here and in textAsString, and SHORT_TEXT is larger than MAX_LENGTH. So no
+buffer has that length, and both programs run the same instructions."""
