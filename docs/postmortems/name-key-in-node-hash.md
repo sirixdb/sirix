@@ -30,7 +30,7 @@ the same code differ by about 2 percent, some of these loads by more.
 | Work | Before | After |
 | --- | --- | --- |
 | load of a JSON document with hashes | 184.5 | 184.8 |
-| load of an XML document with hashes | 201.4 | 208.3 |
+| load of an XML document with hashes | 207.0 | 207.9 |
 | change and commit of one JSON record | 36.5 | 36.6 |
 | change and commit of one XML record | 14.5 | 14.7 |
 | inserts of single records | 190.3 | 187.5 |
