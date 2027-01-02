@@ -70,6 +70,7 @@ import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.path.xml.XmlPCRCollector;
 import io.sirix.index.projection.GlobalValueDictionary;
+import io.sirix.index.projection.ProjectionIndexFences;
 import io.sirix.index.projection.ProjectionIndexHOTStorage;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
@@ -109,7 +110,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
-import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -1210,11 +1210,12 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     }
     servedProjections++;
     final List<String> columns = index.paths().subList(1, index.paths().size());
-    final SortedMap<Long, String> found = new TreeMap<>();
-    for (int group = 1; group <= metadata.rowGroupCount(); group++) {
+    final Map<Long, String> found = new LinkedHashMap<>();
+    // A group that was split or emptied leaves its number behind, so the numbers in use are asked for.
+    for (final int group : ProjectionIndexFences.readPhysicalOrder(reader, index.id(), metadata.rowGroupCount())) {
       final byte[] stored = ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(reader, index.id(), group);
       if (stored == null) {
-        continue;
+        throw new Wrong(what + ": row group " + group + " of " + metadata.rowGroupCount() + " cannot be read");
       }
       final ProjectionIndexRowGroupPage page = ProjectionIndexRowGroupPage.deserialize(stored);
       for (int row = 0; row < page.getRowCount(); row++) {
@@ -1259,6 +1260,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       }
       throw new Wrong(what + ": " + found.size() + " rows for " + rows.size() + " records, missing "
           + Model.brief(missing));
+    }
+    if (!List.copyOf(found.keySet()).equals(List.copyOf(rows.keySet()))) {
+      throw new Wrong(what + ": the rows are not in the order of the records: " + Model.brief(found.keySet()));
     }
   }
 
