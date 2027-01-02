@@ -1701,8 +1701,8 @@ versioning types with windows of 1, 2, 3 and 8, with reverts, truncates, rollbac
 numbers as texts, decimals, each once with values that differ and once with three that repeat, and a text that is now and then too long for its page. Scans compare each of them.
 
 Nothing chooses a form for these stores. At the end `StoredForms`, the scanner of the corpus, reads the stored bytes, and the test fails unless the store has slotted
-pages, row pages, a shape table, overflow texts and all nine forms of a text column. A store whose records have order labels has no rows (FMT-265), and
-the test asks it only for the rest. `-Dsirix.history.seed=N` gives other histories.
+pages, row pages, a shape table, overflow texts and all nine forms of a text column. A store whose records have order labels has
+all of them too, since a row page holds labels (FMT-262). `-Dsirix.history.seed=N` gives other histories.
 
 ### The last proof, with the storage base and its account of large values
 

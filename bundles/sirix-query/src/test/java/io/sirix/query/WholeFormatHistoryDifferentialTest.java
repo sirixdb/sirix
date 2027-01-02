@@ -110,12 +110,10 @@ final class WholeFormatHistoryDifferentialTest {
   private static final String LARGE_NOTE = "note" + LONGER.repeat(1_200);
   /** What every history has to have stored, whatever its versioning. */
   private static final Set<String> FORMS = Set.of("PageKind.KEYVALUELEAFPAGE", "PageKind.OVERFLOWPAGE",
-      "PageKind.HOT_LEAF_PAGE", "PageKind.HOT_INDIRECT_PAGE", "PageKind.NODE_HISTORY_PAGE");
-  /** What each one has beside it whose records have no order labels. */
-  private static final Set<String> FORMS_OF_ROWS = Set.of("PageKind.ROW_PAGE", "PageKind.SHAPE_TABLE_PAGE",
-      "ValueClass.OVERFLOW_TEXT", "row-text:letters", "row-text:letters-in-dictionary", "row-text:numbers",
-      "row-text:numbers-in-dictionary", "row-text:decimals", "row-text:decimals-in-dictionary", "row-text:divisor",
-      "row-text:own", "row-text:dictionary");
+      "PageKind.HOT_LEAF_PAGE", "PageKind.HOT_INDIRECT_PAGE", "PageKind.NODE_HISTORY_PAGE", "PageKind.ROW_PAGE",
+      "PageKind.SHAPE_TABLE_PAGE", "ValueClass.OVERFLOW_TEXT", "row-text:letters", "row-text:letters-in-dictionary",
+      "row-text:numbers", "row-text:numbers-in-dictionary", "row-text:decimals", "row-text:decimals-in-dictionary",
+      "row-text:divisor", "row-text:own", "row-text:dictionary");
 
   @TempDir
   File directory;
@@ -222,9 +220,6 @@ final class WholeFormatHistoryDifferentialTest {
         history.stream().anyMatch(state -> state.records.values().stream().anyMatch(rec -> rec.more[AREA] != null)),
         "a history without a changed name proves nothing about names");
     final Set<String> missing = new TreeSet<>(FORMS);
-    if (!orders) {
-      missing.addAll(FORMS_OF_ROWS); // a row has no place for the order label of a record (FMT-265)
-    }
     if (dictionaries) {
       missing.add("PageKind.VALUE_PAGE");
     }
