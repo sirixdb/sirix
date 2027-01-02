@@ -16,6 +16,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageLayout;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
@@ -85,6 +86,46 @@ final class RecordPageGuardOwnershipTest {
       assertEquals(1, page.getGuardCount());
     }
     assertEquals(0, page.getGuardCount());
+  }
+
+  @Test
+  @Verifies("MEM-108")
+  @DisplayName("a reader goes on to the next path summary page after its last one was evicted and loaded by another reader")
+  void aPathSummaryPageLeftBehindMayBeEvictedAndLoadedAgain() {
+    addMorePathsThanAPageHolds();
+    final long onSecondPage = PageLayout.SLOT_COUNT + 1;
+    try (StorageEngineReader reader = session.beginStorageEngineReader(); StorageEngineReader other =
+        session.beginStorageEngineReader()) {
+      assertNotNull(reader.getRecord(1, IndexType.PATH_SUMMARY, 0));
+      final KeyValueLeafPage left = ((NodeStorageEngineReader) reader).getCurrentPage();
+      assertNotNull(left, "the page that was read last is held");
+      assertNotNull(reader.getRecord(ON_FIRST_PAGE, IndexType.DOCUMENT, 0));
+      assertEquals(0, left.getGuardCount(), "the reader has gone on to another page");
+
+      Databases.getGlobalBufferManager().getRecordPageCache().clear();
+      assertTrue(left.isClosed(), "nobody held the page");
+      assertNotNull(other.getRecord(1, IndexType.PATH_SUMMARY, 0), "another reader loads the page again");
+
+      final DataRecord path = reader.getRecord(onSecondPage, IndexType.PATH_SUMMARY, 0);
+      assertNotNull(path);
+      assertEquals(onSecondPage, path.getNodeKey());
+      assertEquals(1, reader.getRecord(1, IndexType.PATH_SUMMARY, 0).getNodeKey(), "and the first page again");
+    }
+    assertEquals(0, guards());
+  }
+
+  private void addMorePathsThanAPageHolds() {
+    final StringBuilder json = new StringBuilder("{");
+    for (int field = 0; field <= PageLayout.SLOT_COUNT; field++) {
+      json.append(field == 0
+          ? "\"f"
+          : ",\"f").append(field).append("\":0");
+    }
+    try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+      assertTrue(wtx.moveToFirstChild());
+      wtx.insertSubtreeAsLastChild(JsonShredder.createStringReader(json.append('}').toString()));
+      wtx.commit();
+    }
   }
 
   @Test
