@@ -282,7 +282,16 @@ public final class LossSearch {
     Database<?> database = database(plan, store);
     String counts = null;
     Readers readers = null;
+    final Copies copies = Copies.RATE > 0 && !Scenario.APART && plan.storage != StorageType.IN_MEMORY
+        ? new Copies(store, plan.resources)
+        : null;
     try {
+      if (copies != null) {
+        // A backup copies these first and waits after each, so that the others change before their turn.
+        for (int i = 0; i < 3; i++) {
+          database.createResource(plan.settings("a" + i, store.resolve("db")));
+        }
+      }
       for (int i = 0; i < plan.resources; i++) {
         final String name = "r" + i;
         database.createResource(plan.settings(name, store.resolve("db")));
@@ -306,11 +315,21 @@ public final class LossSearch {
         if (readers != null) {
           readers.publish();
         }
+        if (copies != null && readers == null && random.nextInt(Copies.RATE) == 0) {
+          Story.trace("backup");
+          stories.forEach(Story::close);
+          copies.start(random);
+          for (final Story<?, ?> story : stories) {
+            story.copies = copies;
+            story.open(database);
+          }
+          continue;
+        }
         if (random.nextInt(150) == 0 && readers == null && plan.storage != StorageType.IN_MEMORY) {
           Story.trace("reopen the database");
           stories.forEach(Story::close);
           database.close();
-          if (random.nextBoolean()) {
+          if (random.nextBoolean() && (copies == null || !copies.running())) {
             clearCaches();
           }
           database = database(plan, store);
@@ -347,6 +366,15 @@ public final class LossSearch {
       if (readers != null && !done) {
         readers.abandon();
       }
+      if (copies != null) {
+        try {
+          copies.await();
+        } catch (final RuntimeException e) {
+          if (done) {
+            throw e;
+          }
+        }
+      }
       for (final Story<?, ?> story : stories) {
         try {
           story.close();
@@ -358,6 +386,9 @@ public final class LossSearch {
         story.finish();
       }
       database.close();
+    }
+    if (copies != null) {
+      counts += checked(plan, copies.restored());
     }
     if (plan.storage == StorageType.IN_MEMORY) {
       delete(store);
@@ -484,6 +515,26 @@ public final class LossSearch {
     }
     delete(store);
     return counts + "states=" + states;
+  }
+
+  /** Backups that were made beside the writers: each holds the history up to its start; in the last a writer goes on. */
+  private static String checked(final Scenario plan, final List<Path> copies) throws IOException {
+    final StringBuilder counts = new StringBuilder(" copies=" + copies.size());
+    for (final Path copy : copies) {
+      try {
+        counts.append(' ').append(verify(plan, copy));
+        if (copy.equals(copies.getLast())) {
+          clearCaches();
+          counts.append(' ').append(live(plan, copy)).append(' ');
+          clearCaches();
+          settle(plan, copy, counts);
+        }
+      } catch (final RuntimeException | Error e) {
+        throw new IllegalStateException("in " + copy.getFileName() + ", made beside the writers", e);
+      }
+      delete(copy);
+    }
+    return counts.toString();
   }
 
   /** What a backup and an export make of a finished store: the same history, in which a writer goes on. */

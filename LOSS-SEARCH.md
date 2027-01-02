@@ -45,6 +45,7 @@ another process compares every revision with the model. Product code is not chan
 | 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, repaired | the companion stays there too; storing as one step does not exist there |
 | 31 | A backup that starts right after the database was opened fails now and then with "Revision ... was removed ... while it was copied", if a resource has a hidden companion for temporal aggregates | yes, since a backup copies without holding its resources (30 December); repaired | no: the companion is locked there during the copy |
 | 32 | An index stores a wrong number: a column of whole numbers over XML holds 9007199254740992 for the text `9007199254740993`, and says that this is the text. The document is right | yes, since XML projections came with the joined branch; repaired | no: it has no such rule |
+| 33 | A power loss during a restore leaves a directory that counts as a database and cannot be opened | yes; open | yes, and there the settings are not even the last file |
 
 ## Which cases still fail
 
@@ -636,6 +637,23 @@ print the wrong number, and indexes written until then would keep it. The model 
 Repaired: both questions are asked of the digits while they are read, without another pass or object. Such a cell has no value now, as the rule says; the layout is
 unchanged ([write-up](docs/postmortems/limit-asked-of-the-rounded-number.md)).
 
+### 33. An interrupted restore passes for a database
+
+Found on 2 January by the search over whole resources, in 2 of some 60 histories with 40 power losses each.
+
+Smallest example (`UnfinishedRestoreTest`): restore a backup, and lose the power after `dbsetting.obj` was made in the target and before its contents
+were forced.
+
+Specified is that the target of an unfinished restore does not pass for a database, and that the settings enter it last, once everything
+else is durable (TXN-614, clause 7).
+
+Found: `Databases.existsDatabase` says yes, and opening it fails with "the file does not end with a last member 'checksum'".
+
+Why: a backup writes the settings into a file of another name and renames it. A restore copies them to their final place, where the name is
+there before the contents.
+
+What is lost: nothing. The backup is whole, and the target is refused before anything of it is read.
+
 ## Seen, and not a fault by the specification
 
 - An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
@@ -859,6 +877,9 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
   nothing (TXN-405, TXN-407). The model of the power loss now moves a directory with all that is in it. One state in
   three lies right after a call returned. Between the calls the database is backed up and the backup restored: both are complete
   once the calls returned, and what a power loss leaves of them is refused or complete (TXN-614). With the barriers on directories taken out, each of three histories failed within 40 states.
+- `-Dloss.copies=N`: one of N steps starts a backup, and the writers go on while it copies: with commits, reverts, truncations and new
+  indexes. The copy is slowed down after each file. Every backup is restored and compared in full with what was committed at its start,
+  and in the last one a writer goes on. With a backup that reads the head of the file late, each of five histories fails.
 - In every JSON history, one step in ten tries to give a node the key that a node of a committed revision has or had. The call has to
   be refused, and cursor, keys and revision stay as they were (case 27).
 - `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is

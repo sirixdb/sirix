@@ -22,6 +22,7 @@ import io.sirix.api.WritePrecondition;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -33,6 +34,7 @@ import io.sirix.losssearch.Model.Node;
 import io.sirix.losssearch.Model.Out;
 import io.sirix.losssearch.Model.Rec;
 import io.sirix.losssearch.Model.Revision;
+import org.jspecify.annotations.Nullable;
 
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
@@ -73,6 +75,8 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
   private Database<?> database;
   private final Map<IndexType, Integer> given = new EnumMap<>(IndexType.class);
   private final List<R> held = new ArrayList<>();
+  /** The backups beside this writer, or null. */
+  @Nullable Copies copies;
   long commits;
   long edits;
   long readings;
@@ -478,9 +482,27 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     held.clear();
     w.awaitPendingAsyncCommit();
     w.rollback();
+    final boolean copying = copies != null && copies.running();
     try {
-      out.truncating(to);
-      w.truncateTo(to);
+      if (copying) {
+        // TXN-404, TXN-614: a revision that a backup copies stays. The model is told once it is known.
+        try {
+          w.truncateTo(to);
+        } catch (final SirixRevisionInUseException refused) {
+          trace("refused");
+          w.close();
+          write();
+          model.restore(model.head());
+          refresh();
+          dirty = false;
+          reverted = false;
+          return;
+        }
+        out.truncating(to);
+      } else {
+        out.truncating(to);
+        w.truncateTo(to);
+      }
       out.truncated(to);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
