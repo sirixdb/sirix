@@ -74,7 +74,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * FMT-248: a page that cannot be read is an error that names it, never an absent value or a read
@@ -316,9 +315,9 @@ final class NamedUnreadablePageTest {
     doThrow(unreadable).when(nameWriter).indexNodeKey(any(), anyLong());
     final HOTIndexWriter<CASValue> valueWriter = mock(HOTIndexWriter.class);
     doThrow(unreadable).when(valueWriter).indexNodeKey(any(), anyLong());
-    final ObjectNamedStringNode node = mock(ObjectNamedStringNode.class);
-    when(node.getNodeKey()).thenReturn(7L);
-    when(node.getRawValue()).thenReturn("x".getBytes(StandardCharsets.UTF_8));
+    // No mock: it would make every node of this process allocate for each call, and a later test counts that.
+    final ObjectNamedStringNode node = new ObjectNamedStringNode(7, 1, -1, -1, 0, 1, -1, 1, 0,
+        "x".getBytes(StandardCharsets.UTF_8), null, (byte[]) null);
 
     final PathSummaryReader summary = mock(PathSummaryReader.class);
     final PathIndexBuilder paths = new PathIndexBuilder(pathWriter, summary, Set.of());
