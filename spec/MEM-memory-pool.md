@@ -113,7 +113,7 @@ from slot pressure anew.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** new transfer path in `FrameSlotAllocator`; [VirtualMemory.java](../bundles/sirix-core/src/main/java/io/sirix/cache/VirtualMemory.java)
-- **Verified by:** `HOTLeafGuardRetireRaceTest`: a second guard and a retirement fall into the release of the first guard. `FrameReleaseProtocolTest` (fake): call order per batch is claim → all versions odd → one OS call per contiguous granule-aligned run → versions even → refund; each version is strictly greater after the transfer; a run never covers an unclaimed slot. `GranuleAlignmentTest`: with *P* = 16 KiB and 64 KiB (fake), a 4 KiB slot is returned only when all slots of its page are claimed, otherwise it goes back to the recycled set charged. *Existing, rerun:* `HOTLeafUseAfterCloseTest`, the poison-on-release suites and `HOTStructuralPropertyTest` (eviction + poisoning) with a test-only switch that returns every slot to the OS on every release (the worst case); `OptimisticReaderReleaseStressTest`: readers spin `readStamp`/read/`validateStamp` on slots being released, re-charged and reissued on real memory; no fault, no validated read of bytes other than the owner's.
+- **Verified by:** `HOTLeafGuardRetireRaceTest`: a second guard and a retirement fall into the release of the first guard. `FrameReleaseProtocolTest` (fake): call order per batch is claim → all versions odd → one OS call per contiguous granule-aligned run → versions even → refund; each version is strictly greater after the transfer; a run never covers an unclaimed slot. `GranuleAlignmentTest`: with *P* = 16 KiB and 64 KiB (fake), a 4 KiB slot is returned only when all slots of its page are claimed, otherwise it goes back to the recycled set charged. *Existing, rerun:* `HOTLeafUseAfterCloseTest`, the poison-on-release suites and `HOTStructuralPropertyTest` (eviction + poisoning) with a test-only switch that returns every slot to the OS on every release (the worst case); `OptimisticReaderReleaseStressTest`: readers spin `readStamp`/read/`validateStamp` on slots being released, re-charged and reissued on real memory; no fault, no validated read of bytes other than the owner's. `RecordPageGuardOwnershipTest` (`aPathSummaryPageOfAWriterIsNoReadersPage`, `aWriterLeavesThePathSummaryPagesOfReadersAlone`, `aPathIsThereWhileAWriterLoadsItsPage`): the last paragraph.
 - **Evidence class:** doc-only
 - **Gap/note:** vmcache §3 is the precedent: a reader of a released page reads zeros and its version check fails.
 
@@ -127,6 +127,12 @@ recycled set, still charged. The slot's address MUST stay readable and writable 
 lifetime: slot memory MUST NOT be unmapped, decommitted (`MEM_DECOMMIT`) or offered
 (`OfferVirtualMemory`) while the allocator lives. Readers MUST NOT rely on released contents being
 zero or being stale; both occur.
+
+A page in memory that the reference of a stored record page names MUST be one that a page cache has
+admitted. A page that a transaction has loaded for itself, as a write transaction does with the pages
+of the path summary, MUST NOT be named there, and such a transaction MUST NOT read or retire the page
+that is. So no transaction takes away a page that another one is loading or reading, and no read
+answers that a stored record does not exist because its page went at that moment.
 
 ### MEM-105 — Re-charge before minting
 

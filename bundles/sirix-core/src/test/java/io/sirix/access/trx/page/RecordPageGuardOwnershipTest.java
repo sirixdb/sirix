@@ -25,9 +25,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -142,6 +148,81 @@ final class RecordPageGuardOwnershipTest {
     }
     assertEquals(0, page.getGuardCount());
     assertTrue(page.isClosed(), "no cache owns the page, so nobody else would free it");
+  }
+
+  @Test
+  @Verifies("MEM-104")
+  @DisplayName("no reader gets the path summary page that a writer has loaded for itself")
+  void aPathSummaryPageOfAWriterIsNoReadersPage() {
+    addMorePathsThanAPageHolds();
+    Databases.clearGlobalCaches();
+    try (JsonNodeTrx wtx = session.beginNodeTrx(); StorageEngineReader reader = session.beginStorageEngineReader()) {
+      final NodeStorageEngineReader writers = readerOf(wtx.getStorageEngineWriter());
+      assertNotNull(writers.getRecord(1, IndexType.PATH_SUMMARY, 0));
+      final KeyValueLeafPage ofWriter = writers.getCurrentPage();
+      assertNotNull(reader.getRecord(1, IndexType.PATH_SUMMARY, 0));
+      assertNotSame(ofWriter, ((NodeStorageEngineReader) reader).getCurrentPage());
+    }
+    assertEquals(0, guards());
+  }
+
+  @Test
+  @Verifies("MEM-104")
+  @DisplayName("a writer that reads the path summary leaves the pages of the readers to the cache")
+  void aWriterLeavesThePathSummaryPagesOfReadersAlone() {
+    addMorePathsThanAPageHolds();
+    Databases.clearGlobalCaches();
+    try (JsonNodeTrx wtx = session.beginNodeTrx(); StorageEngineReader reader = session.beginStorageEngineReader()) {
+      assertNotNull(reader.getRecord(1, IndexType.PATH_SUMMARY, 0));
+      final KeyValueLeafPage ofReaders = ((NodeStorageEngineReader) reader).getCurrentPage();
+      assertNotNull(reader.getRecord(ON_FIRST_PAGE, IndexType.DOCUMENT, 0));
+      assertEquals(0, ofReaders.getGuardCount(), "the reader has gone on to another page");
+
+      final NodeStorageEngineReader writers = readerOf(wtx.getStorageEngineWriter());
+      assertNotNull(writers.getRecord(1, IndexType.PATH_SUMMARY, 0));
+      assertEquals(1, writers.getCurrentPage().getGuardCount(), "what the writer reads is held");
+      assertNotNull(writers.getRecord(PageLayout.SLOT_COUNT + 1, IndexType.PATH_SUMMARY, 0));
+      assertFalse(ofReaders.isClosed(), "the page is the cache's");
+      assertNotNull(reader.getRecord(1, IndexType.PATH_SUMMARY, 0));
+      assertSame(ofReaders, ((NodeStorageEngineReader) reader).getCurrentPage());
+    }
+    assertEquals(0, guards());
+  }
+
+  @Test
+  @Verifies("MEM-104")
+  @DisplayName("a path is there for a reader that loads its page while a writer loads the same page for itself")
+  void aPathIsThereWhileAWriterLoadsItsPage() throws InterruptedException {
+    addMorePathsThanAPageHolds();
+    final AtomicBoolean ended = new AtomicBoolean();
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+      final Thread other = Thread.ofPlatform().start(() -> {
+        try {
+          for (int load = 0; load < 3_000; load++) {
+            Databases.getGlobalBufferManager().getRecordPageCache().clear();
+            try (StorageEngineReader reader = session.beginStorageEngineReader()) {
+              assertNotNull(reader.getRecord(1, IndexType.PATH_SUMMARY, 0), "load " + load);
+            }
+          }
+        } catch (final Throwable e) {
+          failure.set(e);
+        } finally {
+          ended.set(true);
+        }
+      });
+      final NodeStorageEngineReader writers = readerOf(wtx.getStorageEngineWriter());
+      try {
+        while (!ended.get()) {
+          assertNotNull(writers.getRecord(1, IndexType.PATH_SUMMARY, 0));
+          assertNotNull(writers.getRecord(PageLayout.SLOT_COUNT + 1, IndexType.PATH_SUMMARY, 0));
+        }
+      } finally {
+        other.join();
+      }
+    }
+    assertNull(failure.get(), () -> "the reader failed: " + failure.get());
+    assertEquals(0, guards());
   }
 
   @Test

@@ -2903,11 +2903,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return null;
     }
 
-    // Add to cache
-    if (trxIntentLog == null) {
-      resourceBufferManager.getRecordPageCache().put(pageReferenceToRecordPage, loadedPage);
-    }
-
     if (!loadedPage.acquireGuard()) {
       throw new IllegalStateException("Cannot guard page " + loadedPage.getPageKey()
           + ": page is orphaned or closed (revision " + loadedPage.getRevision() + ")");
@@ -3735,12 +3730,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // A reader leaves its old page to the cache. It gave the guard back, so the page may be closed by now, and the
         // cache may hold another copy of it.
         if (trxIntentLog != null) {
-          // Write transaction: Bypassed PATH_SUMMARY pages should NOT be in cache
-          // But if bypass is disabled for testing, they might be cached
-          // Remove from cache before closing to prevent "closed page in cache" errors
-          pathSummaryRecordPage.pageReference.setPage(null);
-          // resourceBufferManager.getRecordPageCache().remove(pathSummaryRecordPage.pageReference);
-
+          // Its reference may name the page of the cache, which stays (MEM-104).
           if (!pathSummaryRecordPage.page.isClosed()) {
             if (DEBUG_PATH_SUMMARY) {
               LOGGER.debug("[PATH_SUMMARY-REPLACE]   -> Write trx: Closing bypassed page pageKey={}, revision={}",
@@ -3821,9 +3811,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         COMBINES.increment();
         FRAGMENTS_LOADED.add(result.pages().size());
       }
-      pageReferenceToRecordPage.setPage(completePage);
       assert !completePage.isClosed();
 
+      // Not hooked into the reference here: until a cache has admitted it, the page is the caller's alone (MEM-104). A
+      // thread that found it there would retire it before the caller holds it.
       return completePage;
     } finally {
       // Release guards on all fragments after combining
@@ -4077,28 +4068,28 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   @Nullable
   private Page getInMemoryPageInstance(IndexLogKey indexLogKey, PageReference pageReferenceToRecordPage) {
-    Page page = pageReferenceToRecordPage.getPage();
+    if (trxIntentLog != null && indexLogKey.getIndexType() == IndexType.PATH_SUMMARY) {
+      // A write transaction reads these pages for itself, and a page that a reference names is the cache's (MEM-104).
+      return null;
+    }
+    final Page page = pageReferenceToRecordPage.getPage();
 
     if (page != null) {
-      // Don't cache PATH_SUMMARY pages from write transactions (bypassed pages)
-      // Reason: Different revisions share same PageReference → cache collisions
-      if (trxIntentLog == null || indexLogKey.getIndexType() != IndexType.PATH_SUMMARY) {
-        var kvLeafPage = ((KeyValueLeafPage) page);
-        if (DEBUG_PATH_SUMMARY && indexLogKey.getIndexType() == IndexType.PATH_SUMMARY) {
-          LOGGER.debug("[PATH_SUMMARY-SWIZZLED] Found swizzled page: pageKey={}, revision={}", kvLeafPage.getPageKey(),
-              kvLeafPage.getRevision());
-        }
-
-        // tryAcquireGuard is atomic with close(): split acquire + isClosed
-        // races under severe-pressure eviction.
-        // Before the previous guard is given back, so that one exchange does for both.
-        if (!kvLeafPage.tryAcquireGuard()) {
-          closeCurrentPageGuard();
-          pageReferenceToRecordPage.setPage(null);
-          return null;
-        }
-        holdPageGuard(kvLeafPage);
+      var kvLeafPage = ((KeyValueLeafPage) page);
+      if (DEBUG_PATH_SUMMARY && indexLogKey.getIndexType() == IndexType.PATH_SUMMARY) {
+        LOGGER.debug("[PATH_SUMMARY-SWIZZLED] Found swizzled page: pageKey={}, revision={}", kvLeafPage.getPageKey(),
+            kvLeafPage.getRevision());
       }
+
+      // tryAcquireGuard is atomic with close(): split acquire + isClosed
+      // races under severe-pressure eviction.
+      // Before the previous guard is given back, so that one exchange does for both.
+      if (!kvLeafPage.tryAcquireGuard()) {
+        closeCurrentPageGuard();
+        pageReferenceToRecordPage.setPage(null);
+        return null;
+      }
+      holdPageGuard(kvLeafPage);
       return page;
     }
 
