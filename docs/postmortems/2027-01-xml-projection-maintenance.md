@@ -32,3 +32,9 @@ bug with a repair of its own; the rule is
 - Symptom: creating the index failed when the document had no record.
 - Root cause: the builder took an unknown record path for a wrong declaration, as it is for JSON.
 - Regression test: `NO_RECORD_YET`.
+
+## Records inside records
+
+- Symptom: the creation failed, or the inner row was missing after a move.
+- Root cause: a JSON record set does not nest, so the listener stopped at the outermost record, and fields were found by their class alone.
+- Regression test: `NESTED_RECORDS`, `NEST_A_RECORD`.
