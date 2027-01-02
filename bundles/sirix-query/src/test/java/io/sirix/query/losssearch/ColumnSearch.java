@@ -3,6 +3,9 @@
  */
 package io.sirix.query.losssearch;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonStreamParser;
 import io.brackit.query.Query;
 import io.sirix.access.Databases;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -54,6 +57,7 @@ public final class ColumnSearch {
   private final Random random;
   private int queries;
   private int matches;
+  private int distinctQueries;
 
   private ColumnSearch(final SirixCompileChain chain, final SirixQueryContext context, final Random random) {
     this.chain = chain;
@@ -78,7 +82,8 @@ public final class ColumnSearch {
           }
         }
         System.out.println(
-            "OK columns histories=1 queries=" + search.queries + " matches=" + search.matches + " aggregateScans="
+            "OK columns histories=1 queries=" + search.queries + " matches=" + search.matches + " distinct="
+                + search.distinctQueries + " aggregateScans="
                 + SirixVectorizedExecutor.predicatedAggScanCount() + " groupPages="
                 + SirixVectorizedExecutor.regionGroupByPagesServed() + " groups="
                 + SirixVectorizedExecutor.groupAggServedCount() + " predicateScans="
@@ -102,7 +107,9 @@ public final class ColumnSearch {
       final int revision = 1 + random.nextInt(newest);
       final List<Map<String, Object>> records = records(session, revision);
       for (int k = 0; k < 5 && records != null && !records.isEmpty(); k++) {
-        query(records, "jn:doc('" + DATABASE + "','" + name + "'," + revision + ")[]");
+        final String source = "jn:doc('" + DATABASE + "','" + name + "'," + revision + ")[]";
+        query(records, source);
+        distinct(records, source);
       }
     }
   }
@@ -267,18 +274,59 @@ public final class ColumnSearch {
     matches += found.size();
   }
 
+  /** How many values a field has, and how many records each of them has. */
+  private void distinct(final List<Map<String, Object>> records, final String source) throws IOException {
+    final String field = FIELDS.get(random.nextInt(FIELDS.size()));
+    final Map<Object, Integer> expected = new HashMap<>();
+    for (final Map<String, Object> record : records) {
+      final Object value = record.get(field);
+      if (value == null || value == OTHER) {
+        return;
+      }
+      expected.merge(value, 1, Integer::sum);
+    }
+    distinctQueries++;
+    same("count(distinct-values(for $r in " + source + " return $r." + field + "))", String.valueOf(expected.size()));
+    final String query = "for $r in " + source + " let $g := $r." + field
+        + " group by $g return {\"value\":$g,\"records\":count($r)}";
+    final Map<Object, Integer> found = new HashMap<>();
+    final JsonStreamParser groups = new JsonStreamParser(answer(query));
+    while (groups.hasNext()) {
+      final JsonObject group = groups.next().getAsJsonObject();
+      final JsonPrimitive value = group.getAsJsonPrimitive("value");
+      final Object key;
+      if (value.isString()) {
+        key = value.getAsString();
+      } else if (value.isBoolean()) {
+        key = value.getAsBoolean();
+      } else {
+        key = value.getAsLong();
+      }
+      if (found.put(key, group.get("records").getAsInt()) != null) {
+        throw new IllegalStateException(query + "\n  two groups for " + brief(String.valueOf(key)));
+      }
+    }
+    if (!expected.equals(found)) {
+      throw new IllegalStateException(query + "\n  expected " + brief(expected.toString()) + "\n  found    "
+          + brief(found.toString()));
+    }
+  }
+
   private void same(final String query, final String expected) throws IOException {
+    final String found = answer(query);
+    if (!expected.equals(found.strip().replaceAll("\\s+", " "))) {
+      throw new IllegalStateException(query + "\n  expected " + brief(expected) + "\n  found    " + brief(found));
+    }
+  }
+
+  private String answer(final String query) throws IOException {
     queries++;
-    final String found;
     try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(); PrintStream out = new PrintStream(bytes)) {
       new Query(chain, query).serialize(context, out);
       out.flush();
-      found = bytes.toString(StandardCharsets.UTF_8);
+      return bytes.toString(StandardCharsets.UTF_8);
     } catch (final RuntimeException e) {
       throw new IllegalStateException(query, e);
-    }
-    if (!expected.equals(found.strip().replaceAll("\\s+", " "))) {
-      throw new IllegalStateException(query + "\n  expected " + brief(expected) + "\n  found    " + brief(found));
     }
   }
 
