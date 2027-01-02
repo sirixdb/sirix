@@ -73,7 +73,7 @@ public final class ForcedForms implements AutoCloseable {
         final byte[] all = image.toByteArray();
         byte[] stored = Arrays.copyOfRange(all, Math.toIntExact(start), all.length);
         if (others != shapes) {
-          stored = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, others);
+          stored = RowPageRoundTrip.encode(page, others);
         }
         stored = choice.image(page.getPageKey(), page.getRevision(), stored, others.table());
         image.writePosition(start);

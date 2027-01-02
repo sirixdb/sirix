@@ -112,10 +112,10 @@ final class RowCopyConformanceTest {
     final Path slottedPath = directory.resolve("slotted");
     final Path rowPath = directory.resolve("rows");
     try (final ForcedForms _ = ForcedForms.slotted()) {
-      RowCursorConformanceTest.write(slottedPath, VersioningType.FULL, 7, 3, HashType.ROLLING);
+      RowCursorConformanceTest.write(slottedPath, VersioningType.FULL, 7, 3, HashType.ROLLING, true);
     }
     try (final ForcedForms _ = ForcedForms.rows()) {
-      RowCursorConformanceTest.write(rowPath, VersioningType.FULL, 7, 3, HashType.ROLLING);
+      RowCursorConformanceTest.write(rowPath, VersioningType.FULL, 7, 3, HashType.ROLLING, true);
     }
     Databases.clearGlobalCaches();
     slottedDatabase = Databases.openJsonDatabase(slottedPath);

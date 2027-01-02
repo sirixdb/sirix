@@ -3,6 +3,7 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.node.DeweyIDEncoder;
 import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayOutputStream;
@@ -24,7 +25,7 @@ import java.util.Set;
  */
 @SuppressWarnings("ArrayRecordComponent")
 public record RowRecordFixture(int slot, int kind, long[] links, long children, long descendants, int name, int path,
-    int previous, int last, byte @Nullable [] value, Xml xml, long hash) {
+    int previous, int last, byte @Nullable [] value, Xml xml, long hash, int @Nullable [] label) {
 
   /** The rest of the name of a record of XML, and the node keys of the namespaces and attributes of an element. */
   public record Xml(int prefix, int uri, long[] namespaces, long[] attributes) {
@@ -33,7 +34,7 @@ public record RowRecordFixture(int slot, int kind, long[] links, long children, 
 
   public RowRecordFixture(final int slot, final int kind, final long[] links, final long children, final long descendants,
       final int name, final int path, final int previous, final int last, final byte @Nullable [] value) {
-    this(slot, kind, links, children, descendants, name, path, previous, last, value, Xml.NONE, 0);
+    this(slot, kind, links, children, descendants, name, path, previous, last, value, Xml.NONE, 0, null);
   }
 
   private static final Set<Integer> WITH_NAME = Set.of(48, 49, 50, 51, 52, 53);
@@ -47,14 +48,35 @@ public record RowRecordFixture(int slot, int kind, long[] links, long children, 
   }
 
   public RowRecordFixture withChildren(final long count) {
-    return new RowRecordFixture(slot, kind, links, count, descendants, name, path, previous, last, value, xml, hash);
+    return new RowRecordFixture(slot, kind, links, count, descendants, name, path, previous, last, value, xml, hash, label);
   }
 
   /** The record with a hash if its kind stores one (FMT-262, hashes). */
   public RowRecordFixture withHash(final long stored) {
     return WITH_HASH.contains(kind)
-        ? new RowRecordFixture(slot, kind, links, children, descendants, name, path, previous, last, value, xml, stored)
+        ? new RowRecordFixture(slot, kind, links, children, descendants, name, path, previous, last, value, xml, stored, label)
         : this;
+  }
+
+  /** The record with a label: its divisions without the first one of every DeweyID, which is implied. */
+  public RowRecordFixture withLabel(final int @Nullable... divisions) {
+    return new RowRecordFixture(slot, kind, links, children, descendants, name, path, previous, last, value, xml, hash, divisions);
+  }
+
+  /** The record as a resource without labels has it. */
+  public RowRecordFixture withoutLabel() {
+    return withLabel((int[]) null);
+  }
+
+  /** The bytes of the label as the slotted form has them, none for one without a division. */
+  public byte[] labelBytes() {
+    if (label == null) {
+      return new byte[0];
+    }
+    final int[] divisions = new int[label.length + 1];
+    divisions[0] = 1;
+    System.arraycopy(label, 0, divisions, 1, label.length);
+    return DeweyIDEncoder.encode(divisions);
   }
 
   /** A stored text that is not compressed. */

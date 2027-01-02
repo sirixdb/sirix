@@ -70,7 +70,7 @@ final class PackedLanePropertyTest {
     final KeyValueLeafPage slotted = RowPageFixture.page(0, 7, records);
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
-        RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+        RowPageRoundTrip.encode(slotted, shapes), shapes.table());
     final RowPage rows = page.rows();
     assertNotNull(rows);
     final RowRecord reader = new RowRecord();

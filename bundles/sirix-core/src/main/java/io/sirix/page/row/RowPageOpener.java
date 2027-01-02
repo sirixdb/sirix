@@ -73,6 +73,10 @@ public final class RowPageOpener {
   private int valuesAt;
   private int runsAt;
   private int hashesAt;
+  private int labelsAt;
+  private int stepsAt;
+  /** How many records all shapes of the page have together, on a page with labels. */
+  private int stepsOfShapes;
 
   private RowPageOpener() {}
 
@@ -128,6 +132,9 @@ public final class RowPageOpener {
     }
     shapes = directory.shapes;
     final int textsEnd = directory.placeTexts(bodyBytes);
+    stepsOfShapes = directory.hasLabels()
+        ? directory.firstStep[shapes]
+        : 0;
     final int used = place(aligned(textsEnd), 1, directory.columns.places, 0, directory.hasHashes());
     final boolean fits = used <= image.byteSize();
     frame = fits
@@ -148,6 +155,9 @@ public final class RowPageOpener {
       for (int shape = 0; shape < shapes; shape++) {
         frame.set(LE.LONG, hashesAt + (long) shape * Long.BYTES, directory.placeOfHashes(shape));
       }
+    }
+    if (stepsOfShapes != 0) {
+      writeLabels();
     }
     // A merge reads how many values a shape has from the shape behind it.
     writeShape(shapes, 0, valuesAt + directory.columns.places * VALUE_BYTES, lanesAt, 0);
@@ -316,6 +326,7 @@ public final class RowPageOpener {
     int kept = 0;
     long bytes = 0;
     boolean hashes = false;
+    boolean labels = false;
     for (int i = 0; i < fragments.size(); i++) {
       final RowPage fragment = fragments.get(i);
       if (fragment.pageKey() != pageKey || fragment.fragments() != 1) {
@@ -327,6 +338,7 @@ public final class RowPageOpener {
       if (runs != before) {
         kept++;
         hashes |= fragment.hasHashes();
+        labels |= fragment.hasLabels();
         bytes += aligned(fragment.heldBytes(0));
       }
     }
@@ -338,11 +350,17 @@ public final class RowPageOpener {
     }
     // Before memory is taken, because a shape that is loaded here can be damaged.
     final ShapeStore store = table.with(numberOfShape, shapes);
+    stepsOfShapes = labels
+        ? recordsOfShapes(store.directory)
+        : 0;
     final int used = place((int) bytes, kept, values, hasShapesAsInBody(kept)
         ? 0
         : shapes, hashes);
     frame = RowFrames.allocate(used);
     copyFragments(fragments, store.directory);
+    if (labels) {
+      copyLabels(fragments, store.directory);
+    }
     writeBlocks();
     return page(used, pageKey, table, store.entries, kept);
   }
@@ -510,13 +528,70 @@ public final class RowPageOpener {
         elsewhere += here + 1;
       }
     }
-    final int end = runsAt + elsewhere * Long.BYTES;
-    if (!hashes) {
-      hashesAt = RowPage.NO_HASHES;
-      return end;
+    int end = runsAt + elsewhere * Long.BYTES;
+    hashesAt = RowPage.NO_HASHES;
+    if (hashes) {
+      hashesAt = end;
+      end += shapes * Long.BYTES;
     }
-    hashesAt = end;
-    return end + shapes * Long.BYTES;
+    labelsAt = RowPage.NO_LABELS;
+    if (stepsOfShapes != 0) {
+      labelsAt = end;
+      stepsAt = end + shapes * Long.BYTES + fragments * RowPage.LABELS_BYTES;
+      end = stepsAt + (stepsOfShapes * Integer.BYTES + Long.BYTES - 1 & -Long.BYTES);
+    }
+    return end;
+  }
+
+  /** Write what a reader needs for the labels of the page that is being opened. */
+  private void writeLabels() {
+    final int labels = labelsAt + shapes * Long.BYTES;
+    directory.writeLabels(frame, labels);
+    frame.set(LE.INT, labels + (long) RowPage.LABELS_BODY, 0);
+    for (int shape = 0; shape < shapes; shape++) {
+      frame.set(LE.LONG, labelsAt + (long) shape * Long.BYTES,
+          stepsAt + directory.firstStep[shape] * (long) Integer.BYTES | (long) labels << Integer.SIZE);
+    }
+    MemorySegment.copy(directory.steps, 0, frame, LE.INT, stepsAt, stepsOfShapes);
+  }
+
+  private int recordsOfShapes(final long[] shapesOfTable) {
+    int records = 0;
+    for (int shape = 0; shape < shapes; shape++) {
+      records += ShapeStore.recordsOf(shapesOfTable[numberOfShape[shape]]);
+    }
+    return records;
+  }
+
+  /** Copy what the fragments have for their labels. A fragment without labels says 0 for its shapes. */
+  private void copyLabels(final List<RowPage> fragments, final long[] shapesOfTable) {
+    int bodyAt = 0;
+    int labels = labelsAt + shapes * Long.BYTES;
+    int steps = stepsAt;
+    int fragment = NOT_USED;
+    for (int shape = 0; shape < shapes; shape++) {
+      final RowPage source = fragments.get(fragmentOfShape[shape]);
+      if (fragmentOfShape[shape] != fragment) {
+        if (fragment != NOT_USED) {
+          bodyAt += aligned(fragments.get(fragment).heldBytes(0));
+          labels += RowPage.LABELS_BYTES;
+        }
+        fragment = fragmentOfShape[shape];
+        if (source.hasLabels()) {
+          final long places = source.placeOfLabels(0); // it has one body, so one place for all of its shapes
+          MemorySegment.copy(source.frame(), places >>> Integer.SIZE, frame, labels, RowPage.LABELS_BYTES);
+          frame.set(LE.INT, labels + (long) RowPage.LABELS_BODY, bodyAt);
+        }
+      }
+      long places = 0;
+      if (source.hasLabels()) {
+        final int bytes = ShapeStore.recordsOf(shapesOfTable[numberOfShape[shape]]) * Integer.BYTES;
+        MemorySegment.copy(source.frame(), (int) source.placeOfLabels(shapeInFragment[shape]), frame, steps, bytes);
+        places = steps | (long) labels << Integer.SIZE;
+        steps += bytes;
+      }
+      frame.set(LE.LONG, labelsAt + (long) shape * Long.BYTES, places);
+    }
   }
 
   private long startsOf(final int block) {
@@ -603,6 +678,6 @@ public final class RowPageOpener {
         sourcesAt == valuesAt
             ? RowPage.SHAPES_AS_IN_BODY
             : sourcesAt,
-        hashesAt, slots);
+        hashesAt, labelsAt, slots);
   }
 }

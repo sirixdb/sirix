@@ -93,6 +93,16 @@ final class RowRecords {
   final long[] hash = new long[SLOTS];
   /** 0 if every stored hash is 0, as in a resource without hashes. */
   long anyHash;
+  /** Where the label of a record is in {@link #labels} and how many bytes it has, 0 for none; only if {@link #anyLabel} is not 0. */
+  final long[] labelAt = new long[SLOTS];
+  final int[] labelLength = new int[SLOTS];
+  MemorySegment labels = MemorySegment.NULL;
+  /** 0 if no record of the page has a label. */
+  int anyLabel;
+  /** The distance of siblings in the labels of the page. */
+  int labelStep;
+  /** Whether the record images of the page that is being read end with a label and its length. */
+  private boolean trailers;
   final long[] previousRevision = new long[SLOTS];
   final long[] lastRevision = new long[SLOTS];
   /** The value of a number class. */
@@ -143,6 +153,8 @@ final class RowRecords {
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
     count = 0;
     startPage();
+    labels = page;
+    trailers = PageLayout.areDeweyIDsStored(page);
     word = 0;
     slotsLeft = PageLayout.getBitmapWord(page, 0);
   }
@@ -171,7 +183,8 @@ final class RowRecords {
       slots &= slots - 1;
       final long entry = PageLayout.getDirEntry(page, found);
       final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
-      if (!parse(recordIndex, found, image, PageLayout.dirEntryDataLength(entry), firstKey + found)
+      if (!parse(recordIndex, found, image, lengthWithoutLabel(recordIndex, image, PageLayout.dirEntryDataLength(entry)),
+          firstKey + found)
           || directoryKind(recordIndex) != PageLayout.dirEntryNodeKindId(entry)) {
         count = 0;
         return false;
@@ -182,6 +195,24 @@ final class RowRecords {
     slotsLeft = slots;
     count = recordIndex;
     return true;
+  }
+
+  /** Take the label behind a record image, if the page has any, and return the bytes in front of it. */
+  private int lengthWithoutLabel(final int recordIndex, final long image, final int length) {
+    return trailers
+        ? readLabel(recordIndex, image, length)
+        : length;
+  }
+
+  private int readLabel(final int recordIndex, final long image, final int length) {
+    final int end = length - PageLayout.DEWEY_ID_TRAILER_SIZE;
+    final int bytes = end < 0
+        ? 0
+        : Short.toUnsignedInt(source.get(LE.SHORT, image + end));
+    labelLength[recordIndex] = bytes;
+    labelAt[recordIndex] = image + end - bytes;
+    anyLabel |= bytes;
+    return end - bytes; // below 1 is no record
   }
 
   /** The place for the names, namespaces and attributes of records of XML. */
@@ -204,6 +235,7 @@ final class RowRecords {
   /** Another page begins. */
   void startPage() {
     anyHash = 0;
+    anyLabel = 0;
     if (qualified != null) {
       qualified.clear();
     }
@@ -237,9 +269,11 @@ final class RowRecords {
     source = page;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
     startPage();
+    labels = page;
+    trailers = PageLayout.areDeweyIDsStored(page);
     final long entry = PageLayout.getDirEntry(page, only);
-    count = parse(0, only, PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry)),
-        PageLayout.dirEntryDataLength(entry), firstKey + only)
+    final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
+    count = parse(0, only, image, lengthWithoutLabel(0, image, PageLayout.dirEntryDataLength(entry)), firstKey + only)
             ? 1
             : 0;
     return count == 1;
@@ -255,6 +289,9 @@ final class RowRecords {
   /**
    * Read the images of the records of another page.
    *
+   * <p>
+   * The labels are those of the others, which stay as they are.
+   *
    * @param starts where the image of each record starts in {@code images}, and the end of the last one
    */
   boolean parse(final RowRecords others, final MemorySegment images, final int[] starts) {
@@ -264,12 +301,23 @@ final class RowRecords {
     firstKey = others.firstKey;
     count = others.count;
     startPage();
+    takeLabels(others);
     boolean all = true;
     for (int recordIndex = 0; recordIndex < count && all; recordIndex++) {
       all = parse(recordIndex, others.slot[recordIndex], starts[recordIndex],
           starts[recordIndex + 1] - starts[recordIndex], others.key(recordIndex));
     }
     return all;
+  }
+
+  private void takeLabels(final RowRecords others) {
+    anyLabel = others.anyLabel;
+    if (anyLabel != 0) {
+      labelStep = others.labelStep;
+      labels = others.labels;
+      System.arraycopy(others.labelAt, 0, labelAt, 0, count);
+      System.arraycopy(others.labelLength, 0, labelLength, 0, count);
+    }
   }
 
   /** Read one record image. */

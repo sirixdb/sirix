@@ -2422,8 +2422,9 @@ with code 7, which stand in the order of its shape; any other key stands once. T
 the smallest that holds all: a link as the distance from the record's own key, a count as it is. There
 is one entry for each *listed* of a shape and each of its rows, and no other.
 
-*Labels.* A label is the DeweyID of a record: a list of numbers, its *divisions*, each stored in 1 to 5 bytes as the slotted form has it. The implied first
-division of every DeweyID is no part of it. A document root has the label without a division and a removed marker has none. In a row only the root has a stored label.
+*Labels.* A label is the DeweyID of a record: a list of numbers, its *divisions*, encoded as the slotted form has it. The implied first
+division of every DeweyID is no part of it. A division d has 1 byte d + 1 up to 126, 2 bytes `8000`h + d - 127 up to 16,510, 3 bytes `C00000`h + d - 16,511 up to
+2,113,662 and 4 bytes `E0000000`h + d - 2,113,663 up to 270,549,118, the highest byte first. So no division starts with the byte 0 or with one from `F0`h on. A document root has the label without a division and a removed marker has none. In a row only the root has a stored label.
 That of another record x *follows*, with s the step of the page:
 
 - when x and the root have the same parent: it is the label of the root with n·s added to the last division, where n is the number of records of the row that are in
@@ -2432,11 +2433,11 @@ That of another record x *follows*, with s the step of the page:
   division n·s + s + 1, where n is the number of records of the row in front of x that are children of P, if x is one, or attributes of P, or namespaces of P.
 
 No label follows for an x that has the parent of the root and is an attribute where the root is none, a namespace where the root is none, or neither of them where the root is one;
-nor when a division would be 270,549,119 or more, from which on a division ends within a byte.
+nor when a division would be 270,549,119 or more, from which on a division of the slotted form ends within a byte.
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
-| step | 4 | s, the distance of siblings that the resource has: even, 2 to 2^31 - 2 |
+| step | 4 | s, the distance that the writer puts between the labels of new siblings: even, 2 to 2^31 - 2 |
 | number of prefixes | 2 | D, 1 to R |
 | width of an offset | 1 | the width of the last offset, but at least 1 |
 | last divisions | descriptor | as that of a number column, *Columns* below, of the last division of the label of each row |
@@ -2613,7 +2614,7 @@ the smallest one that was measured had 0.42 bytes for each.
 | Limit | At the limit |
 |---|---|
 | a page of another index | slotted form |
-| a label with a division of 270,549,119 or more, or one that is not the encoding of its divisions; a record without a label beside one with a label, document root and removed markers aside | slotted form |
+| a label with a division of 270,549,119 or more, or one that is not the encoding of its divisions; a record without a label beside one with a label, document root and removed markers aside, which have none | slotted form |
 | more than 8,000 namespaces and attributes that the elements of the page name | slotted form |
 | a processing instruction with a child or a child count other than 0 | slotted form |
 | a page without a record in it. It may name overflow pages that have whole records | slotted form |
@@ -2623,7 +2624,7 @@ the smallest one that was measured had 0.42 bytes for each.
 | a name key or path node key outside the range of a signed 32-bit integer | slotted form |
 | a link to a node key below 0, or a page key above 2^53 - 1 | slotted form |
 | a body of more than 262,080 bytes, which with its table would not fit the largest frame of page memory | slotted form |
-| a record in the overflow-slot sidecar of FMT-201's record page | slotted form |
+| a record in the overflow-slot sidecar of FMT-201's record page. In a resource with DeweyIDs that is each record that is in an overflow page as a whole, for its label: in XML a text, a comment, an attribute or a processing instruction of more than 1,023 bytes | slotted form |
 | rows that share no shape, as told below | slotted form |
 | a text compressed with FSST (string payload flag 1) | the row form has the text as it was before; with more than 1,023 bytes then, or without its symbol table: slotted form |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |

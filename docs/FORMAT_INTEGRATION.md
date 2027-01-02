@@ -172,7 +172,7 @@ what a part adds on top was carried over by hand.
 * **Subtree moves keep the order of DeweyIDs, XML selections by revision (#1738).** Main `43bdeb145`, merged on
   2026-12-30. Two conflicts, both lists of tests: the tests of `JsonNodeTrxImpl` for mutation runs and the table row of
   TXN-701 keep those of both sides. Where the rules meet: main's limit on the bytes of a DeweyID is a rule of the slots
-  of document records, which the parts leave as they are; the slots of the packed node history, which part 5 rewrote,
+  of document records, which the parts leave as they are (a record in a row has the same DeweyID, FMT-262); the slots of the packed node history, which part 5 rewrote,
   hold no DeweyID.
 * **Heap of large values in cached page fragments bounded (#1739).** Main `bf2cd4cdc`, merged on 2026-12-30. Three
   conflicts: the imports of `AbstractResourceSession`, the read of a record in `NodeStorageEngineReader` (the split of

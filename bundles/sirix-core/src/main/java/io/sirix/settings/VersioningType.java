@@ -1212,13 +1212,11 @@ public enum VersioningType {
   public static void copySlotsNotTaken(final KeyValueLeafPage src, final KeyValueLeafPage dst, final long[] taken,
       final long[] says) {
     final FsstAwareSlotCopier copier = new FsstAwareSlotCopier(src.getFsstSymbolTable());
-    for (int slot = 0; slot < Constants.NDP_NODE_COUNT; slot++) {
-      if (!src.hasSlot(slot)) {
-        continue;
-      }
-      says[slot >>> 6] |= 1L << slot;
-      if ((taken[slot >>> 6] >>> slot & 1) == 0) {
-        copySlotPreservingMetadata(src, dst, slot, copier);
+    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
+      final long there = src.storedSlotBitmapWord(word);
+      says[word] |= there;
+      for (long wanted = there & ~taken[word]; wanted != 0; wanted &= wanted - 1) {
+        copySlotPreservingMetadata(src, dst, (word << 6) + Long.numberOfTrailingZeros(wanted), copier);
       }
     }
   }

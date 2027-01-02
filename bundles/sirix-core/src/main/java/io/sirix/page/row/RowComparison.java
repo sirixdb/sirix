@@ -39,8 +39,19 @@ public final class RowComparison {
         && left.leftSiblingKey() == right.leftSiblingKey() && left.rightSiblingKey() == right.rightSiblingKey()
         && left.firstChildKey() == right.firstChildKey() && left.lastChildKey() == right.lastChildKey()
         && left.childCount() == right.childCount() && left.descendantCount() == right.descendantCount()
-        && left.hash() == right.hash()
+        && left.hash() == right.hash() && left.hasSameLabel(right)
         && hasSameValue(before, after);
+  }
+
+  private boolean hasSameLabel(final RowRecords records) {
+    final byte[] label = left.label();
+    final int length = records.anyLabel == 0
+        ? 0
+        : records.labelLength[0];
+    return label == null
+        ? length == 0
+        : label.length == length && MemorySegment.mismatch(MemorySegment.ofArray(label), 0, length, records.labels,
+            records.labelAt[0], records.labelAt[0] + length) < 0;
   }
 
   /** Whether a record has names or keys besides, which only records of XML have and nobody compares here. */
@@ -74,7 +85,8 @@ public final class RowComparison {
         && left.rightSiblingKey() == records.link[RowRecords.RIGHT][0]
         && left.firstChildKey() == records.link[RowRecords.FIRST][0]
         && left.lastChildKey() == records.link[RowRecords.LAST][0] && left.childCount() == records.children[0]
-        && left.descendantCount() == records.descendants[0] && left.hash() == records.storedHash(0) && hasSameValue(rows, records);
+        && left.descendantCount() == records.descendants[0] && left.hash() == records.storedHash(0)
+        && hasSameLabel(records) && hasSameValue(rows, records);
   }
 
   // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or

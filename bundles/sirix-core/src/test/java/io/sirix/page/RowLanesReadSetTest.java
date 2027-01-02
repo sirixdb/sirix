@@ -90,7 +90,7 @@ final class RowLanesReadSetTest {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage slotted = RowPageFixture.page(0, 3, records);
     page =
-        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(slotted, shapes), shapes.table());
     slotted.close();
     rows = page.rows();
     assertNotNull(rows);
@@ -191,7 +191,7 @@ final class RowLanesReadSetTest {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage slotted = RowPageFixture.page(0, 3, records);
     try (slotted; KeyValueLeafPage ofShapes = RowPageReaderPropertyTest.open(
-        RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table())) {
+        RowPageRoundTrip.encode(slotted, shapes), shapes.table())) {
       final RowPage opened = ofShapes.rows();
       final RowLanes lanes = RowLanes.ofField(NUMBER, -1);
       assertEquals(shapesOfPage, lanes.open(opened));

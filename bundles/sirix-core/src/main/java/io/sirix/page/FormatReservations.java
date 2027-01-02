@@ -204,9 +204,6 @@ public final class FormatReservations {
    */
   public static final int RESERVED_ROW_PAGE_TEXT_CODED_BIT = 0x0001;
 
-  /** Header flag of a row page that is reserved for the DeweyIDs of its records (FMT-269). */
-  public static final int RESERVED_ROW_HEADER_FLAG_LABELS = 0x10;
-
   /** Value class of a shape reserved for a time with microseconds (FMT-269). */
   public static final int RESERVED_VALUE_CLASS_TIME_MICROSECONDS = 14;
 
@@ -353,21 +350,6 @@ public final class FormatReservations {
   public static String refusedTextColumnMessage() {
     return withReservation("A text column is coded", "bit 0 of a text descriptor of a row page",
         "reserved for texts coded with a symbol table", "page");
-  }
-
-  /**
-   * The message of a refusal of a header of a row page with a bit that no flag has (FMT-262, FMT-269). Only the refusal
-   * calls this.
-   *
-   * @param flags the lowest byte of the header
-   * @return the message, with a reservation when its flag is set
-   */
-  public static String refusedRowHeaderMessage(final int flags) {
-    final int reserved = Integer.lowestOneBit(flags & RESERVED_ROW_HEADER_FLAG_LABELS);
-    return withReservation("its header has a bit that is not assigned",
-        "flag 0x" + Integer.toHexString(reserved) + " of the header of a row page", reserved == RESERVED_ROW_HEADER_FLAG_LABELS
-            ? "reserved for labels"
-            : "", "page");
   }
 
   /**

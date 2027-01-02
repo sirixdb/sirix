@@ -73,10 +73,9 @@ final class RowFormChoice {
    * @return the choice, which belongs to this thread and has to be given back by {@link #release}, or {@code null}
    *         if the page keeps the slotted form without being asked
    */
-  static @Nullable RowFormChoice begin(final KeyValueLeafPage page, final ResourceConfiguration config,
-      final boolean salted) {
+  static @Nullable RowFormChoice begin(final KeyValueLeafPage page, final boolean salted) {
     final DocumentPageForms forms = page.documentPageForms();
-    if (forms == null || !hasRowForm(page, config) || hasReferenceWithoutPlace(page.getReferencesMap())) {
+    if (forms == null || !hasRowForm(page) || hasReferenceWithoutPlace(page.getReferencesMap())) {
       return null;
     }
     final DocumentPageForms.Rule rule = DocumentPageForms.ruleOfTests;
@@ -232,8 +231,8 @@ final class RowFormChoice {
     return requireNonNull(page);
   }
 
-  private static boolean hasRowForm(final KeyValueLeafPage page, final ResourceConfiguration config) {
-    return page.getIndexType() == IndexType.DOCUMENT && !config.areDeweyIDsStored;
+  private static boolean hasRowForm(final KeyValueLeafPage page) {
+    return page.getIndexType() == IndexType.DOCUMENT;
   }
 
   /** Whether an overflow page is not in the data file yet, so that the image to be made is never stored. */
@@ -261,11 +260,10 @@ final class RowFormChoice {
    * @throws IllegalStateException if the records and the overflow references of the page contradict each
    *         other; nothing may be stored then
    */
-  static @Nullable String write(final BytesOut<?> sink, final ResourceConfiguration config,
-      final KeyValueLeafPage page, final long salt, final ShapeAppender shapes, final long slottedBytes,
+  static @Nullable String write(final BytesOut<?> sink, final KeyValueLeafPage page, final long salt, final ShapeAppender shapes, final long slottedBytes,
       final long knownBytes) {
-    if (!hasRowForm(page, config)) {
-      return "the resource or the index has no row form";
+    if (!hasRowForm(page)) {
+      return "the index has no row form";
     }
     page.ensureAllChunks();
     final RowPageEncoder encoder = RowPageEncoder.current();

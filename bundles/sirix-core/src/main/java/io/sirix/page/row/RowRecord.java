@@ -6,6 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 /**
  * Where a reader stands in a {@link RowPage}: one record of one row, and everything that can be asked
@@ -463,6 +464,18 @@ public final class RowRecord {
     return current.hasHashes() && RowRecordKinds.has(ShapeEntry.kind(head), RowRecordKinds.HASH)
         ? current.hash(inShape(ShapeEntry.LINKS), run)
         : 0;
+  }
+
+  /** The label, which is the DeweyID; {@code null} for a document root and in a resource without labels. */
+  public byte @Nullable [] label() {
+    return page().label(run, nodeKey);
+  }
+
+  /** Whether another reader stands on a record with the same label. */
+  boolean hasSameLabel(final RowRecord other) {
+    final RowPage current = page();
+    return current.hasLabels() == other.page().hasLabels()
+        && (!current.hasLabels() || Arrays.equals(label(), other.label()));
   }
 
   /** Where the page has the value of the record, for its methods that read one. The record has a value. */

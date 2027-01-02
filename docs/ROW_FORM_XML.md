@@ -4,14 +4,15 @@ The row form of document pages ([ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), 
 [FMT-260 to FMT-278](../spec/FMT-disk-format.md#fmt-260--row-page)) was built for JSON. This document says what it needs for XML, for stored
 node hashes and for stored DeweyIDs (*labels* below). It decides nothing by itself: what is accepted here goes into the specification before code.
 
-**State on 2 January 2027:** rows of XML are written, read, changed and kept over revisions on this branch, and the rows of both, XML and JSON, hold node hashes. Labels are designed here and not built; a resource
-with them keeps the slotted form. This branch is a new function, so it is merged after the freeze of 10 January 2027 and after a full week of searching that finds no new lost or
+**State on 2 January 2027:** rows of XML are written, read, changed and kept over revisions on this branch, and the rows of both, XML and JSON, hold node hashes and labels.
+One kind of page with labels keeps the slotted form that could be a page of rows: one with a text, comment, attribute or processing instruction of more than 1,023 bytes. Such a record is in an overflow page
+as a whole, and its label stands beside the heap of a slotted page. This branch is a new function, so it is merged after the freeze of 10 January 2027 and after a full week of searching that finds no new lost or
 wrong data. What the freeze needs of it is [a part of its own](#the-format-part). Sizes are counts of stored bytes; nothing here was timed.
 
 In short:
 
 - XML, labels and hashes fit without a changed byte of a JSON page or of the shape table.
-- Labels are what matters most: every XML resource that a *query* creates has them, and they keep it in the slotted form today. In rows they
+- Labels are what matters most: every XML resource that a *query* creates has them, and the row form of JSON keeps such a resource slotted. In rows they
   cost 0.1 to 0.4 bytes a node in place of 3.7 to 7.1.
 - Rows save 31 % for DBLP-like records, and 27 to 53 % for records, plays and a fact book when labels are stored. **Without labels they save
   next to nothing for documents of text**, because rows keep a text as it is and the slotted form of XML compresses it. Bit 0 of a text
@@ -265,7 +266,9 @@ read by itself. General compression would save more, but a read of one text woul
 
 Open for the project owner:
 
-- **In 1.0 or not:** decided on 2 January 2027. The ten values are reserved, the function comes later. Labels and hashes also keep JSON resources slotted, and could come first.
+- **In 1.0 or not:** decided on 2 January 2027. The ten values are reserved, the function comes later. Without this branch labels and hashes also keep JSON resources slotted.
 - **Labels on by default in queries.** They cost 3.7 to 7.1 bytes a node in slotted pages. Rows take that down to a few tenths; switching them off where no query needs them would do it at once.
 - **Coded texts.** For documents of text they are worth more than the rest of this design without labels. They would serve JSON as well, and no byte has to be decided for them now.
+- **A record that is in an overflow page as a whole, with a label.** Its page is slotted. A kind of listed value, or a kind of record that is only a label and a reference, would give it rows; both need a value of their own, and
+  nothing of today has to change for it.
 - **The limit 4** of elements with one path: 2 gives fewer shapes, 8 longer rows; between them lie 3 % of the bytes.

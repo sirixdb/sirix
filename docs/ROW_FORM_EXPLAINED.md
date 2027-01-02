@@ -336,7 +336,7 @@ Pages keep the slotted form in these cases:
 
 - Nothing repeats, so shapes would cost more than they save. The writer sees this after the first quarter of a page and stops there.
 - Almost everything is long text that has much in common. The slotted form compresses that and rows do not (events of GitHub).
-- The resource holds XML, or stores a hash or a sortable label for every node.
+- The resource stores a sortable label for every node, and a whole record of the page is in an overflow page.
 - The resource already has 65,536 shapes and the page would need another one.
 - A record has an unusual form that the row form could not give back byte for byte.
 
@@ -403,7 +403,6 @@ The format has to last, so free places are planned in. Each one has a name, and 
 - A number for a trained compression dictionary
 - Texts packed with a symbol table
 - Times with microseconds, and times with a time zone
-- Rows for XML, and for resources with a sortable label or a hash for every node: two flags of the page, seven kinds of record in a shape, and one kind of listed value
 - Free flags in the page, in its envelope and in the shape table
 - A version number on every page
 - An additional compression layer around the whole page. It changes nothing inside

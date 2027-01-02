@@ -75,7 +75,7 @@ final class RowPageReaderConformanceTest {
   static byte[] image(final long pageKey, final List<RowRecordFixture> records, final ShapeAppender shapes) {
     final KeyValueLeafPage page = RowPageFixture.page(pageKey, 9, records);
     try {
-      return RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+      return RowPageRoundTrip.encode(page, shapes);
     } finally {
       page.close();
     }
@@ -115,7 +115,7 @@ final class RowPageReaderConformanceTest {
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       try (final KeyValueLeafPage slotted = RowPageFixture.page(3, 1, records);
           final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
-              RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table())) {
+              RowPageRoundTrip.encode(slotted, shapes), shapes.table())) {
         final MemorySegment frame = page.getSlottedPage();
         assertEquals(records.size(), PageLayout.getPopulatedCount(frame));
         assertEquals(records.size(), page.getCachedPopulatedCount());
@@ -135,7 +135,7 @@ final class RowPageReaderConformanceTest {
     final KeyValueLeafPage slotted = RowPageFixture.page(0, 9, records);
     slotted.setPageReference(9, new PageReference().setKey(8_192)); // a whole record
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
     final RowPage rows = page.rows();
     final RowRecord reader = new RowRecord();

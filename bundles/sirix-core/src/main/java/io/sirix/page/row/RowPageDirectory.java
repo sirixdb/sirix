@@ -35,6 +35,9 @@ final class RowPageDirectory {
   private static final String UNKNOWN_TEXT_COLUMN = "a text column has an unknown form";
   private static final String DICTIONARIES = "dictionaries";
   private static final String LETTERS = "letters";
+  private static final String LABELS = "labels";
+  private static final String PREFIXES_DO_NOT_FIT = "the prefixes of its labels do not fit their offsets";
+  private static final String NO_LABEL_FOLLOWS = "no label follows for a record of a row";
 
   /** No code of a lane has a meaning of its own. */
   private static final int NO_CODE = -1;
@@ -67,6 +70,22 @@ final class RowPageDirectory {
   final int[] recordsOfShape = new int[MAX_SHAPES];
   private final int[] rowsOfShape = new int[MAX_SHAPES];
   private final long[] hashesOfShape = new long[MAX_SHAPES];
+  // The labels, if the page has any.
+  private int labelStep;
+  private int prefixBits;
+  private int labelBits;
+  private long baseOfLabels;
+  private long divisorOfLabels;
+  private int labelsAt;
+  private int prefixOffsetsAt;
+  private int prefixOffsetWidth;
+  private int prefixesAt;
+  /** For each record of each shape what {@link RowLabels} says, and where those of a shape start. */
+  final int[] steps = new int[RowRecords.SLOTS];
+  final int[] firstStep = new int[MAX_SHAPES + 1];
+  private final int[] siblingsOfRoot = new int[MAX_SHAPES];
+  private final int[] counts = new int[RowRecords.SLOTS];
+  private final int[] prefixTable = new int[2 * MAX_ROWS];
   private final int[] firstValueOfShape = new int[MAX_SHAPES];
   private final int[] valuesOfShape = new int[MAX_SHAPES];
   private int[] fieldsOfValues = new int[0];
@@ -175,7 +194,7 @@ final class RowPageDirectory {
     at = RowPageLayout.HEADER_BYTES;
     flags = (int) header & 0xFF;
     if ((header & RowPageLayout.ZERO_HEADER_BITS) != 0 || (flags & ~RowPageLayout.KNOWN_FLAGS) != 0) {
-      throw damage(FormatReservations.refusedRowHeaderMessage(flags));
+      throw damage("its header has a bit that is not assigned");
     }
     rows = ((int) (header >>> RowPageLayout.ROWS_SHIFT) & RowPageLayout.TEN_BITS) + 1;
     shapes = RowPageLayout.shapesOf(header);
@@ -190,6 +209,7 @@ final class RowPageDirectory {
       }
     }
     readListed();
+    readLabels();
     readHashes();
     readColumns();
     placeRowWords();
@@ -510,6 +530,11 @@ final class RowPageDirectory {
 
   /** Check the descriptor of a number column, and return its width. */
   private int readNumberColumn(final int column) {
+    return readNumberDescriptor(columns.classOfColumn[column] != ValueClass.TIME_MILLIS);
+  }
+
+  /** Check the descriptor of numbers, and return their width. */
+  private int readNumberDescriptor(final boolean divisible) {
     final int descriptor = readUnsigned(Short.BYTES, COLUMNS);
     final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
     require((descriptor & RowPageLayout.NUMBER_ZERO_BITS) == 0
@@ -517,8 +542,8 @@ final class RowPageDirectory {
     take(1L << (descriptor & RowPageLayout.NUMBER_SIZE_MASK), COLUMNS);
     if ((descriptor & RowPageLayout.NUMBER_DIVISOR) != 0) {
       final long divisor = unsigned(take(Integer.BYTES, COLUMNS), Integer.BYTES);
-      require(divisor > 1 && divisor <= RowPageLayout.MAX_DIVISOR
-          && columns.classOfColumn[column] != ValueClass.TIME_MILLIS, "a number column has an impossible divisor");
+      require(divisor > 1 && divisor <= RowPageLayout.MAX_DIVISOR && divisible,
+          "a number column has an impossible divisor");
     }
     return width;
   }
@@ -533,13 +558,19 @@ final class RowPageDirectory {
 
   /** The base of a number column. */
   private long base(final int column) {
-    final int descriptorAt = wordOfColumn[column] >>> WORD_DESCRIPTOR_SHIFT;
+    return baseAt(wordOfColumn[column] >>> WORD_DESCRIPTOR_SHIFT);
+  }
+
+  private long baseAt(final int descriptorAt) {
     return signed(descriptorAt + Short.BYTES, 1 << ((int) unsigned(descriptorAt, 1) & RowPageLayout.NUMBER_SIZE_MASK));
   }
 
   /** The divisor of a number column, 1 for one without. */
   private long divisor(final int column) {
-    final int descriptorAt = wordOfColumn[column] >>> WORD_DESCRIPTOR_SHIFT;
+    return divisorAt(wordOfColumn[column] >>> WORD_DESCRIPTOR_SHIFT);
+  }
+
+  private long divisorAt(final int descriptorAt) {
     final int descriptor = (int) unsigned(descriptorAt, Short.BYTES);
     return (descriptor & RowPageLayout.NUMBER_DIVISOR) == 0
         ? 1
@@ -942,6 +973,150 @@ final class RowPageDirectory {
 
   private static long list(final int listAt, final int size) {
     return (long) listAt << RowPage.LANE_LIST_SHIFT | (long) Integer.numberOfTrailingZeros(size) << RowPage.LANE_SIZE_SHIFT;
+  }
+
+  // ==================== LABELS ====================
+
+  boolean hasLabels() {
+    return has(RowPageLayout.FLAG_LABELS);
+  }
+
+  private void readLabels() {
+    if (!hasLabels()) {
+      return;
+    }
+    labelStep = readUnsigned(Integer.BYTES, LABELS);
+    require(labelStep > 0 && (labelStep & 1) == 0, "the step of its labels is not even, or none");
+    final int prefixes = readUnsigned(Short.BYTES, LABELS);
+    require(prefixes > 0 && prefixes <= rows, "its labels have an impossible number of prefixes");
+    prefixOffsetWidth = readUnsigned(1, LABELS);
+    final int descriptorAt = at;
+    labelBits = readNumberDescriptor(true);
+    baseOfLabels = baseAt(descriptorAt);
+    divisorOfLabels = divisorAt(descriptorAt);
+    prefixBits = bits(prefixes - 1L);
+    require(labelBits <= Integer.SIZE && prefixOffsetWidth <= MAX_POSITION_BITS, "its labels have an impossible width");
+    labelsAt = takeLane(rows, prefixBits + labelBits, LABELS);
+    prefixOffsetsAt = takeLane(prefixes + 1, prefixOffsetWidth, LABELS);
+    require(prefixOffset(0) == 0, PREFIXES_DO_NOT_FIT);
+    final int bytes = prefixOffset(prefixes);
+    require(prefixOffsetWidth == Math.max(1, bits(bytes)), PREFIXES_DO_NOT_FIT);
+    prefixesAt = take(bytes, LABELS);
+    for (int prefix = 0; prefix < prefixes; prefix++) {
+      checkPrefix(prefix);
+    }
+    requireDifferent(prefixes);
+    placeSteps();
+    checkLabels(prefixes);
+  }
+
+  private int prefixOffset(final int prefix) {
+    return (int) value(prefixOffsetsAt, prefixOffsetWidth, prefix);
+  }
+
+  /** A prefix is the encoding of divisions that a row page can have. */
+  private void checkPrefix(final int prefix) {
+    final int start = prefixOffset(prefix);
+    final int behind = prefixOffset(prefix + 1);
+    require(behind >= start && prefixesAt + (long) behind <= at, PREFIXES_DO_NOT_FIT);
+    require(behind == start
+        || RowLabels.lastDivision(memory, bodyAt + prefixesAt + start, behind - start) >= 0,
+        "a label has a division that no row page has");
+  }
+
+  /** No two prefixes are equal. */
+  private void requireDifferent(final int prefixes) {
+    if (prefixes == 1) {
+      return;
+    }
+    Arrays.fill(prefixTable, 0);
+    for (int prefix = 0; prefix < prefixes; prefix++) {
+      final int length = prefixOffset(prefix + 1) - prefixOffset(prefix);
+      final long start = bodyAt + prefixesAt + prefixOffset(prefix);
+      int slot = (int) RowBytes.hash(memory, start, length) & prefixTable.length - 1;
+      for (; prefixTable[slot] != 0; slot = slot + 1 & prefixTable.length - 1) {
+        final int other = prefixTable[slot] - 1;
+        require(prefixOffset(other + 1) - prefixOffset(other) != length
+            || !RowBytes.isEqual(memory, bodyAt + prefixesAt + prefixOffset(other), start, length),
+            "two prefixes of its labels are equal");
+      }
+      prefixTable[slot] = prefix + 1;
+    }
+  }
+
+  private void placeSteps() {
+    int next = 0;
+    for (int shape = 0; shape < shapes; shape++) {
+      firstStep[shape] = next;
+      siblingsOfRoot[shape] =
+          RowLabels.writeSteps(entries, firstLongOfShape[shape], recordsOfShape[shape], counts, steps, next);
+      require(siblingsOfRoot[shape] >= 0, NO_LABEL_FOLLOWS);
+      next += recordsOfShape[shape]; // not more than there are records, as the gaps are read already
+      for (int place = firstStep[shape]; place < next; place++) {
+        final int inFront = steps[place] & RowLabels.STEP_COUNT;
+        require(steps[place] >>> RowLabels.STEP_PARENT_SHIFT == 0
+            || (steps[place] & RowLabels.STEP_NO_LABEL) != 0
+            || RowLabels.division(inFront, labelStep) < RowLabels.DIVISIONS, NO_LABEL_FOLLOWS);
+      }
+    }
+    firstStep[shapes] = next;
+  }
+
+  /** Every row with a label has a prefix and a last division, and each other record of it gets a label from them. */
+  private void checkLabels(final int prefixes) {
+    int used = 0;
+    for (int row = 0; row < rows; row++) {
+      final int shape = shapeOfRow[row];
+      if ((steps[firstStep[shape]] & RowLabels.STEP_NO_LABEL) != 0) {
+        require(value(labelsAt, prefixBits + labelBits, row) == 0, "a row without a label has one");
+        continue;
+      }
+      final int prefix = prefixOfRow(row);
+      require(prefix <= used && prefix < prefixes, "the prefixes of its labels are not in the order of their first use");
+      if (prefix == used) {
+        used++;
+      }
+      // Each factor has at most 32 bits, and the base is checked first.
+      final long code = value(labelsAt, prefixBits + labelBits, row) >>> prefixBits;
+      final long most = RowLabels.DIVISIONS - 1L - (long) siblingsOfRoot[shape] * labelStep;
+      require(baseOfLabels >= 0 && baseOfLabels <= most
+          && Long.compareUnsigned(code * divisorOfLabels, most - baseOfLabels) <= 0, NO_LABEL_FOLLOWS);
+    }
+    require(used == prefixes, "its labels have a prefix that no row has");
+  }
+
+  private int prefixOfRow(final int row) {
+    return (int) value(labelsAt, prefixBits + labelBits, row) & (1 << prefixBits) - 1;
+  }
+
+  /** The last division of the label of a row that has one. */
+  int lastDivision(final int row) {
+    return (int) (baseOfLabels + (value(labelsAt, prefixBits + labelBits, row) >>> prefixBits) * divisorOfLabels);
+  }
+
+  int labelStep() {
+    return labelStep;
+  }
+
+  /** The bytes of the label of a row that has one, in front of the last division. */
+  int prefixLength(final int row) {
+    return prefixOffset(prefixOfRow(row) + 1) - prefixOffset(prefixOfRow(row));
+  }
+
+  void copyPrefix(final int row, final byte[] target, final int to) {
+    MemorySegment.copy(memory, ValueLayout.JAVA_BYTE, bodyAt + prefixesAt + prefixOffset(prefixOfRow(row)), target, to,
+        prefixLength(row));
+  }
+
+  /** What {@link RowPage} needs to read a label, in the memory of the page: see {@link RowPage#LABELS_BYTES}. */
+  void writeLabels(final MemorySegment target, final long to) {
+    target.set(LE.INT, to + RowPage.LABELS_STEP, labelStep);
+    target.set(LE.INT, to + RowPage.LABELS_WIDTHS, prefixBits | labelBits << 8 | prefixOffsetWidth << 16);
+    target.set(LE.INT, to + RowPage.LABELS_BASE, (int) baseOfLabels);
+    target.set(LE.INT, to + RowPage.LABELS_DIVISOR, (int) divisorOfLabels);
+    target.set(LE.INT, to + RowPage.LABELS_WORDS, labelsAt);
+    target.set(LE.INT, to + RowPage.LABELS_OFFSETS, prefixOffsetsAt);
+    target.set(LE.INT, to + RowPage.LABELS_PREFIXES, prefixesAt);
   }
 
   boolean hasHashes() {

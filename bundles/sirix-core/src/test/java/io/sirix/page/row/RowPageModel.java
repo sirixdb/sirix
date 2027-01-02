@@ -3,6 +3,7 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.node.SirixDeweyID;
 import io.sirix.page.row.ShapeFixture.Entry;
 import io.sirix.page.row.ShapeFixture.Shape;
 
@@ -42,6 +43,12 @@ public final class RowPageModel {
   public final List<List<Integer>> rows = new ArrayList<>();
   /** The sections that the page has, by name; for tests that want to reach all of them. */
   public final TreeSet<String> sections = new TreeSet<>();
+
+  /** The divisions of the label of each record, without the one that is implied; only of records with a label. */
+  public final Map<Integer, List<Integer>> labels = new TreeMap<>();
+
+  private record Labels(int step, Form last, long[] words, List<List<Integer>> prefixes) {
+  }
 
   private record Column(int valueClass, List<Integer> values) {
   }
@@ -137,6 +144,9 @@ public final class RowPageModel {
       sections.add("listed");
       readListed(listed);
     }
+    final Labels stored = (flags & 16) == 0
+        ? null
+        : readLabels(rowCount);
     final Map<Integer, Long> hashes = new HashMap<>();
     if ((flags & 32) != 0) {
       sections.add("hashes");
@@ -246,6 +256,9 @@ public final class RowPageModel {
           forms[3 + i].targets.add(new long[] {forms[3 + i].revision(lanes[3 + i][row])});
         }
       }
+      if (stored != null && !removed) {
+        giveLabels(stored, row, first[row], entries);
+      }
       int place = 0;
       while (place < places.size() && places.get(place).shape() < shape) {
         place++;
@@ -283,6 +296,11 @@ public final class RowPageModel {
     for (final Form form : columnForms) {
       form.requireChoiceOfDivisor();
     }
+    if (stored != null) {
+      assertTrue(labels.values().stream().anyMatch(label -> !label.isEmpty()), "labels without any division");
+      stored.last().requireChoiceOfDivisor();
+      assertEquals(stored.prefixes().size(), usedPrefixes, "a prefix that no row has");
+    }
     long meanOfRow = 0;
     for (int i = 0; i < columnForms.length; i++) {
       if (columns.get(i).valueClass() == 3 || columns.get(i).valueClass() == 9) {
@@ -301,6 +319,86 @@ public final class RowPageModel {
             : ""));
       }
     }
+  }
+
+  private int usedPrefixes;
+
+  /** The section <em>labels</em> of FMT-262. */
+  private Labels readLabels(final int rowCount) {
+    sections.add("labels");
+    final int step = unsigned(4);
+    final int count = unsigned(2);
+    final int offsetWidth = unsigned(1);
+    final Form last = columnForm(new Column(ValueClass.INTEGER, new ArrayList<>()));
+    final long[] words = lane(rowCount, width(count - 1L) + last.width);
+    final long[] offsets = lane(count + 1, offsetWidth);
+    assertEquals(0, offsets[0]);
+    assertEquals(Math.max(1, width(offsets[count])), offsetWidth);
+    final List<List<Integer>> prefixes = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      final int[] divisions = new SirixDeweyID(Arrays.copyOfRange(body, at + (int) offsets[i], at + (int) offsets[i + 1])).getDivisionValues();
+      final List<Integer> prefix = Arrays.stream(divisions).skip(1).boxed().toList();
+      assertTrue(!prefixes.contains(prefix), "a prefix twice");
+      prefixes.add(prefix);
+    }
+    at += (int) offsets[count];
+    return new Labels(step, last, words, prefixes);
+  }
+
+  /** The label of the root of a row, and those that follow from it. */
+  private void giveLabels(final Labels stored, final int row, final int slot, final List<Entry> entries) {
+    final List<Integer> root = new ArrayList<>();
+    final int kind = entries.getFirst().kind();
+    if (kind == 31 || kind == 9) {
+      assertEquals(0, stored.words()[row], "the word of a row without a label");
+    } else {
+      final int bits = width(stored.prefixes().size() - 1L);
+      final int prefix = (int) (stored.words()[row] & (1L << bits) - 1);
+      assertTrue(prefix <= usedPrefixes, "a prefix before the one in front of it");
+      usedPrefixes = Math.max(usedPrefixes, prefix + 1);
+      root.addAll(stored.prefixes().get(prefix));
+      final long last = stored.last().base + (stored.words()[row] >>> bits) * stored.last().divisor;
+      stored.last().numbers.add(BigInteger.valueOf(last));
+      root.add((int) last);
+    }
+    labels.put(slot, root);
+    for (int i = 1; i < entries.size(); i++) {
+      final int parent = i + entries.get(i).parent();
+      final boolean inRow = entries.get(i).parent() > -1_024 && parent >= 0 && parent < i;
+      final int sort = sort(entries.get(i).kind());
+      int front = 0;
+      for (int k = inRow
+          ? parent + 1
+          : 0; k < i; k++) {
+        final int other = k + entries.get(k).parent();
+        final boolean otherInRow = k > 0 && entries.get(k).parent() > -1_024 && other >= 0 && other < k;
+        front += otherInRow == inRow && (!inRow || other == parent && sort(entries.get(k).kind()) == sort)
+            ? 1
+            : 0;
+      }
+      final List<Integer> label = new ArrayList<>(inRow
+          ? labels.get(slot + parent)
+          : root.subList(0, root.size() - 1));
+      if (inRow) {
+        if (sort != 0) {
+          label.add(sort == 2
+              ? 1
+              : 0);
+        }
+        label.add(front * stored.step() + stored.step() + 1);
+      } else {
+        assertEquals(sort(kind), sort);
+        label.add(root.getLast() + front * stored.step());
+      }
+      labels.put(slot + i, label);
+    }
+  }
+
+  /** 2 for an attribute, 13 for a namespace, 0 for a child. */
+  private static int sort(final int kind) {
+    return kind == 2 || kind == 13
+        ? kind
+        : 0;
   }
 
   private static long laneBytes(final int rows, final int width) {
@@ -920,6 +1018,6 @@ public final class RowPageModel {
     return new RowRecordFixture(slot, entry.kind(), links, children, descendants, entry.name(), entry.path(), previous,
         last, stated, new RowRecordFixture.Xml(entry.qualified().prefix(), entry.qualified().uri(),
             keys(entry.qualified().namespaces(), slot, own, listed),
-            keys(entry.qualified().attributes(), slot, own, listed)), hash).image(key);
+            keys(entry.qualified().attributes(), slot, own, listed)), hash, null).image(key);
   }
 }

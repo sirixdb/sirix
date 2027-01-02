@@ -74,11 +74,10 @@ final class RowPageStoreRoundTripTest {
   void everyStoredPageComesBack(final VersioningType versioning) throws IOException {
     writeStore(versioning, new Random(7));
     final RowPageRoundTrip roundTrip = new RowPageRoundTrip();
-    final ResourceConfiguration config = ResourceConfiguration.deserialize(resource());
     final TreeSet<String> sections = new TreeSet<>();
     final List<Integer> overflows = new ArrayList<>();
     StoredDocumentPages.visit(resource(), (page, bytes) -> {
-      final byte[] image = roundTrip.require(config, page, bytes);
+      final byte[] image = roundTrip.require(page, bytes);
       final RowPageImage read = RowPageCheck.check(image, roundTrip.shapes());
       overflows.add(read.references().size());
       sections.addAll(RowPageModel.read(Arrays.copyOf(read.body(), read.bodyBytes()), read.pageKey(),

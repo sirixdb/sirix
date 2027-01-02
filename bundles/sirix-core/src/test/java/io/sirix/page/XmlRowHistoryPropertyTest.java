@@ -64,6 +64,9 @@ final class XmlRowHistoryPropertyTest {
   /** Of the history with this seed; with hashes each ancestor of a change is another record too. */
   private static final HashType[] HASHES = {HashType.NONE, HashType.ROLLING};
 
+  /** Whether the resource of the history with this seed has DeweyIDs. */
+  private static final boolean[] LABELS = {false, true, true, false, true};
+
   @TempDir
   Path directory;
 
@@ -108,6 +111,7 @@ final class XmlRowHistoryPropertyTest {
                                                    .versioningApproach(versioning)
                                                    .maxNumberOfRevisionsToRestore(window)
                                                    .hashType(HASHES[(int) (seed / 2) % HASHES.length])
+                                                   .useDeweyIDs(LABELS[(int) (seed % LABELS.length)])
                                                    .build());
       try (XmlResourceSession session = database.beginResourceSession("resource");
           XmlNodeTrx writer = seed % 3 == 2
@@ -197,6 +201,7 @@ final class XmlRowHistoryPropertyTest {
     }
     text.append(" hash ").append(cursor.getHash()).append(" revisions ").append(cursor.getNode().getPreviousRevisionNumber()).append(' ')
         .append(cursor.getNode().getLastModifiedRevisionNumber());
+    text.append(" label ").append(cursor.getDeweyID());
     if (cursor.isNameNode()) {
       text.append(" name ").append(cursor.getName()).append(' ').append(cursor.getPrefixKey()).append(' ')
           .append(cursor.getLocalNameKey()).append(' ').append(cursor.getURIKey()).append(" path ").append(cursor.getPathNodeKey());

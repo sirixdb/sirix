@@ -21,8 +21,10 @@ final class RowPageLayout {
   static final int FLAG_GAP_LIST = 1 << 1;
   static final int FLAG_LISTED = 1 << 2;
   static final int FLAG_OWN_TEXTS = 1 << 3;
+  static final int FLAG_LABELS = 1 << 4;
   static final int FLAG_HASHES = 1 << 5;
-  static final int KNOWN_FLAGS = FLAG_GAP_LANE | FLAG_GAP_LIST | FLAG_LISTED | FLAG_OWN_TEXTS | FLAG_HASHES;
+  static final int KNOWN_FLAGS = FLAG_GAP_LANE | FLAG_GAP_LIST | FLAG_LISTED | FLAG_OWN_TEXTS | FLAG_LABELS
+      | FLAG_HASHES;
   static final int ROWS_SHIFT = 16;
   static final int SHAPES_SHIFT = 26;
   static final int FIRST_SLOT_SHIFT = 36;

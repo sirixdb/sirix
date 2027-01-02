@@ -54,13 +54,19 @@ final class RowBodyEncoder {
    * Encode the records, of which there is at least one.
    *
    * @param valueBytes the columns of the values with their descriptors, dictionaries and texts have at least so many
-   * @return {@code false} if the body has more than {@code mostBytes}; there is none then
+   * @return {@code false} if the page has labels that no row page has, or if the body has more than {@code mostBytes}; there is none then
    */
   boolean encode(final RowRecords records, final long mostBytes, final long valueBytes) {
     rows.split(records);
     values.collect(records, rows);
     out.size = 0;
-    out.reserve(MOST_BESIDE_TEXTS + values.bytesOfTexts);
+    final boolean labelled = records.anyLabel != 0;
+    if (labelled && rows.labels.isRefused()) {
+      return false;
+    }
+    out.reserve(MOST_BESIDE_TEXTS + values.bytesOfTexts + (labelled
+        ? rows.labels.mostBytes(rows.rows)
+        : 0));
     final int shapes = rows.shapes.size;
     out.size = RowPageLayout.HEADER_BYTES + shapes * RowPageLayout.SHAPE_NUMBER_BYTES;
     for (int row = 0; row < rows.rows; row++) {
@@ -78,6 +84,10 @@ final class RowBodyEncoder {
     if (rows.listed > 0) {
       flags |= RowPageLayout.FLAG_LISTED;
       writeListed();
+    }
+    if (labelled) {
+      flags |= RowPageLayout.FLAG_LABELS;
+      rows.labels.write(records, rows, out);
     }
     if (records.anyHash != 0) {
       flags |= RowPageLayout.FLAG_HASHES;

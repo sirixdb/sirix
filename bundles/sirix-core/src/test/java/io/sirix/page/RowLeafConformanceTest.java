@@ -220,7 +220,7 @@ final class RowLeafConformanceTest {
         pages.add(() -> RowPageFixture.page(pageKey, REVISION, records));
       } else {
         final KeyValueLeafPage fragment = RowPageFixture.page(pageKey, REVISION, records);
-        final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, fragment, shapes);
+        final byte[] image = RowPageRoundTrip.encode(fragment, shapes);
         fragment.close();
         pages.add(() -> RowPageReaderPropertyTest.open(image, shapes.table()));
       }
@@ -797,7 +797,7 @@ final class RowLeafConformanceTest {
       final KeyValueLeafPage slotted = RowPageFixture.page(3, 1, records);
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
-          RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+          RowPageRoundTrip.encode(slotted, shapes), shapes.table());
       try {
         assertEquals(PageLayout.SLOT_COUNT, page.populatedSlotCount());
         for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {

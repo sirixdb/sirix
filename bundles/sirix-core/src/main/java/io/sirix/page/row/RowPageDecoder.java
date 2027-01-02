@@ -32,6 +32,9 @@ public final class RowPageDecoder {
   private int nextListed;
   /** The body and behind it the texts that it has packed, for a page with such ones. */
   private final RowBytes unpacked = new RowBytes(0);
+  /** The labels of all records, one behind the other. */
+  private final RowBytes labels = new RowBytes(0);
+  private MemorySegment labelMemory = MemorySegment.ofArray(labels.bytes);
   private final byte[] oneText = new byte[Math.max(PackedLetters.MOST_LENGTH, WholeNumberText.MOST_LENGTH) + Long.BYTES];
   /** The array of the texts, made again only for another array. */
   private MemorySegment source = MemorySegment.NULL;
@@ -103,9 +106,60 @@ public final class RowPageDecoder {
     for (int row = 0; row < directory.rows; row++) {
       decodeRow(row);
     }
+    if (directory.hasLabels()) {
+      decodeLabels();
+    }
     if (directory.hasHashes()) {
       decodeHashes();
     }
+  }
+
+  private void decodeLabels() {
+    labels.size = 0;
+    int recordIndex = 0;
+    for (int row = 0; row < directory.rows; row++) {
+      final int first = recordIndex;
+      final int step = directory.firstStep[directory.shapeOfRow[row]];
+      for (int place = 0; place < directory.recordsOfShape[directory.shapeOfRow[row]]; place++, recordIndex++) {
+        decodeLabel(row, first, recordIndex, directory.steps[step + place]);
+      }
+    }
+    records.labelStep = directory.labelStep();
+    if (labelMemory.byteSize() != labels.bytes.length) {
+      labelMemory = MemorySegment.ofArray(labels.bytes);
+    }
+    records.labels = labelMemory;
+  }
+
+  /** Put the label of a record behind those of the records in front of it, one of which is its parent if the row has that. */
+  private void decodeLabel(final int row, final int first, final int recordIndex, final int step) {
+    final int start = labels.size;
+    records.labelAt[recordIndex] = start;
+    final int parent = step >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT;
+    final int inFront = step & RowLabels.STEP_COUNT;
+    long division = RowLabels.NO_DIVISION;
+    if (parent != 0) {
+      final int length = records.labelLength[first + parent - 1];
+      labels.reserve(length + 1L + RowLabels.MOST_BYTES_OF_DIVISION);
+      labels.appendBytes(labels.bytes, (int) records.labelAt[first + parent - 1], length);
+      final int sort = step >>> RowLabels.STEP_SORT_SHIFT & RowLabels.STEP_SORT;
+      if (sort != RowLabels.CHILD) {
+        labels.append(RowLabels.byteOf(sort), 1);
+      }
+      division = RowLabels.division(inFront, directory.labelStep());
+    } else if ((step & RowLabels.STEP_NO_LABEL) == 0) {
+      final int length = directory.prefixLength(row);
+      labels.reserve(length + (long) RowLabels.MOST_BYTES_OF_DIVISION);
+      directory.copyPrefix(row, labels.bytes, start);
+      labels.size += length;
+      division = directory.lastDivision(row) + (long) inFront * directory.labelStep();
+    }
+    if (division != RowLabels.NO_DIVISION) {
+      labels.size += RowLabels.bytesOf((int) division);
+      RowLabels.writeInFront(labels.bytes, labels.size, (int) division);
+    }
+    records.labelLength[recordIndex] = labels.size - start;
+    records.anyLabel |= labels.size - start;
   }
 
   private void decodeHashes() {
@@ -250,6 +304,18 @@ public final class RowPageDecoder {
   /** Whether the value of a record is in its overflow page. */
   public boolean hasOverflowValue(final int recordIndex) {
     return ValueClass.isOverflow(records.valueClass[recordIndex]);
+  }
+
+  /** The bytes of the label of a record, 0 if it has none. */
+  public int labelLength(final int recordIndex) {
+    return records.anyLabel == 0
+        ? 0
+        : records.labelLength[recordIndex];
+  }
+
+  /** Copy the label of a record, which has one. */
+  public void copyLabel(final int recordIndex, final byte[] target, final int to) {
+    System.arraycopy(labels.bytes, (int) records.labelAt[recordIndex], target, to, records.labelLength[recordIndex]);
   }
 
   /** So many bytes suffice for {@link #writeRecord}. */

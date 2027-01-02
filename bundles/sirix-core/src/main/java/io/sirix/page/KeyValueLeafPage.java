@@ -4988,6 +4988,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return mergeColdLogicalSlotBitmapWord(wordIndex, word, sidecar, pendingRecords, referencesEmpty);
   }
 
+  /** One word of the slots that have an image, in the heap of the page or beside it. */
+  public long storedSlotBitmapWord(final int wordIndex) {
+    final MemorySegment page = slottedPage;
+    final OverflowSlotSidecar sidecar = overflowSlotSidecar;
+    return (page == null
+        ? rowBitmapWord(wordIndex)
+        : PageLayout.getBitmapWord(page, wordIndex)) | (sidecar == null
+            ? 0
+            : sidecar.bitmapWord(wordIndex));
+  }
+
   /** One word of the slots that a page without a slotted frame has in rows. */
   private long rowBitmapWord(final int wordIndex) {
     final RowLeaf rows = rowsAsSlots();
@@ -5232,7 +5243,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       throw new IllegalArgumentException("Source page " + recordPageKey + " does not have rows alone");
     }
     ensureSlottedPage();
-    final int rowBytes = leaf.take(recordPageKey, wanted);
+    final int rowBytes = leaf.take(recordPageKey, wanted, areDeweyIDsStored);
     if (PageLayout.HEAP_START + (long) cachedHeapEnd + rowBytes > MAX_SLOTTED_PAGE_CAPACITY) {
       return false;
     }
@@ -6305,6 +6316,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public MemorySegment getDeweyId(int offset) {
+    final RowPage rows = areDeweyIDsStored
+        ? rows()
+        : null;
+    if (rows != null) {
+      return deweyIdBesideSlots(rows, offset);
+    }
     final MemorySegment page = slottedForm();
     if (page != null && PageLayout.isSlotPopulated(page, offset)) {
       return PageLayout.getDeweyId(page, offset);
@@ -6342,12 +6359,29 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
                   .asReadOnly();
   }
 
+  private @Nullable MemorySegment deweyIdBesideSlots(final RowPage rows, final int offset) {
+    if (rows.covers(offset)) {
+      final byte[] label = rows.labelOfSlot(offset);
+      return label == null
+          ? null
+          : MemorySegment.ofArray(label);
+    }
+    final KeyValueLeafPage rest = slottedRest();
+    return rest == null
+        ? null
+        : rest.getDeweyId(offset);
+  }
+
   @Override
   public byte[] getDeweyIdAsByteArray(int slotNumber) {
     // Fast path: skip segment lookup + flag read if DeweyIDs aren't stored
     // for this resource. Hot during shred — called on every bindWriteSingleton.
     if (!areDeweyIDsStored) {
       return null;
+    }
+    final RowPage rows = rows();
+    if (rows != null && rows.covers(slotNumber)) {
+      return rows.labelOfSlot(slotNumber);
     }
     var memorySegment = getDeweyId(slotNumber);
 

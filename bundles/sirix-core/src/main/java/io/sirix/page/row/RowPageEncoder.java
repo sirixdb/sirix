@@ -3,6 +3,7 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.node.SirixDeweyID;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -98,6 +99,9 @@ public final class RowPageEncoder {
         : RowPageOpener.MAX_BODY_BYTES, valueBytes) && bodyBytes() <= RowPageOpener.MAX_BODY_BYTES) {
       return null;
     }
+    if (records.anyLabel != 0 && encoder.rows.labels.isRefused()) {
+      return "the page has labels that no row page has";
+    }
     return limited
         ? TOO_LARGE
         : "the row form is larger than a page may be";
@@ -105,6 +109,7 @@ public final class RowPageEncoder {
 
   private @Nullable String read(final MemorySegment page, final long pageKey, final byte @Nullable [][] symbols,
       final @Nullable ShapeAppender shapes) {
+    records.labelStep = SirixDeweyID.getDistanceToSibling();
     records.start(page, pageKey, symbols);
     try {
       if (shapes != null) {

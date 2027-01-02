@@ -1077,9 +1077,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * page at once, and the reader of rows, which has just been there, gives everything for less.
    */
   private DataRecord copy(final RowRecord currentRow) {
-    return (DataRecord) (trxIntentLog == null
+    final FlyweightNode node = trxIntentLog == null
         ? FlyweightNodeFactory.createForRow(currentRow, resourceConfig.nodeHashFunction)
-        : FlyweightNodeFactory.createFromRow(currentRow, resourceConfig.nodeHashFunction));
+        : FlyweightNodeFactory.createFromRow(currentRow, resourceConfig.nodeHashFunction);
+    if (resourceConfig.areDeweyIDsStored) {
+      ((Node) node).setDeweyIDBytes(currentRow.label());
+    }
+    return (DataRecord) node;
   }
 
   /** The same record, which needs its page no longer. */

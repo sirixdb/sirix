@@ -7,6 +7,7 @@ import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.page.KeyValueLeafPage;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -28,6 +29,7 @@ import java.util.Arrays;
  * values     16 bytes for each value of these shapes
  * runs       8 bytes for each row that starts in a block with more than five
  * hashes     8 bytes for each shape, on a page with node hashes
+ * labels     on a page with labels: 8 bytes for each shape, 32 for each fragment, 4 for each record of each shape
  * </pre>
  *
  * A <em>run</em> is what the page has of a row: all of its slots, or those that no newer fragment says
@@ -65,6 +67,21 @@ public final class RowPage {
   static final int SHAPES_AS_IN_BODY = 0;
   /** Every stored hash of the page is 0. */
   static final int NO_HASHES = 0;
+
+  /** No record of the page has a label. */
+  static final int NO_LABELS = 0;
+
+  // The labels of a fragment (FMT-262), eight ints. The places are from the body on.
+  static final int LABELS_BYTES = 32;
+  static final int LABELS_STEP = 0;
+  /** The bits of a prefix, of a last division and of an offset, a byte each. */
+  static final int LABELS_WIDTHS = 4;
+  static final int LABELS_BASE = 8;
+  static final int LABELS_DIVISOR = 12;
+  static final int LABELS_WORDS = 16;
+  static final int LABELS_OFFSETS = 20;
+  static final int LABELS_PREFIXES = 24;
+  static final int LABELS_BODY = 28;
 
   // A lane: its base and one long.
   static final int LANE_BYTES = 16;
@@ -135,6 +152,11 @@ public final class RowPage {
   private final int sourcesAt;
   /** Where the frame has for each shape what {@link RowPageDirectory#placeOfHashes} says, or {@link #NO_HASHES}. */
   private final int hashesAt;
+  /**
+   * Where the frame has for each shape the steps of its records ({@link RowLabels}), and in the high half the labels of its
+   * fragment; 0 for a fragment without labels. Or {@link #NO_LABELS}.
+   */
+  private final int labelsAt;
   private final int slots;
   final long firstKey;
   final int blocksAt;
@@ -164,6 +186,7 @@ public final class RowPage {
    * @param entries has the shapes of the page, at the places that the frame says
    * @param sourcesAt where the frame has for each shape which one of its body it is, or {@link #SHAPES_AS_IN_BODY}
    * @param hashesAt where the frame has for each shape its hashes, or {@link #NO_HASHES}
+   * @param labelsAt where the frame has for each shape its labels, or {@link #NO_LABELS}
    * @param slots how many slots its runs have
    */
   // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
@@ -171,7 +194,7 @@ public final class RowPage {
   @SuppressWarnings("java:S107")
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
       final long[] entries, final int blocksAt, final int blockShift, final int fragments, final int shapesAt,
-      final int shapes, final int sourcesAt, final int hashesAt, final int slots) {
+      final int shapes, final int sourcesAt, final int hashesAt, final int labelsAt, final int slots) {
     this.owned = frame;
     this.frame = RowFrames.toRead(frame);
     this.usedBytes = usedBytes;
@@ -185,6 +208,7 @@ public final class RowPage {
     this.shapes = shapes;
     this.sourcesAt = sourcesAt;
     this.hashesAt = hashesAt;
+    this.labelsAt = labelsAt;
     this.slots = slots;
   }
 
@@ -824,6 +848,116 @@ public final class RowPage {
         : word((int) place + (rank(run) * (place >>> Integer.SIZE) + ShapeEntry.hashesInFront(links)) * Long.BYTES);
   }
 
+  boolean hasLabels() {
+    return labelsAt != NO_LABELS;
+  }
+
+  /** Where the steps of a shape are, and in the high half the labels of its fragment, or 0 if that has none. */
+  long placeOfLabels(final int shape) {
+    return word(labelsAt + (long) shape * Long.BYTES);
+  }
+
+  /**
+   * The label of a record, as the slotted form has it.
+   *
+   * @return its bytes, or {@code null} if it has no division: a document root, or any record of a resource without labels
+   */
+  public byte @Nullable [] label(final long run, final long key) {
+    final int length = labelLength(run, key);
+    if (length == 0) {
+      return null;
+    }
+    final byte[] label = new byte[length];
+    writeLabel(run, key, label, length);
+    return label;
+  }
+
+  /** The bytes of the label of a record, 0 if it has none. */
+  int labelLength(final long run, final long key) {
+    final long places = labelsAt == NO_LABELS
+        ? 0
+        : placeOfLabels(shape(run));
+    if (places == 0) {
+      return 0;
+    }
+    final int labels = (int) (places >>> Integer.SIZE);
+    final int step = intAt(labels + LABELS_STEP);
+    int length = 0;
+    int way = stepAt(places, (int) (key - firstKey) - rowSlot(run));
+    while ((way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) != 0) {
+      length += RowLabels.bytesOf((int) RowLabels.division(way & RowLabels.STEP_COUNT, step))
+          + ((way >>> RowLabels.STEP_SORT_SHIFT & RowLabels.STEP_SORT) == RowLabels.CHILD
+              ? 0
+              : 1);
+      way = stepAt(places, (way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) - 1);
+    }
+    return (way & RowLabels.STEP_NO_LABEL) != 0
+        ? length
+        : length + RowLabels.bytesOf(lastDivision(labels, row(run)) + (way & RowLabels.STEP_COUNT) * step)
+            + prefixLength(labels, row(run));
+  }
+
+  /**
+   * Write the label of a record.
+   *
+   * @param length its bytes, {@link #labelLength}
+   */
+  void writeLabel(final long run, final long key, final byte[] target, final int length) {
+    final long places = placeOfLabels(shape(run));
+    final int labels = (int) (places >>> Integer.SIZE);
+    final int step = intAt(labels + LABELS_STEP);
+    int at = length;
+    int way = stepAt(places, (int) (key - firstKey) - rowSlot(run));
+    while ((way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) != 0) {
+      at = RowLabels.writeInFront(target, at, (int) RowLabels.division(way & RowLabels.STEP_COUNT, step));
+      final int sort = way >>> RowLabels.STEP_SORT_SHIFT & RowLabels.STEP_SORT;
+      if (sort != RowLabels.CHILD) {
+        target[--at] = (byte) RowLabels.byteOf(sort);
+      }
+      way = stepAt(places, (way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) - 1);
+    }
+    if ((way & RowLabels.STEP_NO_LABEL) == 0) {
+      at = RowLabels.writeInFront(target, at, lastDivision(labels, row(run)) + (way & RowLabels.STEP_COUNT) * step);
+      final long start = prefixOffset(labels, prefixOfRow(labels, row(run)));
+      MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, intAt(labels + LABELS_BODY) + intAt(labels + LABELS_PREFIXES) + start,
+          target, 0, at);
+    }
+  }
+
+  private int intAt(final int at) {
+    return frame.get(LE.INT, at);
+  }
+
+  private int stepAt(final long places, final int place) {
+    return intAt((int) places + place * Integer.BYTES);
+  }
+
+  /** What the labels of a fragment have for a row: its prefix and the code of its last division. */
+  private long labelWord(final int labels, final int row) {
+    final int widths = intAt(labels + LABELS_WIDTHS);
+    final int width = (widths & 0xFF) + (widths >>> 8 & 0xFF);
+    return bits(frame, intAt(labels + LABELS_BODY), ((long) intAt(labels + LABELS_WORDS) << 3) + (long) row * width, width);
+  }
+
+  private int lastDivision(final int labels, final int row) {
+    return intAt(labels + LABELS_BASE) + (int) (labelWord(labels, row) >>> (intAt(labels + LABELS_WIDTHS) & 0xFF))
+        * intAt(labels + LABELS_DIVISOR);
+  }
+
+  private int prefixOfRow(final int labels, final int row) {
+    return (int) (labelWord(labels, row) & (1L << (intAt(labels + LABELS_WIDTHS) & 0xFF)) - 1);
+  }
+
+  private long prefixOffset(final int labels, final int prefix) {
+    final int width = intAt(labels + LABELS_WIDTHS) >>> 16;
+    return bits(frame, intAt(labels + LABELS_BODY), ((long) intAt(labels + LABELS_OFFSETS) << 3) + (long) prefix * width, width);
+  }
+
+  private int prefixLength(final int labels, final int row) {
+    final int prefix = prefixOfRow(labels, row);
+    return (int) (prefixOffset(labels, prefix + 1) - prefixOffset(labels, prefix));
+  }
+
   /** The long of a shape entry with the counts. */
   public long countsAt(final int entry) {
     return entryLong(entry, ShapeEntry.COUNTS);
@@ -1013,6 +1147,11 @@ public final class RowPage {
     } catch (final RuntimeException thrown) {
       throw failure(thrown);
     }
+  }
+
+  /** The label of a slot that the page has, {@code null} if it has none. */
+  public byte @Nullable [] labelOfSlot(final int slot) {
+    return label(run(slot), firstKey + slot);
   }
 
   /** The number of children of the record of a copy. */

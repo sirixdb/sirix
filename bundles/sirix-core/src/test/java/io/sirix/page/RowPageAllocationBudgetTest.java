@@ -62,7 +62,7 @@ final class RowPageAllocationBudgetTest {
           long bytes = 0;
           for (int i = 0; i < operations; i++) {
             sink.clear();
-            if (RowFormChoice.write(sink, RowPageFixture.CONFIG, page, 7, shapes, RowPageRoundTrip.ALWAYS, 0) != null) {
+            if (RowFormChoice.write(sink, page, 7, shapes, RowPageRoundTrip.ALWAYS, 0) != null) {
               return -1;
             }
             bytes += sink.writePosition();
@@ -80,7 +80,7 @@ final class RowPageAllocationBudgetTest {
   void givingBackAllRecordsAllocatesNothing() throws Exception {
     final KeyValueLeafPage page = fullPage();
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final byte[] stored = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+    final byte[] stored = RowPageRoundTrip.encode(page, shapes);
     final ShapeTable table = shapes.table();
     final RowPageImage image = RowPageCheck.check(stored, table);
     final byte[] recordBytes = new byte[2_048];

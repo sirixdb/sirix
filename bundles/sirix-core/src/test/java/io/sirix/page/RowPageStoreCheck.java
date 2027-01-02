@@ -3,7 +3,6 @@
  */
 package io.sirix.page;
 
-import io.sirix.access.ResourceConfiguration;
 import io.sirix.node.Bytes;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
@@ -29,13 +28,12 @@ public final class RowPageStoreCheck {
   public static int requireEveryPage(final Path resource) {
     final RowPageRoundTrip roundTrip = new RowPageRoundTrip();
     try {
-      final ResourceConfiguration config = ResourceConfiguration.deserialize(resource);
       StoredDocumentPages.visit(resource, (page, bytes) -> {
         if (hasNoRecord(page) || hasRecordInGeneralForm(page)) {
-          assertNotNull(RowFormChoice.write(Bytes.elasticOffHeapByteBuffer(), config, page, 0,
+          assertNotNull(RowFormChoice.write(Bytes.elasticOffHeapByteBuffer(), page, 0,
               new ShapeAppender(ShapeTable.EMPTY), RowPageRoundTrip.ALWAYS, 0));
         } else {
-          roundTrip.require(config, page, bytes);
+          roundTrip.require(page, bytes);
         }
       });
     } catch (final IOException e) {

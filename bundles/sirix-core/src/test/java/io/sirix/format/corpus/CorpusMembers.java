@@ -1,6 +1,7 @@
 package io.sirix.format.corpus;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -54,12 +55,8 @@ final class CorpusMembers {
   private static final String SPARSE = "sparse";
   private static final int SPARSE_COLUMNS = 60;
 
-  /**
-   * Keeps every document page in the slotted form: a resource that stores DeweyIDs has no row page (FMT-265). For
-   * the members that hold a form of that page which the same data in rows would not have.
-   */
-  private static final UnaryOperator<ResourceConfiguration.Builder> SLOTTED =
-      settings -> settings.useDeweyIDs(true);
+  /** A text with so many bytes fits into a record only without its field table, as the element of an array. */
+  private static final int UNUSUAL_LENGTH = 1_012;
 
   private CorpusMembers() {}
 
@@ -133,6 +130,80 @@ final class CorpusMembers {
       records.add(record);
     }
     return records;
+  }
+
+  /** A text that fits into a record only without its field table, as the element of an array. */
+  private static JsonArray unusual() {
+    final JsonArray texts = new JsonArray(1);
+    texts.add("s".repeat(UNUSUAL_LENGTH));
+    return texts;
+  }
+
+  /**
+   * The same records, with such a text in each {@code every}-th of those that are objects. It keeps its page in the slotted form
+   * (FMT-265), for the members that hold a form of that page which the same data in rows would not have.
+   */
+  private static JsonArray slotted(final JsonArray records, final int every) {
+    for (int i = 0; i < records.size(); i += every) {
+      if (records.get(i).isJsonObject()) {
+        records.get(i).getAsJsonObject().add("note", unusual());
+      }
+    }
+    return records;
+  }
+
+  /**
+   * The same records, each with its fields in an order of its own. Every row has a shape of its own then, and that takes more bytes than
+   * the slotted form (FMT-265). Unlike after {@link #slotted}, such a page has the compact body and all columns.
+   */
+  private static JsonArray shuffled(final JsonArray records) {
+    final SplittableRandom random = new SplittableRandom(SEED);
+    final JsonArray others = new JsonArray(records.size());
+    for (final JsonElement element : records) {
+      final List<String> fields = new ArrayList<>(element.getAsJsonObject().keySet());
+      final JsonObject other = new JsonObject();
+      while (!fields.isEmpty()) {
+        final String field = fields.remove(random.nextInt(fields.size()));
+        other.add(field, element.getAsJsonObject().get(field));
+      }
+      others.add(other);
+    }
+    return others;
+  }
+
+  /**
+   * Records with arrays of up to 60 texts, so that some of them go on over the end of a page. The texts of one array fill some
+   * of the pieces of a page that are compressed for themselves, and nothing in them repeats but runs of three zero bytes.
+   */
+  private static JsonArray recordsWithLongArrays() {
+    final SplittableRandom random = new SplittableRandom(SEED);
+    final JsonArray records = typedRecords(80);
+    for (int i = 0; i < records.size(); i++) {
+      final JsonArray texts = new JsonArray();
+      final int count = random.nextInt(60);
+      for (int text = 0; text < count; text++) {
+        texts.add("element " + text % 9);
+      }
+      records.get(i).getAsJsonObject().add("note", texts);
+    }
+    final JsonArray withZeros = new JsonArray();
+    for (int i = 0; i < 6; i++) {
+      withZeros.add(randomText(random, 980));
+    }
+    records.get(5).getAsJsonObject().add("note", withZeros);
+    return records;
+  }
+
+  /** Random letters, and three zeros in front of each group of 17. */
+  private static String randomText(final SplittableRandom random, final int length) {
+    final StringBuilder text = new StringBuilder(length);
+    while (text.length() < length) {
+      if (text.length() % 20 == 0) {
+        text.append("\0\0\0");
+      }
+      text.append((char) ('!' + random.nextInt('~' - '!')));
+    }
+    return text.toString();
   }
 
   /** Records whose fields have every type an index can hold, and values that repeat. */
@@ -294,8 +365,8 @@ final class CorpusMembers {
       history.load(records(3)).commit();
       history.remove(2).remove(1).remove(0).commit();
     }));
-    members.add(json("json-values", SLOTTED, history -> {
-      history.load(values()).commit();
+    members.add(json("json-values", settings -> settings, history -> {
+      history.load(slotted(values(), 1)).commit();
       history.set(0, "double", -0.0d)
              .set(0, "float", 1.5f)
              .set(0, "integer", Integer.MIN_VALUE)
@@ -345,7 +416,7 @@ final class CorpusMembers {
              .commit();
       history.append(JsonHistory.record("{\"" + "n".repeat(5_000) + "\":\"" + "v".repeat(3_000) + "\"}")).commit();
     }));
-    members.add(json("json-real-numbers", SLOTTED, history -> {
+    members.add(json("json-real-numbers", settings -> settings, history -> {
       final SplittableRandom random = new SplittableRandom(SEED);
       final JsonArray records = new JsonArray();
       for (int i = 0; i < 600; i++) {
@@ -353,7 +424,7 @@ final class CorpusMembers {
         record.addProperty("real", (1.0 + random.nextDouble()) * 1.0e-30);
         records.add(record);
       }
-      history.load(records)
+      history.load(slotted(records, 200))
              .index(
                  IndexDefs.createProjectionIdxDef(path("/[]"), List.of(path("/[]/real")), List.of(Type.DBL), 0, JSON))
              .commit();
@@ -389,12 +460,17 @@ final class CorpusMembers {
       history.truncateTo(1);
       history.set(2, "name", "after the truncate").commit();
     }));
-    members.add(json("json-wide", settings -> SLOTTED.apply(settings).storeNodeHistory(false).storeDiffs(false), history -> {
+    members.add(json("json-wide", settings -> settings.storeNodeHistory(false).storeDiffs(false), history -> {
       // More pages than one inner page lists one by one, and more row groups than one summary covers.
       final JsonArray records = new JsonArray();
       final JsonObject record = JsonHistory.record("{\"a\":1,\"b\":\"same\",\"c\":true}");
       for (int i = 0; i < 264_000; i++) {
         records.add(record);
+      }
+      for (int i = 0; i < 2_000; i += 200) {
+        final JsonObject wide = record.deepCopy();
+        wide.add("note", unusual());
+        records.set(i, wide);
       }
       history.load(records)
              .index(IndexDefs.createProjectionIdxDef(path("/[]"), List.of(path("/[]/b")), List.of(Type.STR), 0, JSON))
@@ -502,6 +578,14 @@ final class CorpusMembers {
     });
   }
 
+  private static CorpusMember slottedSetting(final String name,
+      final UnaryOperator<ResourceConfiguration.Builder> settings) {
+    return json(name, settings, history -> {
+      history.load(slotted(records(300), 100)).commit();
+      change(history, 300);
+    });
+  }
+
   private static void settings(final List<CorpusMember> members) {
     members.add(
         setting("json-counts-without-hashes", settings -> settings.hashType(HashType.NONE).descendantCounts(true)));
@@ -515,17 +599,15 @@ final class CorpusMembers {
       large.add("w".repeat(5_000));
       history.append(large).commit();
     }));
-    members.add(setting("json-without-extras",
-        settings -> SLOTTED.apply(settings)
-                           .buildPathSummary(false)
+    members.add(slottedSetting("json-without-extras",
+        settings -> settings.buildPathSummary(false)
                             .storeChildCount(false)
                             .storeDiffs(false)
                             .storeNodeHistory(false)
                             .verifyChecksumsOnRead(false)
                             .regionCompressionType(RegionCompressionType.NONE)));
-    members.add(setting("json-with-extras",
-        settings -> SLOTTED.apply(settings)
-                           .buildPathStatistics(true)
+    members.add(slottedSetting("json-with-extras",
+        settings -> settings.buildPathStatistics(true)
                             .requirePreconditions(true)
                             .repairBulkInsertHashes(true)
                             .useTextCompression(true)
@@ -622,10 +704,10 @@ final class CorpusMembers {
              .commit();
       history.insert(40, JsonHistory.record("{\"id\":2000,\"group\":\"between\"}")).commit();
     }));
-    members.add(json("json-projection-of-inserts", SLOTTED, history -> {
+    members.add(json("json-projection-of-inserts", settings -> settings, history -> {
       // The initial run has synthesized labels. Split the same gap in separate revisions so
       // the writer cannot spread the whole batch evenly and front coding wins in later revisions.
-      history.load(codes(3)).index(codeProjection()).commit();
+      history.load(slotted(codes(3), 9)).index(codeProjection()).commit();
       for (int i = 0; i < 16; i++) {
         history.insert(1, codes(1).get(0)).commit();
       }
@@ -677,8 +759,8 @@ final class CorpusMembers {
     members.add(new CorpusMember("json-temporal-aggregate", CorpusProfile.DEFAULT,
         Set.of(CorpusVariation.PUBLICATION_IDENTITY), member -> {
           try (JsonHistory history = new JsonHistory(member,
-              SLOTTED.apply(CorpusHistory.settings("json-temporal-aggregate")).validTimePaths("validFrom", "validTo"))) {
-            history.load(typedRecords(300)).index(projection(0, null));
+              CorpusHistory.settings("json-temporal-aggregate").validTimePaths("validFrom", "validTo"))) {
+            history.load(shuffled(typedRecords(300))).index(projection(0, null));
             temporalAggregate(history);
             history.commit();
             changeTyped(history);
@@ -762,14 +844,19 @@ final class CorpusMembers {
       final Set<CorpusVariation> variations = profile == CorpusProfile.NATIVE_CODEC
           ? Set.of(CorpusVariation.PLATFORM_COMPRESSOR)
           : Set.of();
-      members.add(json(name, profile, variations, SLOTTED, history -> {
-        history.load(typedRecords(300)).index(projection(0, null)).commit();
+      members.add(json(name, profile, variations, settings -> settings, history -> {
+        history.load(shuffled(typedRecords(300))).index(projection(0, null)).commit();
         if (profile == CorpusProfile.PLAIN_COLUMNS) {
           // No appended record: a reader with other switches refuses an open row group of this profile. The
           // inventory lists that combination as open.
           editTyped(history);
         } else {
           changeTyped(history);
+          final JsonObject few = JsonHistory.record("{\"id\":7,\"count\":3}");
+          few.add("note", unusual());
+          history.append(few).commit();
+          shuffled(recordsWithLongArrays()).forEach(history::append);
+          history.commit();
         }
       }));
     }
@@ -849,6 +936,9 @@ final class CorpusMembers {
     }));
     members.add(xml("xml-dewey-ids", settings -> settings.useDeweyIDs(true), history -> {
       history.load(XML_ROOT, xmlRecords(100)).commit();
+      changeXml(history);
+      // A text in an overflow page, whose label stands beside the heap of a slotted page.
+      history.setText(1, "z".repeat(20_000)).remove(2).commit();
       changeXml(history);
     }));
     members.add(xml("xml-without-hashes",

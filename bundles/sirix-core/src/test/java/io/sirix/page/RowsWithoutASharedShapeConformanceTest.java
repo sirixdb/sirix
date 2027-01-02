@@ -66,7 +66,7 @@ final class RowsWithoutASharedShapeConformanceTest {
   }
 
   private static String write(final KeyValueLeafPage page, final ShapeAppender shapes) {
-    return RowFormChoice.write(Bytes.elasticOffHeapByteBuffer(), RowPageFixture.CONFIG, page, 0, shapes, MUCH, 0);
+    return RowFormChoice.write(Bytes.elasticOffHeapByteBuffer(), page, 0, shapes, MUCH, 0);
   }
 
   /** Rows of so many records, each with a name that no other row has. */
@@ -222,7 +222,7 @@ final class RowsWithoutASharedShapeConformanceTest {
       page.setDocumentPageForms(spilled
           ? forms.ofSpilledPages(shapes.table())
           : forms);
-      final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
+      final RowFormChoice choice = RowFormChoice.begin(page, false);
       assertNotNull(choice);
       assertEquals(spilled, choice.isCertain(MUCH));
       choice.release();

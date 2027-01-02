@@ -278,7 +278,20 @@ final class RowColumnEncoder {
 
   private void describeNumbers(final int column, final RowBytes out) {
     final int first = columns.firstValue[column];
-    final int end = first + columns.valuesOfColumn[column];
+    widthOfColumn[column] = describeNumbers(numbers, codes, first, first + columns.valuesOfColumn[column],
+        columns.classOfColumn[column] != ValueClass.TIME_MILLIS, out);
+  }
+
+  /**
+   * Write the descriptor of numbers and give each its code.
+   *
+   * @param numbers has them from {@code first} on
+   * @param codes gets the codes at the same places
+   * @param divisible whether they may have a divisor
+   * @return the width of a code
+   */
+  static int describeNumbers(final long[] numbers, final long[] codes, final int first, final int end,
+      final boolean divisible, final RowBytes out) {
     long least = Long.MAX_VALUE;
     long most = Long.MIN_VALUE;
     for (int value = first; value < end; value++) {
@@ -288,8 +301,8 @@ final class RowColumnEncoder {
     final long range = most - least;
     int width = numberBits(range);
     long divisor = 1;
-    if (range > 0 && columns.classOfColumn[column] != ValueClass.TIME_MILLIS) {
-      final long common = commonDivisor(first, end, least);
+    if (range > 0 && divisible) {
+      final long common = commonDivisor(numbers, first, end, least);
       if (common <= RowPageLayout.MAX_DIVISOR) {
         final int narrow = numberBits(range / common);
         // A divisor costs four bytes on the page and a multiplication with every read.
@@ -314,10 +327,10 @@ final class RowColumnEncoder {
         codes[value] = numbers[value] - least;
       }
     }
-    widthOfColumn[column] = width;
+    return width;
   }
 
-  private long commonDivisor(final int first, final int end, final long least) {
+  private static long commonDivisor(final long[] numbers, final int first, final int end, final long least) {
     long common = 0;
     for (int value = first; value < end && common != 1; value++) {
       common = commonDivisor(common, numbers[value] - least);

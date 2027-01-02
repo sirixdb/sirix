@@ -276,10 +276,11 @@ final class RowFormWritersConformanceTest {
 
   @ParameterizedTest
   @EnumSource(value = Way.class, names = {"COMMIT", "FLUSH_WITHIN_THE_TRANSACTION"})
-  void aResourceWithDeweyIdsHasNoRowPage(final Way way) throws IOException {
+  void aResourceWithDeweyIdsHasRowPages(final Way way) throws IOException {
     try (final ForcedForms _ = ForcedForms.rows()) {
       final Path path = write("ids", way, VersioningType.FULL, builder -> builder.useDeweyIDs(true));
-      assertEquals(0, StoredDocumentPages.count(resource(path), PageKind.ROW_PAGE));
+      assertTrue(StoredDocumentPages.count(resource(path), PageKind.ROW_PAGE) > 0);
+      assertEquals(document(), read(path, -1));
     }
   }
 }

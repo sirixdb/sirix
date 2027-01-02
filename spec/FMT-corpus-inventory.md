@@ -262,12 +262,12 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `ChunkedBodyConfig.CODEC_STORED` | `json-profile-chunked` |
 | `ChunkedBodyConfig.FLAG_CHUNKED_BODY` | `json-profile-chunked` |
 | `DeltaVarIntCodec.NULL_MARKER` | part of `NodeKind.OBJECT`: a node without a left sibling |
-| `DoubleRegion.ENC_ALP` | `json-temporal-aggregate` |
+| `DoubleRegion.ENC_ALP` | `json-node-histories` |
 | `DoubleRegion.ENC_ALP_RD` | `json-real-numbers` |
 | `DoubleRegion.ENC_DEC` | `json-temporal-aggregate` |
 | `DoubleRegion.ENC_PLAIN` | `json-values` |
 | `DoubleRegion.VERSION_V1` | `json-temporal-aggregate` |
-| `ElisionDeriver.VE_FLAG_ALL_CANDIDATES` | `json-wide` |
+| `ElisionDeriver.VE_FLAG_ALL_CANDIDATES` | `json-overlong-names` |
 | `ElisionDeriver.VE_FLAG_INDEX_EXCEPTIONS` | `json-temporal-aggregate` |
 | `ElisionDeriver.VE_FLAG_TYPE_EXCEPTIONS` | `json-fsst` |
 | `NumberRegion.ENC_BIT_PACKED_ZM` | `json-profile-chunked` |
@@ -282,7 +282,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `NumberRegionDelta.VERSION_V1` | part of `NumberRegion.ENC_DELTA_ZM`: its only version |
 | `NumberZoneMapRegion.VERSION_V1` | `json-profile-optional-lanes` |
 | `NumberZoneMapRegion.VERSION_V2` | `json-temporal-aggregate` |
-| `PageKind.1.FLAG_OVERFLOW_SLOT_SIDECAR` | `json-dewey-ids` |
+| `PageKind.1.FLAG_OVERFLOW_SLOT_SIDECAR` | `json-dewey-ids`, `xml-dewey-ids` |
 | `PageKind.EXT_FLAG_LEFT_SIB_COLUMN` | `json-profile-chunked` |
 | `PageKind.EXT_FLAG_RIGHT_SIB_COLUMN` | `json-profile-chunked` |
 | `PageKind.FSST_SYMBOL_TABLE_REFERENCE_MARKER` | `json-fsst` |
@@ -317,12 +317,12 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `StringRegion.TAG_KIND_NAME` | `json-without-extras` |
 | `StringRegion.TAG_KIND_PATH_NODE` | `json-temporal-aggregate` |
 | `StringRegion.TAG_ORPHAN_ELEMENTS` | `json-profile-optional-lanes` |
-| `StructuralKeyColumnCodec.FLAG_ALL_NULL` | `json-temporal-aggregate`, `xml-dewey-ids` |
-| `StructuralKeyColumnCodec.FLAG_CONSTANT` | `json-temporal-aggregate`, `xml-dewey-ids` |
+| `StructuralKeyColumnCodec.FLAG_ALL_NULL` | `json-temporal-aggregate`, `xml-indexes` |
+| `StructuralKeyColumnCodec.FLAG_CONSTANT` | `json-temporal-aggregate`, `xml-indexes` |
 | `StructuralKeyColumnCodec.FLAG_HAS_BITMAP` | `json-temporal-aggregate`, `xml-sliding-snapshot` |
-| `StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH` | `json-temporal-aggregate`, `xml-dewey-ids` |
-| `StructuralKeyColumnCodec.FLAG_NODEKEY_PREDICTED` | `json-temporal-aggregate`, `xml-dewey-ids` |
-| `StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1` | `json-projection-of-inserts`, `xml-dewey-ids` |
+| `StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH` | `json-temporal-aggregate`, `xml-indexes` |
+| `StructuralKeyColumnCodec.FLAG_NODEKEY_PREDICTED` | `json-temporal-aggregate`, `xml-sliding-snapshot` |
+| `StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1` | `json-wide-index-keys`, `xml-without-hashes` |
 | `TemporalTextCodec.FORM_DATE` | `json-profile-optional-lanes` |
 | `TemporalTextCodec.FORM_DATETIME` | `json-profile-optional-lanes` |
 | `ZeroRunByteCodec.FRAME_MARKER` | part of `body-codec:0`: the frame of the codec |
@@ -346,8 +346,9 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 ## Row pages
 
 The second form of a document page (FMT-260). The scanner reads the descriptors of FMT-262 from the bytes of a
-page and the kinds and classes from the shapes it names. A resource with DeweyIDs has no such page (FMT-265). The
-members that hold the forms of the section before therefore store DeweyIDs, so that both forms of the page stay in the corpus.
+page and the kinds and classes from the shapes it names. The members that hold the forms of
+the section before have content that keeps its pages in the slotted form (FMT-265): a text that fits into a record only in the general form,
+records that each have their fields in another order, or a record beside the heap. So both forms of the page stay in the corpus.
 
 | Form | Status |
 |---|---|
@@ -357,6 +358,7 @@ members that hold the forms of the section before therefore store DeweyIDs, so t
 | `RowPageLayout.FLAG_GAP_LANE` | `json-rows` |
 | `RowPageLayout.FLAG_GAP_LIST` | `json-rows` |
 | `RowPageLayout.FLAG_HASHES` | `json-counts-with-hashes` |
+| `RowPageLayout.FLAG_LABELS` | `json-dewey-ids`, `xml-dewey-ids` |
 | `RowPageLayout.FLAG_LISTED` | `json-rows` |
 | `RowPageLayout.FLAG_OWN_TEXTS` | `json-rows` |
 | `ValueClass.BOOLEAN` | `json-rows` |
@@ -421,14 +423,14 @@ members that hold the forms of the section before therefore store DeweyIDs, so t
 | `NodeKind.ARRAY` | `json-temporal-aggregate` |
 | `NodeKind.ATTRIBUTE` | `xml-dewey-ids` |
 | `NodeKind.BOOLEAN_VALUE` | `json-values` |
-| `NodeKind.COMMENT` | `xml-dewey-ids` |
+| `NodeKind.COMMENT` | `xml-indexes` |
 | `NodeKind.DELETE` | `json-emptied`, `xml-dewey-ids` |
 | `NodeKind.ELEMENT` | `xml-dewey-ids` |
 | `NodeKind.FSST_SYMBOL_TABLE` | `json-fsst` |
 | `NodeKind.HASH_ENTRY` | `json-temporal-aggregate`, `xml-incremental` |
 | `NodeKind.HASH_NAME_COUNT_TO_NAME_ENTRY` | `json-temporal-aggregate`, `xml-incremental` |
 | `NodeKind.JSON_DOCUMENT` | `json-temporal-aggregate` |
-| `NodeKind.NAMESPACE` | `xml-dewey-ids` |
+| `NodeKind.NAMESPACE` | `xml-indexes` |
 | `NodeKind.NULL_VALUE` | `json-values` |
 | `NodeKind.NUMBER_VALUE` | `json-values` |
 | `NodeKind.OBJECT` | `json-temporal-aggregate` |
@@ -439,7 +441,7 @@ members that hold the forms of the section before therefore store DeweyIDs, so t
 | `NodeKind.OBJECT_NAMED_OBJECT` | `json-values` |
 | `NodeKind.OBJECT_NAMED_STRING` | `json-temporal-aggregate` |
 | `NodeKind.PATH` | `json-temporal-aggregate`, `xml-incremental` |
-| `NodeKind.PROCESSING_INSTRUCTION` | `xml-dewey-ids` |
+| `NodeKind.PROCESSING_INSTRUCTION` | `xml-indexes` |
 | `NodeKind.REVISION_REFERENCES_NODE` | left out: a history is such a record only on a page of its own, see `NodeHistoryFrame.FLAG_OVERFLOW` |
 | `NodeKind.SEGMENT_DICTIONARY_DIRECTORY` | `json-segment-dictionary` |
 | `NodeKind.STRING_VALUE` | `json-temporal-aggregate` |

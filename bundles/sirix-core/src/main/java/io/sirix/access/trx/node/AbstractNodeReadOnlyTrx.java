@@ -1234,6 +1234,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     final MemorySegment slots = rest.getSlottedPage();
     ((FlyweightNode) singleton).bind(slots,
         PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slots, slotOffset)), nodeKey, slotOffset);
+    if (storesDeweyIds) {
+      ((Node) singleton).setDeweyIDBytes(rest.getDeweyIdAsByteArray(slotOffset));
+    }
     // The merge has decompressed the texts, so there is no symbol table to hand on.
     currentSingleton = singleton;
     currentNodeKind = kind;
@@ -1284,6 +1287,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   protected final ImmutableNode bindViewOfRow() {
     final ImmutableNode singleton = getSingletonForKind(currentNodeKind.getId() & 0xFF, currentNodeKind);
     ((FlyweightNode) singleton).bindRow(rowRecord);
+    if (storesDeweyIds) {
+      ((Node) singleton).setDeweyIDBytes(rowRecord.label());
+    }
     currentSingleton = singleton;
     return singleton;
   }

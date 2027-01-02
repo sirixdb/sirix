@@ -627,8 +627,11 @@ final class RowLeaf {
       heapEnd = 0;
     }
 
-    /** @param wanted the slots to take, {@code null} for all */
-    private void addRows(final RowPage rows, final long @Nullable [] wanted) {
+    /**
+     * @param wanted the slots to take, {@code null} for all
+     * @param withLabels whether each record gets its label behind it, and the length of that
+     */
+    private void addRows(final RowPage rows, final long @Nullable [] wanted, final boolean withLabels) {
       for (int fragment = 0; fragment < rows.fragments(); fragment++) {
         body = ScratchBytes.withRoom(body, rows.bodyBytes(fragment) + Long.BYTES);
         final RowPageDecoder decoder = RowPageDecoder.current();
@@ -640,10 +643,25 @@ final class RowLeaf {
           }
           recordBytes = ScratchBytes.withRoom(recordBytes, decoder.maxBytes(i));
           final int length = decoder.writeRecord(i, recordBytes);
-          final int at = reserve(slot, length, decoder.directoryKind(i)); // may replace the heap
+          final int label = withLabels
+              ? decoder.labelLength(i) + PageLayout.DEWEY_ID_TRAILER_SIZE
+              : 0;
+          final int at = reserve(slot, length + label, decoder.directoryKind(i)); // may replace the heap
           System.arraycopy(recordBytes, 0, heap, at, length);
+          if (withLabels) {
+            addLabel(decoder, i, at + length);
+          }
         }
       }
+    }
+
+    private void addLabel(final RowPageDecoder decoder, final int recordIndex, final int at) {
+      final int length = decoder.labelLength(recordIndex);
+      if (length > 0) {
+        decoder.copyLabel(recordIndex, heap, at);
+      }
+      heap[at + length] = (byte) length;
+      heap[at + length + 1] = (byte) (length >>> Byte.SIZE);
     }
 
     /**
@@ -691,12 +709,13 @@ final class RowLeaf {
    * Take rows into the calling thread's memory in the form of slots.
    *
    * @param wanted the slots to take, 16 words
+   * @param withLabels whether the records of the resource end with their labels
    * @return the bytes of the records, for {@link #copyTaken}
    */
-  int take(final long pageKey, final long[] wanted) {
+  int take(final long pageKey, final long[] wanted, final boolean withLabels) {
     final Expander expander = Expander.SCRATCH.get();
     expander.clear();
-    expander.addRows(rows(pageKey), wanted);
+    expander.addRows(rows(pageKey), wanted, withLabels);
     return expander.heapEnd;
   }
 
@@ -725,7 +744,7 @@ final class RowLeaf {
     final RowPage open = rows(pageKey);
     final Expander expander = Expander.SCRATCH.get();
     expander.clear();
-    expander.addRows(open, null);
+    expander.addRows(open, null, areDeweyIDsStored);
     if (rest != null) {
       expander.addSlots(rest);
     }

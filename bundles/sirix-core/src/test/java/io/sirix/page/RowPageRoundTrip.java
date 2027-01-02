@@ -61,14 +61,14 @@ final class RowPageRoundTrip {
   }
 
   /** Take a page, which must have a row form. */
-  byte[] require(final ResourceConfiguration config, final KeyValueLeafPage page, final long imageBytes) {
-    final byte[] image = encode(config, page, all);
+  byte[] require(final KeyValueLeafPage page, final long imageBytes) {
+    final byte[] image = encode(page, all);
     requireSame(page, image, all.table());
     pages++;
     slottedBytes += imageBytes;
     rowBytes += image.length;
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    final String reason = RowFormChoice.write(sink, config, page, 0, chosen, imageBytes, 0);
+    final String reason = RowFormChoice.write(sink, page, 0, chosen, imageBytes, 0);
     if (reason == null) {
       rowPages++;
       chosenBytes += sink.writePosition();
@@ -79,9 +79,9 @@ final class RowPageRoundTrip {
     return image;
   }
 
-  static byte[] encode(final ResourceConfiguration config, final KeyValueLeafPage page, final ShapeAppender shapes) {
+  static byte[] encode(final KeyValueLeafPage page, final ShapeAppender shapes) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    assertNull(RowFormChoice.write(sink, config, page, 0, shapes, ALWAYS, 0), "page " + page.getPageKey());
+    assertNull(RowFormChoice.write(sink, page, 0, shapes, ALWAYS, 0), "page " + page.getPageKey());
     return sink.toByteArray();
   }
 
@@ -106,6 +106,14 @@ final class RowPageRoundTrip {
       assertNotNull(stored);
       assertArrayEquals(stored, Arrays.copyOf(back, length),
           () -> "slot " + decoder.slot(0) + " of page " + page.getPageKey());
+      final byte[] label = page.getDeweyIdAsByteArray(slot);
+      final byte[] labelBack = new byte[decoder.labelLength(recordIndex)];
+      if (labelBack.length > 0) {
+        decoder.copyLabel(recordIndex, labelBack, 0);
+      }
+      assertArrayEquals(label == null
+          ? new byte[0]
+          : label, labelBack, "the label of slot " + slot);
       recordIndex++;
     }
     assertEquals(recordIndex, decoder.records(), "more records than were stored");

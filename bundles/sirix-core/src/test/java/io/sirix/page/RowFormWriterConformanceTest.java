@@ -283,7 +283,7 @@ final class RowFormWriterConformanceTest {
 
   private static byte[] rowImage(final KeyValueLeafPage page, final long salt) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    assertNull(RowFormChoice.write(sink, SALTED, page, salt, new ShapeAppender(ShapeTable.EMPTY),
+    assertNull(RowFormChoice.write(sink, page, salt, new ShapeAppender(ShapeTable.EMPTY),
         RowPageRoundTrip.ALWAYS, 0));
     return sink.toByteArray();
   }

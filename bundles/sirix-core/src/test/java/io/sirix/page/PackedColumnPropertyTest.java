@@ -62,7 +62,7 @@ final class PackedColumnPropertyTest {
     final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, 7, records);
     try {
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+      final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
       new RowPageRoundTrip().requireSame(slotted, image, shapes.table());
       forms.addAll(RowPagePropertyTest.requireAsSpecified(image, shapes.table(), pageKey, records).sections);
       final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());

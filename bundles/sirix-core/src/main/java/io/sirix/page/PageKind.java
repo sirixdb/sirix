@@ -1962,7 +1962,7 @@ public enum PageKind {
 
       final MemorySegment slottedPage = keyValueLeafPage.getSlottedPage();
       final RowFormChoice choice =
-          RowFormChoice.begin(keyValueLeafPage, resourceConfig, resourceConfig.saltRecordPages);
+          RowFormChoice.begin(keyValueLeafPage, resourceConfig.saltRecordPages);
       if (choice == null) {
         writeSlottedPage(resourceConfig, sink, keyValueLeafPage, slottedPage, disposableWriterTable, chunkedBody, null);
       } else {

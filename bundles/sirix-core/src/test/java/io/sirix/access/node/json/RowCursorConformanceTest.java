@@ -129,13 +129,14 @@ final class RowCursorConformanceTest {
   // ------------------------------------------------------------------------------------- the document
 
   private static Database<JsonResourceSession> create(final Path path, final VersioningType versioning,
-      final HashType hashes) {
+      final HashType hashes, final boolean labels) {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                  .versioningApproach(versioning)
                                                  .maxNumberOfRevisionsToRestore(3)
                                                  .hashType(hashes)
+                                                 .useDeweyIDs(labels)
                                                  .build());
     return database;
   }
@@ -180,13 +181,13 @@ final class RowCursorConformanceTest {
   /** Revisions of a document over several pages, by operations that a seed decides. */
   static void write(final Path path, final VersioningType versioning, final long seed,
       final int revisions) {
-    write(path, versioning, seed, revisions, HashType.NONE);
+    write(path, versioning, seed, revisions, HashType.NONE, false);
   }
 
   static void write(final Path path, final VersioningType versioning, final long seed, final int revisions,
-      final HashType hashes) {
+      final HashType hashes, final boolean labels) {
     final Random random = new Random(seed);
-    try (final Database<JsonResourceSession> database = create(path, versioning, hashes);
+    try (final Database<JsonResourceSession> database = create(path, versioning, hashes, labels);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertArrayAsFirstChild();
@@ -281,8 +282,8 @@ final class RowCursorConformanceTest {
 
   static Stream<Arguments> settings() {
     return Stream.of(VersioningType.values())
-                 .flatMap(versioning -> Stream.of(Arguments.of(versioning, true, HashType.NONE),
-                     Arguments.of(versioning, false, HashType.NONE), Arguments.of(versioning, false, HashType.ROLLING)));
+                 .flatMap(versioning -> Stream.of(Arguments.of(versioning, true, HashType.NONE, false),
+                     Arguments.of(versioning, false, HashType.NONE, true), Arguments.of(versioning, false, HashType.ROLLING, false)));
   }
 
   private static ForcedForms rows(final boolean all) {
@@ -294,15 +295,15 @@ final class RowCursorConformanceTest {
   @ParameterizedTest
   @MethodSource("settings")
   void aCursorGivesTheAnswersOfAStoreWithoutRowPages(final VersioningType versioning, final boolean all,
-      final HashType hashes) {
+      final HashType hashes, final boolean labels) {
     final Path slotted = directory.resolve("slotted");
     final Path rows = directory.resolve("rows");
     try (final ForcedForms _ = ForcedForms.slotted()) {
-      write(slotted, versioning, 7, REVISIONS, hashes);
+      write(slotted, versioning, 7, REVISIONS, hashes, labels);
     }
     final long rowPages = ForcedForms.rowPages();
     try (final ForcedForms _ = rows(all)) {
-      write(rows, versioning, 7, REVISIONS, hashes);
+      write(rows, versioning, 7, REVISIONS, hashes, labels);
     }
     assertTrue(ForcedForms.rowPages() > rowPages + 8, "too few row pages: " + ForcedForms.declined());
     final long expanded = ForcedForms.expandedPages();
@@ -656,7 +657,7 @@ final class RowCursorConformanceTest {
   void theAnswersAreThoseOfTheDocument(final boolean rows) {
     final Path path = directory.resolve("small");
     try (final ForcedForms _ = ForcedForms.on((_, _) -> rows);
-        final Database<JsonResourceSession> database = create(path, VersioningType.FULL, HashType.NONE);
+        final Database<JsonResourceSession> database = create(path, VersioningType.FULL, HashType.NONE, false);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(
@@ -698,7 +699,7 @@ final class RowCursorConformanceTest {
     }
     final Path path = directory.resolve("texts");
     try (final ForcedForms _ = ForcedForms.on((_, _) -> rows);
-        final Database<JsonResourceSession> database = create(path, VersioningType.FULL, HashType.NONE);
+        final Database<JsonResourceSession> database = create(path, VersioningType.FULL, HashType.NONE, false);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(

@@ -26,7 +26,7 @@ is one format and no switch. What the writer does, what it costs and what it sav
 | Memory of row pages, for every thread | `page/row/RowFrames` | FMT-272 |
 | Cursor and node views | `AbstractNodeReadOnlyTrx`, `NodeStorageEngineReader`, `bindRow` of the 13 JSON node classes | FMT-272 |
 
-Not built: the second layer (zstd) and DeweyIDs. XML and hashes: [ROW_FORM_XML.md](ROW_FORM_XML.md).
+Not built: the second layer (zstd). XML, hashes and DeweyIDs: [ROW_FORM_XML.md](ROW_FORM_XML.md).
 
 ## Interfaces
 
@@ -1835,8 +1835,8 @@ shape can hold. A new constant of `ValueClass` without a row stops the check, so
 `json-rows` holds these forms, `json-defaults` the salt, and `json-packed-texts` the packed columns.
 
 The rule turned the pages of most members into rows, and 26 forms of the slotted page were in no store any more. The members that hold
-them store DeweyIDs now (hashes, until rows could hold those), so that both forms stay in the corpus; the rule itself keeps their pages slotted, and nothing is forced. The price is that
-these members no longer show their form without DeweyIDs. The other choice, a second member for each, would show both; its price is more files that are frozen for ever and a longer test.
+them have content whose pages the rule itself keeps slotted, and nothing is forced: a text of 1,012 bytes in an array, which fits into a record only in the general form, or records
+that each have their fields in an order of its own. (First they stored hashes, then DeweyIDs, until rows could hold those.)
 
 The suite of the joined branch also found that rows were joined without the refusal of a chain that is longer than the restore window (VER-307;
 [post-mortem](postmortems/row-pages-longer-chain-than-window.md)).

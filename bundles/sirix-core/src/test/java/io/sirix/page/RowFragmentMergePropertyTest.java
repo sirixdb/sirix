@@ -3,6 +3,7 @@
  */
 package io.sirix.page;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
@@ -14,7 +15,10 @@ import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import org.junit.jupiter.api.Test;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -33,7 +37,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class RowFragmentMergePropertyTest {
 
   /** What the newest fragment that speaks of a slot says: a record, or only an overflow page. */
-  private record Said(RowRecordFixture record, long overflowPage) {
+  private record Said(@Nullable RowRecordFixture record, long overflowPage, int @Nullable [] label) {
+
+    Said(final @Nullable RowRecordFixture record, final long overflowPage) {
+      this(record, overflowPage, record == null
+          ? null
+          : record.label());
+    }
   }
 
   private record Fragment(KeyValueLeafPage page, Map<Integer, Said> says) {
@@ -41,7 +51,7 @@ final class RowFragmentMergePropertyTest {
 
   /** A fragment with records, whole records in overflow pages, or both, in one of the forms. */
   private static Fragment fragment(final Random random, final long pageKey, final int number, final boolean rows,
-      final ShapeAppender shapes) {
+      final boolean labelled, final ShapeAppender shapes) {
     // Every fragment may have packed columns, so that they are read from other bodies than the first too.
     List<RowRecordFixture> records = random.nextInt(3) == 0
         ? PackedColumnFixture.random(random)
@@ -53,27 +63,47 @@ final class RowFragmentMergePropertyTest {
         records = List.of(RowRecordFixture.removed(random.nextInt(1_024)));
       }
     }
-    final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, number, records);
+    final ResourceConfiguration config = labelled
+        ? RowPageFixture.LABELLED
+        : RowPageFixture.CONFIG;
+    records = labelled
+        ? RowPageFixture.withLabels(random, pageKey, records)
+        : records.stream().map(RowRecordFixture::withoutLabel).toList();
+    final KeyValueLeafPage slotted = RowPageFixture.page(config, pageKey, number, records);
     final Map<Integer, Said> says = new TreeMap<>();
     for (final RowRecordFixture fixture : records) {
       says.put(fixture.slot(), new Said(fixture, RowPageFixture.isOverflow(fixture)
           ? 8L * ((pageKey << 10) + fixture.slot()) + 512
           : -1));
     }
-    for (int i = random.nextInt(4); i > 0; i--) {
+    boolean beside = false;
+    for (int i = labelled && random.nextBoolean()
+        ? 0
+        : random.nextInt(4); i > 0; i--) {
       final int slot = random.nextInt(1_024);
       if (!says.containsKey(slot)) {
         final long place = 8L * random.nextInt(1 << 20) + 8;
         slotted.setPageReference((pageKey << 10) + slot, new PageReference().setKey(place));
-        says.put(slot, new Said(null, place));
+        final int[] label = labelled
+            ? RowPageFixture.any(random)
+            : null;
+        if (label != null) {
+          // The label of a record that is in its overflow page as a whole stands beside the heap of the page.
+          final byte[] bytes = RowRecordFixture.removed(slot).withLabel(label).labelBytes();
+          final byte[] image = Arrays.copyOf(bytes, bytes.length + 2);
+          image[bytes.length] = (byte) bytes.length;
+          slotted.publishSideSlot(slot, slotted.prepareSideSlot(0, image, image.length));
+          beside = true;
+        }
+        says.put(slot, new Said(null, place, label));
       }
     }
-    if (!rows) {
+    if (!rows || beside) { // a label without a record has no row form
       return new Fragment(slotted, says);
     }
-    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
     slotted.close();
-    return new Fragment(RowPageReaderPropertyTest.read(image), says);
+    return new Fragment(RowPageReaderPropertyTest.read(config, image), says);
   }
 
   @Property(tries = 1_500)
@@ -82,12 +112,13 @@ final class RowFragmentMergePropertyTest {
     final long pageKey = random.nextInt(3) * 40_000L;
     final int count = 1 + random.nextInt(8);
     final int rowsIn8 = 1 + random.nextInt(8);
+    final boolean labelled = random.nextBoolean();
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final List<KeyValueLeafPage> pages = new ArrayList<>();
     final Map<Integer, Said> model = new TreeMap<>();
     // Oldest first into the model, newest first into the merge.
     for (int i = 0; i < count; i++) {
-      final Fragment fragment = fragment(random, pageKey, i, i == 0 || random.nextInt(8) < rowsIn8, shapes);
+      final Fragment fragment = fragment(random, pageKey, i, i == 0 || random.nextInt(8) < rowsIn8, labelled, shapes);
       model.putAll(fragment.says());
       pages.addFirst(fragment.page());
     }
@@ -213,6 +244,7 @@ final class RowFragmentMergePropertyTest {
           : said.overflowPage(), reference == null
               ? -1
               : reference.getKey(), "overflow page of slot " + slot);
+      requireLabel(said, merged, slot);
       if (rows == null) {
         continue;
       }
@@ -221,10 +253,20 @@ final class RowFragmentMergePropertyTest {
       assertFalse(rows.covers(slot) && inRest);
       if (inRest) {
         assertArrayEquals(said.record().image(firstKey), rest.getSlotAsByteArray(slot));
+        RowPageReaderPropertyTest.requireLabel(said.record(), rest.getDeweyIdAsByteArray(slot));
       } else if (rows.covers(slot)) {
         RowPageReaderPropertyTest.requireRecord(rows, reader, said.record(), firstKey);
       }
     }
+  }
+
+  private static void requireLabel(final @Nullable Said said, final KeyValueLeafPage merged, final int slot) {
+    final byte[] label = merged.getDeweyIdAsByteArray(slot);
+    assertArrayEquals(said == null
+        ? new byte[0]
+        : RowRecordFixture.removed(slot).withLabel(said.label()).labelBytes(), label == null
+            ? new byte[0]
+            : label, "the label of slot " + slot);
   }
 
   private static void requireSlots(final KeyValueLeafPage merged, final Map<Integer, Said> model) {
@@ -235,6 +277,7 @@ final class RowFragmentMergePropertyTest {
           ? null
           : said.record().image(firstKey);
       assertArrayEquals(expected, merged.getSlotAsByteArray(slot), "slot " + slot);
+      requireLabel(said, merged, slot);
     }
     assertEquals(model.size(), merged.size());
   }
@@ -259,7 +302,7 @@ final class RowFragmentMergePropertyTest {
     if (!rows) {
       return slotted;
     }
-    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
     slotted.close();
     return RowPageReaderPropertyTest.open(image, shapes.table());
   }

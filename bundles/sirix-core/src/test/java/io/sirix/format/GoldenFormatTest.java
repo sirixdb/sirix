@@ -400,12 +400,6 @@ public final class GoldenFormatTest {
     for (final int free : new int[] {0, 17, 255}) {
       assertEquals("Unknown value class " + free, FormatReservations.refusedValueClassMessage(free));
     }
-
-    assertEquals(0x10, FormatReservations.RESERVED_ROW_HEADER_FLAG_LABELS);
-    assertEquals("labels", purpose(FormatReservations.refusedRowHeaderMessage(0x10), notYet));
-    for (final int free : new int[] {0, 0x20, 0x40, 0x80, 0xC0}) {
-      assertEquals("its header has a bit that is not assigned", FormatReservations.refusedRowHeaderMessage(free));
-    }
   }
 
   /** What a refusal says a value is reserved for; fails when the refusal names no reservation. */

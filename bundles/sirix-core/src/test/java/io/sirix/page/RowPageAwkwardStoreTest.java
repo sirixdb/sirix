@@ -75,9 +75,8 @@ final class RowPageAwkwardStoreTest {
       }
     }
     final Path resource = path.resolve("resources").resolve(RESOURCE);
-    final ResourceConfiguration config = ResourceConfiguration.deserialize(resource);
     final RowPageRoundTrip roundTrip = new RowPageRoundTrip();
-    StoredDocumentPages.visit(resource, (page, bytes) -> roundTrip.require(config, page, bytes));
+    StoredDocumentPages.visit(resource, (page, bytes) -> roundTrip.require(page, bytes));
     return roundTrip;
   }
 

@@ -59,7 +59,7 @@ final class RowCopyConformanceTest {
   private static KeyValueLeafPage rows(final KeyValueLeafPage slotted) {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
-        RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+        RowPageRoundTrip.encode(slotted, shapes), shapes.table());
     assertTrue(page.holdsRowsAlone());
     return page;
   }

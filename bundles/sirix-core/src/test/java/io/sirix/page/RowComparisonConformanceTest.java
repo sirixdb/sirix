@@ -47,7 +47,11 @@ final class RowComparisonConformanceTest {
     int previous = fixture.previous();
     int last = fixture.last();
     byte[] value = fixture.value();
-    switch (random.nextInt(8)) {
+    int[] label = fixture.label();
+    switch (random.nextInt(label == null
+        ? 8
+        : 9)) {
+      case 8 -> label = RowPageFixture.any(random);
       case 0 -> links[random.nextInt(5)] = (long) random.nextInt(3) - 1;
       case 1 -> children++;
       case 2 -> descendants += descendants < 0
@@ -71,7 +75,7 @@ final class RowComparisonConformanceTest {
     }
     return new RowRecordFixture(fixture.slot(), fixture.kind(), links, children, descendants, name, path, previous,
         last,
-        value);
+        value).withLabel(label);
   }
 
   /** Both forms of the page, for a record can be in rows in one revision and slotted in the other. */
@@ -80,7 +84,8 @@ final class RowComparisonConformanceTest {
     for (final RowRecordFixture fixture : ofSlots.values()) {
       final RowRecordFixture other = ofRows.get(fixture.slot());
       final boolean expected = other != null && fixture.kind() != 5 && !RowPageFixture.isOverflow(fixture)
-          && Arrays.equals(fixture.image(rows.pageKey() << 10), other.image(rows.pageKey() << 10));
+          && Arrays.equals(fixture.image(rows.pageKey() << 10), other.image(rows.pageKey() << 10))
+          && Arrays.equals(fixture.labelBytes(), other.labelBytes());
       assertEquals(expected, comparison.isSame(rows, slotted.getSlottedPage(), fixture.slot()),
           () -> "slotted " + fixture + " and in a row " + other);
     }
@@ -92,7 +97,7 @@ final class RowComparisonConformanceTest {
 
   private static KeyValueLeafPage page(final long pageKey, final List<RowRecordFixture> records, final ShapeAppender shapes) {
     final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, 1, records);
-    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
     slotted.close();
     return RowPageReaderPropertyTest.read(image);
   }
@@ -166,7 +171,7 @@ final class RowComparisonConformanceTest {
     final Random random = new Random(seed);
     final long pageKey = random.nextInt(3) * 1_000_003L;
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final List<RowRecordFixture> before = RowPageFixture.random(random, pageKey);
+    final List<RowRecordFixture> before = RowPageFixture.randomWithLabels(random, pageKey);
     final List<RowRecordFixture> after = new ArrayList<>();
     for (final RowRecordFixture fixture : before) {
       switch (random.nextInt(12)) {
@@ -199,7 +204,8 @@ final class RowComparisonConformanceTest {
         final RowRecordFixture old = left.get(slot);
         final RowRecordFixture found = right.get(slot);
         final boolean expected = old != null && found != null && old.kind() != 5 && !RowPageFixture.isOverflow(old)
-            && Arrays.equals(old.image(pageKey << 10), found.image(pageKey << 10));
+            && Arrays.equals(old.image(pageKey << 10), found.image(pageKey << 10))
+            && Arrays.equals(old.labelBytes(), found.labelBytes());
         assertEquals(expected, comparison.isSame(oldRows, newRows, slot), () -> old + " and " + found);
         same += expected
             ? 1

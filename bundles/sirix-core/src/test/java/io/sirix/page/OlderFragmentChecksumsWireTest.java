@@ -292,11 +292,11 @@ final class OlderFragmentChecksumsWireTest {
       if (rows.needsShapes()) {
         final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
         try (final KeyValueLeafPage same = (KeyValueLeafPage) kind.page()) {
-          RowPageRoundTrip.encode(RowPageFixture.CONFIG, same, shapes);
+          RowPageRoundTrip.encode(same, shapes);
         }
         rows.openRows(shapes.table());
       }
-      return RowPageRoundTrip.encode(RowPageFixture.CONFIG, rows, new ShapeAppender(ShapeTable.EMPTY));
+      return RowPageRoundTrip.encode(rows, new ShapeAppender(ShapeTable.EMPTY));
     }
     try (final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer()) {
       PERSISTER.serializePage(UNSALTED, sink, page, SerializationType.DATA);

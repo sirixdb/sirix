@@ -88,7 +88,7 @@ final class PackedColumnAllocationBudgetTest {
   }
 
   private static byte[] image(final KeyValueLeafPage slotted, final ShapeAppender shapes) {
-    return RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    return RowPageRoundTrip.encode(slotted, shapes);
   }
 
   @Test
@@ -116,7 +116,7 @@ final class PackedColumnAllocationBudgetTest {
           long bytes = 0;
           for (int i = 0; i < operations; i++) {
             sink.clear();
-            if (RowFormChoice.write(sink, RowPageFixture.CONFIG, page, 7, shapes, RowPageRoundTrip.ALWAYS, 0) != null) {
+            if (RowFormChoice.write(sink, page, 7, shapes, RowPageRoundTrip.ALWAYS, 0) != null) {
               return -1;
             }
             bytes += sink.writePosition();

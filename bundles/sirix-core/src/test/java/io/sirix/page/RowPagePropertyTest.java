@@ -34,11 +34,11 @@ final class RowPagePropertyTest {
   void everyPageComesBackAndIsWhatTheSpecificationSays(@ForAll final long seed) {
     final Random random = new Random(seed);
     final long pageKey = PAGE_KEYS[random.nextInt(PAGE_KEYS.length)];
-    final List<RowRecordFixture> records = RowPageFixture.random(random, pageKey);
+    final List<RowRecordFixture> records = RowPageFixture.randomWithLabels(random, pageKey);
     final KeyValueLeafPage page = RowPageFixture.page(pageKey, random.nextInt() >>> 1, records);
     try {
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+      final byte[] image = RowPageRoundTrip.encode(page, shapes);
       new RowPageRoundTrip().requireSame(page, image, shapes.table());
       requireAsSpecified(image, shapes.table(), pageKey, records);
     } finally {
@@ -59,6 +59,9 @@ final class RowPagePropertyTest {
       final RowRecordFixture expected = records.get(next++);
       assertEquals(expected.slot(), recordEntry.getKey());
       assertArrayEquals(expected.image(pageKey << 10), recordEntry.getValue(), () -> expected.toString());
+      assertEquals(expected.label() == null
+          ? List.of()
+          : Arrays.stream(expected.label()).boxed().toList(), model.labels.getOrDefault(expected.slot(), List.of()));
     }
     return model;
   }

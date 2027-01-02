@@ -3,6 +3,7 @@
  */
 package io.sirix.page;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.NodeKind;
@@ -25,6 +26,8 @@ import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 
 import java.nio.charset.StandardCharsets;
+import org.jspecify.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -54,12 +57,12 @@ final class RowPageReaderPropertyTest {
   void aReaderSeesTheRecordsThatWereStored(@ForAll final long seed) {
     final Random random = new Random(seed);
     final long pageKey = PAGE_KEYS[random.nextInt(PAGE_KEYS.length)];
-    final List<RowRecordFixture> records = RowPageFixture.random(random, pageKey);
+    final List<RowRecordFixture> records = RowPageFixture.randomWithLabels(random, pageKey);
     final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, random.nextInt() >>> 1, records);
     try {
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
-      final KeyValueLeafPage page = open(image, shapes.table());
+      final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
+      final KeyValueLeafPage page = open(RowPageFixture.config(records), image, shapes.table());
       try {
         assertEquals(slotted.size(), page.size());
         requireRecords(page, records, random);
@@ -88,10 +91,10 @@ final class RowPageReaderPropertyTest {
     try {
       final List<byte[]> images = new ArrayList<>();
       for (int i = 0; i < 2; i++) {
-        records.add(RowPageFixture.random(random, i));
+        records.add(RowPageFixture.randomWithLabels(random, i));
         final KeyValueLeafPage slotted = RowPageFixture.page(i, 3, records.get(i));
         try {
-          images.add(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes));
+          images.add(RowPageRoundTrip.encode(slotted, shapes));
         } finally {
           slotted.close();
         }
@@ -155,15 +158,23 @@ final class RowPageReaderPropertyTest {
   }
 
   static KeyValueLeafPage open(final byte[] image, final ShapeTable table) {
-    final KeyValueLeafPage page = read(image);
+    return open(RowPageFixture.CONFIG, image, table);
+  }
+
+  static KeyValueLeafPage open(final ResourceConfiguration config, final byte[] image, final ShapeTable table) {
+    final KeyValueLeafPage page = read(config, image);
     page.openRows(table);
     return page;
   }
 
   static KeyValueLeafPage read(final byte[] image) {
+    return read(RowPageFixture.CONFIG, image);
+  }
+
+  static KeyValueLeafPage read(final ResourceConfiguration config, final byte[] image) {
     final BytesIn<?> source = Bytes.wrapForRead(image);
     assertEquals(PageKind.ROW_PAGE, PageKind.getKind(source.readByte()));
-    return (KeyValueLeafPage) PageKind.ROW_PAGE.deserializePage(RowPageFixture.CONFIG, source, SerializationType.DATA);
+    return (KeyValueLeafPage) PageKind.ROW_PAGE.deserializePage(config, source, SerializationType.DATA);
   }
 
   /** Ask for every slot in any order, with one reader. */
@@ -195,6 +206,7 @@ final class RowPageReaderPropertyTest {
   static void requireRecord(final RowPage rows, final RowRecord reader, final RowRecordFixture expected,
       final long firstKey) {
     assertEquals(expected.kind(), rows.kind(expected.slot()));
+    requireLabel(expected, rows.labelOfSlot(expected.slot()));
     final boolean overflow = RowPageFixture.isOverflow(expected);
     assertEquals(overflow, rows.hasOverflowValue(expected.slot()));
     assertEquals(overflow
@@ -204,6 +216,7 @@ final class RowPageReaderPropertyTest {
       return; // the reader stands where it stood
     }
     assertEquals(expected.kind(), reader.kind());
+    requireLabel(expected, reader.label());
     assertEquals(firstKey + expected.slot(), reader.nodeKey());
     assertEquals(expected.previous(), reader.previousRevision());
     assertEquals(expected.last(), reader.lastModifiedRevision());
@@ -233,6 +246,13 @@ final class RowPageReaderPropertyTest {
     assertFalse(free.isBound());
     requireCopy(free, expected, firstKey);
     requireCopy(FlyweightNodeFactory.createFromRow(reader, null), expected, firstKey);
+  }
+
+  /** FMT-262: a record without a label has none or one without a byte. */
+  static void requireLabel(final RowRecordFixture expected, final byte @Nullable [] label) {
+    assertArrayEquals(expected.labelBytes(), label == null
+        ? new byte[0]
+        : label, "the label of slot " + expected.slot());
   }
 
   /** Rule 8: a copy says what the record is, by the page or by itself. */
@@ -342,6 +362,7 @@ final class RowPageReaderPropertyTest {
     for (final int slot : slotted.populatedSlots()) {
       assertArrayEquals(slotted.getSlotAsByteArray(slot), page.getSlotAsByteArray(slot));
       assertEquals(slotted.getSlotNodeKindId(slot), page.getSlotNodeKindId(slot));
+      assertArrayEquals(slotted.getDeweyIdAsByteArray(slot), page.getDeweyIdAsByteArray(slot));
     }
     assertEquals(slotted.getReferencesMap().keySet(), page.getReferencesMap().keySet());
   }

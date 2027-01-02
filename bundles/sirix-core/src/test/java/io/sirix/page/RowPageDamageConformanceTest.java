@@ -63,7 +63,7 @@ final class RowPageDamageConformanceTest {
   private static byte[] image(final long pageKey, final List<RowRecordFixture> records, final ShapeAppender shapes) {
     final KeyValueLeafPage page = RowPageFixture.page(pageKey, 9, records);
     try {
-      return RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+      return RowPageRoundTrip.encode(page, shapes);
     } finally {
       page.close();
     }
@@ -92,6 +92,47 @@ final class RowPageDamageConformanceTest {
     assertTrue(message.contains("it has hashes and each of them is 0"), message);
   }
 
+  /** A document root, two objects with one prefix, one with another prefix and a child, and a removed marker. */
+  static List<RowRecordFixture> labelled() {
+    final long[] alone = {-1, -1, -1, -1, -1};
+    return List.of(new RowRecordFixture(0, 31, new long[] {-1, -1, -1, 900, 900}, 1, 1, 0, 0, -1, 1, null),
+        new RowRecordFixture(2, 24, new long[] {900, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1, null).withLabel(17, 33),
+        new RowRecordFixture(4, 24, new long[] {900, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1, null).withLabel(17, 200),
+        new RowRecordFixture(6, 24, new long[] {901, -1, -1, 7, 7}, 1, 1, 0, 0, -1, 1, null).withLabel(5_000, 126, 49),
+        new RowRecordFixture(7, 51, new long[] {6, -1, -1, -1, -1}, 0, 0, 3, 4, -1, 1, null).withLabel(5_000, 126, 49, 17),
+        RowRecordFixture.removed(9));
+  }
+
+  /**
+   * FMT-262, by hand: the step 16, two prefixes, offsets of 3 bits; last divisions from 33 on in 8 bits. The five rows have 0, prefix 0 and
+   * 33, prefix 0 and 200, prefix 1 and 49, and 0, in 9 bits each. The prefixes start at 0 and 1 and end at 4. They are 17, and 5,000 with 126.
+   */
+  @Test
+  void theLabelsOfAPageAreStoredAsTheSpecificationSays() {
+    final byte[] image = image(0, labelled(), new ShapeAppender(ShapeTable.EMPTY));
+    final String labels = "10000000 0200 03 0008 21 0000380d0100 0801 12 9309 7f".replace(" ", "");
+    assertTrue(HexFormat.of().formatHex(image).contains(labels), () -> HexFormat.of().formatHex(image));
+  }
+
+  /** The largest division that a row page has, 270,549,118: as the last one of a root, and of a child one step behind none. */
+  @ParameterizedTest
+  @CsvSource({"0008210000, 0208d73f20100000", "10000000020003, 7c402010020003"})
+  void aLabelWithTheLargestDivisionIsRead(final String from, final String to) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = HexFormat.of().parseHex(HexFormat.of().formatHex(image(0, labelled(), shapes)).replace(from, to));
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, shapes.table());
+    try (page) {
+      final int[] ofRoot = {17, 270_549_118};
+      final int[] ofChild = {5_000, 126, 49, 270_549_117};
+      final boolean root = from.startsWith("0008");
+      assertArrayEquals(RowRecordFixture.removed(0).withLabel(root
+          ? ofRoot
+          : ofChild).labelBytes(), page.getDeweyIdAsByteArray(root
+              ? 4
+              : 7));
+    }
+  }
+
   /** Each line replaces a run of hex digits that occurs once and names what the refusal has to say. */
   @ParameterizedTest
   @CsvSource(delimiter = '|', textBlock = """
@@ -118,9 +159,9 @@ final class RowPageDamageConformanceTest {
       0100021e005e04 | 0100081e000000000000000080 | an overflow page has the frame number 9223372036854775808
       5e040e00   | 5e044e00         | a bit that is not assigned
       5e040e00   | 5e048e00         | a bit that is not assigned
-      5e040e00   | 5e041e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
-      5e040e00   | 5e043e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
-      5e040e00   | 5e045e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
+      5e040e00   | 5e041e00         | the step of its labels is not even, or none
+      5e040e00   | 5e043e00         | the step of its labels is not even, or none
+      5e040e00   | 5e045e00         | a bit that is not assigned
       5e040e00   | 5e040e01         | a bit that is not assigned
       0d0c00000000 | 0d0c00400000   | a bit that is not assigned
       0d0c00000000 | 0d0c00800000   | a bit that is not assigned
@@ -217,6 +258,7 @@ final class RowPageDamageConformanceTest {
         }
       }
       case "float" -> records.add(new RowRecordFixture(0, 49, ALONE, 0, 0, 1, 1, -1, 1, new byte[] {1, 0, 0, -128, 63}));
+      case "labels" -> records.addAll(labelled());
       default -> throw new IllegalArgumentException(page);
     }
     return records;
@@ -253,6 +295,29 @@ final class RowPageDamageConformanceTest {
       divisor      | 010000000004>ffffffffff07 | a number is larger than a number can be
       float        | 2801>2802                 | the bytes of a number are not one number
       float        | 2801>0001                 | the bytes of a number are not one number
+      labels       | 10000000020003>11000000020003    | the step of its labels is not even, or none
+      labels       | 10000000020003>00000000020003    | the step of its labels is not even, or none
+      labels       | 10000000020003>00000080020003    | the step of its labels is not even, or none
+      labels       | 10000000020003>7e402010020003    | no label follows for a record of a row
+      labels       | 10000000020003>10000000000003    | its labels have an impossible number of prefixes
+      labels       | 10000000020003>10000000060003    | its labels have an impossible number of prefixes
+      labels       | 10000000020003>10000000020004    | the prefixes of its labels do not fit their offsets
+      labels       | 10000000020003>10000000020013    | its labels have an impossible width
+      labels       | 0200030008210000>0200030021210000 | its labels have an impossible width
+      labels       | 08011293097f>09011293097f        | the prefixes of its labels do not fit their offsets
+      labels       | 08011293097f>28011293097f        | the prefixes of its labels do not fit their offsets
+      labels       | 08011293097f>10011293097f        | a label has a division that no row page has
+      labels       | 08011293097f>08010093097f        | a label has a division that no row page has
+      labels       | 08011293097f>0801f093097f        | a label has a division that no row page has
+      labels       | 08011293097f>080112930980        | a label has a division that no row page has
+      labels       | 08011293097f>100193099309        | two prefixes of its labels are equal
+      labels       | 0000380d0100>000038050100        | its labels have a prefix that no row has
+      labels       | 0000380d0100>0002380d0100        | the prefixes of its labels are not in the order of their first use
+      labels       | 0000380d0100>0100380d0100        | a row without a label has one
+      labels       | 0000380d0100>0000380d1100        | a row without a label has one
+      labels       | 0000380d0100>0000380d0120        | a bit behind the last value of its labels is set
+      labels       | 0008210000>0008ff0000            | no label follows for a record of a row
+      labels       | 0008210000>0208d83f20100000      | no label follows for a record of a row
       """)
   void openingAPageFindsWhatNoReaderMayFollow(final String page, final String changes, final String reason) {
     final List<RowRecordFixture> records = records(page);
@@ -424,7 +489,7 @@ final class RowPageDamageConformanceTest {
     reference.setOverflowHash(77);
     page.setPageReference(1, reference);
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+    final byte[] image = RowPageRoundTrip.encode(page, shapes);
     page.close();
     for (int length = 6; length < 16; length++) {
       final byte[] cut = Arrays.copyOf(image, length);
@@ -572,11 +637,21 @@ final class RowPageDamageConformanceTest {
     }
   }
 
+  /** One of these two pages, or one with labels. */
+  private static byte[] page(final int which, final ShapeAppender shapes) {
+    if (which == 2) {
+      return image(0, labelled(), shapes);
+    }
+    image(1, RowPageConformanceTest.everySection(), shapes);
+    return withAndWithoutOlderFragments().get(which);
+  }
+
   @ParameterizedTest
-  @ValueSource(ints = {0, 1})
+  @ValueSource(ints = {0, 1, 2})
   void everyOtherValueOfEachByteIsRefusedOrAnotherPage(final int which) {
-    final byte[] image = withAndWithoutOlderFragments().get(which);
-    final ShapeTable shapes = shapes(1, RowPageConformanceTest.everySection());
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = page(which, appender);
+    final ShapeTable shapes = appender.table();
     int refused = 0;
     for (int at = 0; at < image.length; at++) {
       for (int change = 1; change < 256; change++) {
@@ -591,10 +666,11 @@ final class RowPageDamageConformanceTest {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {0, 1})
+  @ValueSource(ints = {0, 1, 2})
   void eachLengthOfAPageIsRefused(final int which) {
-    final byte[] image = withAndWithoutOlderFragments().get(which);
-    final ShapeTable shapes = shapes(1, RowPageConformanceTest.everySection());
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = page(which, appender);
+    final ShapeTable shapes = appender.table();
     for (int length = 0; length < image.length; length++) {
       assertTrue(isRefused(Arrays.copyOf(image, length), shapes), "cut to " + length);
     }
@@ -607,9 +683,9 @@ final class RowPageDamageConformanceTest {
       final Random random = new Random(seed);
       final long pageKey = random.nextInt(3);
       final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image = image(pageKey, RowPageFixture.random(random, pageKey), appender);
+      final byte[] image = image(pageKey, RowPageFixture.randomWithLabels(random, pageKey), appender);
       // Shapes that other pages use: a changed number of a shape is one of these.
-      image(pageKey, RowPageFixture.random(random, pageKey), appender);
+      image(pageKey, RowPageFixture.randomWithLabels(random, pageKey), appender);
       final ShapeTable shapes = appender.table();
       for (int i = 0; i < 120; i++) {
         final byte[] damaged = image.clone();

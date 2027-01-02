@@ -75,7 +75,7 @@ final class RowLanesConformanceTest {
     for (final List<RowRecordFixture> records : oldestFirst) {
       final KeyValueLeafPage slotted = RowPageFixture.page(0, 1, records);
       if (pages.isEmpty() || random.nextInt(4) != 0) {
-        final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+        final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
         slotted.close();
         pages.addFirst(RowPageReaderPropertyTest.read(image));
         records.forEach(fixture -> inRows.put(fixture.slot(), fixture));
@@ -359,7 +359,7 @@ final class RowLanesConformanceTest {
       final ShapeAppender shapes) {
     final byte[] image;
     try (KeyValueLeafPage slotted = RowPageFixture.page(0, 1, older)) {
-      image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+      image = RowPageRoundTrip.encode(slotted, shapes);
     }
     try (KeyValueLeafPage rows = RowPageReaderPropertyTest.read(image);
         KeyValueLeafPage newer =

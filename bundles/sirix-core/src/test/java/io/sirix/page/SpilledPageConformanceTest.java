@@ -105,7 +105,7 @@ final class SpilledPageConformanceTest {
     boolean changed = false;
     // From the last to the first, so that the numbers of the table are others.
     for (int i = pages.size() - 1; i >= 0; i--) {
-      final byte[] expected = RowPageRoundTrip.encode(CONFIG, pages.get(i), table);
+      final byte[] expected = RowPageRoundTrip.encode(pages.get(i), table);
       final byte[] image = images.get(i).clone();
       assertTrue(spill.store(MemorySegment.ofArray(image), table));
       assertArrayEquals(expected, image, "page " + i);
@@ -133,7 +133,7 @@ final class SpilledPageConformanceTest {
     assertArrayEquals(unchanged, image);
     assertEquals(3, table.table().size());
     // Another page adds it before the image is asked for the next time.
-    final byte[] expected = RowPageRoundTrip.encode(CONFIG, page, table);
+    final byte[] expected = RowPageRoundTrip.encode(page, table);
     assertTrue(spill.store(MemorySegment.ofArray(image), table));
     assertArrayEquals(expected, image);
     other.close();
@@ -157,7 +157,7 @@ final class SpilledPageConformanceTest {
       Collections.shuffle(stored, new Random(order));
     }
     for (final int i : stored) {
-      final byte[] expected = RowPageRoundTrip.encode(CONFIG, pages.get(i), table);
+      final byte[] expected = RowPageRoundTrip.encode(pages.get(i), table);
       assertTrue(spill.store(MemorySegment.ofArray(images.get(i)), table));
       assertArrayEquals(expected, images.get(i), "page " + i);
     }
@@ -168,7 +168,7 @@ final class SpilledPageConformanceTest {
   void aShapeThatTheTableHadBeforeKeepsItsNumber() {
     final ShapeAppender table = table(300);
     final KeyValueLeafPage page = objects(0, 1, 200);
-    final byte[] expected = RowPageRoundTrip.encode(CONFIG, page, table);
+    final byte[] expected = RowPageRoundTrip.encode(page, table);
     final DocumentPageForms spill = new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());
     final byte[] image = written(page, spill);
     assertArrayEquals(expected, image);
@@ -189,7 +189,7 @@ final class SpilledPageConformanceTest {
             : 30_000);
         final DocumentPageForms spill = new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());
         final byte[] image = written(page, spill);
-        RowPageRoundTrip.encode(CONFIG, page, table);
+        RowPageRoundTrip.encode(page, table);
         final MemorySegment stored = MemorySegment.ofArray(image);
         final long before = THREADS.getCurrentThreadAllocatedBytes();
         assertTrue(spill.store(stored, table));
@@ -255,7 +255,7 @@ final class SpilledPageConformanceTest {
       for (int alike = 0; alike <= count; alike++) {
         final KeyValueLeafPage page = texts(count, alike);
         final long saved = RowPageFixture.slottedCount(page, written(page, null).length)
-            - RowPageRoundTrip.encode(CONFIG, page, table).length;
+            - RowPageRoundTrip.encode(page, table).length;
         if (saved == 0 || saved == -1) {
           final DocumentPageForms spill =
               new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());

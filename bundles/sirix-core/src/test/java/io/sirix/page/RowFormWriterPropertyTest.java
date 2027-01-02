@@ -3,6 +3,7 @@
  */
 package io.sirix.page;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.LE;
@@ -76,7 +77,7 @@ final class RowFormWriterPropertyTest {
             ? number
             : random.nextInt(1 << 20);
         final List<RowRecordFixture> records = style == 0
-            ? RowPageFixture.random(random, pageKey)
+            ? RowPageFixture.randomWithLabels(random, pageKey)
             : document(random, pageKey, style);
         final byte @Nullable [] table = random.nextInt(3) == 0
             ? SYMBOLS
@@ -86,13 +87,13 @@ final class RowFormWriterPropertyTest {
         final long salt = random.nextLong() | 1;
 
         final KeyValueLeafPage other = page(pageKey, records, table, salt, withoutRowForm);
-        final byte[] slotted = image(other, null, null);
+        final byte[] slotted = image(RowPageFixture.config(records), other, null, null);
         final long known = RowPageFixture.bytesWithoutBody(other);
         other.close();
         final BytesOut<?> plain = Bytes.elasticOffHeapByteBuffer();
         // The records of the page before any compression, so this way needs nothing that knows about it.
         final KeyValueLeafPage raw = page(pageKey, records, null, salt, withoutRowForm);
-        final String declined = RowFormChoice.write(plain, RowPageFixture.CONFIG, raw, salt, expected, slotted.length,
+        final String declined = RowFormChoice.write(plain, raw, salt, expected, slotted.length,
             known);
         raw.close();
         final byte[] right = declined == null
@@ -101,7 +102,7 @@ final class RowFormWriterPropertyTest {
 
         final boolean rowsFirst = random.nextBoolean();
         final KeyValueLeafPage written = page(pageKey, records, table, salt, withoutRowForm);
-        final byte[] image = image(written, shapes, rowsFirst);
+        final byte[] image = image(RowPageFixture.config(records), written, shapes, rowsFirst);
         written.close();
         assertEquals(right[0], image[0], () -> where + ", form, rows first " + rowsFirst + ", " + declined);
         assertArrayEquals(right, image, () -> where + ", rows first " + rowsFirst + ", " + declined);
@@ -161,8 +162,8 @@ final class RowFormWriterPropertyTest {
   }
 
   /** The image that the writer makes. Which codec the slotted form tries first depends on the pages before. */
-  private static byte[] image(final KeyValueLeafPage page, final @Nullable ShapeAppender shapes,
-      final @Nullable Boolean rowsFirst) throws IOException {
+  private static byte[] image(final ResourceConfiguration config, final KeyValueLeafPage page,
+      final @Nullable ShapeAppender shapes, final @Nullable Boolean rowsFirst) throws IOException {
     PageKind.resetStickyCodecElectionForCurrentThread();
     if (shapes != null) {
       final Guess guess = new Guess();
@@ -170,7 +171,7 @@ final class RowFormWriterPropertyTest {
       page.setDocumentPageForms(new DocumentPageForms(() -> shapes, guess));
     }
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    new PagePersister().serializePage(RowPageFixture.CONFIG, sink, page, SerializationType.DATA);
+    new PagePersister().serializePage(config, sink, page, SerializationType.DATA);
     return sink.toByteArray();
   }
 

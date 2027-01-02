@@ -43,6 +43,7 @@ final class RowSplitter {
   final int[] rowsOfShape = new int[RowPageLayout.MAX_SHAPES];
   final ShapeBatch shapes = new ShapeBatch();
   private final PathCounts pathsOfRow = new PathCounts();
+  final RowLabelEncoder labels = new RowLabelEncoder();
 
   /** What the rows have and their shapes do not (FMT-262), in ascending order of the keys. */
   int listed;
@@ -97,6 +98,10 @@ final class RowSplitter {
     int plain = 0;
     int removedLeft = 0;
     rows = 0;
+    final boolean labelled = records.anyLabel != 0;
+    if (labelled) {
+      labels.start(records.labelStep);
+    }
     for (int recordIndex = 0; recordIndex < records.count; recordIndex++) {
       final int kind = records.kind[recordIndex];
       final boolean behind = recordIndex > 0 && records.slot[recordIndex] == records.slot[recordIndex - 1] + 1;
@@ -108,7 +113,11 @@ final class RowSplitter {
             : 1;
       }
       final boolean removed = kind == REMOVED;
-      if (!behind || plain > PLAIN_VALUES_TOGETHER || startsRow(records, recordIndex, removed, removedLeft)) {
+      if (!behind || plain > PLAIN_VALUES_TOGETHER || startsRow(records, recordIndex, removed, removedLeft)
+          || labelled && !labels.follows(records, recordIndex, firstRecord[rows - 1])) {
+        if (labelled) {
+          labels.startRow(records, recordIndex, rows);
+        }
         firstRecord[rows++] = recordIndex;
         if (removed) {
           removedLeft = Integer.highestOneBit(Math.min(MAX_REMOVED, removedFrom(records, recordIndex)));

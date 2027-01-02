@@ -114,7 +114,7 @@ final class RowReadAllocationBudgetTest {
     final KeyValueLeafPage slotted = page(PageLayout.SLOT_COUNT);
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage page =
-        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(slotted, shapes), shapes.table());
     final RowPage rows = page.rows();
     assertNotNull(rows);
     final RowRecord rowRecord = new RowRecord();
@@ -154,7 +154,7 @@ final class RowReadAllocationBudgetTest {
             new RowRecordFixture(2, 50, links, 0, 0, 3, 3, -1, 0, RowRecordFixture.text(longText))));
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage page =
-        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
+        RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(slotted, shapes), shapes.table());
     final RowPage rows = page.rows();
     assertNotNull(rows);
     final RowRecord rowRecord = new RowRecord();
@@ -552,7 +552,7 @@ final class RowReadAllocationBudgetTest {
     for (final int records : new int[] {4, 64, 512, PageLayout.SLOT_COUNT}) {
       final KeyValueLeafPage slotted = page(records);
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+      final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
       final long bytes = bytesToOpen(image, shapes.table());
       if (expected < 0) {
         expected = bytes;

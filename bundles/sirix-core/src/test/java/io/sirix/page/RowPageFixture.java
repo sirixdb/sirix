@@ -8,19 +8,24 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
+import io.sirix.node.SirixDeweyID;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.settings.RegionCompressionType;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
@@ -28,6 +33,12 @@ import java.util.Set;
 final class RowPageFixture {
 
   static final ResourceConfiguration CONFIG = ResourceConfiguration.newBuilder("rows").build();
+  /** A resource with labels. */
+  static final ResourceConfiguration LABELLED = ResourceConfiguration.newBuilder("rows").useDeweyIDs(true).build();
+  /** The distance that new siblings get. */
+  private static final int STEP = SirixDeweyID.getDistanceToSibling();
+  /** Divisions around the limits of each length, the largest one that a row page has included. */
+  private static final int[] LIMITS = {0, 1, 2, 126, 127, 128, 16_510, 16_511, 2_113_662, 2_113_663, 270_549_118};
 
   private static final int[] KINDS = {24, 25, 27, 28, 29, 30, 48, 49, 50, 51, 52, 53};
   private static final String[] NEAR_TIMES = {"2024-02-30", "2024-1-01", "0000-01-01", "2023-02-29T00:00:00",
@@ -54,16 +65,37 @@ final class RowPageFixture {
 
   /** A page of the document index with these records and an overflow reference where one needs it. */
   static KeyValueLeafPage page(final long pageKey, final int revision, final List<RowRecordFixture> records) {
-    final KeyValueLeafPage page = new KeyValueLeafPage(pageKey, IndexType.DOCUMENT, CONFIG, revision, null, null);
+    return page(config(records), pageKey, revision, records);
+  }
+
+  /** The configuration of a resource that can have these records: one with labels if one of them has a label. */
+  static ResourceConfiguration config(final List<RowRecordFixture> records) {
+    return records.stream().anyMatch(fixture -> fixture.label() != null)
+        ? LABELLED
+        : CONFIG;
+  }
+
+  static KeyValueLeafPage page(final ResourceConfiguration config, final long pageKey, final int revision,
+      final List<RowRecordFixture> records) {
+    final KeyValueLeafPage page = new KeyValueLeafPage(pageKey, IndexType.DOCUMENT, config, revision, null, null);
     for (final RowRecordFixture fixture : records) {
       final long nodeKey = (pageKey << 10) + fixture.slot();
       if (isOverflow(fixture)) {
         // A place of its own in the page that a file can have, whatever the page key is.
         page.setPageReference(nodeKey, new PageReference().setKey(8L * (nodeKey & (1L << 40) - 1) + 512));
       }
-      page.setSlotWithNodeKind(MemorySegment.ofArray(fixture.image(pageKey << 10)), fixture.slot(), fixture.kind() == 5
+      final byte[] image = fixture.image(pageKey << 10);
+      final int kind = fixture.kind() == 5
           ? 0
-          : fixture.kind());
+          : fixture.kind();
+      if (config.areDeweyIDsStored) {
+        final byte[] label = fixture.labelBytes();
+        final long at = page.prepareHeapForDirectWrite(image.length, label.length);
+        MemorySegment.copy(image, 0, page.getSlottedPage(), ValueLayout.JAVA_BYTE, at, image.length);
+        page.completeDirectWrite(kind, nodeKey, fixture.slot(), image.length, label);
+      } else {
+        page.setSlotWithNodeKind(MemorySegment.ofArray(image), fixture.slot(), kind);
+      }
     }
     return page;
   }
@@ -130,6 +162,9 @@ final class RowPageFixture {
     if (fixture.previous() != front.previous() || fixture.last() != front.last()) {
       return true;
     }
+    if (!labelFollows(pageKey << 10, records, start, i)) {
+      return true;
+    }
     final long parent = fixture.links()[0];
     final long key = pageKey << 10;
     final boolean inRow = parent >= key + records.get(start).slot() && parent < key + fixture.slot();
@@ -145,6 +180,128 @@ final class RowPageFixture {
       }
     }
     return true;
+  }
+
+  /** Rule 9 of FMT-261 for a record that is in the row in front of it by every other rule; of no meaning otherwise. */
+  private static boolean labelFollows(final long firstKey, final List<RowRecordFixture> records, final int start,
+      final int i) {
+    final RowRecordFixture fixture = records.get(i);
+    if (fixture.label() == null) {
+      return true;
+    }
+    final RowRecordFixture root = records.get(start);
+    final long parent = fixture.links()[0];
+    final int sort = sort(fixture);
+    int front = 0;
+    if (parent == root.links()[0]) {
+      for (int k = start; k < i; k++) {
+        front += records.get(k).links()[0] == parent
+            ? 1
+            : 0;
+      }
+      if (sort(root) != sort || root.label() == null) {
+        return false;
+      }
+      final int[] expected = root.label().clone();
+      expected[expected.length - 1] += front * STEP;
+      return Arrays.equals(expected, fixture.label());
+    }
+    final int parentAt = start + (int) (parent - firstKey - root.slot());
+    if (parentAt < start || parentAt >= i) {
+      return false; // starts a row anyway
+    }
+    for (int k = parentAt + 1; k < i; k++) {
+      front += records.get(k).links()[0] == parent && sort(records.get(k)) == sort
+          ? 1
+          : 0;
+    }
+    return Arrays.equals(label(records.get(parentAt), sort, front), fixture.label());
+  }
+
+  private static int sort(final RowRecordFixture fixture) {
+    return fixture.kind() == 2 || fixture.kind() == 13
+        ? fixture.kind()
+        : 0;
+  }
+
+  /** The label of a record with so many others of its sort in front below the same parent. */
+  private static int[] label(final RowRecordFixture parent, final int sort, final int front) {
+    final int[] above = parent.label() == null
+        ? new int[0]
+        : parent.label();
+    final int[] label = Arrays.copyOf(above, above.length + (sort == 0
+        ? 1
+        : 2));
+    if (sort != 0) {
+      label[above.length] = sort == 2
+          ? 1
+          : 0;
+    }
+    label[label.length - 1] = front * STEP + STEP + 1;
+    return label;
+  }
+
+  /** Give labels to records: most as a document that is loaded has them, some as after changes, some any. */
+  static List<RowRecordFixture> withLabels(final Random random, final long pageKey, final List<RowRecordFixture> records) {
+    final int strange = 1 + random.nextInt(60);
+    final List<RowRecordFixture> labelled = new ArrayList<>();
+    final Map<Long, RowRecordFixture> byKey = new HashMap<>();
+    final Map<List<Long>, Integer> front = new HashMap<>();
+    final Map<Long, int[]> lastOf = new HashMap<>();
+    for (final RowRecordFixture fixture : records) {
+      final long key = (pageKey << 10) + fixture.slot();
+      if (fixture.kind() == 5 || fixture.kind() == 31 || fixture.kind() == 9) {
+        labelled.add(fixture);
+        byKey.put(key, fixture);
+        continue;
+      }
+      final long parent = fixture.links()[0];
+      final RowRecordFixture above = byKey.get(parent);
+      final int[] before = lastOf.get(parent);
+      final int sort = sort(fixture);
+      int[] label;
+      if (above != null && above.kind() != 5) {
+        label = label(above, sort, front.merge(List.of(parent, (long) sort), 1, Integer::sum) - 1);
+      } else if (before != null) {
+        label = before.clone();
+        label[label.length - 1] = Math.min(270_549_118, label[label.length - 1] + STEP);
+      } else {
+        label = any(random);
+      }
+      if (random.nextInt(strange) == 0) {
+        if (random.nextBoolean()) {
+          label = any(random);
+        } else {
+          label = label.clone();
+          label[random.nextInt(label.length)] = LIMITS[random.nextInt(LIMITS.length)];
+        }
+      }
+      if (Arrays.stream(label).anyMatch(division -> division > 270_549_118)) {
+        label = any(random);
+      }
+      final RowRecordFixture with = fixture.withLabel(label);
+      labelled.add(with);
+      byKey.put(key, with);
+      lastOf.put(parent, label);
+    }
+    return labelled;
+  }
+
+  /** A label of any divisions. */
+  static int[] any(final Random random) {
+    return random.ints(1 + random.nextInt(random.nextInt(9) == 0
+        ? 40
+        : 6), 0, 2 * LIMITS.length).map(choice -> choice < LIMITS.length
+            ? LIMITS[choice]
+            : 1 + STEP * (choice - LIMITS.length)).toArray();
+  }
+
+  /** As {@link #random}, a third of them of a resource with labels. */
+  static List<RowRecordFixture> randomWithLabels(final Random random, final long pageKey) {
+    final List<RowRecordFixture> records = random(random, pageKey);
+    return random.nextInt(3) == 0
+        ? withLabels(random, pageKey, records)
+        : records;
   }
 
   /** Records of any page that the rules allow, from orderly to wild. */

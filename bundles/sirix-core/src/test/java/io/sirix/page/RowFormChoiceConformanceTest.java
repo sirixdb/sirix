@@ -53,7 +53,7 @@ final class RowFormChoiceConformanceTest {
   private static final int ROW_PAGE = 22;
   private static final String TOO_LARGE = "the row form takes more than the slotted one";
   private static final String NOT_EXACT = "a record is not in the form that the row form gives back";
-  private static final String NO_ROW_FORM = "the resource or the index has no row form";
+  private static final String NO_ROW_FORM = "the index has no row form";
 
   private static RowRecordFixture field(final int slot, final long parent, final int kind, final byte[] value) {
     return new RowRecordFixture(slot, kind, new long[] {parent, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, value);
@@ -64,11 +64,10 @@ final class RowFormChoiceConformanceTest {
   }
 
   /** Ask for the row form; what a refusal leaves in the sink or in the shape table is a failure. */
-  private static String choose(final ResourceConfiguration config, final KeyValueLeafPage page,
-      final ShapeAppender shapes, final long slottedBytes) {
+  private static String choose(final KeyValueLeafPage page, final ShapeAppender shapes, final long slottedBytes) {
     final int known = shapes.table().size();
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    final String reason = RowFormChoice.write(sink, config, page, 0, shapes, slottedBytes, 0);
+    final String reason = RowFormChoice.write(sink, page, 0, shapes, slottedBytes, 0);
     if (reason == null) {
       new RowPageRoundTrip().requireSame(page, sink.toByteArray(), shapes.table());
       return "row form";
@@ -80,7 +79,7 @@ final class RowFormChoiceConformanceTest {
 
   private static String choose(final KeyValueLeafPage page) {
     try {
-      return choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), RowPageRoundTrip.ALWAYS);
+      return choose(page, new ShapeAppender(ShapeTable.EMPTY), RowPageRoundTrip.ALWAYS);
     } finally {
       page.close();
     }
@@ -99,18 +98,15 @@ final class RowFormChoiceConformanceTest {
   }
 
   @Test
-  void aResourceWithDeweyIdsAndAnotherIndexHaveNoRowForm() {
-    final List<RowRecordFixture> records = List.of(text(RowRecordFixture.text("a")));
-    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final KeyValueLeafPage page = RowPageFixture.page(0, 1, records);
-    assertEquals("row form", choose(RowPageFixture.CONFIG, page, shapes, RowPageRoundTrip.ALWAYS));
+  void aResourceWithHashesOrLabelsHasTheRowFormAndAnotherIndexHasNone() {
+    final List<RowRecordFixture> records = List.of(text(RowRecordFixture.text("a")).withLabel(1, 17));
     for (final HashType hashes : HashType.values()) {
-      assertEquals("row form", choose(ResourceConfiguration.newBuilder("rows").hashType(hashes).build(), page,
-          shapes, RowPageRoundTrip.ALWAYS), hashes::toString);
+      for (final boolean labels : new boolean[] {false, true}) {
+        final ResourceConfiguration config =
+            ResourceConfiguration.newBuilder("rows").hashType(hashes).useDeweyIDs(labels).build();
+        assertEquals("row form", choose(RowPageFixture.page(config, 0, 1, records)), hashes + ", " + labels);
+      }
     }
-    assertEquals(NO_ROW_FORM, choose(ResourceConfiguration.newBuilder("rows").useDeweyIDs(true).build(), page, shapes,
-        RowPageRoundTrip.ALWAYS));
-    page.close();
     for (final IndexType index : IndexType.values()) {
       if (index != IndexType.DOCUMENT) {
         final KeyValueLeafPage other = new KeyValueLeafPage(0, index, RowPageFixture.CONFIG, 1, null, null);
@@ -171,7 +167,7 @@ final class RowFormChoiceConformanceTest {
       page.setFsstSymbolTableId(1);
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-      final String reason = RowFormChoice.write(sink, RowPageFixture.CONFIG, page, 0, shapes, RowPageRoundTrip.ALWAYS, 0);
+      final String reason = RowFormChoice.write(sink, page, 0, shapes, RowPageRoundTrip.ALWAYS, 0);
       page.close();
       if (plain.length > 1_023) {
         assertEquals(NOT_EXACT, reason, "length " + length);
@@ -288,7 +284,7 @@ final class RowFormChoiceConformanceTest {
       page.setFsstSymbolTable(symbols);
       page.setFsstSymbolTableId(1);
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+      final byte[] image = RowPageRoundTrip.encode(page, shapes);
       final RowPageDecoder decoder = RowPageCheck.check(image, shapes.table()).decode(shapes.table());
       final List<byte[]> records = new ArrayList<>();
       for (int slot = 0; slot < decoder.records(); slot++) {
@@ -341,7 +337,7 @@ final class RowFormChoiceConformanceTest {
           // choose() compares the record byte for byte with what comes back.
           final String outcome;
           try {
-            outcome = choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), RowPageRoundTrip.ALWAYS);
+            outcome = choose(page, new ShapeAppender(ShapeTable.EMPTY), RowPageRoundTrip.ALWAYS);
           } catch (final IllegalStateException refusal) {
             assertTrue(String.valueOf(refusal.getMessage()).contains("in an overflow page"), refusal::getMessage);
             continue;
@@ -406,7 +402,7 @@ final class RowFormChoiceConformanceTest {
       final KeyValueLeafPage page =
           RowPageFixture.page(0, 1, IntStream.range(0, markers).mapToObj(RowRecordFixture::removed).toList());
       try (page) {
-        pages.require(RowPageFixture.CONFIG, page, 1_000);
+        pages.require(page, 1_000);
       }
     }
     assertEquals(5, pages.pages);
@@ -434,15 +430,15 @@ final class RowFormChoiceConformanceTest {
   void theRowFormMayTakeAsMuchAsTheSlottedForm() {
     final KeyValueLeafPage page = RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a"))));
     final ShapeAppender known = new ShapeAppender(ShapeTable.EMPTY);
-    final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, known).length;
+    final long image = RowPageRoundTrip.encode(page, known).length;
     final long shape = known.page().shapeBytes().length;
     // The limit without new bytes in the shape table, and with those of the one shape.
     final long enough = image;
-    assertEquals("row form", choose(RowPageFixture.CONFIG, page, known, enough));
-    assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, known, enough - 1));
+    assertEquals("row form", choose(page, known, enough));
+    assertEquals(TOO_LARGE, choose(page, known, enough - 1));
     final long enoughForBoth = image + shape;
-    assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth - 1));
-    assertEquals("row form", choose(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth));
+    assertEquals(TOO_LARGE, choose(page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth - 1));
+    assertEquals("row form", choose(page, new ShapeAppender(ShapeTable.EMPTY), enoughForBoth));
     page.close();
   }
 
@@ -454,7 +450,7 @@ final class RowFormChoiceConformanceTest {
           new byte[] {1})).toList();
       try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
         final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-        final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes).length;
+        final long image = RowPageRoundTrip.encode(page, shapes).length;
         for (final long[] sizes : new long[][] {{image, -1_000}, {0, image - count / 4}, {image, image - count / 4}}) {
           assertNull(write(page, shapes, sizes[0], sizes[1]), count + " records");
           assertEquals(TOO_LARGE, write(page, shapes, sizes[0] - 1, sizes[1] - 1), count + " records");
@@ -465,7 +461,7 @@ final class RowFormChoiceConformanceTest {
 
   private static String write(final KeyValueLeafPage page, final ShapeAppender shapes, final long slottedBytes,
       final long knownBytes) {
-    return RowFormChoice.write(Bytes.elasticOffHeapByteBuffer(), RowPageFixture.CONFIG, page, 0, shapes, slottedBytes,
+    return RowFormChoice.write(Bytes.elasticOffHeapByteBuffer(), page, 0, shapes, slottedBytes,
         knownBytes);
   }
 
@@ -475,13 +471,13 @@ final class RowFormChoiceConformanceTest {
   void theAnswerIsCertainAsSoonAsTheKnownPartIsAsLarge(final boolean spilled) {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     try (final KeyValueLeafPage page = pageOf(text(RowRecordFixture.text("a text")))) {
-      final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes).length;
+      final long image = RowPageRoundTrip.encode(page, shapes).length;
       final DocumentPageForms forms = new DocumentPageForms(() -> shapes, new Guess());
       page.setDocumentPageForms(spilled
           ? forms.ofSpilledPages(shapes.table())
           : forms);
       final long regions = image - RowFormChoice.bytesWithoutBody(page, 0);
-      final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
+      final RowFormChoice choice = RowFormChoice.begin(page, false);
       assertNotNull(choice);
       try {
         assertFalse(choice.isCertain(regions - 1));
@@ -498,11 +494,11 @@ final class RowFormChoiceConformanceTest {
   void theRegionsCountWhereTheImageIsSmaller(final boolean enough) {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     try (final KeyValueLeafPage page = pageOf(text(RowRecordFixture.text("a longer text".repeat(40))))) {
-      final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes).length;
+      final long image = RowPageRoundTrip.encode(page, shapes).length;
       page.setDocumentPageForms(new DocumentPageForms(() -> shapes, new Guess()));
       final long regions = image - RowFormChoice.bytesWithoutBody(page, 0);
       assertTrue(regions > 0, "regions of " + regions + " bytes");
-      final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
+      final RowFormChoice choice = RowFormChoice.begin(page, false);
       assertNotNull(choice);
       try {
         assertEquals(enough, choice.takesRows(1, enough
@@ -520,7 +516,7 @@ final class RowFormChoiceConformanceTest {
   void theAnswerIsCertainOnlyIfTheNewShapesArePaidFor(final boolean spilled) {
     try (final KeyValueLeafPage page = pageOf(text(RowRecordFixture.text("a text")))) {
       final ShapeAppender own = new ShapeAppender(ShapeTable.EMPTY);
-      final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, own).length;
+      final long image = RowPageRoundTrip.encode(page, own).length;
       final long regions = image + (spilled
           ? 0
           : own.page().shapeBytes().length) - RowFormChoice.bytesWithoutBody(page, 0);
@@ -528,7 +524,7 @@ final class RowFormChoiceConformanceTest {
       page.setDocumentPageForms(spilled
           ? forms.ofSpilledPages(ShapeTable.EMPTY)
           : forms);
-      final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
+      final RowFormChoice choice = RowFormChoice.begin(page, false);
       assertNotNull(choice);
       try {
         assertFalse(choice.isCertain(regions - 1));
@@ -555,7 +551,7 @@ final class RowFormChoiceConformanceTest {
       large.setDocumentPageForms(forms);
       small.setDocumentPageForms(forms);
       guess.learn(1, false);
-      final RowFormChoice first = RowFormChoice.begin(large, RowPageFixture.CONFIG, false);
+      final RowFormChoice first = RowFormChoice.begin(large, false);
       assertNotNull(first);
       final RowSizeBound bound = first.bound();
       assertNotNull(bound);
@@ -563,7 +559,7 @@ final class RowFormChoiceConformanceTest {
       assertFalse(first.takesRows(1_000, 0), "the numbers alone have 8,000 bytes");
       first.release();
       guess.learn(1, true);
-      final RowFormChoice second = RowFormChoice.begin(small, RowPageFixture.CONFIG, false);
+      final RowFormChoice second = RowFormChoice.begin(small, false);
       assertNotNull(second);
       assertNull(second.bound());
       assertTrue(second.takesRows(1_000, 0));
@@ -609,19 +605,19 @@ final class RowFormChoiceConformanceTest {
   void aShapeIsStoredWithTheFirstPageThatEndsPayingForIt() {
     final KeyValueLeafPage page = RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a"))));
     final ShapeAppender one = new ShapeAppender(ShapeTable.EMPTY);
-    final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, one).length;
+    final long image = RowPageRoundTrip.encode(page, one).length;
     final int shape = one.page().shapeBytes().length;
     for (int saved = 1; saved <= shape; saved++) {
       final long slotted = image + saved;
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       // A page that is too large without its shapes pays nothing, however often it comes.
       for (int time = 0; time < 100; time++) {
-        assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, shapes, image - time % 2));
+        assertEquals(TOO_LARGE, choose(page, shapes, image - time % 2));
       }
       for (int time = 1; time < Math.ceilDiv(shape, saved); time++) {
-        assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, shapes, slotted), saved + ", time " + time);
+        assertEquals(TOO_LARGE, choose(page, shapes, slotted), saved + ", time " + time);
       }
-      assertEquals("row form", choose(RowPageFixture.CONFIG, page, shapes, slotted), "saves " + saved);
+      assertEquals("row form", choose(page, shapes, slotted), "saves " + saved);
     }
     page.close();
   }
@@ -638,7 +634,7 @@ final class RowFormChoiceConformanceTest {
     for (int page = 0; page < 3; page++) {
       pages.add(RowPageFixture.page(0, 1, records.get(page)));
       final ShapeAppender own = new ShapeAppender(ShapeTable.EMPTY);
-      image[page] = RowPageRoundTrip.encode(RowPageFixture.CONFIG, pages.get(page), own).length;
+      image[page] = RowPageRoundTrip.encode(pages.get(page), own).length;
       shape[page] = own.page().shapeBytes().length;
     }
     assertEquals(shape[0], shape[1] + shape[2]);
@@ -647,11 +643,11 @@ final class RowFormChoiceConformanceTest {
       final int left = shape[page] - Math.ceilDiv(saved * shape[page], shape[0]);
       for (int spent = left - 1; spent <= left; spent++) {
         final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-        assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, pages.get(0), shapes,
+        assertEquals(TOO_LARGE, choose(pages.get(0), shapes,
             image[0] + saved));
         assertEquals(spent < left
             ? TOO_LARGE
-            : "row form", choose(RowPageFixture.CONFIG, pages.get(page), shapes,
+            : "row form", choose(pages.get(page), shapes,
                 image[page] + spent), "shape " + page + ", " + spent + " of " + left);
       }
     }
@@ -665,7 +661,7 @@ final class RowFormChoiceConformanceTest {
     int slotted = 0;
     for (int number = 0; number < 1_000; number++) {
       final KeyValueLeafPage page = longRows(number, 106, 0);
-      if (!choose(RowPageFixture.CONFIG, page, shapes, 4_300).equals("row form")) {
+      if (!choose(page, shapes, 4_300).equals("row form")) {
         slotted++;
       }
       page.close();
@@ -678,7 +674,7 @@ final class RowFormChoiceConformanceTest {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     for (int number = 0; number < 500; number++) {
       final KeyValueLeafPage page = longRows(number, 106, 1_024);
-      assertEquals(TOO_LARGE, choose(RowPageFixture.CONFIG, page, shapes, 5_000), "page " + number);
+      assertEquals(TOO_LARGE, choose(page, shapes, 5_000), "page " + number);
       page.close();
     }
     assertFalse(shapes.hasNewShapes());
@@ -709,19 +705,19 @@ final class RowFormChoiceConformanceTest {
   void aFullShapeTableKeepsKnownShapesAndTakesNoOther() {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage known = RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a"))));
-    assertEquals("row form", choose(RowPageFixture.CONFIG, known, shapes, RowPageRoundTrip.ALWAYS));
+    assertEquals("row form", choose(known, shapes, RowPageRoundTrip.ALWAYS));
     for (int name = 0; name < ShapeTable.MAX_SHAPES - 2; name++) {
       ShapeFixture.add(shapes, ShapeFixture.named(name));
     }
     // One is free, the page needs two: neither is added.
     final KeyValueLeafPage two = RowPageFixture.page(0, 1,
         List.of(field(5, 4, 48, new byte[] {1}), field(9, 8, 51, null)));
-    assertEquals("the shape table is full", choose(RowPageFixture.CONFIG, two, shapes, RowPageRoundTrip.ALWAYS));
+    assertEquals("the shape table is full", choose(two, shapes, RowPageRoundTrip.ALWAYS));
     final KeyValueLeafPage one = RowPageFixture.page(0, 1, List.of(field(5, 4, 48, new byte[] {1})));
-    assertEquals("row form", choose(RowPageFixture.CONFIG, one, shapes, RowPageRoundTrip.ALWAYS));
+    assertEquals("row form", choose(one, shapes, RowPageRoundTrip.ALWAYS));
     assertEquals(ShapeTable.MAX_SHAPES, shapes.table().size());
-    assertEquals("the shape table is full", choose(RowPageFixture.CONFIG, two, shapes, RowPageRoundTrip.ALWAYS));
-    assertEquals("row form", choose(RowPageFixture.CONFIG, known, shapes, RowPageRoundTrip.ALWAYS));
+    assertEquals("the shape table is full", choose(two, shapes, RowPageRoundTrip.ALWAYS));
+    assertEquals("row form", choose(known, shapes, RowPageRoundTrip.ALWAYS));
     known.close();
     one.close();
     two.close();
@@ -735,7 +731,7 @@ final class RowFormChoiceConformanceTest {
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
       final String message = String.valueOf(assertThrows(IllegalStateException.class,
-          () -> RowFormChoice.write(sink, RowPageFixture.CONFIG, page, 0, shapes, RowPageRoundTrip.ALWAYS, 0))
+          () -> RowFormChoice.write(sink, page, 0, shapes, RowPageRoundTrip.ALWAYS, 0))
               .getMessage());
       assertTrue(message.contains("slot 5 of page 0") && message.contains("the page names none"), message);
       assertEquals(0, sink.writePosition());
@@ -791,7 +787,7 @@ final class RowFormChoiceConformanceTest {
         assertFalse(lazy.isFullyMaterialized(), "the page is expanded, so this shows nothing");
         final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
         final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-        assertNull(RowFormChoice.write(sink, RowPageFixture.CONFIG, lazy, 0, shapes, RowPageRoundTrip.ALWAYS, 0));
+        assertNull(RowFormChoice.write(sink, lazy, 0, shapes, RowPageRoundTrip.ALWAYS, 0));
         new RowPageRoundTrip().requireSame(page, sink.toByteArray(), shapes.table());
       } finally {
         lazy.close();

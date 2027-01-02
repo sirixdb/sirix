@@ -93,7 +93,7 @@ final class RowPageConformanceTest {
     final KeyValueLeafPage page = RowPageFixture.page(pageKey, revision, records);
     try {
       final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-      assertNull(RowFormChoice.write(sink, RowPageFixture.CONFIG, page, salt, shapes, RowPageRoundTrip.ALWAYS, 0));
+      assertNull(RowFormChoice.write(sink, page, salt, shapes, RowPageRoundTrip.ALWAYS, 0));
       final byte[] image = sink.toByteArray();
       new RowPageRoundTrip().requireSame(page, image, shapes.table());
       return image;
@@ -313,11 +313,11 @@ final class RowPageConformanceTest {
   @Test
   void slotsThatAFragmentOnlyKeepsAreNoRecords() {
     final KeyValueLeafPage page = RowPageFixture.page(0, 1, List.of(record(5, 24, ALONE, 0, 0, null)));
-    final byte[] before = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY));
+    final byte[] before = RowPageRoundTrip.encode(page, new ShapeAppender(ShapeTable.EMPTY));
     PageLayout.markSlotPreserved(page.getSlottedPage(), 0);
     PageLayout.markSlotPreserved(page.getSlottedPage(), 700);
     assertArrayEquals(before,
-        RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, new ShapeAppender(ShapeTable.EMPTY)));
+        RowPageRoundTrip.encode(page, new ShapeAppender(ShapeTable.EMPTY)));
     page.close();
   }
 
@@ -568,11 +568,11 @@ final class RowPageConformanceTest {
     final TreeSet<String> reached = new TreeSet<>();
     for (int seed = 0; seed < 400; seed++) {
       final Random random = new Random(seed);
-      reached.addAll(model(seed % 3, RowPageFixture.random(random, seed % 3)).sections);
+      reached.addAll(model(seed % 3, RowPageFixture.randomWithLabels(random, seed % 3)).sections);
     }
     assertEquals(new TreeSet<>(Arrays.asList("64 bits", "absolute links", "class 1", "class 11", "class 12", "class 2",
         "class 4", "class 5", "class 6", "class 7", "class 8", "dictionary", "divisor", "gap lane", "gap list", "hashes",
-        "letters", "listed", "no link", "numbers", "numbers of decimals", "outliers", "own", "own of decimals", "own texts",
+        "labels", "letters", "listed", "no link", "numbers", "numbers of decimals", "outliers", "own", "own of decimals", "own texts",
         "relative links", "revision dictionary")), reached);
   }
 
@@ -790,7 +790,7 @@ final class RowPageConformanceTest {
     page.setPageReference(307_201, reference(4_096, 0x11223344L));
     page.setPageReference(308_223, reference(8_192, 0x99AABBCCL));
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+    final byte[] image = RowPageRoundTrip.encode(page, shapes);
     assertEquals(hex("""
         16 00 02 ac02 05 | page kind 22, overflow references, page key 300, revision 5
         02 04 02         | two references with checksums, frame numbers of 2 bytes
@@ -820,7 +820,7 @@ final class RowPageConformanceTest {
         page.setPageReference(slot, reference);
       }
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+      final byte[] image = RowPageRoundTrip.encode(page, shapes);
       assertEquals(width, image[7]);
       final int front = 8 + 2 * (Short.BYTES + width + (checksums ? Integer.BYTES : 0));
       assertEquals(image.length, RowPageImage.bytes(0, 5, 0, page.getReferencesMap(), null, image.length - front));
