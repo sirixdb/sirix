@@ -24,7 +24,6 @@ import io.sirix.index.IndexDefs;
 import io.sirix.index.cas.CASFilter;
 import io.sirix.index.name.NameFilter;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
-import io.sirix.node.NodeKind;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
@@ -57,15 +56,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class XmlRowHistoryPropertyTest {
 
   private static final int SEEDS = Integer.getInteger("sirix.xmlrows.seeds", 6);
+  private static final int FIRST_SEED = Integer.getInteger("sirix.xmlrows.firstSeed", 0);
   private static final int COMMITS = 9;
   private static final int REVERT_AT = 6;
   private static final int CHANGES_OF_A_FLUSH = 5;
 
-  /** Of the history with this seed; with hashes each ancestor of a change is another record too. */
-  private static final HashType[] HASHES = {HashType.NONE, HashType.ROLLING};
+  /** The choices of a history. Over 120 seeds each form meets labels, hashes, large values and flushes in every combination. */
+  private record Settings(FragmentForms form, boolean labels, boolean hashes, boolean largeValues, boolean flushes, int window) {
 
-  /** Whether the resource of the history with this seed has DeweyIDs. */
-  private static final boolean[] LABELS = {false, true, true, false, true};
+    static Settings of(final int seed) {
+      final FragmentForms[] forms = FragmentForms.values();
+      final int form = seed % (forms.length - 1);
+      final int round = seed / (forms.length - 1);
+      return new Settings(forms[1 + form], (round + form) % 2 == 1, (round / 2 + form / 2) % 2 == 1, (round / 4 + seed) % 2 == 1,
+          seed % 3 == 2, 1 + new Random(seed).nextInt(4));
+    }
+  }
 
   @TempDir
   Path directory;
@@ -78,43 +84,47 @@ final class XmlRowHistoryPropertyTest {
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void everyNodeOfEveryRevisionIsTheSame(final VersioningType versioning) {
-    final FragmentForms[] forms = FragmentForms.values();
-    for (int seed = 0; seed < SEEDS; seed++) {
-      final FragmentForms form = forms[1 + seed % (forms.length - 1)];
-      final int window = 1 + new Random(seed).nextInt(4);
+    for (int seed = FIRST_SEED; seed < FIRST_SEED + SEEDS; seed++) {
+      final Settings settings = Settings.of(seed);
+      final FragmentForms form = settings.form;
+      final String history = "seed " + seed + ", " + versioning + ", " + settings;
       final Path slotted = directory.resolve("slotted" + seed);
       final Path rows = directory.resolve("rows" + seed);
       final long before = ForcedForms.rowPages();
       final List<String> written;
       try (ForcedForms _ = ForcedForms.slotted()) {
-        written = write(slotted, versioning, window, seed);
+        written = write(slotted, versioning, settings, seed);
       }
       try (ForcedForms _ = form.force()) {
-        assertEquals(written, write(rows, versioning, window, seed));
+        assertEquals(written, write(rows, versioning, settings, seed), history);
       }
-      assertTrue(ForcedForms.rowPages() > before, () -> "no row page, " + ForcedForms.declined());
+      assertTrue(ForcedForms.rowPages() > before, () -> history + ": no row page, " + ForcedForms.declined());
       Databases.clearGlobalCaches();
-      requireSame(slotted, rows, written, "seed " + seed + ", " + form + ", window " + window);
+      requireSame(slotted, rows, written, history);
       Databases.clearGlobalCaches();
-      requireSameOperations(slotted, rows, form, seed, "seed " + seed + ", " + form + ", window " + window);
+      requireSameOperations(slotted, rows, form, seed, history);
       Databases.clearGlobalCaches();
+      Databases.removeDatabase(slotted);
+      Databases.removeDatabase(rows);
     }
   }
 
   /** @return the document after each commit, as the writer reads it */
-  private static List<String> write(final Path file, final VersioningType versioning, final int window, final long seed) {
-    final XmlHistory history = new XmlHistory(seed, seed % 2 == 1);
+  private static List<String> write(final Path file, final VersioningType versioning, final Settings settings, final long seed) {
+    final XmlHistory history = new XmlHistory(seed, settings.largeValues);
     final List<String> documents = new ArrayList<>();
     Databases.createXmlDatabase(new DatabaseConfiguration(file));
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(file)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .versioningApproach(versioning)
-                                                   .maxNumberOfRevisionsToRestore(window)
-                                                   .hashType(HASHES[(int) (seed / 2) % HASHES.length])
-                                                   .useDeweyIDs(LABELS[(int) (seed % LABELS.length)])
+                                                   .maxNumberOfRevisionsToRestore(settings.window)
+                                                   .hashType(settings.hashes
+                                                       ? HashType.ROLLING
+                                                       : HashType.NONE)
+                                                   .useDeweyIDs(settings.labels)
                                                    .build());
       try (XmlResourceSession session = database.beginResourceSession("resource");
-          XmlNodeTrx writer = seed % 3 == 2
+          XmlNodeTrx writer = settings.flushes
               ? session.beginNodeTrx(CHANGES_OF_A_FLUSH, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
               : session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(history.document(150)));
@@ -170,66 +180,10 @@ final class XmlRowHistoryPropertyTest {
     if (cursor.getNodeKey() != key) {
       return;
     }
-    assertEquals(describe(expected, key), describe(cursor, key), where);
+    assertEquals(XmlHistory.describe(expected, key), XmlHistory.describe(cursor, key), where);
     final Object node = expected.getNode();
     assertEquals(node.toString(), cursor.getNode().toString(), where);
-    assertEquals(describe(expected, key), describe(cursor, key), where); // from the view this time
-  }
-
-  private static String describe(final XmlNodeReadOnlyTrx cursor, final long key) {
-    final StringBuilder text = new StringBuilder(160);
-    final NodeKind kind = cursor.getKind();
-    text.append(kind).append(' ').append(cursor.getNodeKey()).append(" parent ").append(cursor.getParentKey());
-    if (kind != NodeKind.ATTRIBUTE && kind != NodeKind.NAMESPACE) {
-      text.append(" left ").append(cursor.getLeftSiblingKey()).append(" right ").append(cursor.getRightSiblingKey());
-      text.append(" first ").append(cursor.getFirstChildKey()).append(" last ").append(cursor.getLastChildKey());
-      text.append(" children ").append(cursor.getChildCount()).append(" descendants ").append(cursor.getDescendantCount());
-      text.append(" ways");
-      if (cursor.moveToFirstChild()) {
-        text.append(' ').append(cursor.getNodeKey()).append(cursor.getKind());
-        cursor.moveToLastChild();
-        cursor.moveTo(key);
-      }
-      if (cursor.moveToRightSibling()) {
-        text.append(' ').append(cursor.getNodeKey()).append(cursor.getValue());
-        cursor.moveTo(key);
-      }
-      if (cursor.moveToLeftSibling()) {
-        text.append(' ').append(cursor.getNodeKey()).append(cursor.getPathNodeKey());
-        cursor.moveTo(key);
-      }
-    }
-    text.append(" hash ").append(cursor.getHash()).append(" revisions ").append(cursor.getNode().getPreviousRevisionNumber()).append(' ')
-        .append(cursor.getNode().getLastModifiedRevisionNumber());
-    text.append(" label ").append(cursor.getDeweyID());
-    if (cursor.isNameNode()) {
-      text.append(" name ").append(cursor.getName()).append(' ').append(cursor.getPrefixKey()).append(' ')
-          .append(cursor.getLocalNameKey()).append(' ').append(cursor.getURIKey()).append(" path ").append(cursor.getPathNodeKey());
-    }
-    if (cursor.isValueNode()) {
-      text.append(" value ").append(cursor.getValue());
-    }
-    if (kind == NodeKind.ELEMENT) {
-      describeKeys(cursor, key, text);
-    }
-    return text.toString();
-  }
-
-  private static void describeKeys(final XmlNodeReadOnlyTrx cursor, final long key, final StringBuilder text) {
-    final int attributes = cursor.getAttributeCount();
-    final int namespaces = cursor.getNamespaceCount();
-    text.append(" attributes ").append(cursor.getAttributeKeys()).append(" namespaces ").append(cursor.getNamespaceKeys());
-    for (int i = 0; i < attributes; i++) {
-      text.append(' ').append(cursor.getAttributeKey(i));
-      cursor.moveToAttribute(i);
-      text.append('=').append(cursor.getName()).append(cursor.getValue());
-      cursor.moveTo(key);
-    }
-    for (int i = 0; i < namespaces; i++) {
-      cursor.moveToNamespace(i);
-      text.append(' ').append(cursor.getNodeKey()).append(cursor.getName()).append(cursor.getNamespaceURI());
-      cursor.moveTo(key);
-    }
+    assertEquals(XmlHistory.describe(expected, key), XmlHistory.describe(cursor, key), where); // from the view this time
   }
 
   // ----- Operations on the stored documents
@@ -324,7 +278,7 @@ final class XmlRowHistoryPropertyTest {
     final AllTimeAxis<XmlNodeReadOnlyTrx, XmlNodeTrx> axis = new AllTimeAxis<>(session, node);
     while (axis.hasNext()) {
       try (XmlNodeReadOnlyTrx reader = axis.next()) {
-        history.append("\n  ").append(reader.getRevisionNumber()).append(": ").append(describe(reader, key));
+        history.append("\n  ").append(reader.getRevisionNumber()).append(": ").append(XmlHistory.describe(reader, key));
       }
     }
     return history.toString();

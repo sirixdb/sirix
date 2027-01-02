@@ -1,16 +1,20 @@
 package io.sirix.fidelity;
 
 import io.sirix.access.Databases;
+import io.sirix.page.ForcedForms;
+import io.sirix.page.FragmentForms;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Runs histories by seed: first seed, how many, steps, one text in how many may hold half a pair;
- * {@code -Dxml=true} for XML, {@code -Dimport=true} for imports of whole JSON documents.
+ * {@code -Dxml=true} for XML, {@code -Dimport=true} for imports of whole JSON documents,
+ * {@code -Drows=true} for XML in pages of rows and of slots.
  */
 public final class HistoryMain {
 
@@ -35,7 +39,8 @@ public final class HistoryMain {
             history.run(steps);
           }
         } else if (xml) {
-          try (final XmlHistory history = new XmlHistory(store.resolve("db"), seed, halfPairs)) {
+          try (final ForcedForms _ = formsOf(seed);
+              final XmlHistory history = new XmlHistory(store.resolve("db"), seed, halfPairs)) {
             log = history.log;
             history.run(steps);
           }
@@ -74,7 +79,15 @@ public final class HistoryMain {
         }
       }
     }
-    System.out.println(count + " histories, " + failed + " failed");
+    System.out.println(count + " histories, " + failed + " failed, " + ForcedForms.rowPages() + " row pages");
     failures.forEach((kind, example) -> System.out.println("== " + kind + "\n   " + example));
+  }
+
+  /** With {@code -Drows=true} the forms of the pages change with the seed, and always are others than slotted ones. */
+  private static @Nullable ForcedForms formsOf(final long seed) {
+    final FragmentForms[] forms = FragmentForms.values();
+    return Boolean.getBoolean("rows")
+        ? forms[1 + Math.floorMod(seed, forms.length - 1)].force()
+        : null;
   }
 }

@@ -4,6 +4,7 @@
 package io.sirix.page;
 
 import io.brackit.query.atomic.QNm;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.node.NodeKind;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -188,5 +189,62 @@ public final class XmlHistory {
       case 7 -> "y".repeat(1_100 + random.nextInt(900));
       default -> "v" + random.nextInt(40);
     };
+  }
+
+  /** All that a cursor says of a node, with each way to its neighbours. */
+  public static String describe(final XmlNodeReadOnlyTrx cursor, final long key) {
+    final StringBuilder text = new StringBuilder(160);
+    final NodeKind kind = cursor.getKind();
+    text.append(kind).append(' ').append(cursor.getNodeKey()).append(" parent ").append(cursor.getParentKey());
+    if (kind != NodeKind.ATTRIBUTE && kind != NodeKind.NAMESPACE) {
+      text.append(" left ").append(cursor.getLeftSiblingKey()).append(" right ").append(cursor.getRightSiblingKey());
+      text.append(" first ").append(cursor.getFirstChildKey()).append(" last ").append(cursor.getLastChildKey());
+      text.append(" children ").append(cursor.getChildCount()).append(" descendants ").append(cursor.getDescendantCount());
+      text.append(" ways");
+      if (cursor.moveToFirstChild()) {
+        text.append(' ').append(cursor.getNodeKey()).append(cursor.getKind());
+        cursor.moveToLastChild();
+        cursor.moveTo(key);
+      }
+      if (cursor.moveToRightSibling()) {
+        text.append(' ').append(cursor.getNodeKey()).append(cursor.getValue());
+        cursor.moveTo(key);
+      }
+      if (cursor.moveToLeftSibling()) {
+        text.append(' ').append(cursor.getNodeKey()).append(cursor.getPathNodeKey());
+        cursor.moveTo(key);
+      }
+    }
+    text.append(" hash ").append(cursor.getHash()).append(" revisions ").append(cursor.getNode().getPreviousRevisionNumber()).append(' ')
+        .append(cursor.getNode().getLastModifiedRevisionNumber());
+    text.append(" label ").append(cursor.getDeweyID());
+    if (cursor.isNameNode()) {
+      text.append(" name ").append(cursor.getName()).append(' ').append(cursor.getPrefixKey()).append(' ')
+          .append(cursor.getLocalNameKey()).append(' ').append(cursor.getURIKey()).append(" path ").append(cursor.getPathNodeKey());
+    }
+    if (cursor.isValueNode()) {
+      text.append(" value ").append(cursor.getValue());
+    }
+    if (kind == NodeKind.ELEMENT) {
+      describeKeys(cursor, key, text);
+    }
+    return text.toString();
+  }
+
+  private static void describeKeys(final XmlNodeReadOnlyTrx cursor, final long key, final StringBuilder text) {
+    final int attributes = cursor.getAttributeCount();
+    final int namespaces = cursor.getNamespaceCount();
+    text.append(" attributes ").append(cursor.getAttributeKeys()).append(" namespaces ").append(cursor.getNamespaceKeys());
+    for (int i = 0; i < attributes; i++) {
+      text.append(' ').append(cursor.getAttributeKey(i));
+      cursor.moveToAttribute(i);
+      text.append('=').append(cursor.getName()).append(cursor.getValue());
+      cursor.moveTo(key);
+    }
+    for (int i = 0; i < namespaces; i++) {
+      cursor.moveToNamespace(i);
+      text.append(' ').append(cursor.getNodeKey()).append(cursor.getName()).append(cursor.getNamespaceURI());
+      cursor.moveTo(key);
+    }
   }
 }
