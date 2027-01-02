@@ -33,6 +33,7 @@ another process compares every revision with the model. Product code is not chan
 | 18 | A transaction that commits in the background refuses everything but its close, because a commit goes on or finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
 | 19 | An XML projection index keeps the value of a field after an element was put beside the text of that field, and does not get it back when the element goes. Only programs that read such an index themselves see it: no query reads the projection index of an XML resource | yes, repaired | yes |
 | 20 | A transaction that commits in the background cannot move a record, or rename a field in XML, while the commit before is hardened, if a projection index has a sorted view: the change fails, and everything since that commit has to be rolled back | yes, repaired | no such code |
+| 21 | With a projection index, the element around the records of an XML resource cannot be renamed: the change fails and the transaction has to be rolled back. An element that becomes a field by its new name keeps its old value in the index when its text is changed later in the same transaction | yes | yes |
 
 ## Which cases still fail
 
@@ -400,6 +401,21 @@ no versioning type is spared. A commit waits for the one before, so ordinary cha
 
 Repaired: the sorted view waits for the commit before, if it needs the old place of a record. Test:
 `SortedViewBehindPipelinedCommitTest`; [write-up](docs/postmortems/sorted-view-behind-background-commit.md).
+
+### 21. An XML rename does not tell the projection index that the paths are others
+
+Found on 2 January by a history of the third search (seed 81000113, shortened from 363 steps to 5).
+
+Smallest example: `<r><e><s>a</s></e></r>` with a projection index over `/r/e` and its field `/r/e/s`. Rename `r` to `v`. The
+change fails: "XML projection record 2 at path class 2 is not at a record-set root path". Specified is (TXN-914) that the
+index has no rows then, and gets them back when `v` is named `r` again. The changes since the last commit are lost, with
+this error.
+
+The same cause without an error: a transaction changes the text of `<q>`, which is no field, names the element `s`, which
+is one, and changes the text again. The row keeps the value of before the last change.
+
+Why: a path class whose only node is renamed keeps its number and gets a new name. The index remembers by number which
+classes are records and fields. A rename in JSON makes it look them up again, one in XML did not.
 
 ## Seen, and not a fault by the specification
 
