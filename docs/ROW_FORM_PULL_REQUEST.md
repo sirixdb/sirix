@@ -123,6 +123,9 @@ The last change of product code is `52a5f9aec`: one comparison in the check of a
 **What costs more than on main**, in instructions unless something else is said:
 
 - Loads of records that share no shape: 1.8 %, for the look at the first 64 records of a page. GitHub events 1.2 %. All other loads that were counted are at or below main.
+- The commit alone with `FULL` versioning, if 200 records get a value of another type: 18 to 37 %. Main does this work in the change before it; change and commit together take 0.46 to 0.57 of main.
+- The first read after a commit: 39 of 257 counts are above main, the two that were repeated by 3 and 5 % in the middle. The JVM checks and links other methods for their first run; all counts together are at 0.53 ([numbers](ROW_FORM_BUILD.md#what-an-update-costs)).
+- A new field name for all 600 records of a store in one commit, `FULL`: 88 bytes (0.09 %) in four commits, for the page that holds the shape (FMT-280).
 - ClickBench Q36 warm: 0 to 4 % in counts of its own after 300 runs. Most of it is the question whether a field lies below an array (QRY-208, rule 10), which main does not ask.
 - Bytes read by a cold query: 70 to 100 kB more in ClickBench and JSONBench, for the newest page of the shape table. No query reads more pages than main.
 - Memory: 64 kB for each resource with pages whose shapes did not pay, about 180 kB for each thread that encodes.
