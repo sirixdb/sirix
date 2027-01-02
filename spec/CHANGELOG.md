@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused), clause 3. An index whose creation
+  fails leaves no definition in the catalogue, and an index that can never be built is refused.
 - Amend [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A query and an update give the same in a
   resource without a path summary.
 - Add [TXN-924](TXN-transactions-durability.md#txn-924--what-the-cursor-of-a-writer-reads). The cursor of a writer never reads

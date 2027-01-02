@@ -37,7 +37,7 @@ another process compares every revision with the model. Product code is not chan
 | 22 | A bulk import into a resource without child counts, with a projection index that is built while the document is loaded, reads pages that the flush in the background has overwritten: the import fails. A program that reads in the importing transaction before its commit gets wrong nodes | yes | yes |
 | 23 | An XML element that is moved or renamed, when its page grows at that moment: its attributes keep the path class of the old place, which is then removed. Path and CAS indexes miss them, without an error | yes | yes |
 | 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes | yes |
-| 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes | no |
+| 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes | yes |
 
 ## Which cases still fail
 
@@ -473,6 +473,10 @@ indexes of the list, and fails at this one.
 
 What is lost: no stored value, all of them can be read. The resource takes no change any more, and no function removes the definition,
 since that is a change as well.
+
+Repaired: TXN-912, clause 3, now speaks of the creation of indexes. What can never be built is refused before the list knows of it, and
+after any other failure the new definitions are taken out of the list again. Test: `FailedIndexCreationTest`.
+[Write-up](docs/postmortems/index-that-could-not-be-created.md).
 
 ## Seen, and not a fault by the specification
 
