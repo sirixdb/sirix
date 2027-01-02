@@ -185,19 +185,34 @@ hundred, with everything that the process loads on the way. "First level" is the
 
 | Code | Change | Keys a commit | First commit | First 10 | First 100 |
 |---|---|---:|---:|---:|---:|
-| interpreter | add | 1 | 386.0 → 367.1 M | 71.3 → 64.0 M | 41.5 → 33.1 M |
-| interpreter | add | 100 | 467.9 → 443.1 M | 809.4 → 532.2 M | 826.3 → 547.5 M |
-| interpreter | remove | 1 | 367.4 → 354.0 M | 68.9 → 60.8 M | 41.9 → 33.4 M |
-| interpreter | remove | 100 | 468.5 → 443.4 M | 825.1 → 557.3 M | 859.0 → 579.7 M |
-| first level, with counters | add | 100 | 392.4 → 373.8 M | 254.4 → 224.9 M | 100.5 → 80.0 M |
-| first level, with counters | add | 1,000 | 1,432.2 → 1,275.8 M | 547.2 → 458.5 M | 216.7 → 190.3 M |
-| first level, with counters | remove | 100 | 384.5 → 373.7 M | 255.4 → 229.0 M | 102.2 → 82.5 M |
-| first level | add | 1 | 241.1 → 237.9 M | 52.1 → 51.2 M | 19.5 → 18.6 M |
-| first level | add | 100 | 331.3 → 323.3 M | 161.4 → 144.9 M | 48.0 → 39.7 M |
-| first level | remove | 1 | 235.9 → 233.2 M | 50.3 → 49.4 M | 19.5 → 18.4 M |
-| first level | remove | 100 | 331.1 → 323.3 M | 162.1 → 147.1 M | 48.8 → 40.5 M |
+| interpreter | add | 1 | 386.0 → 367.3 M | 71.3 → 64.0 M | 41.5 → 33.0 M |
+| interpreter | add | 100 | 467.9 → 442.8 M | 809.4 → 532.0 M | 826.3 → 547.2 M |
+| interpreter | remove | 1 | 367.4 → 354.1 M | 68.9 → 60.8 M | 41.9 → 33.3 M |
+| interpreter | remove | 100 | 468.5 → 442.9 M | 825.1 → 556.8 M | 859.0 → 579.5 M |
+| first level, with counters | add | 100 | 392.4 → 373.6 M | 254.4 → 225.7 M | 100.5 → 80.0 M |
+| first level, with counters | add | 1,000 | 1,432.2 → 1,275.4 M | 547.2 → 458.4 M | 216.7 → 190.2 M |
+| first level, with counters | remove | 100 | 384.5 → 373.3 M | 255.4 → 228.8 M | 102.2 → 82.4 M |
+| first level, with counters | remove | 1,000 | 1,439.9 → 1,309.9 M | 553.0 → 474.7 M | 357.6 → 288.1 M |
+| first level | add | 1 | 241.1 → 237.7 M | 52.1 → 51.2 M | 19.5 → 18.5 M |
+| first level | add | 100 | 331.3 → 323.1 M | 161.4 → 144.8 M | 48.0 → 39.6 M |
+| first level | add | 1,000 | 972.4 → 867.2 M | 260.4 → 220.8 M | 83.6 → 71.5 M |
+| first level | remove | 1 | 235.9 → 232.8 M | 50.3 → 48.7 M | 19.5 → 18.4 M |
+| first level | remove | 100 | 331.1 → 322.7 M | 162.1 → 146.9 M | 48.8 → 40.5 M |
 
-Every pair also allocates less, writes fewer bytes or as many, and has fewer cache misses: 100 commits of 100 added keys in the interpreter allocate 1,220,310 → 581,782 bytes each, write 47,989 → 30,537 and miss 5.78 M → 5.09 M times.
+Every pair also allocates less, writes fewer bytes or as many, and has fewer cache misses: 100 commits of 100 added keys in the interpreter allocate 1,220,310 → 579,528 bytes each, write 47,989 → 30,537 and miss 5.78 M → 5.06 M times.
+**While the compiler works.** With the default settings of the JVM, 1,000 keys a commit, the mean of 50 commits, split into the code of the program and the rest, which is nearly all work of the compiler:
+
+| Change | All instructions | Java code | Compiler and JVM |
+|---|---:|---:|---:|
+| add, the first 50 commits | 324.3 → 287.0 M | 51.0 → 42.7 M | 273.3 → 244.3 M |
+| remove, the first 50 | 289.6 → 299.9 M | 55.4 → 41.8 M | 234.2 → 258.1 M |
+| remove, the 50 after them | 96.3 → 101.2 M | 37.4 → 26.6 M | 58.9 → 74.6 M |
+| remove, after 400 commits that took keys out and in | 80.5 → 69.9 M | 34.2 → 23.2 M | 46.3 → 46.7 M |
+
+The Java code is cheaper from the first commit on. Only where a list does nothing but shrink do all threads together have more to do than today, 3.6 % in the first 50 commits and 5 % in the next, in which the list runs empty. That is the compiler: the largest method of the writer, `PackedGaps#changeGaps`, is code of our own that has to be compiled, where
+RoaringBitmap has several small methods. It was compiled three times over, because the first block that became too small, and the first one no longer tight, were branches that the compiler had left out. Both are written without that branch now, which took 4 % off adding,
+1 % off removing from the start and 20 % after 400 commits. What is left are cases that the writer had not met before, such as gaps that need a second byte or a chunk that becomes a small list. Each is compiled once in the life of a process, on the threads of the compiler.
+
 Changes one after another in one transaction, without a commit in between, had been reported as dearer until the writer is compiled: 31,498 instructions today and 40,971 with packed gaps after 115,000 of them. That was one window of 300 changes in
 which the compiler was at work on one side only. Counted at five points of the way, and in the code of the first compiler, no window is dearer:
 
@@ -209,7 +224,10 @@ which the compiler was at work on one side only. Counted at five points of the w
 | default, after 600 | 93,154 → 62,234 | 5,261 → 889 | 1,201 → 684 |
 | default, after 1,200 | 50,153 → 45,388 | 5,235 → 882 | 600 → 451 |
 | default, after 2,400 | 45,860 → 41,655 | 5,202 → 836 | 551 → 409 |
-| default, after 4,500 | 45,698 → 41,403 | 5,147 → 825 | 544 → 403 |
+| default, after 4,500 | 45,698 → 41,409 | 5,147 → 802 | 544 → 409 |
+| default, after 4,500, one key removed | 57,702 → 52,231 | 5,594 → 897 | 680 → 517 |
+
+The two rows at the end are counted with the writer as it is now, the others just before its last change, which put one comparison in the place of two.
 
 A first commit can also look dearer than it is where the same process has built the lists before: building them today loads the classes of RoaringBitmap, which packed gaps load with the first change (22 to 29 ms and 35 to 41 ms in the interpreter). In a process that only opens the store both load them then.
 
@@ -234,20 +252,20 @@ The cases of the [harness](#the-measurement-that-decides) on a store of 200,000 
 
 | Case | Instructions | Change | Cache misses | Allocated, bytes | Page reads | Bytes written |
 |---|---:|---:|---:|---:|---:|---:|
-| point lookup, list of 100 | 100,098 → 100,141 | +0.0 % | 392 → 390 | 22,536 → 21,894 | 0 | 0 |
-| point lookup, list of 1,000 | 1,100,360 → 1,000,735 | −9.1 % | 2,983 → 2,681 | 166,303 → 149,766 | 4.78 → 4.78 | 0 |
-| point lookup, a fifth of all | 29.31 M → 28.30 M | −3.4 % | 79,332 → 83,896 | 5.35 M → 4.25 M | 13 → 13 | 0 |
-| range, three tenths of all | 73.74 M → 65.88 M | −10.7 % | 178,952 → 144,962 | 9.37 M → 8.25 M | 287 → 287 | 0 |
-| whole CAS index | 196.80 M → 192.21 M | −2.3 % | 465,214 → 514,854 | 31.84 M → 29.63 M | 300 → 300 | 0 |
-| whole PATH index | 146.87 M → 131.25 M | −10.6 % | 329,223 → 322,694 | 24.90 M → 19.87 M | 0 | 0 |
-| one name of the NAME index | 147.31 M → 131.67 M | −10.6 % | 330,191 → 323,664 | 24.90 M → 19.87 M | 0 | 0 |
-| valid at an instant | 16.39 M → 12.97 M | −20.9 % | 15,069 → 5,883 | 1,028,752 → 291,315 | 274.09 → 274.09 | 0 |
-| open, then a list of 1,000 | 7.75 M → 7.69 M | −0.8 % | 55,515 → 57,329 | 475,466 → 456,790 | 22.75 → 22.75 | 0 |
-| open, then a range | 80.93 M → 74.26 M | −8.2 % | 257,927 → 237,216 | 9.77 M → 8.65 M | 339 → 339 | 0 |
-| commit that changes one key | 12.60 M → 12.55 M | −0.4 % | 87,174 → 78,397 | 753,419 → 642,206 | 31.44 → 29.44 | 75,871 → 60,875 |
-| commit that changes 100 keys | 643.55 M → 635.35 M | −1.3 % | 2.54 M → 2.11 M | 16.74 M → 7.74 M | 458.86 → 442.65 | 625,928 → 419,637 |
-| load with four indexes | 5,017 M → 4,019 M | −19.9 % | 99.49 M → 38.49 M | 485.07 M → 52.78 M | 31 → 31 | 582,400 → 484,240 |
-| indexes built afterwards | 2,881 M → 2,627 M | −8.8 % | 18.86 M → 15.70 M | 53.15 M → 31.59 M | 107 → 107 | 254,117 → 152,149 |
+| point lookup, list of 100 | 100,111 → 97,681 | −2.4 % | 400 → 392 | 18,720 → 18,720 | 0 | 0 |
+| point lookup, list of 1,000 | 1,100,650 → 965,306 | −12.3 % | 3,005 → 2,653 | 140,491 → 120,379 | 4.78 → 4.78 | 0 |
+| point lookup, a fifth of all | 29.32 M → 27.54 M | −6.0 % | 79,320 → 77,152 | 4.38 M → 4.25 M | 13 → 13 | 0 |
+| range, three tenths of all | 72.21 M → 63.48 M | −12.1 % | 166,659 → 140,066 | 7.85 M → 6.56 M | 287 → 287 | 0 |
+| whole CAS index | 196.81 M → 185.88 M | −5.5 % | 466,846 → 454,820 | 25.94 M → 25.24 M | 300 → 300 | 0 |
+| whole PATH index | 146.94 M → 131.43 M | −10.6 % | 330,540 → 324,087 | 20.10 M → 19.87 M | 0 | 0 |
+| one name of the NAME index | 147.37 M → 130.43 M | −11.5 % | 331,507 → 323,355 | 20.10 M → 19.87 M | 0 | 0 |
+| valid at an instant | 16.35 M → 12.93 M | −20.9 % | 16,343 → 5,549 | 695,355 → 146,562 | 274.09 → 274.09 | 0 |
+| open, then a list of 1,000 | 7.74 M → 7.58 M | −2.2 % | 55,200 → 56,618 | 429,969 → 407,592 | 22.75 → 22.75 | 0 |
+| open, then a range | 79.98 M → 72.89 M | −8.9 % | 245,595 → 228,672 | 8.28 M → 6.94 M | 339 → 339 | 0 |
+| commit that changes one key | 14.72 M → 12.82 M | −12.9 % | 101,915 → 77,630 | 945,075 → 849,004 | 31.55 → 29.55 | 76,122 → 61,199 |
+| commit that changes 100 keys | 640.56 M → 635.00 M | −0.9 % | 2.50 M → 2.10 M | 16.84 M → 8.19 M | 458.85 → 442.67 | 625,928 → 419,637 |
+| load with four indexes | 5,016 M → 4,045 M | −19.4 % | 99.12 M → 38.99 M | 2,094 M → 203.06 M | 31 → 31 | 582,400 → 484,240 |
+| indexes built afterwards | 2,873 M → 2,610 M | −9.2 % | 19.14 M → 15.42 M | 202.61 M → 103.17 M | 107 → 107 | 254,117 → 152,149 |
 
 Instructions and misses are those of Valgrind's cachegrind, which counts like callgrind: one process for each case and side, after it was compiled. The allocated bytes are those of the same processes, so what the compiler could keep off the heap is not in them.
 The two cases at the end load 5,000 records, elsewhere 20,000.
