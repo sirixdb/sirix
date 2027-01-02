@@ -43,6 +43,7 @@ another process compares every revision with the model. Product code is not chan
 | 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 | 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 | 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, repaired | the companion stays there too; storing as one step does not exist there |
+| 31 | A backup that starts right after the database was opened fails now and then with "Revision ... was removed ... while it was copied", if a resource has a hidden companion for temporal aggregates | yes, since a backup copies without holding its resources (30 December); open | no: the companion is locked there during the copy |
 
 ## Which cases still fail
 
@@ -591,6 +592,25 @@ stay on the disk.
 
 Repaired: the companion goes first. What a crash leaves in between is the complete resource, which makes its companion again. The count of renames and
 barriers is the same ([write-up](docs/postmortems/companion-left-alone-by-a-removal.md)).
+
+### 31. A backup right after an opening fails
+
+Found on 2 January by the search over whole resources, once it took backups between its calls: 7 of the first 7 histories with power losses. It
+needs no power loss. In 120 backups of a small closed database three failed.
+
+Smallest example (`BackupBeforeFirstMaintenanceTest`): a resource with `validTimePaths` and its companion, closed. Open the database, start a
+backup, and let the maintenance of the companion do its first pass while the backup copies.
+
+Specified is that the revision which a backup pins stays until it is copied, and that a backup does not start while the history of a companion
+has to go back (TXN-613, TXN-614).
+
+Found: `Copy of resource second$derived at revision 1 failed`, because `Revision 1 was removed from ... while it was copied`.
+
+Why: when a database is opened, the maintenance looks in its first pass how much of the companion belongs to the resource, and removes the
+rest. There is something to remove after a crash, and always if no temporal aggregate is declared. The backup asks whether a removal is pending. Before the first
+pass the answer is no, for nobody has looked.
+
+What is lost: nothing. The backup says that it failed and removes its target, and the next one mostly succeeds.
 
 ## Seen, and not a fault by the specification
 
