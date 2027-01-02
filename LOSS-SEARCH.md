@@ -27,6 +27,7 @@ another process compares every revision with the model. Product code is not chan
 | 12 | A bulk import with more than 511 different field names counts one occurrence of a name for another; later a field loses its name, or the import is refused | yes | yes |
 | 13 | A rename below a projection index reads its record from memory that is no longer its own, and goes on with a foreign name key, path class and neighbours; the transaction breaks off | since the first repair of case 3, repaired | no, case 3 comes first |
 | 14 | A field that leaves its object is counted for the object directly before it: the name gets the mark of a repeated name, which no object has. Answers stay right, queries over the field read more than they must | yes, repaired | no such mark |
+| 15 | With background flushes after every few changed pages, a record gets a stored number of descendants that is one too low (seed 38900003, revision 83; being examined) | yes | not run yet |
 
 ## Which cases still fail
 
