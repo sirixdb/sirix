@@ -102,9 +102,15 @@ final class BulkLoadCrashTest {
     final long bytesLeft = bytesOf(store);
     try (final var database = Databases.openJsonDatabase(store);
         final var session = database.beginResourceSession(RESOURCE)) {
-      assertEquals(newest, session.getMostRecentRevisionNumber(), "no part of the load is a revision");
-      try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertFalse(reader.hasFirstChild(), "nothing of the load is visible");
+      final int last = session.getMostRecentRevisionNumber();
+      if (!trigger.equals("time")) {
+        assertEquals(newest, last, "no part of the load is a revision");
+      }
+      // The timer may commit the empty document once more before the load begins.
+      for (int revision = newest; revision <= last; revision++) {
+        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+          assertFalse(reader.hasFirstChild(), "nothing of the load is visible in revision " + revision);
+        }
       }
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
         load(parallel, writer, new StringReader("[1,2,3]"));
@@ -188,6 +194,11 @@ final class BulkLoadCrashTest {
 
     private long next;
 
+    /** The number that is being handed out, and how much of it is. */
+    private String number = "";
+
+    private int at;
+
     private int reads;
 
     private boolean told;
@@ -198,20 +209,21 @@ final class BulkLoadCrashTest {
 
     @Override
     public int read(final char[] buffer, final int offset, final int length) throws IOException {
-      int end = offset;
-      while (end + 24 <= offset + length) {
-        final String number = (next == 0
-            ? "["
-            : ",") + next * 7_919L;
-        number.getChars(0, number.length(), buffer, end);
-        end += number.length();
-        next++;
+      for (int end = offset; end < offset + length; end++) {
+        if (at == number.length()) {
+          number = (next == 0
+              ? "["
+              : ",") + next * 7_919L;
+          next++;
+          at = 0;
+        }
+        buffer[end] = number.charAt(at++);
       }
       if (!told && ++reads % 16 == 0 && bytesOf(store) > ON_DISK_BYTES) {
         told = true;
         System.out.println("ON DISK");
       }
-      return end - offset;
+      return length;
     }
 
     @Override
