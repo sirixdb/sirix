@@ -7,6 +7,9 @@ holds an array of 4,000 objects with two members each, `SLIDING_SNAPSHOT`, a pat
 warm-up; `before → after` where they differ. `SCOPE=all` also counts the libraries and the parallel parts of the JDK.
 A "page read" is a call that reads one page or a batch of pages from the storage.
 
+The program also counts inserts, renames and commits of records with names, with and without hashes, in JSON and XML, a scan that asks for each hash, every axis,
+and the first 100 commits of a resource. Their numbers are in [the joined repairs](../../JOINED_REPAIRS.md#the-second-round-against-38159d7d4).
+
 Before is `80103e384`, the code before the repairs of findings 1, 3, 4, 5, 7, 8 and 9. After is this branch.
 
 | operation | bytecodes | volatile accesses | atomic calls | monitor enters | allocations | channel forces | channel writes | channel reads | bytes written | bytes allocated by the thread |

@@ -57,6 +57,18 @@ After the first join was accepted:
 | `63ca8386c`, `b0775ec52` | `claude/sirixdb-rest-rollback-zl4b3p`, `853dc5fbc3`, and `claude/sirixdb-1-0-faults-ssyveq`, `06d421f523` | No file |
 | `12a1beebe` | #1740, `ffafe62c60` | An insert into a HOT index is refused if a node misleads the first key of its first child or the last key of its last one (FMT-311), with the tests of each check |
 
+The second round of repairs, on `38159d7d4`:
+
+| Merge | Branch and head | What it adds |
+|---|---|---|
+| `77e552e36` | `claude/xml-projection-format-and-repairs`, `181ddb4557` | What the flags, keys and labels of a projection over XML mean (FMT-312), which rows and cells it has (TXN-916), and six repairs of its maintenance |
+| `65d6eac1e` | `claude/sirixdb-1-0-faults-ssyveq`, `53658de048` | The record path of a JSON projection ends in an array or is refused (TXN-914), three faults of allowed paths, and a test that no longer ends its process |
+| `cd7cf0b4e` | the same branch, `755f6f3c4e`, picked alone | A mutation entry for a method that is gone is deleted |
+| `d134f43ce` | `claude/sirix-format-validation-jk2htk`, `7156f95a97`, as signed-off copies | The repairs of the [search for lost data](../LOSS-SEARCH.md) that its list marks as done: cases 3, 8, 10, 12, 13, 14 and 15. Cases 1, 2, 4, 5, 6, 7, 9 and 11 were repaired here before |
+
+Of the last branch these stay out, because its session goes on with them: the search programs in the two packages `losssearch` with `recorder.c`, and the newer numbers of its list. Its repair of
+`BulkLoadCrashTest` was here already. The empty "turn ended" commits of the three branches are not in the history.
+
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
 that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).
 
@@ -127,6 +139,9 @@ With them the branch is in up to its end, `5e0e2af072`, but for the [two changes
 | Pages that an import wrote before it was done with them, repaired on both sides (TXN-314, TXN-701) | TXN-314 of the page format: up to 16 pages are held, a page that rests is written, and a held page does not count for the next flush. The test of the other side passes on it: at most 8 record pages more than the content makes, for 10,000 and 40,000 objects | The rule of the branch for overtaken changes: half of the log for open pages, which count there. Its reuse of the two arrays of an epoch went with it; the states of the entries (TXN-314) would have to follow the change of arrays |
 | Memory layouts that a native image does not see as constants (1538acc89 and 54621d8f2 of the native branch) | Their rule for all classes: an access names the layout of `LE`. `HOTLeafBody` and `TemporalAggregatePacking` of the joined format derived layouts of their own, and follow it now. The checks of the joined leaves and pages are as before | `HOTPostingFrame`, which the joined format does not have |
 | What a query asks before its first answer (TXN-914, TXN-915, QRY-940) | The one read of `main` for the scopes of all fields and the kind of the root. It reads the repeated names, too, and takes the key of a field from the name dictionary | The older scopes of this line, and a second read for the repeated names. The key from the hash, as `main` has it: of two names with one hash the later one has another key (FMT-503), and a count over it was wrong |
+| A projection over a path that selects nothing (TXN-914, TXN-916) | An empty projection. The XML side starts empty, and a JSON path always ends in an array, which starts empty as well | The error for it, and the parameter that switched it off: no path reached them any more |
+| A text for a record before the open one, in an armed load of XML (TXN-916 clause 6) | The load and the commit succeed, and the index is right or unavailable | The refusal. The branch of the record path had a test that asked for it; the same history is a test of the rule now (`ProjectionIndexXmlLoadTest`) |
+| The mode of a listener over records that are no array elements | One flag, whether the resource is XML | `bulkSkipsNamedKinds` and `arrayElementRoot`, which are always true for JSON since TXN-914 refuses other paths |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
 (#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used three
@@ -307,6 +322,60 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
   a volatile read is a plain load either way.
 - Forces, channel calls and written bytes of every commit are the same. In the row with the maintenance the base writes 72,256 or 72,704 bytes from one process to the next, and the joined code 72,656 or 72,960.
 
+### The second round against `38159d7d4`
+
+`FILE_CHANNEL`, two processes for each side without hashes and one with them; the smallest of their runs, on `f9c4bd1fc`. Forces, channel writes, channel reads and written pages are equal in every row. `MEMORY_MAPPED` has the same differences.
+
+| Operation | Bytecodes | Difference | Allocations | Bytes of the calling thread | Bytes written |
+|---|---:|---:|---:|---:|---:|
+| 1000 ordinary inserts | 8,921,502 | 0 % | 3,029 | 95,440 | 0 |
+| 1000 inserts of an object with two members | 31,879,926 → 31,904,212 | +0.08 % | 9,058 | 396,544 | 0 |
+| 1000 changes of a number | 2,088,000 → 2,044,000 | **−2.11 %** | 0 | 13,952 | 0 |
+| 1000 renames of a member | 13,726,084 → 13,747,584 | +0.16 % | 11,516 | 1,329,904 | 0 |
+| commit of 1 records | 6,544,116 → 6,544,024 | 0 % | 1,007 | 387,104 → 386,896 | 21,968 |
+| commit of 200 records | 12,433,691 → 12,433,566 | 0 % | 12,177 | 1,288,744 → 1,288,568 | 22,128 |
+| commit of 1 objects with two members | 10,759,827 → 10,759,954 | 0 % | 1,822 | 2,617,136 → 2,617,072 | 26,320 |
+| commit of 200 objects with two members | 33,276,386 → 33,281,083 | +0.01 % | 27,431 | 5,172,616 → 5,172,448 | 30,128 |
+| first 100 commits of a resource, one object each | 194,856,143 → 194,857,959 | 0 % | 122,336 | 31,337,504 → 31,336,640 | 2,363,252 |
+| 1000 point reads | 1,974,188 | 0 % | 4,965 | 182,712 | 0 |
+| scan of all nodes | 206,156,927 → 206,156,755 | 0 % | 1,461 | 53,904 | 0 |
+| scan of all nodes, cold caches | 653,987,337 → 653,987,358 | 0 % | 8,382 | 1,216,928 → 1,217,216 | 0 |
+| 1000 steps to the right sibling | 489,341 | 0 % | 15 | 552 | 0 |
+| axis child | 2,384,742 | 0 % | 60 | 2,256 | 0 |
+| axis descendant | 8,325,009 → 8,324,966 | 0 % | 131 | 4,960 | 0 |
+| axis post-order | 18,277,889 → 18,277,846 | 0 % | 240 | 8,880 | 0 |
+| axis level-order | 8,695,552 → 8,695,638 | 0 % | 153 | 105,744 | 0 |
+| axis following | 8,868,340 → 8,868,426 | 0 % | 172 | 6,448 | 0 |
+| axis preceding | 7,891,940 | 0 % | 182 | 6,816 | 0 |
+| axis following-sibling | 1,192,404 | 0 % | 30 | 1,152 | 0 |
+| axis preceding-sibling | 1,246,154 | 0 % | 50 | 1,888 | 0 |
+| axis ancestor, 1000 times | 5,983,000 | 0 % | 10,000 | 416,000 | 0 |
+| scan that asks each node for its hash | 74,554,294 → 80,390,050 | **+7.83 %** | 746 | 27,592 | 0 |
+| XML: 1000 inserts of an element with attribute and text | 35,555,806 → 35,555,763 | 0 % | 16,028 | 1,979,040 | 0 |
+| XML: 1000 renames of an element | 27,745,932 → 27,769,932 | +0.09 % | 14,032 | 1,763,552 | 0 |
+| XML: commit of 1 elements with attribute and text | 5,821,919 → 5,821,832 | 0 % | 1,219 | 2,403,496 → 2,403,560 | 26,928 |
+| XML: commit of 200 elements with attribute and text | 14,015,963 → 14,015,871 | 0 % | 4,443 | 2,797,088 → 2,796,992 | 29,264 |
+| 1000 inserts of an object with two members, with hashes | 81,064,536 → 81,413,493 | +0.43 % | 42,058 | 5,445,024 | 0 |
+| 1000 renames of a member, with hashes | 33,397,219 → 33,681,762 | **+0.85 %** | 20,516 | 2,793,888 | 0 |
+| 1000 changes of a number, with hashes | 5,510,043 → 5,422,043 | **−1.60 %** | 0 | 13,952 | 0 |
+| commit of 1 objects with two members, with hashes | 10,819,305 → 10,819,677 | 0 % | 1,857 | 2,623,128 → 2,622,976 | 26,432 |
+| commit of 200 objects with two members, with hashes | 43,199,168 → 43,269,116 | +0.16 % | 34,033 | 6,188,776 → 6,188,856 | 34,768 |
+| scan that asks each node for its hash, with hashes | 74,554,681 → 80,324,368 | **+7.74 %** | 746 | 27,592 | 0 |
+| XML: 1000 inserts of an element with attribute and text, with hashes | 55,541,353 → 53,394,396 | **−3.87 %** | 17,028 | 1,739,264 | 0 |
+| XML: 1000 renames of an element, with hashes | 35,563,715 → 35,769,457 | **+0.58 %** | 18,032 | 2,315,712 | 0 |
+| XML: commit of 1 elements with attribute and text, with hashes | 5,841,129 → 5,838,918 | −0.04 % | 1,220 | 2,403,344 → 2,403,416 | 27,040 |
+| XML: commit of 200 elements with attribute and text, with hashes | 18,090,849 → 17,661,980 | **−2.37 %** | 4,643 | 2,749,240 → 2,748,928 | 34,240 → 34,224 |
+
+Every difference above 0.5 % comes from the hash that covers the text of a name (TXN-909 clauses 7 to 9):
+
+- **A change of a number, −2.1 % and −1.6 %.** The own hash of a member has the four bytes of the name key no longer. A change computes it on a resource without hashes, too.
+- **A scan that asks each node for its hash, +7.8 %.** A member without children stores no hash, so its reader computes one, and the hash of the name's text is added now: 132 bytecodes for each of the 44,043 members. The text is hashed once
+  for each name and reader. Nothing else in a scan or an axis asks for a hash.
+- **An insert of an element with hashes, −3.9 %, and a commit of 200 of them, −2.4 %.** Three name keys of an element and of an attribute are no longer written into each of the hashes that an insert computes. The commit
+  writes 16 bytes less: the hashes are other numbers, so the compressed pages have another length.
+- **A rename with hashes, +0.85 % of a JSON member and +0.58 % of an element.** The writer hashes the former and the present name. With the library of the hash function counted as well it is +1.15 % and +0.85 %. Other rows change by less than 0.3
+  points when the libraries count.
+
 ## Tests
 
 After each merge the tests of both sides, the allocation and work budgets and the models of the part ran. At the end:
@@ -371,6 +440,8 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | A request that fails behind its own commit has the status of the error and the member `commitOutcome` (REST-232) | A 500 for each: clients and proxies that repeat after a 5xx would repeat the change |
 | A flush holds up to 16 pages that are still changing, and a held page does not count for the next flush (TXN-314) | Half of the log for open pages, which count there, as the branch for overtaken changes had it: one array pair less for each epoch, but an epoch has less room for new pages |
 | The 20 commits of the native branch came in as copies with a sign-off | The commits as they are: the DCO check of a pull request fails for each |
+| The repairs of the search for lost data came in as copies with a sign-off, without the search programs | The branch as it is: none of its 54 commits has a sign-off, and a branch that is still written comes in half |
+| The hash of a record covers the text of its names (case 8 of the search) | The key, as before: a name that takes the key of a removed one changes neither the hash nor the diff. Asking a node for its hash reads the name once for each record with a name, and a scan that does only that executes 7.8 % more |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
 ## What changes a stored byte against main
@@ -410,10 +481,13 @@ Against `main` at `622ca44054`. 1.0 has one format: no reader for earlier bytes,
 | The names of a path class in an XML resource: −1 for a part that is not there, and the key from the dictionary | [FMT-504](#two-changes-of-stored-bytes) | 0: other numbers in the same fields |
 | `xs:untyped` is entered once, when the resource is made | [FMT-505](#two-changes-of-stored-bytes) | fewer: five pages less for each commit of an XML resource that changes no name |
 | Bit 7 in the kind byte of a path class whose name an object has twice | [FMT-506](FORMAT_INTEGRATION.md#the-flag-of-a-repeated-member-name) | 0: `b4` instead of `34` |
+| The hash of a named record covers the text of its name, not the key. It is stored in objects, arrays, elements and the document of a resource with `ROLLING` hashes; the default has none | TXN-909 clauses 7 to 9, case 8 of the [search](../LOSS-SEARCH.md) | 0: other numbers in the same fields |
+| Projections over XML: a number whose text is not its plain form sets flag `0x02`, a text that only Java takes for a number has no value, and a record inside a record has a row | FMT-312, TXN-916 | 0 in the form; a row for each inner record |
 
 **The same format, but other pages or records for the same call.** They need no reader of their own, yet a comparison of two stores byte for byte finds them: a commit stores no index page that did
 not change (TXN-313, already in `main`) and a flush writes fewer pages twice (TXN-314); the links of a vector index keep every vector reachable (VER-501); the path statistics of an XML resource follow moves and renames (JAPI-321); a moved
-text leaves the indexes at its old place (JAPI-316); an XML import stores what the document type says (JAPI-310 and its neighbours, #1744 in `main` has the first part).
+text leaves the indexes at its old place (JAPI-316); a bulk import with 512 or more field names stores the counts of names and paths that an ordinary load stores (FMT-502), and its change file names the document (FMT-218);
+an object whose neighbour lost a member no longer gives the name the flag of a repeated one (TXN-915); the counts of descendants, hashes and links are right after a flush that could not write a page (TXN-314); an XML import stores what the document type says (JAPI-310 and its neighbours, #1744 in `main` has the first part).
 
 **Files that are not part of a committed revision.** While a store or load runs, its resources lie under `$create-…`, and the first of them holds `.sirix-create-publish` while several are published
 (TXN-407). Both are gone afterwards, and the next opening of the database resolves what a crash leaves. The exported form of a history (FMT-701) is new, and `nameRepeated` is a member of its `path` lines; an export is a file and no store.
