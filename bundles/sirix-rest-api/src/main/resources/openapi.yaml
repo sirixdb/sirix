@@ -383,31 +383,20 @@ paths:
       security: []
       description: |
         Revokes the access token and the refresh token named in the request
-        body: either the object `POST /token` returned, or a `principal` whose
-        members are spelled with a hyphen or as `POST /token` spells them.
+        body: the object `POST /token` returned, with `access_token` and optional
+        `refresh_token` string members. Wrapped objects and hyphenated aliases
+        are refused with 400.
       operationId: logout
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              anyOf:
-                - title: The object `POST /token` returned
-                  type: object
-                  required: [access_token]
-                  properties:
-                    access_token: { type: string }
-                    refresh_token: { type: string }
-                - title: The tokens in a `principal`, spelled with a hyphen or as `POST /token` spells them
-                  type: object
-                  required: [principal]
-                  properties:
-                    principal:
-                      type: object
-                      required: [access-token, refresh-token]
-                      properties:
-                        access-token: { type: string }
-                        refresh-token: { type: string }
+              type: object
+              required: [access_token]
+              properties:
+                access_token: { type: string }
+                refresh_token: { type: string }
       responses:
         '200':
           description: Tokens revoked (empty body).
@@ -714,7 +703,9 @@ paths:
 
         With a non-empty `query`: evaluates the expression with the resource (at
         the selected single revision, positioned on `nodeId` if given) as the
-        initial context item; pagination via
+        initial context item. Any start/end revision or timestamp range selector
+        is refused with 400 on this query and its matching HEAD, even when both
+        ends are present or equal. Pagination via
         `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
         revisions with `snapshot` (see `POST /`; without `revision` or
         `revision-timestamp` the context item is pinned too). An empty `query`

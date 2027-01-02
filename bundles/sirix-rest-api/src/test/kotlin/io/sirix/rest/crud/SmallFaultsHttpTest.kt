@@ -166,12 +166,17 @@ internal class SmallFaultsHttpTest {
     @Verifies("REST-229")
     fun theIssuedPrincipalLogsOutWithoutAuthentication() = live {
         val issued = send(HttpMethod.POST, "/token", """{"username":"a","password":"b"}""").bodyAsJsonObject()!!
-        val nested = JsonObject().put("access-token", "a").put("refresh-token", "b")
-        for (body in listOf(issued, JsonObject().put("principal", issued), JsonObject().put("principal", nested))) {
-            val answer = send(HttpMethod.POST, "/logout", body.encode(), "Content-Type" to "application/json")
-            assertEquals(200, answer.statusCode(), "$body: ${answer.bodyAsString()}")
+        val answer = send(HttpMethod.POST, "/logout", issued.encode(), "Content-Type" to "application/json")
+        assertEquals(200, answer.statusCode(), answer.bodyAsString())
+        for (body in listOf(
+            JsonObject().put("principal", issued),
+            JsonObject().put("access-token", "a").put("refresh-token", "b"),
+            JsonObject().put("principal", JsonObject().put("access-token", "a").put("refresh-token", "b"))
+        )) {
+            val refused = send(HttpMethod.POST, "/logout", body.encode(), "Content-Type" to "application/json")
+            assertEquals(400, refused.statusCode(), "$body: ${refused.bodyAsString()}")
         }
-        for (body in listOf("", "{}", "[]", "{", """{"access_token":1}""", """{"principal":"x"}""", """{"principal":{}}""", """{"access_token":"a","refresh_token":1}""")) {
+        for (body in listOf("", "{}", "[]", "{", """{"access_token":1}""", """{"principal":"x"}""", """{"principal":{}}""", """{"access_token":"a","refresh_token":1}""", """{"access_token":"a","refresh_token":null}""")) {
             val answer = send(HttpMethod.POST, "/logout", body, "Content-Type" to "application/json")
             assertEquals(400, answer.statusCode(), "$body: ${answer.bodyAsString()}")
         }

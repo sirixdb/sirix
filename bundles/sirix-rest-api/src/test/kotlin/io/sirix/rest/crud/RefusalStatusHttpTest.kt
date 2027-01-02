@@ -120,6 +120,22 @@ internal class RefusalStatusHttpTest {
     }
 
     @Test
+    @Verifies("REST-203")
+    fun aQueryRefusesEveryRangeSelectorOnGetAndHead() {
+        val t = "2026-01-01T00:00:00Z"
+        val ranges = listOf(
+            "start-revision=1", "end-revision=2", "start-revision-timestamp=$t", "end-revision-timestamp=$t",
+            "start-revision=1&end-revision=2", "start-revision=1&end-revision=1",
+            "start-revision-timestamp=$t&end-revision-timestamp=$t"
+        )
+        refused(400, ranges.flatMap { range ->
+            listOf("j/r", "x/r").flatMap { resource ->
+                listOf(HttpMethod.GET, HttpMethod.HEAD).map { Case(it, "/$resource?query=1&$range") }
+            }
+        })
+    }
+
+    @Test
     @Verifies("REST-207")
     fun aHistoryRequestThatSelectsTwiceOrByHalfAPairIsRefused() = refused(400, listOf(
         "revisions=1&startRevision=1&endRevision=2", "revisions=1&startRevision=1", "revisions=1&endRevision=1",

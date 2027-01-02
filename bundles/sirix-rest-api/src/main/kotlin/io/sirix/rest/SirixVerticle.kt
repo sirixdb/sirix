@@ -631,17 +631,11 @@ class SirixVerticle : CoroutineVerticle() {
             .onFailure { err -> rc.fail(err) }
     }
 
-    /**
-     * The tokens [body] names, as the object `POST /token` returned or as a `principal`, whose members
-     * may be spelled with a hyphen too.
-     */
     private fun issuedTokens(body: JsonObject): JsonObject {
-        val names = body.getJsonObject("principal") ?: body
-        val access = names.getValue(ACCESS_TOKEN) ?: names.getValue("access-token")
-        val refresh = names.getValue(REFRESH_TOKEN) ?: names.getValue("refresh-token")
-        require(access is String && (refresh == null || refresh is String))
-        val tokens = JsonObject().put(ACCESS_TOKEN, access)
-        return if (refresh == null) tokens else tokens.put(REFRESH_TOKEN, refresh)
+        val access = body.getValue(ACCESS_TOKEN)
+        val refresh = body.getValue(REFRESH_TOKEN)
+        require(access is String && (!body.containsKey(REFRESH_TOKEN) || refresh is String))
+        return body
     }
 
     private suspend fun getToken(

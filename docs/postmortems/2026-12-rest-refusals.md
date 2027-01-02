@@ -61,3 +61,20 @@
   to be accepted as JSON strings. REST-231 requires quoted JSON strings; the fixture now sends them,
   retaining the insertion-point, token and stored-document assertions. `RefusalStatusHttpTest`
   independently checks that bare text is refused without publishing a revision.
+
+## Selected review corrections
+
+- Symptom: complete revision ranges on resource queries were ignored, and logout accepted a
+  wrapper and token aliases instead of requiring the issued token object.
+- Root cause: query context selection reused range completeness validation without rejecting
+  ranges; token extraction normalized multiple formats that the 1.0 contract does not need.
+- Why tests missed it: refusal tests covered conflicting and incomplete selections, while complete
+  query ranges had an explicit compatibility exception. Logout tests required the extra forms.
+  The resource-read schema test searched rendered map text instead of parameter declarations.
+- Regression: `RefusalStatusHttpTest.aQueryRefusesEveryRangeSelectorOnGetAndHead` covers each range
+  field and complete ranges on JSON/XML GET and HEAD, checking 400, no ETag and unchanged histories.
+  `SmallFaultsHttpTest.theIssuedPrincipalLogsOutWithoutAuthentication` accepts the issued object
+  and refuses wrappers and aliases. `RestOpenApiConformance` checks both token revocations.
+  `DiffReadRequestTest` checks resolved parameter locations and names against REST-312.
+- Lesson: validate whether a selector applies before resolving it; before a format freeze, require
+  the one issued representation. Declarative contract tests inspect semantic declarations.

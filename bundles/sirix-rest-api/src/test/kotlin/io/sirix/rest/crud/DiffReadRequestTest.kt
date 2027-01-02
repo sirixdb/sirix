@@ -252,17 +252,20 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             val route = DescendantCountRestSupport.objectAt(doc, "paths", "/{database}/{resource}/diff", "get")
             fun resolve(ref: String): Map<*, *> = DescendantCountRestSupport.objectAt(
                 doc, *ref.removePrefix("#/").split('/').toTypedArray())
-            val params = (route["parameters"] as List<*>).map {
-                val param = it as Map<*, *>
-                param["name"] ?: resolve(param["\$ref"] as String)["name"]
-            }
+            fun parameters(operation: Map<*, *>): Set<Pair<String, String>> =
+                (operation["parameters"] as List<*>).map {
+                    val entry = it as Map<*, *>
+                    val param = if (entry.containsKey("\$ref")) resolve(entry["\$ref"] as String) else entry
+                    (param["in"] as String) to (param["name"] as String)
+                }.toSet()
+            val params = parameters(route)
             assertEquals(setOf("format", "first-revision", "first-revision-timestamp", "second-revision",
                 "second-revision-timestamp", "startNodeKey", "maxDepth", "include-data", "nodeId", "rootSide", "firstChildKey",
-                "firstChildSide", "lastChildKey", "lastChildSide", "maxLevel", "changeBudget", "runMin", "prettyPrint"),
-                params.toSet())
-            val read = DescendantCountRestSupport.objectAt(doc, "paths", "/{database}/{resource}", "get").toString()
+                "firstChildSide", "lastChildKey", "lastChildSide", "maxLevel", "changeBudget", "runMin", "prettyPrint")
+                .map { "query" to it }.toSet(), params)
+            val read = parameters(DescendantCountRestSupport.objectAt(doc, "paths", "/{database}/{resource}", "get"))
             for (name in listOf("diffAgainst", "rootSide", "startNodeSide", "changeBudget", "runMin"))
-                assertFalse(read.contains(name), "the resource read still declares $name")
+                assertFalse(("query" to name) in read, "the resource read still declares $name")
             val properties = mutableSetOf<String>()
             val visited = mutableSetOf<String>()
             fun inspect(schema: Any?) {

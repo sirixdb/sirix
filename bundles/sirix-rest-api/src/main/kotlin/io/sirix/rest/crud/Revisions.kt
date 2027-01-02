@@ -52,13 +52,17 @@ class Revisions {
 
         /**
          * The single revision a query on the resource reads as its context: selected by `revision` or
-         * `revision-timestamp`, otherwise the most recent one. The range selectors do not apply.
+         * `revision-timestamp`, otherwise the most recent one.
          */
         fun <R, W> ofQueryContext(ctx: RoutingContext, manager: ResourceSession<R, W>): IntArray
                 where R : NodeReadOnlyTrx,
                       R : NodeCursor,
                       W : NodeTrx,
                       W : NodeCursor {
+            require(ctx.queryParam("start-revision").isEmpty() && ctx.queryParam("end-revision").isEmpty() &&
+                    ctx.queryParam("start-revision-timestamp").isEmpty() && ctx.queryParam("end-revision-timestamp").isEmpty()) {
+                "start-revision, end-revision, start-revision-timestamp and end-revision-timestamp are not supported on queries"
+            }
             requireOneSelection(ctx)
             return single(ctx, manager)
         }

@@ -157,11 +157,11 @@ internal class RestOpenApiConformance {
         serve(JsonObject()) {
             token = null
             val issued = """{"access_token":"a","refresh_token":"b"}"""
-            for (body in listOf(logoutBody(), issued, """{"principal":$issued}""")) {
+            for ((body, count) in listOf(logoutBody() to 1, issued to 2)) {
                 provider.revoked.clear()
                 val response = send("POST", "/logout", body)
                 assertEquals(200, response.statusCode(), "$body: ${response.bodyAsString()}")
-                assertEquals(2, provider.revoked.size, "$body: the access token and the refresh token: ${provider.revoked}")
+                assertEquals(count, provider.revoked.size, "$body: ${provider.revoked}")
             }
             provider.revoked.clear()
             assertEquals(200, send("POST", "/logout", """{"access_token":"only"}""").statusCode())
@@ -229,7 +229,7 @@ internal class RestOpenApiConformance {
                     put(name as String, valueOf(DescendantCountRestSupport.objectAt(schema, "properties", name)))
                 }
             }
-            return valueOf((bodySchema("/logout", JSON)["anyOf"] as List<*>).last() as Map<*, *>).toString()
+            return valueOf(bodySchema("/logout", JSON)).toString()
         }
 
         fun scenarioOf(operation: DocumentedOperation, status: Int): Scenario? = when (status) {
