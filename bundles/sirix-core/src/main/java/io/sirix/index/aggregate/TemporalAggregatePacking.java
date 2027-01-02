@@ -1,5 +1,6 @@
 package io.sirix.index.aggregate;
 
+import io.sirix.node.LE;
 import io.sirix.page.pax.HeapBits;
 
 import java.lang.foreign.MemorySegment;
@@ -15,8 +16,6 @@ import java.nio.ByteOrder;
  */
 final class TemporalAggregatePacking {
   private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
-  /** A word of a lent chunk, least significant byte first. */
-  private static final ValueLayout.OfLong WORD = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
   /** The bit of every byte that says that the number goes on. */
   private static final long CONTINUATIONS = 0x8080808080808080L;
   private static final long LOW_HALVES = 0x0F0F0F0F0F0F0F0FL;
@@ -146,7 +145,7 @@ final class TemporalAggregatePacking {
 
   /** The eight bytes of a lent chunk from {@code offset} on, least significant first. */
   static long wordAt(final MemorySegment bytes, final long offset) {
-    return bytes.get(WORD, offset);
+    return bytes.get(LE.LONG, offset);
   }
 
   static int octetAt(final MemorySegment bytes, final long offset) {
@@ -158,7 +157,7 @@ final class TemporalAggregatePacking {
     if (size == 0) {
       return 0;
     }
-    final long word = bytes.get(WORD, end - Long.BYTES);
+    final long word = bytes.get(LE.LONG, end - Long.BYTES);
     if (word >>> Long.SIZE - Byte.SIZE == 0) {
       throw new IllegalStateException(NOT_SHORTEST);
     }
@@ -177,7 +176,7 @@ final class TemporalAggregatePacking {
     final long first = bitOffset >>> 3;
     final int shift = (int) (bitOffset & 7L);
     if (first < size - (Long.BYTES - 1)) {
-      long value = bytes.get(WORD, first) >>> shift;
+      long value = bytes.get(LE.LONG, first) >>> shift;
       if (bitWidth > Long.SIZE - shift) {
         value |= (bytes.get(ValueLayout.JAVA_BYTE, first + Long.BYTES) & 0xFFL) << (Long.SIZE - shift);
       }
@@ -190,7 +189,7 @@ final class TemporalAggregatePacking {
     // A field that starts in the last seven bytes ends in them, or it is empty.
     final long last = size - Long.BYTES;
     final long word = first < size
-        ? bytes.get(WORD, last) >>> (first - last << 3)
+        ? bytes.get(LE.LONG, last) >>> (first - last << 3)
         : 0L;
     return word >>> shift & HeapBits.maskFor(bitWidth);
   }
@@ -218,7 +217,7 @@ final class TemporalAggregatePacking {
       while (low < high) {
         final int middle = (low + high) >>> 1;
         final long offset = bitOffset + (long) middle * bitWidth;
-        final long value = bytes.get(WORD, offset >>> 3) >>> (offset & 7L) & mask;
+        final long value = bytes.get(LE.LONG, offset >>> 3) >>> (offset & 7L) & mask;
         if (Long.compareUnsigned(value, bound) <= 0) {
           low = middle + 1;
         } else {

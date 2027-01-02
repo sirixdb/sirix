@@ -223,7 +223,7 @@ final class ParallelBulkChunkOwnershipTest {
     final ScratchStats before = Allocators.getInstance().scratchStats();
     final FusedSliceAndScan.ChunkBuffer bytes = bytes();
     final FusedSliceAndScan.Chunk chunk =
-        new FusedSliceAndScan.Chunk(bytes, bytes.length(), true, 0L, 0L, 0L, null, null, null, null, null, null);
+        new FusedSliceAndScan.Chunk(bytes, bytes.length(), true, 0L, 0L, 0L, null, null, null, null, null, null, null);
     final DelayedOfferQueue queue = new DelayedOfferQueue();
     final AtomicBoolean abandoned = new AtomicBoolean();
     final AtomicReference<Throwable> failure = new AtomicReference<>();

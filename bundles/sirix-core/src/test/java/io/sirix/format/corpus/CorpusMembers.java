@@ -382,6 +382,7 @@ final class CorpusMembers {
              .commit();
       history.set(0, "string", "y".repeat(100_000)).commit();
       history.removeField(0, "string").commit();
+      history.repeatName(0, "long").commit();
     }));
     members.add(json("json-rows", settings -> settings.storeDiffs(false), history -> {
       history.load(rows(400)).commit();

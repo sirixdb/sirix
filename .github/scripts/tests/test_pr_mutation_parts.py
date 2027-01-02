@@ -133,6 +133,7 @@ class DivisionTest(unittest.TestCase):
         self.assertEqual((len(parts), size, max(len(flat(part)) for part in parts)), (23, 400, 49))
         self.assertEqual(mutation.line_weight(CORE, body), 8)
         self.assertEqual(mutation.line_weight(CORE, 'src/main/java/io/sirix/settings/VersioningType.java'), 8)
+        self.assertEqual(mutation.line_weight(CORE, 'src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java'), 8)
         self.assertEqual(mutation.line_weight(CORE, 'src/main/java/io/sirix/page/pax/HeapBits.java'), 2)
         self.assertEqual(mutation.line_weight(QUERY, body), 1)
         self.assertEqual(mutation.line_weight(CORE, OTHER), 1)

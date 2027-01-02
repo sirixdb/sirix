@@ -364,7 +364,7 @@ final class ReaderOwnershipFailureTest {
 
   @Test
   @Verifies("QRY-804")
-  void anImportClosesOnlyTheReaderItOpened() throws Exception {
+  void anImportOpensNoReaderOfWhatItWrote() throws Exception {
     try (final var store = threeRevisions(true)) {
       final Database<JsonResourceSession> database = store.lookup("db").getDatabase();
       final Object defaults = new ArrayObject(new QNm[0], new Sequence[0]);
@@ -378,18 +378,13 @@ final class ReaderOwnershipFailureTest {
         } else {
           collection.addAll(List.of(json), defaults);
         }
-        assertNotNull(readers[0], "the import opened its reader");
-        try (final OpenReaders other = readers[0]) {
-          other.assertUnchanged(named
-              ? "importResource"
-              : "addAll");
-        }
+        assertNull(readers[0], "an import hands out no document, so it opens no reader of one");
       }
     }
   }
 
   /**
-   * A second thread reads the imported revision just before the import opens its own reader of it.
+   * A second thread reads the imported revision if the import opens a reader of it.
    */
   @SuppressWarnings("unchecked")
   private static Database<JsonResourceSession> observingFirstRead(final Database<JsonResourceSession> database,

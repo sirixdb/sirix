@@ -35,6 +35,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Groups of every key type return their values from the stored aggregate (FMT-603, FMT-605). */
 final class TemporalAggregateGroupTypesTest {
+  private static final String QUERY =
+      """
+          for $r in jn:open-bitemporal('types','records',xs:dateTime('2024-02-01T00:00:00Z'),xs:dateTime('2024-03-01T00:00:00Z'))
+          let $i := $r.i, $s := $r.s, $b := $r.b, $v := $r.v
+          group by $i, $s, $b
+          let $n := count($v), $sum := sum($v)
+          order by $i, $s, $b
+          return {"i":$i,"s":$s,"b":$b,"n":$n,"sum":$sum}
+          """;
+
   @TempDir
   File directory;
 
@@ -42,24 +52,15 @@ final class TemporalAggregateGroupTypesTest {
   @Verifies("FMT-603")
   @Verifies("FMT-605")
   void groupsOfEveryTypeReturnTheirValues() throws Exception {
-    build();
+    build("{\"v\":16");
     try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).build();
         var context = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store);
         var generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
       TemporalAggregateTestSupport.await(context);
-      final String query =
-          """
-              for $r in jn:open-bitemporal('types','records',xs:dateTime('2024-02-01T00:00:00Z'),xs:dateTime('2024-03-01T00:00:00Z'))
-              let $i := $r.i, $s := $r.s, $b := $r.b, $v := $r.v
-              group by $i, $s, $b
-              let $n := count($v), $sum := sum($v)
-              order by $i, $s, $b
-              return {"i":$i,"s":$s,"b":$b,"n":$n,"sum":$sum}
-              """;
-      final String expected = run(generic, context, query);
+      final String expected = run(generic, context, QUERY);
       final long served = TemporalAggregateRoute.servedCount();
-      final String answer = run(chain, context, query);
+      final String answer = run(chain, context, QUERY);
       assertEquals(served + 1, TemporalAggregateRoute.servedCount());
       assertEquals(expected, answer);
       for (final String row : List.of("{\"i\":-300,\"s\":\"\u00e9\u6f22\",\"b\":true,\"n\":2,\"sum\":3}",
@@ -70,7 +71,25 @@ final class TemporalAggregateGroupTypesTest {
     }
   }
 
-  private void build() {
+  @Test
+  @Verifies("QRY-940")
+  void aRepeatedFieldIsLeftToTheScan() throws Exception {
+    build("{\"i\":1,\"s\":\"r\",\"b\":true,\"v\":32,\"v\":64");
+    try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store);
+        var generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+      TemporalAggregateTestSupport.await(context);
+      final long served = TemporalAggregateRoute.servedCount();
+      final String answer = run(chain, context, QUERY);
+      assertEquals(served, TemporalAggregateRoute.servedCount());
+      assertEquals(run(generic, context, QUERY), answer);
+      assertTrue(answer.contains("{\"i\":1,\"s\":\"r\",\"b\":true,\"n\":1,\"sum\":32}"), answer);
+    }
+  }
+
+  /** @param lastRecord the last record without its valid time and its end */
+  private void build(final String lastRecord) {
     final var path = directory.toPath().resolve("types");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
@@ -86,7 +105,7 @@ final class TemporalAggregateGroupTypesTest {
             JsonShredder.createStringReader("[{\"i\":-300,\"s\":\"\u00e9\u6f22\",\"b\":true,\"v\":1" + time
                 + ",{\"i\":-300,\"s\":\"\u00e9\u6f22\",\"b\":true,\"v\":2" + time
                 + ",{\"i\":-300,\"s\":\"\u00e9\u6f22\",\"b\":false,\"v\":4" + time
-                + ",{\"i\":9223372036854775807,\"s\":\"\",\"b\":true,\"v\":8" + time + ",{\"v\":16" + time + "]"),
+                + ",{\"i\":9223372036854775807,\"s\":\"\",\"b\":true,\"v\":8" + time + "," + lastRecord + time + "]"),
             JsonNodeTrx.Commit.NO);
         ValidTimeIndexes.createValidTimeIndexesIfConfigured(session, writer, "types");
         final JsonIndexController controller = session.getWtxIndexController(writer.getRevisionNumber());

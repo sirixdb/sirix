@@ -43,8 +43,10 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -299,7 +301,7 @@ final class MixedFormOperationsConformanceTest {
     final Map<Long, Node> oldNodes = older.byKey();
     newNodes.forEach((key, node) -> {
       final Node before = oldNodes.get(key);
-      if (before == null || !Objects.equals(before.value, node.value) || !Objects.equals(before.name, node.name)) {
+      if (before == null || !isSameValue(before.value, node.value) || !Objects.equals(before.name, node.name)) {
         assertTrue(isReported(node, ofNew), () -> "not reported as new or changed: " + node + ", before " + before);
       }
     });
@@ -311,6 +313,13 @@ final class MixedFormOperationsConformanceTest {
     if (newNodes.keySet().equals(oldNodes.keySet()) && newer.root.children.isEmpty()) {
       assertTrue(ofNew.isEmpty(), () -> "reported, and nothing differs: " + differences);
     }
+  }
+
+  /** Numbers are the same if their texts are those of one decimal number, whatever class and scale they have (JAPI-307). */
+  private static boolean isSameValue(final @Nullable Object before, final @Nullable Object after) {
+    return before instanceof Number && after instanceof Number
+        ? new BigDecimal(before.toString()).compareTo(new BigDecimal(after.toString())) == 0
+        : Objects.equals(before, after);
   }
 
   private static boolean isReported(final Node node, final Set<Long> keys) {

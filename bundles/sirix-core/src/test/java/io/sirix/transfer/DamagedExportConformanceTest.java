@@ -172,6 +172,8 @@ class DamagedExportConformanceTest {
       class behind the highest       | "maxPathKey":3              | "maxPathKey":2
       unknown kind of node           | "kind":"number"             | "kind":"numeral"
       unknown kind of class          | "kind":"field"              | "kind":"member"
+      repeated name of an array      | "level":2,"references":1    | "level":2,"references":1,"nameRepeated":true
+      name that is not repeated      | "level":1,"references":1    | "level":1,"references":1,"nameRepeated":false
       value of another kind          | "value":1,"type":"int"      | "value":true,"type":"int"
       fraction in an integer         | "value":1,"type":"int"      | "value":1.5,"type":"int"
       unknown number type            | "value":1,"type":"int"      | "value":1,"type":"short"

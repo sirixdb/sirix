@@ -59,6 +59,7 @@ import java.util.stream.Stream;
  *   RowUpdateCounts BYTES   DIRECTORY VERSIONING CASES CHANGES
  *   RowUpdateCounts SERIES  DIRECTORY VERSIONING ONE|PAGE COMMITS
  *   RowUpdateCounts COUNT   DIRECTORY VERSIONING CASES CHANGES
+ *   RowUpdateCounts READS   DIRECTORY VERSIONING CASES CHANGES COMMITS
  *   RowUpdateCounts LATENCY DIRECTORY VERSIONING CASES CHANGES SECONDS
  * </pre>
  *
@@ -68,7 +69,9 @@ import java.util.stream.Stream;
  * case the stored bytes, the pages written and read and the bytes allocated, and {@code SERIES} the pages of 200 small commits in a row.
  * {@code COUNT} has to run under {@code valgrind --tool=callgrind --instr-atstart=no --separate-threads=yes} with
  * {@code -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=1}; it writes the dumps {@code CASE/CHANGES/change}, {@code /commit} and
- * {@code /read}. {@code LATENCY} prints the median and the 99th percentile of the time of a change with its commit, for the first
+ * {@code /read}. {@code READS} runs under the same conditions and counts the read alone, after each of so many commits to one store: the
+ * dump {@code CASE/CHANGES/N} is the read after commit {@code N}, so that the work of a first run can be told from that of any other.
+ * {@code LATENCY} prints the median and the 99th percentile of the time of a change with its commit, for the first
  * 100 commits of the process and after it has run for so many seconds.
  * </p>
  */
@@ -663,6 +666,31 @@ public final class RowUpdateCounts {
     }
   }
 
+  /** The first read after each of many commits to one store, as a dump of its own. Nothing is collected in between if the heap is large enough. */
+  private static void countReads(final Path directory, final VersioningType versioning, final Case[] cases, final int[] sizes,
+      final int commits) throws Exception {
+    for (final Case change : cases) {
+      for (final int changes : sizes) {
+        warm(directory, versioning, change, changes);
+        try (Store store = new Store(directory, versioning)) {
+          System.gc();
+          for (int commit = 1; commit <= commits(change, changes, store.records.length, commits); commit++) {
+            final int[] next = store.next(changes);
+            for (final int record : next) {
+              store.change(change, record);
+            }
+            store.writer.commit();
+            control("--instr=on");
+            control("--dump=between");
+            store.read(next[0]);
+            control("--dump=" + change + "/" + changes + "/" + commit);
+            control("--instr=off");
+          }
+        }
+      }
+    }
+  }
+
   private static void warm(final Path directory, final VersioningType versioning, final Case change, final int changes)
       throws IOException {
     try (Store store = new Store(directory, versioning)) {
@@ -750,6 +778,7 @@ public final class RowUpdateCounts {
     switch (arguments[0]) {
       case "BYTES" -> bytes(directory, versioning, cases, sizes);
       case "COUNT" -> count(directory, versioning, cases, sizes);
+      case "READS" -> countReads(directory, versioning, cases, sizes, Integer.parseInt(arguments[5]));
       case "LATENCY" -> latency(directory, versioning, cases, sizes, Integer.parseInt(arguments[5]));
       default -> throw new IllegalArgumentException("no work named " + arguments[0]);
     }

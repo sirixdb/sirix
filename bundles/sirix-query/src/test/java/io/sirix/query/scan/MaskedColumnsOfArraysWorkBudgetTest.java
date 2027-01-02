@@ -30,7 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * QRY-208, rules 7 and 10: a selection of records in which every one has a value is answered from the
  * index without reading the path summary; one that holds a record without a value asks the summary for
- * arrays, and a record with an array is never answered from the index.
+ * arrays, and a record with an array is never answered from the index. The flags of repeated names
+ * (QRY-940) are another question to the same summary; it is asked before anything is counted here.
  */
 @Isolated
 @Verifies("QRY-208")
@@ -61,6 +62,29 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
 
     assertEquals(2, values.rows());
     assertEquals(0, values.read().getOrDefault("PathSummaryPage", 0), () -> values.read().toString());
+  }
+
+  /** QRY-940: the flags of repeated names are read once for each revision, whatever is asked later. */
+  @Test
+  void theFlagsOfRepeatedNamesAreReadOnce() throws Exception {
+    store("[{\"n\":1,\"v\":5},{\"n\":3,\"v\":9}]");
+    Databases.clearGlobalCaches();
+    try (PageReadCounts counts = PageReadCounts.install();
+        BasicJsonDBStore store = fixture.newStore();
+        JsonResourceSession session = store.lookup(fixture.db()).getDatabase().beginResourceSession(RES)) {
+      final SirixVectorizedExecutor executor =
+          new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1);
+      try {
+        counts.take();
+        askForRepeatedNames(executor, FIELDS);
+        assertEquals(1, counts.take().get("PathSummaryPage"));
+
+        askForRepeatedNames(executor, FIELDS);
+        assertEquals(Map.of(), counts.take());
+      } finally {
+        executor.close();
+      }
+    }
   }
 
   /** The column itself says that it holds something else than numbers, so the summary is not read. */
@@ -183,6 +207,7 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
         }
         final long afterwards = pool.getActiveMemoryBytes();
         assertTrue(held > afterwards, before + " " + held + " " + afterwards);
+        Databases.clearGlobalCaches(); // The flags of repeated names have brought the page.
         counts.refuse("PathSummaryPage");
 
         assertNull(executor.maskedColumns(SOURCE, withoutOne, field, true));
@@ -257,6 +282,7 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
       final SirixVectorizedExecutor executor =
           new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1);
       try {
+        askForRepeatedNames(executor, fields);
         counts.take();
         counts.takeReaders();
         final int open = counts.openReaders();
@@ -267,6 +293,13 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
         executor.close();
       }
     }
+  }
+
+  /** A selection of no record asks for the flags and nothing else. What was read for them leaves the caches again. */
+  private static void askForRepeatedNames(final SirixVectorizedExecutor executor, final String[] fields) {
+    assertNull(executor.maskedColumns(SOURCE, new long[0], fields));
+    Databases.clearGlobalCaches();
+    ProjectionIndexRegistry.clear();
   }
 
   private static @Nullable Long rowsOf(final SirixVectorizedExecutor executor, final long @Nullable [] keys,

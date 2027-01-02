@@ -167,30 +167,23 @@ public final class IndexExpr implements Expr {
     if (actual == null || !actual.hasSameDefinition(expected) || !supportsNumericQuery(actual)) {
       return null;
     }
+    if (new JsonPCRCollector(rtx).getPCRsForPaths(Set.of(steps.path())).isNameRepeated()) {
+      // The index has the members that are hidden behind another one of their name (QRY-940).
+      return null;
+    }
     // Share omitted-count resolutions across every posting list, regardless of posting order.
     final Long2IntOpenHashMap arrayLengths = validateNegativeBounds(rtx);
     if (actual.getType() == IndexType.CAS) {
       final LongArrayList keys = filteredItems(controller, actual, rtx, steps, arrayLengths);
       return keys == null
           ? null
-          : itemsOf(keys, false, THE_NODE, rtx, collection, arrayLengths);
+          : itemsOf(keys, THE_NODE, rtx, collection, arrayLengths);
     }
     final int last = steps.size() - 1;
-    final boolean endsWithName = steps.isName(last);
-    final int position = endsWithName
+    final int position = steps.isName(last)
         ? THE_NODE
         : steps.position(last);
-    // The elements of an array have no names: several of them have one parent. Elements are not the
-    // first step, because a lookup has a step with a name behind or before them.
-    final boolean areMembers = endsWithName || steps.isName(last - 1);
-    final Item[] items = itemsOf(nodes(controller, actual, rtx, steps, arrayLengths), areMembers, position, rtx,
-        collection, arrayLengths);
-    if (items != null) {
-      return items;
-    }
-    final LongArrayList keys = nodes(controller, actual, rtx, steps, arrayLengths);
-    keepFirstMembers(keys, rtx);
-    return itemsOf(keys, false, position, rtx, collection, arrayLengths);
+    return itemsOf(nodes(controller, actual, rtx, steps, arrayLengths), position, rtx, collection, arrayLengths);
   }
 
   /** The nodes to which the steps lead; the arrays themselves if the last step selects elements. */
@@ -202,19 +195,6 @@ public final class IndexExpr implements Expr {
       default ->
         throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + definition.getType());
     };
-  }
-
-  /** Drops every member that has a namesake in front of it in its object. */
-  private static void keepFirstMembers(final LongArrayList keys, final JsonNodeReadOnlyTrx rtx) {
-    int kept = 0;
-    for (int i = 0; i < keys.size(); i++) {
-      final long key = keys.getLong(i);
-      rtx.moveTo(key);
-      if (!hasEarlierNamesake(rtx)) {
-        keys.set(kept++, key);
-      }
-    }
-    keys.size(kept);
   }
 
   /**
@@ -300,11 +280,7 @@ public final class IndexExpr implements Expr {
         if (step == itemSteps - 1) {
           itemKey = rtx.getNodeKey();
         }
-        if (steps.isName(step)) {
-          if (hasEarlierNamesake(rtx)) {
-            return null;
-          }
-        } else if (onlyOneValue && step >= itemSteps && steps.position(step) == JsonSteps.ALL
+        if (onlyOneValue && step >= itemSteps && !steps.isName(step) && steps.position(step) == JsonSteps.ALL
             && (rtx.hasLeftSibling() || rtx.hasRightSibling())) {
           // A second element may have a value too, which is an error for this comparison.
           return null;
@@ -423,44 +399,16 @@ public final class IndexExpr implements Expr {
     return true;
   }
 
-  /** Whether a member before the one of the cursor has its name. Leaves the cursor on one of them. */
-  private static boolean hasEarlierNamesake(final JsonNodeReadOnlyTrx rtx) {
-    final int nameKey = rtx.getNameKey();
-    while (rtx.hasLeftSibling() && rtx.moveToLeftSibling()) {
-      if (rtx.getNameKey() == nameKey) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /**
    * The items of an answer in document order (QRY-940): the nodes {@code keys}, which ascend, or
    * their elements at {@code position}.
-   *
-   * <p>
-   * If the nodes are members, all of their name and path are among them, so an object that has the
-   * name twice is the parent of two. It costs no memory to see this: once a node is read, its parent
-   * takes its place in {@code keys}. Parents that ascend are not sorted: no two of them are equal.
-   *
-   * @param areMembers whether the nodes are members whose names may be repeated
-   * @return the items, or null if two of the members have one parent
    */
-  static Item @Nullable [] itemsOf(final LongArrayList keys, final boolean areMembers, final int position,
-      final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection,
-      final @Nullable Long2IntOpenHashMap arrayLengths) {
+  static Item[] itemsOf(final LongArrayList keys, final int position, final JsonNodeReadOnlyTrx rtx,
+      final JsonDBCollection collection, final @Nullable Long2IntOpenHashMap arrayLengths) {
     final int size = keys.size();
     final ItemList items = new ItemList(rtx, collection, size);
-    long previousParent = Fixed.NULL_NODE_KEY.getStandardProperty();
-    boolean isAscending = true;
     for (int i = 0; i < size; i++) {
       rtx.moveTo(keys.getLong(i));
-      if (areMembers) {
-        final long parent = rtx.getParentKey();
-        isAscending &= parent > previousParent;
-        previousParent = parent;
-        keys.set(i, parent);
-      }
       if (position == THE_NODE) {
         items.add();
       } else if (position == JsonSteps.ALL) {
@@ -473,33 +421,13 @@ public final class IndexExpr implements Expr {
         int index = position;
         if (index < -1) {
           index = (int) ((long) arrayLength(rtx, arrayLengths) + index);
-          if (index < 0) {
-            // A shorter array of a repeated name. The scan reads only the first one, which is long enough.
-            continue;
-          }
         }
         if (moveToArrayPosition(rtx, index)) {
           items.add();
         }
       }
     }
-    return isAscending || !hasEqualKeys(keys)
-        ? items.inOrder()
-        : null;
-  }
-
-  /** Whether a key is there twice. Sorts the keys. */
-  private static boolean hasEqualKeys(final LongArrayList keys) {
-    final long[] sorted = keys.elements();
-    final int size = keys.size();
-    // This sort is fast where the keys ascend for the most part, as they do after some late inserts.
-    Arrays.sort(sorted, 0, size);
-    for (int i = 1; i < size; i++) {
-      if (sorted[i - 1] == sorted[i]) {
-        return true;
-      }
-    }
-    return false;
+    return items.inOrder();
   }
 
   /** The items of the nodes on which the cursor stands, one after the other. */
@@ -610,6 +538,10 @@ public final class IndexExpr implements Expr {
     return revision;
   }
 
+  /**
+   * The elements that may satisfy the condition of a loop, which stays in the query. So an element
+   * that is found by a later member of a repeated name is dropped there (QRY-940).
+   */
   @SuppressWarnings("unchecked")
   private @Nullable Sequence evaluateCASSource(final QueryContext context, final Tuple tuple,
       final JsonDBCollection collection, final JsonResourceSession session, final int revisionNumber,

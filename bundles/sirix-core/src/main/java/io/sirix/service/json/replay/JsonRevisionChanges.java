@@ -168,10 +168,10 @@ public final class JsonRevisionChanges {
       return new JsonReplayPathRecord(key, path.getPathKind(), JsonReplayPaths.name(reader, path).getLocalName(),
           path.getLocalNameKey(), path.getParentKey(), path.getLeftSiblingKey(), path.getRightSiblingKey(),
           path.getFirstChildKey(), path.getLastChildKey(), path.getChildCount(), path.getDescendantCount(),
-          path.getLevel(), path.getReferences(), path.getPreviousRevisionNumber(),
+          path.getLevel(), path.getReferences(), path.isNameRepeated(), path.getPreviousRevisionNumber(),
           path.getLastModifiedRevisionNumber());
     }
     return new JsonReplayPathRecord(key, NodeKind.JSON_DOCUMENT, null, -1, -1, -1, -1, node.getFirstChildKey(),
-        node.getLastChildKey(), node.getChildCount(), node.getDescendantCount(), 0, 0, -1, -1);
+        node.getLastChildKey(), node.getChildCount(), node.getDescendantCount(), 0, 0, false, -1, -1);
   }
 }

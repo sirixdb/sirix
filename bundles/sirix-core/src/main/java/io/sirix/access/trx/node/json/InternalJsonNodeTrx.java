@@ -1,5 +1,6 @@
 package io.sirix.access.trx.node.json;
 
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.service.json.replay.JsonIdentityDelta;
@@ -22,6 +23,15 @@ public interface InternalJsonNodeTrx extends InternalNodeTrx<JsonNodeTrx>, JsonN
    * @throws IllegalStateException if its changes do not continue the document as a tree
    */
   void importRevision(JsonRevisionStream revision);
+
+  /**
+   * {@link #insertObjectRecordAsLastChild} for a caller that has looked the name up in the object and
+   * found no member, so that the transaction need not do it again (TXN-915).
+   *
+   * @param lookedUpIn the revision that the caller looked at; this transaction's own revision number
+   *        if it looked through this transaction
+   */
+  JsonNodeTrx insertAbsentMemberAsLastChild(String key, ObjectRecordValue<?> value, int lookedUpIn);
 
   JsonNodeTrx insertStringValueAsFirstChild(byte[] utf8Value);
 

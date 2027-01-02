@@ -7,11 +7,12 @@ import static java.util.Objects.requireNonNull;
 
 /**
  * A class of the path summary, detached from its source: its place, name and reference count,
- * without its statistics. Class 0 is the root of the summary and has only children.
+ * without its statistics. {@code nameRepeated} is the flag of a repeated member name (FMT-506).
+ * Class 0 is the root of the summary and has only children.
  */
 public record JsonReplayPathRecord(long key, NodeKind kind, @Nullable String name, int nameKey, long parent, long left,
     long right, long firstChild, long lastChild, long childCount, long descendantCount, int level, long references,
-    int previousRevision, int lastModifiedRevision) {
+    boolean nameRepeated, int previousRevision, int lastModifiedRevision) {
 
   public JsonReplayPathRecord {
     requireNonNull(kind);
@@ -24,6 +25,9 @@ public record JsonReplayPathRecord(long key, NodeKind kind, @Nullable String nam
     }
     if ((key == 0) != (name == null)) {
       throw new IllegalArgumentException("Every class but the root of the path summary has a name");
+    }
+    if (nameRepeated && kind != NodeKind.OBJECT_NAMED_OBJECT) {
+      throw new IllegalArgumentException("Only the name of a field can be repeated in an object");
     }
   }
 }

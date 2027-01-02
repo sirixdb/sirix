@@ -4,6 +4,7 @@
 package io.sirix.io.bytepipe;
 
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.LE;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -41,9 +42,6 @@ import java.util.Arrays;
  * retained by a thread.
  */
 public final class JavaLz4BlockDecoder {
-
-  private static final ValueLayout.OfShort LE_SHORT =
-      ValueLayout.JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
 
   /**
    * Little-endian words of a heap array; byte order is irrelevant to a copy, it only has to match.
@@ -295,7 +293,7 @@ public final class JavaLz4BlockDecoder {
       if (sPos + 2 > sEnd) {
         throw new SirixIOException("LZ4 block decode: truncated match offset");
       }
-      final int distance = src.get(LE_SHORT, sPos) & 0xFFFF;
+      final int distance = src.get(LE.SHORT, sPos) & 0xFFFF;
       sPos += 2;
       if (distance == 0) {
         throw new SirixIOException("LZ4 block decode: zero match distance");

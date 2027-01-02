@@ -112,6 +112,13 @@ allprojects {
     }
 }
 
+// Instructions the shipped native executables need beyond the image builder's default CPU target. On
+// x64 that default, x86-64-v3, leaves out CLMUL, and without it java.util.zip.CRC32C is compiled as a
+// table loop instead of the processor's crc32 instruction. The image does not choose at run time: on a
+// processor or virtual machine without CLMUL it refuses to start. The arm64 default already holds
+// CRC32, and its builder rejects the x64 name.
+ext.nativeImageCpuArgs = System.getProperty('os.arch') in ['amd64', 'x86_64'] ? ['-H:CPUFeatures=CLMUL'] : []
+
 subprojects {
     apply plugin: 'java'
     apply plugin: 'java-library'

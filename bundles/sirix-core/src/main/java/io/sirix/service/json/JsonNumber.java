@@ -253,6 +253,10 @@ public final class JsonNumber {
    */
   public static Number fromJsonParser(final JsonParser parser) throws IOException {
     final JsonToken token = parser.currentToken();
+    // Jackson's own limit counts the digits only.
+    if (parser.getTextLength() > JsonText.MAX_NUMBER_LENGTH) {
+      throw new IOException("a number of more than " + JsonText.MAX_NUMBER_LENGTH + " characters in JSON input");
+    }
     if (token == JsonToken.VALUE_NUMBER_INT) {
       return switch (parser.getNumberType()) {
         case INT -> Integer.valueOf(parser.getIntValue());

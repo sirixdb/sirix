@@ -2,6 +2,7 @@ package io.sirix.index;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -189,6 +190,15 @@ final class IndexDefPersistedDefinitionTest {
     final Indexes indexes = new Indexes();
     assertThrows(DocumentException.class,
         () -> indexes.init(IndexController.deserialize(new ByteArrayInputStream(catalogue)).getFirstChild()));
+  }
+
+  @Test
+  @DisplayName("the projection fields as a set have no order and are made once")
+  void projectionFieldsAsASet() {
+    final IndexDef projection = IndexDefs.createProjectionIdxDef(json("/[]"), List.of(json("/[]/id"), json("name")),
+        List.of(Type.LON, Type.STR), 4, IndexDef.DbType.JSON);
+    assertEquals(Set.of(json("name"), json("/[]/id")), projection.getProjectionFieldSet());
+    assertSame(projection.getProjectionFieldSet(), projection.getProjectionFieldSet());
   }
 
   @Test

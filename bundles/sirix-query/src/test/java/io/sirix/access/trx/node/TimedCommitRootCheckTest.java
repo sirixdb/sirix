@@ -83,7 +83,7 @@ final class TimedCommitRootCheckTest {
           final long state = writer.getMutationSequence();
           assertTrue(replacing.await(30, TimeUnit.SECONDS), "fixture: no timed commit");
           caller.start();
-          // The lock of a transaction looks again after a pause.
+          // The lock of a transaction is waited for with a time limit.
           while (!check.isDone() && caller.getState() != Thread.State.TIMED_WAITING) {
             Thread.onSpinWait();
           }

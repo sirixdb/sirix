@@ -20,6 +20,8 @@ import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
+import io.sirix.access.ReplacementNames.Creation;
+import io.sirix.api.ResourceCreation;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.WritePrecondition;
@@ -55,6 +57,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
@@ -69,6 +72,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jspecify.annotations.Nullable;
@@ -141,9 +146,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   private volatile boolean retirementScanPending;
 
   /**
-   * Staged resource names of the replacements this instance has open, mapped to their target
-   * (TXN-405). A replacement name nothing reserves is a leftover: it can be neither created nor
-   * opened, and the recovery scan resolves it.
+   * Internal resource names of the replacements (TXN-405) and stores (TXN-407) this instance has
+   * open, mapped to their target. A replacement name nothing reserves is a leftover: it can be
+   * neither created nor opened, and the recovery scan resolves it.
    */
   private final Map<String, String> reservedReplacements = new ConcurrentHashMap<>();
 
@@ -532,6 +537,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       return false;
     }
     boolean returnVal;
+    boolean announced = false;
     try {
       returnVal = createResourceStructure(resourceConfig, path);
 
@@ -551,6 +557,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         // FMT-209: every creation, including a recreation under a former name, draws its own id.
         resourceConfig.drawIncarnationIdForCreation();
         ResourceConfiguration.serialize(resourceConfig);
+        announced = true;
         ResourceAccessScope.resourceCreated(resourceConfig);
 
         // The settings and folder names must be durable before revision 0 commits into the resource;
@@ -563,7 +570,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       }
     } catch (final RuntimeException | Error failure) {
       try {
-        removeFailedResourceCreation(path);
+        removeFailedResourceCreation(path, announced);
       } catch (final RuntimeException | Error cleanupFailure) {
         failure.addSuppressed(cleanupFailure);
         throw failure;
@@ -572,20 +579,22 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       // longer unknown: the resource does not exist. Report that, not an outcome to resolve.
       final CommitOutcomeUnknownException unknown = CommitOutcomeUnknownException.findIn(failure);
       if (unknown != null) {
-        final SirixIOException removed = new SirixIOException("Could not create resource '" + resourceConfig.getName()
-            + "': its first commit could not be made durable. The resource was removed.", unknown.getCause());
+        final SirixIOException removed =
+            new SirixIOException("Could not create resource '" + reservedReplacements.getOrDefault(name, name)
+                + "': its first commit could not be made durable. The resource was removed.", unknown.getCause());
         removed.addSuppressed(failure);
         throw removed;
       }
       throw failure;
     }
     if (!returnVal) {
-      removeFailedResourceCreation(path);
+      removeFailedResourceCreation(path, announced);
     }
     return returnVal;
   }
 
-  private void removeFailedResourceCreation(final Path path) {
+  /** @param announced whether the caller's policy was told that the resource is created */
+  private void removeFailedResourceCreation(final Path path, final boolean announced) {
     // User-store admission can fail after the database session opens, before bootstrap owns it.
     final T shared = resourceStore.getOpenResourceSession(path);
     if (shared != null) {
@@ -595,6 +604,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     AbstractResourceSession.forgetCommitRecovery(path);
     if (Files.exists(path)) {
       removePersistentResourceDirectory(path);
+    }
+    if (announced) {
+      ResourceAccessScope.removed(dbConfig.getDatabaseFile(), path.getFileName().toString());
     }
   }
 
@@ -958,6 +970,241 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   /**
+   * Begin to add resources that appear together (TXN-407).
+   *
+   * @param creator creates a resource as {@link #createResource(ResourceConfiguration)} does, for the
+   *        user of the caller's handle
+   */
+  ResourceCreation beginResourceCreation(final Predicate<ResourceConfiguration> creator) {
+    assertAcceptingResources();
+    return new StagedCreation(creator);
+  }
+
+  @Override
+  public ResourceCreation beginResourceCreation() {
+    return beginResourceCreation(this::createResource);
+  }
+
+  /** The resources of one store: it owns the holds of their names until it is closed. */
+  private final class StagedCreation implements ResourceCreation {
+    private final Predicate<ResourceConfiguration> creator;
+    private final List<Creation> creations = new ArrayList<>(1);
+    private final List<MutationGate.Handle> gates = new ArrayList<>(1);
+    private boolean published;
+    private boolean closed;
+
+    private StagedCreation(final Predicate<ResourceConfiguration> creator) {
+      this.creator = creator;
+    }
+
+    @Override
+    public @Nullable String stage(final String resourceName, final Function<String, ResourceConfiguration> settings) {
+      final String target = admit(resourceName);
+      return create(target, settings, MutationGate.acquireResource(dbConfig.getDatabaseFile(), target));
+    }
+
+    @Override
+    public @Nullable String stageIfFree(final String resourceName,
+        final Function<String, ResourceConfiguration> settings) {
+      final String target = admit(resourceName);
+      final MutationGate.Handle gate = MutationGate.tryAcquireResource(dbConfig.getDatabaseFile(), target);
+      return gate == null
+          ? null
+          : create(target, settings, gate);
+    }
+
+    /** Ask for the name the resource will have: the internal one says nothing to the caller. */
+    private String admit(final String resourceName) {
+      requireUnfinished();
+      final String target = canonicalResourceName(requireNonNull(resourceName, "resourceName"));
+      if (DerivedIndexMaintainer.isDerivedResourceName(target) || ReplacementNames.isReplacementName(target)
+          || InMemoryResources.isRetiredResourceName(target)) {
+        throw new SirixUsageException("The resource name is reserved", target);
+      }
+      ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), target, true);
+      return target;
+    }
+
+    private @Nullable String create(final String target, final Function<String, ResourceConfiguration> settings,
+        final MutationGate.Handle gate) {
+      String internal = ReplacementNames.creationName(target);
+      boolean created = false;
+      try {
+        if (isTaken(target)) {
+          return null;
+        }
+        ResourceConfiguration configuration = settings.apply(internal);
+        if (configuration.getStorageType() == StorageType.IN_MEMORY) {
+          internal = target;
+          configuration = settings.apply(target);
+        } else {
+          reservedReplacements.put(internal, target);
+        }
+        if (!creator.test(configuration)) {
+          throw new SirixIOException("Could not create resource '" + target + "'");
+        }
+        creations.add(new Creation(internal, target));
+        gates.add(gate);
+        created = true;
+        return internal;
+      } finally {
+        if (!created) {
+          reservedReplacements.remove(internal);
+          gate.close();
+        }
+      }
+    }
+
+    private boolean isTaken(final String target) {
+      for (final Creation creation : creations) {
+        if (creation.target().equals(target)) {
+          return true;
+        }
+      }
+      return existsResource(target);
+    }
+
+    @Override
+    public List<String> publish() {
+      requireUnfinished();
+      final List<Creation> moved = new ArrayList<>(creations.size());
+      final List<String> names = new ArrayList<>(creations.size());
+      for (final Creation creation : creations) {
+        names.add(creation.target());
+        if (!creation.internal().equals(creation.target())) {
+          moved.add(creation);
+        }
+      }
+      if (!moved.isEmpty()) {
+        publishCreation(moved);
+      }
+      published = true;
+      return names;
+    }
+
+    private void requireUnfinished() {
+      if (closed || published) {
+        throw new SirixUsageException("The creation of these resources is already finished");
+      }
+    }
+
+    @Override
+    public void close() {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      RuntimeException failure = null;
+      for (int i = creations.size() - 1; i >= 0; i--) {
+        final String internal = creations.get(i).internal();
+        try (var gate = gates.get(i)) {
+          // A database that must be opened again decides then what becomes of them.
+          if (!published && replacementFailure.get() == null) {
+            discardStagedResource(internal);
+          }
+        } catch (final RuntimeException discard) {
+          if (failure == null) {
+            failure = discard;
+          } else {
+            failure.addSuppressed(discard);
+          }
+        } finally {
+          reservedReplacements.remove(internal);
+        }
+      }
+      if (failure != null) {
+        throw failure;
+      }
+    }
+  }
+
+  /**
+   * Give the resources of a store their names, all or none (TXN-407). One rename is a decision by
+   * itself; for more, the record in the first resource is the decision, and that resource is renamed
+   * last.
+   */
+  private void publishCreation(final List<Creation> creations) {
+    try (var retirement = notifications.retire()) {
+      synchronized (this) {
+        assertAcceptingResources();
+        boolean recorded = creations.size() > 1;
+        for (final Creation creation : creations) {
+          final Path resource = resourceDirectory(creation.internal());
+          final Path companion = derivedCompanion(resource);
+          closeResourceFamily(resource);
+          requirePublishableResource(resource);
+          if (Files.exists(companion)) {
+            requirePublishableResource(companion);
+            recorded = true;
+          }
+          if (Files.exists(resourceDirectory(creation.target()))) {
+            throw new SirixUsageException("The name of the new resource is taken", creation.target());
+          }
+        }
+        final Creation first = creations.getFirst();
+        try {
+          if (recorded) {
+            ReplacementNames.writeCreationRecord(resourceDirectory(first.internal()), creations);
+          }
+          completeCreation(creations);
+        } catch (final RuntimeException failure) {
+          withdrawCreation(creations, failure);
+          throw failure;
+        }
+        if (recorded) {
+          forgetCreationRecord(resourceDirectory(first.target()));
+        }
+        for (final Creation creation : creations) {
+          ResourceAccessScope.published(dbConfig.getDatabaseFile(), creation.internal(),
+              resourceDirectory(creation.target()));
+        }
+      }
+    }
+  }
+
+  /** Carry out what is left of the renames, the first resource last: it holds the record. */
+  private void completeCreation(final List<Creation> creations) {
+    for (int i = creations.size() - 1; i >= 0; i--) {
+      final Creation creation = creations.get(i);
+      final Path internal = resourceDirectory(creation.internal());
+      final Path companion = derivedCompanion(internal);
+      if (Files.exists(internal)) {
+        moveResource(creation.internal(), creation.target());
+      } else if (Files.exists(companion)) {
+        // A withdrawal was interrupted between the two: it moves the companion first.
+        moveDirectory(companion, derivedCompanion(resourceDirectory(creation.target())));
+      }
+    }
+  }
+
+  /** Nothing of the store is visible afterwards; otherwise the next open carries it out. */
+  private void withdrawCreation(final List<Creation> creations, final RuntimeException failure) {
+    if (replacementFailure.get() != null) {
+      return;
+    }
+    try {
+      for (final Creation creation : creations) {
+        if (!Files.exists(resourceDirectory(creation.internal()))) {
+          moveResource(creation.target(), creation.internal());
+        }
+      }
+      ReplacementNames.removeCreationRecord(resourceDirectory(creations.getFirst().internal()));
+    } catch (final RuntimeException restorationFailure) {
+      failure.addSuppressed(restorationFailure);
+      replacementFailure.set(failure);
+    }
+  }
+
+  /** The resources are published. A record that stays names no internal resource any more. */
+  private void forgetCreationRecord(final Path resource) {
+    try {
+      ReplacementNames.removeCreationRecord(resource);
+    } catch (final SirixIOException e) {
+      logger.warn("The record of a finished store stays and has no effect: {}", e.getMessage());
+    }
+  }
+
+  /**
    * Publish the staged content over its target: record the decision, move the replaced resource
    * aside, move the staged one into its place and remove what the replacement superseded. A failure
    * before the record leaves the replaced resource in place. A live relocation failure attempts
@@ -1134,8 +1381,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
   }
 
-  /** Discard an unpublished staging resource and its derived state. */
+  /** Discard an unpublished staging resource and its derived state. Nobody has seen it. */
   private void discardStagedResource(final String staged) {
+    ResourceAccessScope.removed(dbConfig.getDatabaseFile(), staged);
     try (var retirement = notifications.retire()) {
       synchronized (this) {
         final Path stagedPath = resourceDirectory(staged);
@@ -1266,14 +1514,42 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   /**
+   * Publish the stores whose publication was recorded and interrupted (TXN-407). The resource with
+   * the record is renamed last, so while something is left to do it has its internal name: no other
+   * resource has to be looked at. A record that stayed in a published resource decides nothing any
+   * more.
+   */
+  private void completeRecordedCreations(final List<Path> resources) {
+    for (final Path resource : resources) {
+      if (ReplacementNames.isCreationName(resource.getFileName().toString())) {
+        final List<Creation> creations = ReplacementNames.readCreationRecord(resource);
+        if (!creations.isEmpty()) {
+          completeCreation(creations);
+          ReplacementNames.removeCreationRecord(resourceDirectory(creations.getFirst().target()));
+        }
+      }
+    }
+  }
+
+  /**
    * Resolve what an interrupted publish left on disk, once per database open (TXN-405): a staged
    * resource whose publish was recorded is published, one without a record is discarded, and a
-   * superseded resource is removed when its target is back or restored when it is the only copy.
+   * superseded resource is removed when its target is back or restored when it is the only copy. The
+   * resources of an interrupted store are published if that was recorded, and discarded otherwise
+   * (TXN-407).
    */
   synchronized void recoverInterruptedReplacements() {
     final List<Path> entries = resourceDirectoryEntries();
+    completeRecordedCreations(entries);
     for (final Path resource : entries) {
       final String name = resource.getFileName().toString();
+      if (ReplacementNames.isCreationName(name)) {
+        // What was recorded has its own name by now.
+        if (Files.exists(resource, LinkOption.NOFOLLOW_LINKS)) {
+          removeResourceDirectory(resource);
+        }
+        continue;
+      }
       if (!ReplacementNames.isStagedName(name) || DerivedIndexMaintainer.isDerivedResourceName(name)) {
         continue;
       }

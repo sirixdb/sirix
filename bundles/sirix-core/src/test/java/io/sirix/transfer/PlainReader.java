@@ -37,7 +37,7 @@ final class PlainReader {
   private static final List<String> NODE_MEMBERS = List.of("node", "kind", "name", "nameKey", "parent", "left", "right",
       "first", "last", "children", "descendants", "path", "previous", "modified", "hash", "dewey", "value", "type");
   private static final List<String> PATH_MEMBERS = List.of("path", "kind", "name", "nameKey", "parent", "left", "right",
-      "first", "last", "children", "descendants", "level", "references", "previous", "modified");
+      "first", "last", "children", "descendants", "level", "references", "nameRepeated", "previous", "modified");
   private static final List<String> REVISION_MEMBERS =
       List.of("revision", "committed", "author", "message", "reverted", "maxNodeKey", "maxPathKey");
   private static final Map<String, Integer> GROUPS = Map.of("indexes", 1, "path", 2, "removedPath", 2, "node", 3,

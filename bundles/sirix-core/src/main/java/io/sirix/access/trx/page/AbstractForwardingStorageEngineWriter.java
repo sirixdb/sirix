@@ -96,6 +96,16 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   }
 
   @Override
+  public void enterFirstName(final String name, final NodeKind kind) {
+    delegate().enterFirstName(name, kind);
+  }
+
+  @Override
+  public int reserveNameKey(final String name, final NodeKind kind) {
+    return delegate().reserveNameKey(name, kind);
+  }
+
+  @Override
   public int keyForName(String name, NodeKind kind) {
     return delegate().keyForName(name, kind);
   }
@@ -163,6 +173,11 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   @Override
   public <P extends Page> P prepareSecondaryIndexPage(final IndexType indexType) {
     return delegate().prepareSecondaryIndexPage(indexType);
+  }
+
+  @Override
+  public @Nullable PageContainer getChangedDocumentPage(final long recordPageKey) {
+    return delegate().getChangedDocumentPage(recordPageKey);
   }
 
   @Override

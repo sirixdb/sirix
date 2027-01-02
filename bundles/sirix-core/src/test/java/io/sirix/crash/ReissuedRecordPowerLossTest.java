@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import static io.sirix.crash.PowerLossRecorder.TargetFile.DATA;
 import static io.sirix.crash.PowerLossRecorder.TargetFile.REVISIONS;

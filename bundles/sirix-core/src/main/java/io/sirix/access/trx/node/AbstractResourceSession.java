@@ -97,6 +97,7 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import io.sirix.access.DatabaseNotifications;
+import io.sirix.access.ReplacementNames;
 
 import static io.sirix.utils.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
@@ -1271,9 +1272,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     final DurabilityFence fence = requireNonNull(durabilityFence(), "a persistent resource has a fence");
     final Throwable failedBarrier = fence.failedBarrier();
     if (failedBarrier != null) {
-      throw new SirixIOException("Resource " + resourceConfig.resourcePath + " needs recovery, but its files could "
-          + "not be made durable. The operation was refused and wrote nothing; close and reopen the database to "
-          + "continue", failedBarrier);
+      throw new SirixIOException(ReplacementNames.reported(resourceConfig.resourcePath)
+          + " needs recovery, but its files could not be made durable. The operation was refused and wrote "
+          + "nothing; close and reopen the database to continue", failedBarrier);
     }
     String stage = "marker establishment";
     try {
@@ -2395,6 +2396,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public long getIncarnationId() {
     return resourceConfig.getIncarnationId();
+  }
+
+  @Override
+  public ResourceConfiguration getRetainedConfig() {
+    return resourceConfig;
   }
 
   @Override

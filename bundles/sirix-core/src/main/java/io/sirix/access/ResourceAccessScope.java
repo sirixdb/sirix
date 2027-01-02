@@ -257,6 +257,17 @@ public final class ResourceAccessScope {
     }
   }
 
+  /**
+   * Tells the bound policy that a resource a store created as {@code internal} has its own name now:
+   * it is the created one from here on (TXN-407).
+   */
+  static void published(final Path database, final String internal, final Path resource) {
+    if (POLICY.isBound()) {
+      removed(database, internal);
+      resourceCreated(ResourceConfiguration.deserialize(resource));
+    }
+  }
+
   /** Tells the bound policy what is gone; see {@link Policy#removed}. */
   static void removed(final Path database, final @Nullable String resource) {
     if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {

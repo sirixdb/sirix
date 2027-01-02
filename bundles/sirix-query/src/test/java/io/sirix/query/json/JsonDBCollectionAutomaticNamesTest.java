@@ -8,7 +8,8 @@ import io.brackit.query.jdm.Sequence;
 import io.sirix.access.MutationGate;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.api.Database;
-import io.brackit.query.jdm.DocumentException;
+import io.sirix.api.ResourceCreation;
+import io.sirix.exception.SirixIOException;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.MutationAuthorizer;
@@ -49,10 +50,13 @@ final class JsonDBCollectionAutomaticNamesTest {
     final Database<JsonResourceSession> database = mock(Database.class);
     when(database.getDatabaseConfig()).thenReturn(new DatabaseConfiguration(directory.resolve("failed")));
     when(database.listResources()).thenReturn(List.of());
-    when(database.createResource(any())).thenReturn(false).thenThrow(new AssertionError("creation failure retried"));
+    final ResourceCreation creation = mock(ResourceCreation.class);
+    when(database.beginResourceCreation()).thenReturn(creation);
+    when(creation.stageIfFree(any(), any())).thenThrow(new SirixIOException("no space"))
+                                            .thenThrow(new AssertionError("creation failure retried"));
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory.resolve("store")).build()) {
       final var collection = new JsonDBCollectionImpl("failed", database, store);
-      assertThrows(DocumentException.class,
+      assertThrows(SirixIOException.class,
           () -> collection.addAll(List.of(reader("{}")), new ArrayObject(new QNm[0], new Sequence[0])));
     }
   }

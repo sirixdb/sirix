@@ -2,7 +2,9 @@ package io.sirix.query.json;
 
 import io.sirix.query.WriterAdmission;
 import io.sirix.utils.ChildCounts;
+import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -542,9 +544,10 @@ public final class JsonDBObject extends AbstractItem
     if (get(field) != null) {
       return this;
     }
+    final int lookedUpIn = rtx.getRevisionNumber();
     final var trx = getReadWriteTrx();
 
-    insert(field, value, trx);
+    insert(field, value, trx, lookedUpIn);
 
     clearMemo();
     if (firstChildKey != MUTABLE_FIRST_CHILD) {
@@ -554,22 +557,32 @@ public final class JsonDBObject extends AbstractItem
     return this;
   }
 
-  private void insert(QNm field, Sequence value, JsonNodeTrx trx) {
+  /** @param lookedUpIn the revision in which this object has no such field */
+  private void insert(QNm field, Sequence value, JsonNodeTrx trx, int lookedUpIn) {
     final var fieldName = field.getLocalName();
     if (value instanceof Atomic atomic) {
-      trx.insertObjectRecordAsLastChild(fieldName, AtomicValues.of(atomic));
+      insertAbsent(fieldName, AtomicValues.of(atomic), trx, lookedUpIn);
     } else {
       final Item item = ExprUtil.asItem(value);
 
       if (item.itemType() == ArrayType.ARRAY) {
-        trx.insertObjectRecordAsLastChild(fieldName, new ArrayValue());
+        insertAbsent(fieldName, new ArrayValue(), trx, lookedUpIn);
       } else if (item.itemType() == ObjectType.OBJECT) {
-        trx.insertObjectRecordAsLastChild(fieldName, new ObjectValue());
+        insertAbsent(fieldName, new ObjectValue(), trx, lookedUpIn);
       }
       // The fused OBJECT_NAMED_OBJECT/ARRAY IS the container — cursor already lands on it after
       // insertObjectRecordAsLastChild. Insert inner contents directly as first child.
       trx.insertSubtreeAsFirstChild(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES,
           JsonNodeTrx.SkipRootToken.YES);
+    }
+  }
+
+  private static void insertAbsent(final String name, final ObjectRecordValue<?> value, final JsonNodeTrx trx,
+      final int lookedUpIn) {
+    if (trx instanceof final InternalJsonNodeTrx internal) {
+      internal.insertAbsentMemberAsLastChild(name, value, lookedUpIn);
+    } else {
+      trx.insertObjectRecordAsLastChild(name, value);
     }
   }
 

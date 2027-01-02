@@ -345,6 +345,78 @@ None of the 540 cases is above main. What a change does to the form:
 - **Allocation:** no commit with its changes allocates more than main. The change by itself, before the commit, allocates up to 5 % more in 81 cases and 8 % more when 200 rows of ClickBench are appended; the commit gives back more than that.
 - **The first read after the commit** allocates 0.13 to 0.98 of main, and 1.006 in one case. It reads as many pages in every case.
 
+**Instructions as a part of main,** for code of the first compiler: the change with its commit · the commit alone. Each cell is one count of 266; "–" was not counted, and its bytes stand above.
+
+| Data | Versioning | Records | number | text | other size | other type | record at the end | record in the middle | record deleted | field renamed | field added |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| contracts | SLIDING | 1 | 0.13 · 0.14 | 0.20 · 0.30 | 0.13 · 0.14 | 0.22 · 0.37 | 0.31 · 0.33 | 0.27 · 0.31 | 0.21 · 0.21 | 0.16 · 0.19 | 0.28 · 0.32 |
+| contracts | SLIDING | 200 | 0.12 · 0.06 | 0.12 · 0.07 | 0.12 · 0.06 | 0.14 · 0.16 | 0.21 · 0.53 | 0.20 · 0.18 | 0.15 · 0.11 | 0.12 · 0.07 | 0.17 · 0.15 |
+| contracts | SLIDING | 5,000 | 0.24 · 0.31 | – | – | 0.40 · 0.81 | – | 0.61 · 0.69 | 0.41 · 0.43 | – | 0.47 · 0.82 |
+| contracts | FULL | 1 | 0.31 · 0.39 | – | – | 0.46 · 0.87 | – | 0.41 · 0.46 | 0.50 · 0.70 | – | 0.45 · 0.52 |
+| contracts | FULL | 200 | 0.33 · 0.38 | – | – | 0.54 · 1.37 | – | 0.52 · 0.62 | 0.51 · 0.79 | – | 0.55 · 0.68 |
+| contracts | FULL | 5,000 | 0.60 · 0.78 | – | – | – | – | – | – | 0.60 · 0.78 | – |
+| contracts | INCREMENTAL | 1 | 0.13 · 0.14 | – | – | 0.28 · 0.48 | – | 0.32 · 0.38 | 0.23 · 0.28 | – | 0.35 · 0.44 |
+| contracts | INCREMENTAL | 200 | 0.12 · 0.08 | – | – | 0.14 · 0.18 | – | 0.21 · 0.20 | 0.15 · 0.12 | – | 0.18 · 0.16 |
+| contracts | DIFFERENTIAL | 1 | 0.22 · 0.31 | – | – | 0.31 · 0.64 | – | 0.32 · 0.41 | 0.32 · 0.45 | – | 0.33 · 0.45 |
+| contracts | DIFFERENTIAL | 200 | 0.30 · 0.39 | – | – | 0.33 · 0.85 | – | 0.40 · 0.58 | 0.32 · 0.54 | – | 0.39 · 0.58 |
+| events | SLIDING | 1 | 0.14 · 0.15 | 0.15 · 0.16 | 0.13 · 0.12 | 0.19 · 0.25 | 0.30 · 0.28 | 0.23 · 0.20 | 0.18 · 0.14 | 0.16 · 0.17 | 0.22 · 0.19 |
+| events | SLIDING | 200 | 0.10 · 0.04 | 0.10 · 0.04 | 0.10 · 0.05 | 0.12 · 0.10 | 0.21 · 0.49 | 0.18 · 0.11 | 0.14 · 0.09 | 0.11 · 0.05 | 0.14 · 0.08 |
+| events | SLIDING | 5,000 | 0.19 · 0.23 | – | – | 0.35 · 0.63 | – | 0.54 · 0.49 | 0.43 · 0.43 | – | 0.39 · 0.65 |
+| events | FULL | 1 | 0.26 · 0.31 | – | – | 0.37 · 0.72 | – | 0.33 · 0.35 | 0.45 · 0.59 | – | 0.32 · 0.34 |
+| events | FULL | 200 | 0.27 · 0.30 | – | – | 0.46 · 1.18 | – | 0.38 · 0.42 | 0.46 · 0.72 | – | 0.36 · 0.42 |
+| events | FULL | 5,000 | 0.33 · 0.40 | – | – | 0.54 · 1.20 | – | – | – | – | – |
+| events | INCREMENTAL | 1 | 0.14 · 0.15 | – | – | 0.20 · 0.29 | – | 0.25 · 0.26 | 0.21 · 0.21 | – | 0.25 · 0.25 |
+| events | INCREMENTAL | 200 | 0.11 · 0.05 | – | – | 0.12 · 0.11 | – | 0.18 · 0.11 | 0.14 · 0.10 | – | 0.15 · 0.09 |
+| events | DIFFERENTIAL | 1 | 0.22 · 0.30 | – | – | 0.27 · 0.49 | – | 0.27 · 0.30 | 0.29 · 0.35 | – | 0.26 · 0.30 |
+| events | DIFFERENTIAL | 200 | 0.24 · 0.28 | – | – | 0.29 · 0.66 | – | 0.30 · 0.37 | 0.29 · 0.46 | – | 0.28 · 0.36 |
+| orders | SLIDING | 1 | 0.15 · 0.13 | 0.16 · 0.16 | 0.14 · 0.12 | 0.22 · 0.26 | 0.39 · 0.42 | 0.25 · 0.21 | 0.21 · 0.17 | 0.17 · 0.18 | 0.26 · 0.23 |
+| orders | SLIDING | 200 | 0.14 · 0.07 | 0.14 · 0.07 | 0.14 · 0.07 | 0.15 · 0.13 | 0.22 · 0.57 | 0.22 · 0.15 | 0.17 · 0.11 | 0.14 · 0.07 | 0.18 · 0.11 |
+| orders | SLIDING | 5,000 | 0.19 · 0.22 | – | – | 0.31 · 0.63 | – | 0.58 · 0.56 | 0.42 · 0.41 | – | 0.35 · 0.61 |
+| orders | FULL | 1 | 0.29 · 0.33 | – | – | 0.41 · 0.61 | – | 0.37 · 0.38 | 0.48 · 0.59 | – | 0.38 · 0.40 |
+| orders | FULL | 200 | 0.32 · 0.36 | – | – | 0.54 · 1.30 | – | 0.45 · 0.50 | 0.54 · 0.82 | – | 0.44 · 0.50 |
+| orders | FULL | 5,000 | 0.36 · 0.43 | – | – | 0.54 · 1.26 | – | – | – | – | – |
+| orders | INCREMENTAL | 1 | 0.14 · 0.13 | – | – | 0.26 · 0.33 | – | 0.26 · 0.25 | 0.24 · 0.24 | – | 0.30 · 0.32 |
+| orders | INCREMENTAL | 200 | 0.14 · 0.07 | – | – | 0.15 · 0.14 | – | 0.22 · 0.15 | 0.17 · 0.11 | – | 0.19 · 0.11 |
+| orders | DIFFERENTIAL | 1 | 0.23 · 0.29 | – | – | 0.30 · 0.46 | – | 0.31 · 0.34 | 0.32 · 0.38 | – | 0.31 · 0.35 |
+| orders | DIFFERENTIAL | 200 | 0.28 · 0.33 | – | – | 0.34 · 0.79 | – | 0.36 · 0.45 | 0.34 · 0.53 | – | 0.34 · 0.45 |
+| ClickBench | SLIDING | 1 | 0.34 · 0.37 | 0.34 · 0.37 | 0.34 · 0.37 | 0.36 · 0.39 | 0.48 · 0.47 | 0.39 · 0.38 | 0.39 · 0.39 | 0.36 · 0.38 | 0.37 · 0.38 |
+| ClickBench | SLIDING | 200 | 0.11 · 0.07 | 0.11 · 0.07 | 0.11 · 0.07 | 0.11 · 0.08 | 0.31 · 0.53 | 0.19 · 0.12 | 0.16 · 0.10 | 0.11 · 0.07 | 0.12 · 0.07 |
+| ClickBench | FULL | 1 | 0.39 · 0.41 | – | – | 0.45 · 0.48 | – | 0.43 · 0.43 | 0.48 · 0.48 | – | 0.42 · 0.43 |
+| ClickBench | FULL | 200 | 0.27 · 0.28 | – | – | 0.37 · 0.63 | – | 0.37 · 0.37 | 0.39 · 0.46 | – | 0.34 · 0.36 |
+| ClickBench | INCREMENTAL | 1 | 0.34 · 0.37 | – | – | 0.37 · 0.40 | – | 0.40 · 0.40 | 0.38 · 0.39 | – | 0.38 · 0.39 |
+| ClickBench | INCREMENTAL | 200 | 0.11 · 0.07 | – | – | 0.11 · 0.08 | – | 0.19 · 0.12 | 0.16 · 0.10 | – | 0.12 · 0.07 |
+| ClickBench | DIFFERENTIAL | 1 | 0.37 · 0.39 | – | – | 0.39 · 0.44 | – | 0.40 · 0.41 | 0.41 · 0.42 | – | 0.39 · 0.41 |
+| ClickBench | DIFFERENTIAL | 200 | 0.22 · 0.24 | – | – | 0.25 · 0.42 | – | 0.29 · 0.31 | 0.27 · 0.33 | – | 0.25 · 0.30 |
+| JSONBench | SLIDING | 1 | 0.19 · 0.23 | 0.20 · 0.24 | 0.19 · 0.22 | 0.28 · 0.37 | 0.44 · 0.48 | 0.34 · 0.34 | 0.28 · 0.26 | 0.26 · 0.28 | 0.33 · 0.33 |
+| JSONBench | SLIDING | 200 | 0.15 · 0.11 | 0.15 · 0.11 | 0.15 · 0.11 | 0.16 · 0.19 | 0.23 · 0.60 | 0.23 · 0.21 | 0.18 · 0.13 | 0.15 · 0.11 | 0.19 · 0.17 |
+| JSONBench | SLIDING | 5,000 | 0.20 · 0.26 | – | – | 0.31 · 0.75 | – | 0.56 · 0.58 | 0.40 · 0.39 | – | 0.34 · 0.68 |
+| JSONBench | FULL | 1 | 0.33 · 0.38 | – | – | 0.46 · 0.67 | – | 0.43 · 0.45 | 0.55 · 0.65 | – | 0.43 · 0.45 |
+| JSONBench | FULL | 200 | 0.34 · 0.39 | – | – | 0.57 · 1.28 | – | 0.48 · 0.54 | 0.56 · 0.83 | – | 0.47 · 0.54 |
+| JSONBench | INCREMENTAL | 1 | 0.19 · 0.23 | – | – | 0.31 · 0.41 | – | 0.37 · 0.40 | 0.32 · 0.34 | – | 0.36 · 0.40 |
+| JSONBench | INCREMENTAL | 200 | 0.15 · 0.11 | – | – | 0.16 · 0.21 | – | 0.23 · 0.22 | 0.18 · 0.14 | – | 0.20 · 0.17 |
+| JSONBench | DIFFERENTIAL | 1 | 0.27 · 0.35 | – | – | 0.35 · 0.55 | – | 0.37 · 0.43 | 0.39 · 0.47 | – | 0.36 · 0.42 |
+| JSONBench | DIFFERENTIAL | 200 | 0.30 · 0.38 | – | – | 0.36 · 0.87 | – | 0.37 · 0.50 | 0.36 · 0.57 | – | 0.35 · 0.50 |
+
+- **Each of the 266 cases needs fewer instructions than main,** 0.10 to 0.61 of them for the change and its commit together. With one record the change is the first one of its page in the transaction, so the copy of the page that the transaction works on is part of it.
+- **One step is above main:** with `FULL` and many records that get a value of another type, the commit alone takes 1.37 (contracts), 1.18 (events), 1.30 (orders), 1.28 (JSONBench) with 200 records and 1.20 (events), 1.26 (orders) with 5,000 of main. Main does most of this work in the change before it, which takes 0.15 to 0.26 with rows, so that the whole case is at 0.46 to 0.57.
+- **The first read after the commit,** of all fields of one changed record with a new reader, takes 0.54 of main in sum and 0.88 in the median. 43 of the 266 counts are above main, up to 1.44.
+  Three were repeated. Two of them, contracts with 200 records and the sliding snapshot, are a little above main: an inserted record by 0.5 to 15 % in seven pairs of runs, the middle one 4.6 %, and a changed number by -0.3 to 29 %, the middle one 3.2 %; the 29 % was the first read of its process. The code of SirixDB itself takes half of main there (12,800 and 25,600 instructions of 225,000 and 215,000).
+  What is added is the JVM: a compiled method that runs for the first time since the last collection is checked once (9 methods, and 5 on main), and a call that runs for the first time is linked once, for about 16,000 instructions. Both are paid once and not for each read.
+  The highest one, orders with `FULL` and 5,000 records of another type, had 1.16 when it was repeated, for the same reason: 22,600 instructions of SirixDB and 32,600 on main, 157,800 and 97,900 of the JVM, with 15 and 7 methods checked.
+- **After warming up none of the worst five is above main.** `RowUpdateCounts READS` counts the same read after each of many commits to one store, without a collection in between, so that each method has been checked and each call linked. The values are the middle of the later half of
+  the commits, on the joined state `97aaf66fd`:
+
+  | Case | Commits | Ratio of the first count | Main, warm | Rows, warm | Ratio |
+  |---|---:|---:|---:|---:|---:|
+  | orders, `FULL`, 5,000 records of another type | 8 | 1.44 | 165,636 | 154,812 | 0.93 |
+  | contracts, sliding, 200 numbers | 12 | 1.29 | 285,696 | 253,517 | 0.89 |
+  | contracts, `INCREMENTAL`, 200 numbers | 12 | 1.29 | 288,740 | 250,944 | 0.87 |
+  | contracts, sliding, 5,000 records inserted | 24 | 1.29 | 233,618 | 230,096 | 0.98 |
+  | orders, sliding, one number | 60 | 1.28 | 111,104 | 97,029 | 0.87 |
+
+  So the excess is the first run of methods in the JVM. No cause in the code of SirixDB was found, and nothing was changed for it. The first count of these runs, after one commit only, is 0.66 to 1.31 of main; single counts of both arms still jump by up to a factor of four when the JVM does something
+  else in between, hence the middle.
+
 **One case is above main, in a store smaller than these:** all 600 records of a store get another field name in one commit, `FULL`. Four such commits store 94,240 bytes and main 94,152 (+88, 0.09 %). It is the page that holds the new shape, paid once for a name that no record had. FMT-280 names this
 price and bounds it by 96 bytes for a commit.
 
@@ -1615,7 +1687,7 @@ The same with row pages in the store, which the reader reads. Each setting runs 
 every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page and revision (2 and 8).
 In the first three runs that choice was not random: it took the first value of `java.util.Random`, which is the same for seeds that follow each
 other, so nearly every page had one form in all its revisions
-([write-up](postmortems/histories-that-never-mixed.md)). The last two mix both forms in one chain.
+([write-up](postmortems/histories-that-never-mixed.md)). The runs after them mix both forms in one chain.
 
 | Run | Seeds | Histories | Revisions | Crashes | Complete reads of a revision | Row pages, slotted pages | Time |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -1625,9 +1697,18 @@ other, so nearly every page had one form in all its revisions
 | both forms in one chain, at `9ac0fa35` | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 41 min, two processes |
 | the same again, at `1aa1fd87`, before the late copies | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 21 min, two processes |
 | with late copies and texts of every length, at `de26e0fa`, the last change of the code | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 15,979, 25,441 | 18 min, two processes |
+| both forms in one chain, with the storage base and the cheaper updates; product code of `468fa46f4` | 2001 to 2060 | 11,520 | 103,154 | 343,084 | 2,653,375 | 275,542, 119,792 | two processes |
 
-No difference was found. The log of a long run has errors of `JsonDiffSidecar`: a power loss can leave half of a file of update
-diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it.
+No difference from the model was found. Of the 124,023 chains of the last run that have more than one fragment, 45,551 had both forms in them. The operations of the next part ran beside it with seeds 2001 to 2040:
+1,920 histories, 480 for each versioning type, with 24,216 chains of more than one fragment, 15,164 of them in both forms (`INCREMENTAL` 6,192 of 9,176, `SLIDING_SNAPSHOT` 5,796 of 8,424, `DIFFERENTIAL` 3,176 of 6,616; `FULL` has no chains).
+
+The last run stopped twice, and both times the test was wrong, not the store; the seeds were then run again and passed:
+
+- Seed 2028 (`DIFFERENTIAL`, 3 revisions to restore, both forms, one writer): the count of the chains asked for the fragments of a page whose records one transaction had made and removed. Such a page has no reference. The helper now accepts that only if the revision has no node of this page.
+- Seed 2012 (`FULL`, 8 revisions to restore): the test of differences wanted one where a float 1.5 had become a decimal 1.50. Two numbers with one decimal value are no difference (`JAPI-307`), on main too. The test now compares as the rule does.
+
+The log of a long run has errors of `JsonDiffSidecar`, for two reasons. A power loss can leave half of a file of update diffs. And the strict reader of Gson 2.14 refuses some numbers that are valid JSON and that the histories contain: those of 1,024 characters and more, and whole numbers like 10^65, whose first digits are a multiple of 2^64.
+Such a file is a cache next to the store: its reader refuses it, and the difference is computed from the revisions. Main has the same code.
 
 ### Every operation on chains that have both forms
 
@@ -1775,8 +1856,12 @@ Every revision is read now, and none may hold a part of the load. It passes, als
 The whole suites at the same state found one fault of the joined format, in a check and not in what is stored: [a log key of another generation](postmortems/a-log-key-of-another-generation.md), repaired in `52a5f9aec`.
 With that repair, at `ea76f864a`, a part ran again with new seeds from 992101 on: every index kind (10 processes), the differential histories (4), power loss at every write (3) and scans (1). 838 tests, none failed.
 
-**With FMT-504 and FMT-505**, which are not in the joined repairs but wait for a decision ([JOINED_REPAIRS.md](JOINED_REPAIRS.md)): both were put on top of this branch in a copy that was not pushed. The histories of names, stores, XML,
-power losses and forms ran there with seeds from 970001 on, 543 tests, none failed. Three small conflicts had to be solved, all in the release of names.
+**With the repair of the reads of a time, pull request 1746 and the reserved values**, on the code of `468fa46f4`, the last change of product code, with new seeds from 992201 on: all 37 processes of the table above, with two seeds and three power losses each for `StoredHistoryPowerLossTest`.
+2,970 tests, none failed and none skipped. The long run with both forms in one chain ran on the same code ([numbers](#proof-that-nothing-is-lost)).
+
+**With FMT-504, FMT-505 and FMT-506.** The maintainer has decided that the two XML repairs go into 1.0. They and the flag of a repeated member name came with the joined repairs at `38159d7d4f`. The look
+for a repeated name reads the records of a transaction's pages in their slots. That is right here, too, because a transaction takes the rows of a page into slots before it changes it; an assertion says so, and the tests of
+the flag, of its work budget and of the queries over repeated names run with both forms.
 
 ### Forms that a test chooses
 
@@ -2148,7 +2233,7 @@ SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> task
 
 It builds both commits with the same benchmark and times reads of a node, the nine axes, the opening of pages, every query of ClickBench,
 JSONBench and Supply History 1, commits and a load, in pairs. Run it twice, with two directories: against main (`aa29328a9`) and against
-the joined format before the row form (`1853261e4`). The stages can be started one by one; the header of the script lists them. `answers`
+the joined format before the row form (`38159d7d4`). The stages can be started one by one; the header of the script lists them. `answers`
 compares what both commits answer to every query and stops the kit if one differs. What a query reads first from the disk is not timed
 here, for the page cache of the platform is left as it is; the campaigns of ClickBench and JSONBench do that.
 
