@@ -26,28 +26,33 @@ already carried in row groups, open tails, chunk batches and flag summaries.
 
 ## The commits that main needs before the freeze
 
-They are a line of their own from 622ca44054, each one built and tested without the ones after it, and none of them
-holds a new function. The branch `claude/projection-indexes-xml-dtjdvs` joins them by a merge.
+The branch `claude/xml-projection-format-and-repairs` holds them for main, made again on top of the joined repairs at
+38159d7d4f, each one tested without the ones after it. None of them holds a new function. This branch has the
+same commits as a line of their own from 622ca44054, joined by a merge.
 
 **The format**
 
-| Commit | Content |
-|---|---|
-| d5bd9524c6 | FMT-312 (column flags `0x02` and `0x04`, row keys and order labels of XML) and TXN-916 with the tests of these rules: `XmlProjectionFormatTest`, `XmlNumberTextTest` and the cases of `ProjectionIndexXmlRowsTest`. It also corrects how a number is read from an XML text, because that decides which flags and values are written: `1d` and `0x1p3` are no numbers, `-0` and whole numbers beyond 2^53 are in no long column. |
-| c674d04850 | FMT-312, one detail that the first text left out: a dateTime that ends in `Z` sets `0x01` and `0x04`, as for JSON. Text and tests only; the bytes written are the same. It stands after the repairs below and the histories, and needs the first commit only. |
+| Here | For main | Content |
+|---|---|---|
+| d5bd9524c6 | 22e4636589 | FMT-312 (column flags `0x02` and `0x04`, row keys and order labels of XML) and TXN-916 with the tests of these rules: `XmlProjectionFormatTest`, `XmlNumberTextTest` and the cases of `ProjectionIndexXmlRowsTest`. It also corrects how a number is read from an XML text, because that decides which flags and values are written: `1d` and `0x1p3` are no numbers, `-0` and whole numbers beyond 2^53 are in no long column. |
+| c674d04850 | c6a0ab5100 | FMT-312, one detail that the first text left out: a dateTime that ends in `Z` sets `0x01` and `0x04`, as for JSON. Text and tests only; the bytes written are the same. Its tests need the first commit and the repair of dates. |
 
 **Repairs of faults that main has today**, one commit each. They build on the format commit, in this order.
 
-| Commit | Fault |
-|---|---|
-| cf35dfd506 | A date in another form failed the edit. |
-| 4c3ce2b840 | An element or a comment inserted in a field did not reach the index. |
-| 3395c49d77 | A rename or a move that keeps a path class failed the edit or left a cell absent. |
-| a76dfe903a | An index could not be created on a document without records. |
-| 384c2f15fb | A record inside a record failed the creation or had no row. |
-| e9412d10a9 | An edit of a record already built by an armed load failed the commit. |
+| Here | For main | Fault |
+|---|---|---|
+| cf35dfd506 | 061672064e | A date in another form failed the edit. |
+| 4c3ce2b840 | 8f5e4e29d9 | An element or a comment inserted in a field did not reach the index. |
+| 3395c49d77 | 6dbdbc2d8d | A rename or a move that keeps a path class failed the edit or left a cell absent. |
+| a76dfe903a | ff5efc00f3 | An index could not be created on a document without records. |
+| 384c2f15fb | 90bedc5338 | A record inside a record failed the creation or had no row. |
+| e9412d10a9 | 181ddb4557 | An edit of a record already built by an armed load failed the commit. |
 
 fcbcfd86e0 adds the random histories that compare every revision with its document; it holds no change of code.
+
+The joined repairs touch the same places, so merging this branch into them needs work by hand. One point is not seen from the
+conflicts alone: there an XML writer asks `validateStructuralChange` before it counts a move or a rename, and the
+listener refused during a load. The last repair in the column "For main" lets the edit through and gives the index up.
 
 ## What works
 
