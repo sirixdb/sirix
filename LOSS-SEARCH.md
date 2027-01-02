@@ -41,6 +41,7 @@ another process compares every revision with the model. Product code is not chan
 | 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
 | 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes, repaired | the same code, not run there |
 | 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
+| 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January) | the same code since 2 January |
 
 ## Which cases still fail
 
@@ -534,6 +535,25 @@ What is lost: nothing that was committed. The transaction fails and must be roll
 
 Repaired: the split above is told which children come from the split below
 ([write-up](docs/postmortems/leaf-left-alone-in-a-double-split.md)).
+
+### 29. An insert beside stored nodes is refused
+
+Found on 2 January by the search over one index by itself (`HOTTrieSearch`, seeds 401121, 401628, 401774 and 402390, four of about 3,400
+histories). In small random histories with one large value in each leaf it is 7 of 1,163.
+
+Smallest example: an index of a kind with values of its own, such as a projection, and values of 40,000 bytes, so that a leaf holds
+one. Put the keys `01ae 00e8 01e7 00d7 0132 0094`, commit, put `0074`. Without the commit it works.
+
+Specified is that every value a leaf can hold goes into the index (FMT-309), and that a child branches only at key bits below the
+top bit of its node (FMT-311, clause 1.2).
+
+Found: `HOT insert did not keep what it did not change: a child it did not change has a top bit above that of its new parent`. The writer
+takes some neighbouring children out of a node, or splits a node. The new node has fewer key bits, and its top bit may be less
+significant than before. A child that stood in order below the old top bit may then branch above the new one. The writer has another way
+for such an insert and takes it if it sees the contradiction. Since 1 January it looks at the changed children only. The last check
+before the log does look at the stored ones, and it ends the transaction.
+
+What is lost: nothing that was committed. The transaction must be rolled back, and the same insert is refused every time.
 
 ## Seen, and not a fault by the specification
 
