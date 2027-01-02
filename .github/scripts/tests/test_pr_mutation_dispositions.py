@@ -17,6 +17,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'pr_mutation.py'
@@ -151,6 +152,31 @@ def lane_report(root, mutants, state='complete', limit=None, partial=False, targ
     return path
 
 
+def run_alone(directory, mutants, alone=lambda record: record):
+    """What the lane's agent leaves after the first results (CONV-208): the deciding ones run again.
+
+    `alone` maps the record of a first result to that of the second, or to None when none was
+    written. Without it every mutant ends as it did before.
+    """
+    entries = directory / 'entries.tsv'
+    if not entries.exists():
+        return
+    kinds = {identity: kind for kind, _, identity in
+             (line.partition('\t') for line in entries.read_text().splitlines())}
+    second = []
+    for record in mutants:
+        try:
+            element = ET.fromstring(record)
+        except ET.ParseError:
+            continue  # a case about a broken report, which holds no first result
+        identity = '\t'.join([element.findtext(name, '') for name in (
+            'mutatedClass', 'mutatedMethod', 'methodDescription', 'mutator')]
+            + [' '.join(index.text for index in element.iter('index')), element.findtext('description', '')])
+        if (element.get('status'), kinds.get(identity)) in (('SURVIVED', None), ('KILLED', 'equivalent')):
+            second.append(alone(record))
+    (directory / 'confirmations.xml').write_text(''.join(record + '\n' for record in second if record))
+
+
 class Lane:
     """A temporary checkout of one changed source `a/Foo.java`, compiled, with a faked PIT run."""
 
@@ -179,7 +205,7 @@ class Lane:
     def run(self, mutants, head=None, base=None, changed=(11,), exit_code=0, baz_changed=(),
             census=(), stream=(), report=True, timed_out=False, stream_unreadable=False,
             report_bytes=None, census_unreadable=False, targets=('a.Foo',), generated=(),
-            only=(), skip=(), log_text=None, record=''):
+            only=(), skip=(), log_text=None, record='', alone=lambda record: record):
         dispositions = self.root / mutation.DISPOSITIONS_FILE
         if head is None:
             dispositions.unlink(missing_ok=True)
@@ -219,6 +245,8 @@ class Lane:
                 (directory / 'report' / mutation.UNINSTRUMENTED_FILE).write_text(record)
             if log_text is not None:
                 log.write_text(log_text)
+            run_alone(directory, mutants if report and report_bytes is None or isinstance(stream, bytes)
+                      else stream, alone)
             if timed_out:
                 raise subprocess.TimeoutExpired(command, timeout)
             return exit_code
@@ -255,7 +283,7 @@ class CompletionEvidenceTest(unittest.TestCase):
 
     FACTS = ('unfinished', 'report_unreadable', 'census_unreadable', 'census_malformed',
              'census_violations', 'missing_artifacts', 'sampled', 'invalid_evidence',
-             'uninstrumented')
+             'uninstrumented', 'unconfirmed')
     JUDGEMENTS = ('acceptance', 'dispositioned_equivalent', 'dispositioned_out_of_lane',
                   'staleness', 'empty_scope', 'rule_1_status')
 
@@ -285,7 +313,7 @@ class CompletionEvidenceTest(unittest.TestCase):
             module['mutants_per_class'] = 1
         elif fact == 'invalid_evidence':
             module['census'] = {'count': 'unknown'}
-        elif fact == 'uninstrumented':
+        elif fact in ('uninstrumented', 'unconfirmed'):
             module['completion_rejections'] = {fact: mutation.COMPLETION_FACTS[fact]}
         manifest.write_text(json.dumps(document))
         loaded, = mutation.load_evidence([report], [census], {('a', 'Foo.java'): {11}})

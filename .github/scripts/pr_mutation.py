@@ -128,6 +128,17 @@ STREAM_FILE = 'mutations-stream.xml'
 REPORT_FILE = 'report/mutations.xml'  # PIT's own report, in a module's output directory
 # The classes PIT could not instrument, as the lane's agent recorded them beside PIT's report.
 UNINSTRUMENTED_FILE = 'uninstrumented.tsv'
+# CONV-208: the kinds of the disposition entries, for the lane's agent, and the second results it
+# writes beside them (LoneConfirmation.FILE).
+ENTRY_KINDS_FILE = 'entries.tsv'
+CONFIRMATIONS_FILE = 'confirmations.xml'
+# The only second results that count, and what a deciding mutant without one is reported as.
+CONFIRMING = ('KILLED', 'SURVIVED')
+NOT_CONFIRMED = 'NOT_CONFIRMED'
+# CONV-209: seconds to wait before a build that a repository refused a download is run again. They
+# add up to 10 minutes.
+DOWNLOAD_PAUSES = (20, 40, 80, 160, 300)
+DOWNLOAD_REFUSAL = re.compile(r'Received status code (?:429|5\d\d) from server')
 DAEMON_JVM_ARGS = '-Xmx2g'
 # CONV-206: the scheduled full-scope report mutates every line of the sources the default branch
 # changed within its window, which is stated in the report rather than fixed by the criterion.
@@ -736,9 +747,9 @@ def tally(elements):
             'detected': sum(element.get('detected') == 'true' for element in elements)}
 
 
-def read_report(path, index, allow_empty=False, unmeasured=()):
+def read_report(path, index, allow_empty=False, unmeasured=(), lone=None):
     return build_report(measured(ET.parse(path).getroot().findall('mutation'), unmeasured), index,
-                        allow_empty)
+                        allow_empty, lone)
 
 
 def measured(mutations, unmeasured):
@@ -746,12 +757,11 @@ def measured(mutations, unmeasured):
     return [element for element in mutations if element.findtext('mutatedClass') not in unmeasured]
 
 
-def read_stream(path, index, unmeasured=()):
-    """The statuses a killed run already recorded: whole records only, torn tail dropped.
+def whole_records(path):
+    """The `mutation` elements a killed run already recorded, one a line, torn tail dropped.
 
-    The STREAM listener writes one `mutation` element per line and flushes each analysed class, so
-    an intact prefix is always parsable. A record the kill truncated is discarded rather than
-    guessed at, and `None` means nothing survived (CONV-202).
+    The lane's agent flushes each record it finished, so an intact prefix is always parsable. A
+    record the kill truncated is discarded rather than guessed at (CONV-202).
     """
     mutations = []
     for record in path.read_bytes().splitlines():
@@ -761,10 +771,15 @@ def read_stream(path, index, unmeasured=()):
             mutations.append(ET.fromstring(record.decode('utf-8')))
         except (UnicodeError, ET.ParseError):
             break  # only the last write can be torn; stop rather than read past it
-    mutations = measured(mutations, unmeasured)
+    return mutations
+
+
+def read_stream(path, index, unmeasured=(), lone=None):
+    """The statuses a killed run already recorded; `None` means nothing survived (CONV-202)."""
+    mutations = measured(whole_records(path), unmeasured)
     if not mutations:
         return None
-    report = build_report(mutations, index)
+    report = build_report(mutations, index, lone=lone)
     report['partial'] = True
     return report
 
@@ -772,9 +787,11 @@ def read_stream(path, index, unmeasured=()):
 NO_MUTANTS = 'PIT produced no mutations; no score is available'
 
 
-def build_report(mutations, index, allow_empty=False):
+def build_report(mutations, index, allow_empty=False, lone=None):
+    """The counts and mutants of PIT's elements; `lone` holds what `confirm_alone` decides by."""
     if not mutations and not allow_empty:
         raise ValueError(NO_MUTANTS)
+    confirmations = confirm_alone(mutations, *lone) if lone is not None else []
     groups = {'changed': [], 'unchanged': []}
     unattributed = 0
     records = []
@@ -799,7 +816,7 @@ def build_report(mutations, index, allow_empty=False):
                                                for element in mutations).items())),
                   survivors=[describe_mutant(element) for element in undetected(mutations)],
                   changed=changed, unchanged=advisory, unattributed=unattributed,
-                  _mutants=records)
+                  confirmations=confirmations, _mutants=records)
     return report
 
 
@@ -1213,6 +1230,73 @@ def mutant_identity(element):
             tuple(indexes), element.findtext('description'))
 
 
+def entry_kinds(root):
+    """The kind of every valid disposition entry, by identity (CONV-208)."""
+    entries, errors = read_dispositions(root)
+    return {} if errors else {identity_of(entry): entry['kind'] for entry in entries}
+
+
+def write_entry_kinds(path, kinds):
+    """What the agent needs to know which results decide: one entry a line, kind first."""
+    path.write_text(''.join('\t'.join((kind, *identity[:4], ' '.join(map(str, identity[4])),
+                                       identity[5])) + '\n' for identity, kind in kinds.items()))
+    return path
+
+
+def read_confirmations(path):
+    """The second results the agent recorded, by identity; a run stopped early holds fewer."""
+    return ({mutant_identity(element): element for element in whole_records(path)}
+            if path.is_file() else {})
+
+
+def decides(status, kind):
+    """Why this first result decides the verdict, or None when it does not (CONV-208)."""
+    if status == 'SURVIVED' and kind is None:
+        return 'survived without an entry'
+    if status == 'KILLED' and kind == 'equivalent':
+        return 'killed in spite of an equivalent entry'
+    return None
+
+
+def take_second(element, alone):
+    """Put the second result in place of the first; whether it is one that counts (CONV-208)."""
+    status = alone.get('status') if alone is not None else None
+    confirmed = status in CONFIRMING
+    element.set('status', status if confirmed else NOT_CONFIRMED)
+    element.set('detected', 'true' if status == 'KILLED' else 'false')
+    for test in element.findall('killingTest'):
+        element.remove(test)
+    if confirmed:
+        element.extend(alone.findall('killingTest'))
+    return confirmed
+
+
+def confirm_alone(mutations, kinds, second):
+    """Put the second result of every deciding mutant in place of its first (CONV-208).
+
+    Returns both results of each. Without a second result that is killed or survived the mutant is
+    `NOT_CONFIRMED`, which is neither detected nor dispositionable.
+    """
+    confirmations = []
+    for element in mutations:
+        identity = mutant_identity(element)
+        first = element.get('status')
+        why = decides(first, kinds.get(identity))
+        if why is None:
+            continue
+        alone = second.get(identity)
+        record = {'mutant': describe_mutant(element).partition(' | ')[2],
+                  'indexes': list(identity[4]), 'why': why,
+                  'first': first, 'first_test': element.findtext('killingTest') or None,
+                  'alone': None, 'alone_test': None}
+        if alone is not None:
+            record.update(alone=alone.get('status', 'UNKNOWN'),
+                          alone_test=alone.findtext('killingTest') or None)
+        record['confirmed'] = take_second(element, alone)
+        confirmations.append(record)
+    return confirmations
+
+
 def mutant_record(element, changed):
     return {'identity': mutant_identity(element), 'status': element.get('status', 'UNKNOWN'),
             'detected': element.get('detected') == 'true', 'line': mutant_line(element),
@@ -1413,6 +1497,9 @@ def apply_dispositions(result, accepted, judged):
                       'needs this code, remove code with no specified behaviour, or associate '
                       'the existing tests that cover it (CONV-202, CONV-204); only a removed '
                       'call that ends the JVM may have a killed-out-of-lane entry instead')
+        elif mutant['status'] == NOT_CONFIRMED:
+            reason = ('its first result decides and there is no second one from a test JVM of its '
+                      'own, so it has no result (CONV-208)')
         elif mutant['status'] != 'SURVIVED':
             reason = f"{mutant['status']} is not a dispositionable status"
         elif matched:
@@ -1468,6 +1555,32 @@ def format_verdict(result):
                          for value in values[:SUMMARY_MUTANT_LIMIT])
             lines.append('')
     return lines
+
+
+def format_result(status, test):
+    return escape(status or 'no result') + (f' by {escape(test)}' if test else '')
+
+
+def format_confirmations(result):
+    """Both results of every mutant whose result decides (CONV-208)."""
+    confirmations = result.get('confirmations')
+    if not confirmations:
+        return []
+    other = sum(value['confirmed'] and value['alone'] != value['first'] for value in confirmations)
+    missing = sum(not value['confirmed'] for value in confirmations)
+    lines = [f'Results that decide, each run once more alone in a fresh test JVM (CONV-208): '
+             f'{len(confirmations)}. Other result alone: {other}. Not confirmed: {missing}. '
+             f'Only the second result counts:', '']
+    # What the summary must not cut off comes first: the unconfirmed, then the changed results.
+    ordered = sorted(confirmations, key=lambda value: (value['confirmed'],
+                                                       value['alone'] == value['first']))
+    lines.extend(f"- {escape(value['mutant'])} | indexes {escape(value['indexes'])} | "
+                 f"first: {format_result(value['first'], value['first_test'])} | "
+                 f"alone: {format_result(value['alone'], value['alone_test'])}"
+                 for value in ordered[:SUMMARY_MUTANT_LIMIT])
+    if len(ordered) > SUMMARY_MUTANT_LIMIT:
+        lines.append('- Remaining entries: see `results.json`.')
+    return lines + ['']
 
 
 def format_report(result):
@@ -1738,7 +1851,11 @@ def format_summary(results, dispositions=None, associations=None, partition=None
             lines.extend(['Changed sources for which no mapped test was selected:', ''])
             lines.extend('- ' + escape(value) for value in result['unmapped'])
             lines.append('')
+        if result.get('downloads_refused'):
+            lines.extend([f"A repository refused a download {result['downloads_refused']} time(s) "
+                          'before PIT started (CONV-209).', ''])
         lines.extend(format_verdict(result))
+        lines.extend(format_confirmations(result))
         lines.extend(format_report(result))
         lines.extend(format_census(result))
         lines.extend(format_generated(result))
@@ -1782,6 +1899,47 @@ def execute(command, root, log, timeout):
                 if pending:
                     time.sleep(.01)
             raise
+
+
+def download_refused(log):
+    """Whether the build failed because a repository refused a download for now (CONV-209).
+
+    Nothing is repeated once PIT has started: what it then reports is a result, not a refusal.
+    """
+    refused = False
+    with log.open(encoding='utf-8', errors='replace') as lines:
+        for line in lines:
+            if ' PIT >> ' in line:
+                return False
+            refused = refused or DOWNLOAD_REFUSAL.search(line) is not None
+    return refused
+
+
+def execute_pit(command, root, log, deadline, seconds, result):
+    """Run the analysis, again after a pause as long as only its downloads are refused (CONV-209).
+
+    Gradle keeps what an attempt has fetched, so the next one asks only for the rest. Everything
+    happens before `deadline`; the log of a refused attempt stays beside that of the last one.
+    """
+    pauses = iter(DOWNLOAD_PAUSES)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired('PIT module execution share', seconds)
+        code = execute(command, root, log, remaining)
+        if code == 0:
+            return
+        failure = f'PIT exited {code}; see {log.parent.name}/{log.name}'
+        if not log.exists() or not download_refused(log):
+            raise ValueError(failure)
+        refused = result['downloads_refused'] = result.get('downloads_refused', 0) + 1
+        pause = next(pauses, None)
+        if pause is None or pause >= deadline - time.monotonic():
+            raise ValueError(f'{failure}. A repository refused a download {refused} time(s), '
+                             'so PIT never started')
+        log.replace(log.with_name(f'{log.stem}-refused-{refused}{log.suffix}'))
+        print(f'A repository refused a download; next attempt in {pause} s', flush=True)
+        time.sleep(pause)
 
 
 def write_changed_lines(path, index):
@@ -1839,6 +1997,8 @@ def prepare_analysis(root, directory, module, sources, result, associations=None
         # module without Kotlin sources records nothing. A focused rerun and the scheduled report
         # (CONV-206) ask for every mutant, so they run without the filter.
         command.append(f'-PprMutationGeneratedCensusFile={directory / GENERATED_CENSUS_FILE}')
+        command.append(f'-PprMutationEntriesFile='
+                       f'{write_entry_kinds(directory / ENTRY_KINDS_FILE, entry_kinds(root))}')
     return command
 
 
@@ -2053,12 +2213,13 @@ def refuse_uninstrumented(result, unmeasured, restrict):
     result.setdefault('completion_rejections', {})['uninstrumented'] = COMPLETION_FACTS['uninstrumented']
 
 
-def attach_report(result, report, index, stream=None, unmeasured=()):
+def attach_report(result, report, index, stream=None, unmeasured=(), lone=None):
     empty_report = False
     try:
         empty_report = not report.exists() or report.stat().st_size == 0
         if not empty_report:
-            parsed = read_report(report, index, allow_empty=True, unmeasured=unmeasured)
+            parsed = read_report(report, index, allow_empty=True, unmeasured=unmeasured,
+                                 lone=lone)
             empty_report = parsed['total'] == 0 and not unmeasured
             if not empty_report:
                 result['_report_valid'] = True
@@ -2072,7 +2233,7 @@ def attach_report(result, report, index, stream=None, unmeasured=()):
     # run with a malformed report is incomplete, as it always was.
     if result['state'] != 'complete' and stream is not None and stream.exists():
         try:
-            recovered = read_stream(stream, index, unmeasured)
+            recovered = read_stream(stream, index, unmeasured, lone)
         except (OSError, ValueError) as stream_error:
             result['stream_error'] = str(stream_error)
     if recovered:
@@ -2097,22 +2258,18 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
     uninstrumented = directory / 'report' / UNINSTRUMENTED_FILE
     census = directory / CENSUS_FILE
     generated = directory / GENERATED_CENSUS_FILE
+    confirmations = directory / CONFIRMATIONS_FILE
     index, executed = {}, False
     try:
         # Never attach cached/rerun output to a new selection, even when mapping fails.
-        for stale in (report, stream, census, generated, uninstrumented):
+        for stale in (report, stream, census, generated, uninstrumented, confirmations):
             if stale.exists():
                 stale.unlink()
         index = changed_line_index(root / 'bundles' / DIRECTORIES[module], lines)
         result['changed_line_count'] = sum(len(numbers) for numbers in index.values())
         command = prepare_analysis(root, directory, module, sources, result, associations, index,
                                    restrict, target_sources=list(lines) if restrict else None)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired('PIT module execution share', seconds)
-        code = execute(command, root, directory / 'pitest.log', remaining)
-        if code != 0:
-            raise ValueError(f'PIT exited {code}; see {module}/pitest.log')
+        execute_pit(command, root, directory / 'pitest.log', deadline, seconds, result)
         result['state'] = 'complete'
         executed = True
     except subprocess.TimeoutExpired:
@@ -2145,6 +2302,15 @@ def pit_completed_without_mutants(log):
     return statistics == [0] or not statistics and prescan and skipped
 
 
+def refuse_unconfirmed(result):
+    """A deciding mutant without a second result leaves its module in error (CONV-208)."""
+    missing = [f"{value['mutant']} ({value['alone'] or 'no second result'})"
+               for value in result.get('confirmations', ()) if not value['confirmed']]
+    if missing:
+        result.setdefault('completion_rejections', {})['unconfirmed'] = (
+            COMPLETION_FACTS['unconfirmed'] + ': ' + '; '.join(missing))
+
+
 def attach_statuses(result, directory, index, restrict, module_root):
     """Read the statuses of the classes PIT instrumented; true when an intact report holds no mutant.
 
@@ -2167,7 +2333,11 @@ def attach_statuses(result, directory, index, restrict, module_root):
         current.update(unmeasured)
         unmeasured = current
         empty_report = attach_report(result, directory / REPORT_FILE, index,
-                                     directory / 'report' / STREAM_FILE, unmeasured)
+                                     directory / 'report' / STREAM_FILE, unmeasured,
+                                     (entry_kinds(module_root.parents[1]),
+                                      read_confirmations(directory / CONFIRMATIONS_FILE))
+                                     if restrict else None)
+        refuse_unconfirmed(result)
     if unmeasured:
         refuse_uninstrumented(result, unmeasured, restrict)
     return empty_report
@@ -2526,7 +2696,7 @@ def run_part(root, output, seconds, blocking, part, only=(), skip=()):
 
 ANALYSIS_FIELDS = ('state', 'error', 'executed', 'targets', 'tests', 'unmapped', 'resolution',
                    'mutants_per_class', 'restricted', 'excluded_tags', 'services',
-                   'uninstrumented', 'completion_rejections')
+                   'uninstrumented', 'completion_rejections', 'downloads_refused')
 
 
 def read_part(root, directory, expected, part, selected, scopes):
@@ -2742,6 +2912,7 @@ COMPLETION_FACTS = {
     'sampled': 'a per-class mutant limit was applied',
     'invalid_evidence': 'recorded evidence failed validation',
     'uninstrumented': 'PIT could not instrument a class with changed lines',
+    'unconfirmed': 'a result that decides has no second one from a test JVM of its own',
 }
 COMPLETION_JUDGEMENTS = (
     'acceptance', 'dispositioned_equivalent', 'dispositioned_out_of_lane',
@@ -2889,7 +3060,13 @@ def load_evidence(reports, censuses, index, sampled=False):
                         elements = []
                     else:
                         elements = measured(elements, failures)
+                    # The results the lane counted are the second ones, where it has them (CONV-208).
+                    second = (read_confirmations(directory / CONFIRMATIONS_FILE)
+                              if directory is not None else {})
                     for element in elements:
+                        alone = second.get(mutant_identity(element))
+                        if alone is not None:
+                            take_second(element, alone)
                         changed, _ = classify_mutant(element, index)
                         evidence.records.append(mutant_record(element, changed == 'changed'))
                     expected = evidence.metadata.get('total')

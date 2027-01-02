@@ -17,7 +17,7 @@ from unittest.mock import patch
 from hypothesis import given, settings, strategies as st
 
 from test_pr_mutation_dispositions import (METHODS, SOURCE, census_record, class_file, entry,
-                                           mutant, mutation)
+                                           mutant, mutation, run_alone)
 
 settings.register_profile('parts', max_examples=60, deadline=None, derandomize=True)
 settings.load_profile('parts')
@@ -264,6 +264,7 @@ class Checkout:
         self.target_files = []
         self.empty_log = '>> Generated 0 mutations Killed 0 (100%)\n'
         self.record_of = {}
+        self.alone = lambda record: record
         self.evidence = root / 'evidence'
 
     def commit(self):
@@ -298,6 +299,7 @@ class Checkout:
         (report.parent / mutation.UNINSTRUMENTED_FILE).write_text(''.join(
             text for name, text in self.record_of.items() if name in self.target_files[-1]))
         (path.parent / mutation.CENSUS_FILE).write_text(''.join(line + '\n' for line in removed))
+        run_alone(path.parent, reported, self.alone)
         return int(len(self.commands) in self.failing_parts)
 
     def select(self, output, changed, head=None, base=None):
@@ -341,8 +343,8 @@ class Checkout:
                 shutil.copytree(output, self.evidence / f'pr-mutation-part-{number}')
         return count
 
-    def judge(self, changed, **dispositions):
-        output = self.root / 'judge/pr-mutation'
+    def judge(self, changed, job='judge', **dispositions):
+        output = self.root / job / 'pr-mutation'
         self.select(output, changed, **dispositions)
         with self.tools():
             return self.outcome(mutation.judge(self.root, output, self.evidence, True), output)

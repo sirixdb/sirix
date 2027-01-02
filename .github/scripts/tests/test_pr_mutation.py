@@ -17,6 +17,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from test_pr_mutation_dispositions import run_alone
+
 SCRIPT = Path(__file__).resolve().parents[1] / 'pr_mutation.py'
 SPEC = importlib.util.spec_from_file_location('pr_mutation', SCRIPT)
 mutation = importlib.util.module_from_spec(SPEC)
@@ -2113,6 +2115,7 @@ class ChangedLineVerdictTest(unittest.TestCase):
                 report = output / 'sirix-core/report/mutations.xml'
                 report.parent.mkdir(parents=True, exist_ok=True)
                 report.write_text('<mutations>' + ''.join(mutants) + '</mutations>')
+                run_alone(output / 'sirix-core', mutants)
                 return 0
 
             with patch.object(mutation, 'resolve_targets', return_value=(['a.Foo'], [])), \
