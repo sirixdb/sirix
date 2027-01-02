@@ -171,11 +171,11 @@ It is packed again when its least gap is gone or its width is more than one bit 
 
 | One key, mean over whole cycles of 16 | Instructions | Allocated | Cache misses |
 |---|---:|---:|---:|
-| add to 1,000, gaps 1 to 15 | 12,227 → 11,404 | 1,397 → 511 | 80 → 22.7 |
-| add to 1,000, gaps to 1,000 | 32,647 → 27,880 | 2,462 → 781 | 118 → 85.6 |
+| add to 1,000, gaps 1 to 15 | 12,227 → 11,282 | 1,397 → 489 | 79.9 → 22.0 |
+| add to 1,000, gaps to 1,000 | 32,647 → 27,912 | 2,462 → 781 | 118 → 83.8 |
 | add to 100,000, gaps 1 to 15 | 34,809 → 30,417 | 5,203 → 834 | 383 → 246 |
-| remove from 1,000, gaps 1 to 15 | 11,577 → 11,065 | 1,048 → 511 | 72 → 22.1 |
-| remove from 1,000, gaps to 1,000 | 33,542 → 28,814 | 2,435 → 768 | 131 → 95.7 |
+| remove from 1,000, gaps 1 to 15 | 11,577 → 10,992 | 1,048 → 488 | 72.1 → 21.7 |
+| remove from 1,000, gaps to 1,000 | 33,542 → 28,866 | 2,435 → 768 | 131 → 102 |
 | remove from 100,000, gaps 1 to 15 | 40,707 → 36,092 | 5,524 → 903 | 446 → 300 |
 
 What is allocated belongs to the pages that the writer changes; the change of the list itself allocates nothing. The rows for 100,000 are counted after 430,000 changes.
@@ -233,15 +233,15 @@ A first commit can also look dearer than it is where the same process has built 
 
 | A commit that changes 100 lists | Instructions | Allocated | Bytes written | Cache misses |
 |---|---:|---:|---:|---:|
-| add to 1,000, gaps 1 to 15 | 14.71 M → 12.83 M | 1,224,522 → 450,007 | 17,823 → 8,246 | 171,816 → 128,625 |
-| add to 1,000, gaps to 1,000 | 39.37 M → 37.79 M | 1,211,398 → 1,021,304 | 37,150 → 34,413 | 253,867 → 232,039 |
-| add to 650, gaps to 1,000 | 25.77 M → 24.58 M | 914,287 → 724,101 | 23,051 → 22,279 | 147,119 → 133,986 |
-| remove from 1,000, gaps 1 to 15 | 22.06 M → 19.95 M | 941,175 → 449,890 | 17,649 → 8,227 | 256,756 → 221,620 |
-| remove from 1,000, gaps to 1,000 | 34.15 M → 34.25 M | 1,204,005 → 1,019,093 | 37,169 → 34,391 | 175,430 → 180,177 |
-| remove from 650, gaps to 1,000 | 28.45 M → 26.64 M | 910,247 → 723,165 | 23,102 → 22,302 | 190,439 → 168,424 |
+| add to 1,000, gaps 1 to 15 | 14.71 M → 12.89 M | 1,224,522 → 449,996 | 17,823 → 8,246 | 171,816 → 128,446 |
+| add to 1,000, gaps to 1,000 | 39.37 M → 37.81 M | 1,211,398 → 1,019,114 | 37,150 → 34,413 | 253,867 → 232,160 |
+| add to 650, gaps to 1,000 | 25.77 M → 24.51 M | 914,287 → 721,769 | 23,051 → 22,279 | 147,119 → 132,865 |
+| remove from 1,000, gaps 1 to 15 | 22.06 M → 18.91 M | 941,175 → 449,800 | 17,649 → 8,227 | 256,756 → 207,772 |
+| remove from 1,000, gaps to 1,000 | 29.33 M → 28.83 M | 1,205,028 → 1,016,843 | 37,226 → 34,496 | 104,596 → 100,563 |
+| remove from 650, gaps to 1,000 | 28.45 M → 26.98 M | 910,247 → 720,849 | 23,102 → 22,302 | 190,439 → 173,247 |
 
 The mean of 288 commits after 240 others, each with one key for every list; the keys come back in turn, so that the lists keep their length. Two runs of the same case differ by up to
-2 %, because the compiler does not inline the same calls each time. So the row with 0.3 % more instructions is no more than equal.
+6 %, because the compiler does not inline the same calls each time. Removing from 1,000 with gaps to 1,000 had been reported with 0.3 % more instructions and 2.7 % more cache misses for that reason; counted again it has 4 % and 9 % fewer. Its row is counted after 960 commits, where both sides have settled.
 
 Writing the keys of 20, 200 and 2,000 live names takes 2,638, 36,568 and 603,890 instructions instead of 8,733, 103,463 and 1,338,385, and 200, 1,640 and 16,072
 bytes instead of 1,976, 16,400 and 165,416.
