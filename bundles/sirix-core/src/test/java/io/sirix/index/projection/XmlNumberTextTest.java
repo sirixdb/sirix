@@ -17,7 +17,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** TXN-916, items 4 and 5: which texts are numbers, their value, and whether the value gives back the text. */
+/**
+ * TXN-916, items 4 and 5: which texts are numbers, their value, and whether the value gives back
+ * the text.
+ */
 @Verifies("TXN-916")
 final class XmlNumberTextTest {
 
@@ -33,9 +36,9 @@ final class XmlNumberTextTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"0", "1", "-1", "+1", "007", "1.50", "1.", ".5", "-.5", " 3 ", "\n4\t\r", "1e2", "1E-2",
-      "1e+2", "-0", "0.0", "0e5", "123456789012345", "1234567890123456", "9007199254740993", "0.000001",
-      "1e22", "1e23", "1e-22", "1e-23", "4.9e-324", "1e-400", "1.7976931348623157e308", "0.1", "19.90",
-      "000000000000000000001", "0.00000000000000000000000000012"})
+      "1e+2", "-0", "0.0", "0e5", "123456789012345", "1234567890123456", "9007199254740993", "0.000001", "1e22", "1e23",
+      "1e-22", "1e-23", "4.9e-324", "1e-400", "1.7976931348623157e308", "0.1", "19.90", "000000000000000000001",
+      "0.00000000000000000000000000012"})
   void valueAndPlainForm(final String text) {
     check(text);
   }
@@ -78,8 +81,8 @@ final class XmlNumberTextTest {
     assertTrue(reader.read(utf8, utf8.length - 2), text);
     final double expected = Double.parseDouble(text.strip());
     assertEquals(expected, reader.value(), text);
-    assertEquals(expected == 0 && text.contains("-") && !text.contains("e"), reader.isNegativeZero() && !text.contains("e"),
-        text);
+    assertEquals(expected == 0 && text.contains("-") && !text.contains("e"),
+        reader.isNegativeZero() && !text.contains("e"), text);
     assertEquals(XmlProjectionOracle.number(Type.LON, text) != null, reader.isExactInteger(), text);
     assertEquals(XmlProjectionOracle.plain(Type.DBL, text), reader.isPlainDouble(), text);
     assertEquals(XmlProjectionOracle.plain(Type.LON, text), reader.isPlainInteger(), text);

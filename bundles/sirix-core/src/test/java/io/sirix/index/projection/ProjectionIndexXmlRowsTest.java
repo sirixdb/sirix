@@ -37,8 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * One small document and edit per statement of {@code docs/PROJECTION_INDEX_XML.md}. Every case is
- * run with the index created after the load and with the index armed before it, and each revision is
- * compared with {@link XmlProjectionOracle}.
+ * run with the index created after the load and with the index armed before it, and each revision
+ * is compared with {@link XmlProjectionOracle}.
  */
 @Verifies("TXN-916")
 final class ProjectionIndexXmlRowsTest {
@@ -49,59 +49,178 @@ final class ProjectionIndexXmlRowsTest {
   private File directory;
 
   enum Case {
-    SET_TEXT(RECORDS, "/rs/r", trx -> text(trx, "7").setValue("8")),
-    SET_ATTRIBUTE(RECORDS, "/rs/r", trx -> attribute(trx, "1").setValue("5")),
-    INSERT_ATTRIBUTE("<rs><r/></rs>", "/rs/r", trx -> element(trx, "r", 0).insertAttribute(new QNm("id"), "4")),
-    REMOVE_ATTRIBUTE(RECORDS, "/rs/r", trx -> attribute(trx, "1").remove()),
-    INSERT_RECORD(RECORDS, "/rs/r", trx -> element(trx, "r", 0).insertElementAsLeftSibling(new QNm("r"))),
-    INSERT_FIELD("<rs><r/></rs>", "/rs/r",
-        trx -> element(trx, "r", 0).insertElementAsFirstChild(new QNm("s")).insertTextAsFirstChild("3")),
-    REMOVE_RECORD(RECORDS, "/rs/r", trx -> element(trx, "r", 0).remove()),
-    REMOVE_FIELD(RECORDS, "/rs/r", trx -> element(trx, "s", 0).remove()),
-    REMOVE_LAST_RECORD("<rs><r id='1'/></rs>", "/rs/r", trx -> element(trx, "r", 0).remove()),
-    MOVE_RECORD(RECORDS, "/rs/r", trx -> {
-      final long first = element(trx, "r", 0).getNodeKey();
-      element(trx, "r", 1).moveSubtreeToRightSibling(first);
-    }),
-    MOVE_FIELD_TO_OTHER_RECORD(RECORDS, "/rs/r", trx -> {
-      final long field = element(trx, "s", 0).getNodeKey();
-      element(trx, "r", 1).moveSubtreeToFirstChild(field);
-    }),
-    MOVE_RECORD_OUT("<rs><r id='1'/><x/></rs>", "/rs/r", trx -> {
-      final long record = element(trx, "r", 0).getNodeKey();
-      element(trx, "x", 0).moveSubtreeToFirstChild(record);
-    }),
-    MOVE_RECORD_IN("<rs><r id='1'/><x><r id='2'/></x></rs>", "/rs/r", trx -> {
-      final long record = element(trx, "r", 1).getNodeKey();
-      element(trx, "r", 0).moveSubtreeToRightSibling(record);
-    }),
-    RENAME_FIELD("<rs><r><x>4</x></r></rs>", "/rs/r", trx -> element(trx, "x", 0).setName(new QNm("s"))),
-    RENAME_ATTRIBUTE("<rs><r x='4'/></rs>", "/rs/r", trx -> attribute(trx, "4").setName(new QNm("id"))),
-    RENAME_TO_RECORD("<rs><r id='1'/><x id='2'/></rs>", "/rs/r", trx -> element(trx, "x", 0).setName(new QNm("r"))),
-    RENAME_FROM_RECORD(RECORDS, "/rs/r", trx -> element(trx, "r", 0).setName(new QNm("x"))),
-    RENAME_ONLY_RECORD("<rs><r id='1'/></rs>", "/rs/r", trx -> element(trx, "r", 0).setName(new QNm("x"))),
-    RENAME_ANCESTOR(RECORDS, "/rs/r", trx -> element(trx, "rs", 0).setName(new QNm("x"))),
-    REPLACE_SUBTREE(RECORDS, "/rs/r",
-        trx -> element(trx, "r", 0).replaceNode(XmlShredder.createStringReader("<r id='9'><s>1</s></r>"))),
-    TEXTS_THAT_MERGE("<rs><r><s>1<x/>2</s></r></rs>", "/rs/r", trx -> element(trx, "x", 0).remove()),
-    CHILD_IN_FIELD(RECORDS, "/rs/r", trx -> element(trx, "s", 0).insertElementAsFirstChild(new QNm("x"))),
-    COMMENT_IN_FIELD(RECORDS, "/rs/r", trx -> element(trx, "s", 0).insertCommentAsFirstChild("c")),
-    REPEATED_FIELD("<rs><r><s>1</s><s>2</s></r></rs>", "/rs/r", trx -> element(trx, "s", 0).remove()),
-    FIELD_WITH_CHILDREN("<rs><r><s>1<x/></s></r></rs>", "/rs/r", trx -> {}),
-    EMPTY_FIELD("<rs><r id=''><n/><s/></r></rs>", "/rs/r", trx -> {}),
-    SPACE_AROUND_NUMBER("<rs><r id=' 3 '><s>\n4\n</s></r></rs>", "/rs/r", trx -> {}),
-    NOT_A_NUMBER("<rs><r id='x'><s>1d</s><d><e>0x1p3</e></d></r></rs>", "/rs/r", trx -> {}),
-    NEGATIVE_ZERO("<rs><r id='-0'/></rs>", "/rs/r", trx -> {}),
-    BEYOND_DOUBLE("<rs><r id='9007199254740993'/></rs>", "/rs/r", trx -> {}),
-    DATE_IN_ANOTHER_FORM("<rs><r id='1'><t>2026-01-02T03:04:05</t></r></rs>", "/rs/r",
-        trx -> text(trx, "2026-01-02T03:04:05").setValue("2 January")),
-    NO_RECORD_YET("<rs/>", "/rs/r", trx -> element(trx, "rs", 0).insertElementAsFirstChild(new QNm("r"))),
-    NESTED_RECORDS("<rs><r id='1'><s>1</s><r id='2'><s>2</s></r></r><r id='3'/></rs>", "//r",
-        trx -> text(trx, "2").setValue("5")),
-    NEST_A_RECORD("<rs><r id='1'/><r id='2'/></rs>", "//r", trx -> {
-      final long record = element(trx, "r", 1).getNodeKey();
-      element(trx, "r", 0).moveSubtreeToFirstChild(record);
-    });
+    SET_TEXT(RECORDS, "/rs/r", trx -> text(trx, "7").setValue("8")), SET_ATTRIBUTE(RECORDS, "/rs/r",
+        trx -> attribute(trx, "1").setValue("5")), INSERT_ATTRIBUTE("<rs><r/></rs>", "/rs/r",
+            trx -> element(trx, "r", 0).insertAttribute(new QNm("id"), "4")), REMOVE_ATTRIBUTE(RECORDS, "/rs/r",
+                trx -> attribute(trx, "1").remove()), INSERT_RECORD(RECORDS, "/rs/r",
+                    trx -> element(trx, "r", 0).insertElementAsLeftSibling(new QNm("r"))), INSERT_FIELD("<rs><r/></rs>",
+                        "/rs/r",
+                        trx -> element(trx, "r", 0).insertElementAsFirstChild(new QNm("s"))
+                                                   .insertTextAsFirstChild("3")), REMOVE_RECORD(RECORDS, "/rs/r",
+                                                       trx -> element(trx, "r", 0).remove()), REMOVE_FIELD(RECORDS,
+                                                           "/rs/r",
+                                                           trx -> element(trx, "s", 0).remove()), REMOVE_LAST_RECORD(
+                                                               "<rs><r id='1'/></rs>", "/rs/r",
+                                                               trx -> element(trx, "r", 0).remove()), MOVE_RECORD(
+                                                                   RECORDS, "/rs/r", trx -> {
+                                                                     final long first =
+                                                                         element(trx, "r", 0).getNodeKey();
+                                                                     element(trx, "r", 1).moveSubtreeToRightSibling(
+                                                                         first);
+                                                                   }), MOVE_FIELD_TO_OTHER_RECORD(RECORDS, "/rs/r",
+                                                                       trx -> {
+                                                                         final long field =
+                                                                             element(trx, "s", 0).getNodeKey();
+                                                                         element(trx, "r", 1).moveSubtreeToFirstChild(
+                                                                             field);
+                                                                       }), MOVE_RECORD_OUT("<rs><r id='1'/><x/></rs>",
+                                                                           "/rs/r", trx -> {
+                                                                             final long record =
+                                                                                 element(trx, "r", 0).getNodeKey();
+                                                                             element(trx, "x",
+                                                                                 0).moveSubtreeToFirstChild(record);
+                                                                           }), MOVE_RECORD_IN(
+                                                                               "<rs><r id='1'/><x><r id='2'/></x></rs>",
+                                                                               "/rs/r", trx -> {
+                                                                                 final long record =
+                                                                                     element(trx, "r", 1).getNodeKey();
+                                                                                 element(trx, "r",
+                                                                                     0).moveSubtreeToRightSibling(
+                                                                                         record);
+                                                                               }), RENAME_FIELD(
+                                                                                   "<rs><r><x>4</x></r></rs>", "/rs/r",
+                                                                                   trx -> element(trx, "x", 0).setName(
+                                                                                       new QNm("s"))), RENAME_ATTRIBUTE(
+                                                                                           "<rs><r x='4'/></rs>",
+                                                                                           "/rs/r",
+                                                                                           trx -> attribute(trx,
+                                                                                               "4").setName(
+                                                                                                   new QNm(
+                                                                                                       "id"))), RENAME_TO_RECORD(
+                                                                                                           "<rs><r id='1'/><x id='2'/></rs>",
+                                                                                                           "/rs/r",
+                                                                                                           trx -> element(
+                                                                                                               trx, "x",
+                                                                                                               0).setName(
+                                                                                                                   new QNm(
+                                                                                                                       "r"))), RENAME_FROM_RECORD(
+                                                                                                                           RECORDS,
+                                                                                                                           "/rs/r",
+                                                                                                                           trx -> element(
+                                                                                                                               trx,
+                                                                                                                               "r",
+                                                                                                                               0).setName(
+                                                                                                                                   new QNm(
+                                                                                                                                       "x"))), RENAME_ONLY_RECORD(
+                                                                                                                                           "<rs><r id='1'/></rs>",
+                                                                                                                                           "/rs/r",
+                                                                                                                                           trx -> element(
+                                                                                                                                               trx,
+                                                                                                                                               "r",
+                                                                                                                                               0).setName(
+                                                                                                                                                   new QNm(
+                                                                                                                                                       "x"))), RENAME_ANCESTOR(
+                                                                                                                                                           RECORDS,
+                                                                                                                                                           "/rs/r",
+                                                                                                                                                           trx -> element(
+                                                                                                                                                               trx,
+                                                                                                                                                               "rs",
+                                                                                                                                                               0).setName(
+                                                                                                                                                                   new QNm(
+                                                                                                                                                                       "x"))), REPLACE_SUBTREE(
+                                                                                                                                                                           RECORDS,
+                                                                                                                                                                           "/rs/r",
+                                                                                                                                                                           trx -> element(
+                                                                                                                                                                               trx,
+                                                                                                                                                                               "r",
+                                                                                                                                                                               0).replaceNode(
+                                                                                                                                                                                   XmlShredder.createStringReader(
+                                                                                                                                                                                       "<r id='9'><s>1</s></r>"))), TEXTS_THAT_MERGE(
+                                                                                                                                                                                           "<rs><r><s>1<x/>2</s></r></rs>",
+                                                                                                                                                                                           "/rs/r",
+                                                                                                                                                                                           trx -> element(
+                                                                                                                                                                                               trx,
+                                                                                                                                                                                               "x",
+                                                                                                                                                                                               0).remove()), CHILD_IN_FIELD(
+                                                                                                                                                                                                   RECORDS,
+                                                                                                                                                                                                   "/rs/r",
+                                                                                                                                                                                                   trx -> element(
+                                                                                                                                                                                                       trx,
+                                                                                                                                                                                                       "s",
+                                                                                                                                                                                                       0).insertElementAsFirstChild(
+                                                                                                                                                                                                           new QNm(
+                                                                                                                                                                                                               "x"))), COMMENT_IN_FIELD(
+                                                                                                                                                                                                                   RECORDS,
+                                                                                                                                                                                                                   "/rs/r",
+                                                                                                                                                                                                                   trx -> element(
+                                                                                                                                                                                                                       trx,
+                                                                                                                                                                                                                       "s",
+                                                                                                                                                                                                                       0).insertCommentAsFirstChild(
+                                                                                                                                                                                                                           "c")), REPEATED_FIELD(
+                                                                                                                                                                                                                               "<rs><r><s>1</s><s>2</s></r></rs>",
+                                                                                                                                                                                                                               "/rs/r",
+                                                                                                                                                                                                                               trx -> element(
+                                                                                                                                                                                                                                   trx,
+                                                                                                                                                                                                                                   "s",
+                                                                                                                                                                                                                                   0).remove()), FIELD_WITH_CHILDREN(
+                                                                                                                                                                                                                                       "<rs><r><s>1<x/></s></r></rs>",
+                                                                                                                                                                                                                                       "/rs/r",
+                                                                                                                                                                                                                                       trx -> {
+                                                                                                                                                                                                                                       }), EMPTY_FIELD(
+                                                                                                                                                                                                                                           "<rs><r id=''><n/><s/></r></rs>",
+                                                                                                                                                                                                                                           "/rs/r",
+                                                                                                                                                                                                                                           trx -> {
+                                                                                                                                                                                                                                           }), SPACE_AROUND_NUMBER(
+                                                                                                                                                                                                                                               "<rs><r id=' 3 '><s>\n4\n</s></r></rs>",
+                                                                                                                                                                                                                                               "/rs/r",
+                                                                                                                                                                                                                                               trx -> {
+                                                                                                                                                                                                                                               }), NOT_A_NUMBER(
+                                                                                                                                                                                                                                                   "<rs><r id='x'><s>1d</s><d><e>0x1p3</e></d></r></rs>",
+                                                                                                                                                                                                                                                   "/rs/r",
+                                                                                                                                                                                                                                                   trx -> {
+                                                                                                                                                                                                                                                   }), NEGATIVE_ZERO(
+                                                                                                                                                                                                                                                       "<rs><r id='-0'/></rs>",
+                                                                                                                                                                                                                                                       "/rs/r",
+                                                                                                                                                                                                                                                       trx -> {
+                                                                                                                                                                                                                                                       }), BEYOND_DOUBLE(
+                                                                                                                                                                                                                                                           "<rs><r id='9007199254740993'/></rs>",
+                                                                                                                                                                                                                                                           "/rs/r",
+                                                                                                                                                                                                                                                           trx -> {
+                                                                                                                                                                                                                                                           }), DATE_IN_ANOTHER_FORM(
+                                                                                                                                                                                                                                                               "<rs><r id='1'><t>2026-01-02T03:04:05</t></r></rs>",
+                                                                                                                                                                                                                                                               "/rs/r",
+                                                                                                                                                                                                                                                               trx -> text(
+                                                                                                                                                                                                                                                                   trx,
+                                                                                                                                                                                                                                                                   "2026-01-02T03:04:05").setValue(
+                                                                                                                                                                                                                                                                       "2 January")), NO_RECORD_YET(
+                                                                                                                                                                                                                                                                           "<rs/>",
+                                                                                                                                                                                                                                                                           "/rs/r",
+                                                                                                                                                                                                                                                                           trx -> element(
+                                                                                                                                                                                                                                                                               trx,
+                                                                                                                                                                                                                                                                               "rs",
+                                                                                                                                                                                                                                                                               0).insertElementAsFirstChild(
+                                                                                                                                                                                                                                                                                   new QNm(
+                                                                                                                                                                                                                                                                                       "r"))), NESTED_RECORDS(
+                                                                                                                                                                                                                                                                                           "<rs><r id='1'><s>1</s><r id='2'><s>2</s></r></r><r id='3'/></rs>",
+                                                                                                                                                                                                                                                                                           "//r",
+                                                                                                                                                                                                                                                                                           trx -> text(
+                                                                                                                                                                                                                                                                                               trx,
+                                                                                                                                                                                                                                                                                               "2").setValue(
+                                                                                                                                                                                                                                                                                                   "5")), NEST_A_RECORD(
+                                                                                                                                                                                                                                                                                                       "<rs><r id='1'/><r id='2'/></rs>",
+                                                                                                                                                                                                                                                                                                       "//r",
+                                                                                                                                                                                                                                                                                                       trx -> {
+                                                                                                                                                                                                                                                                                                         final long record =
+                                                                                                                                                                                                                                                                                                             element(
+                                                                                                                                                                                                                                                                                                                 trx,
+                                                                                                                                                                                                                                                                                                                 "r",
+                                                                                                                                                                                                                                                                                                                 1).getNodeKey();
+                                                                                                                                                                                                                                                                                                         element(
+                                                                                                                                                                                                                                                                                                             trx,
+                                                                                                                                                                                                                                                                                                             "r",
+                                                                                                                                                                                                                                                                                                             0).moveSubtreeToFirstChild(
+                                                                                                                                                                                                                                                                                                                 record);
+                                                                                                                                                                                                                                                                                                       });
 
     private final String document;
     private final String recordPath;
@@ -168,7 +287,10 @@ final class ProjectionIndexXmlRowsTest {
     }
   }
 
-  /** The URI and the local name decide, the prefix does not, and a path without a prefix has no namespace. */
+  /**
+   * The URI and the local name decide, the prefix does not, and a path without a prefix has no
+   * namespace.
+   */
   @Test
   void namespacesAreComparedByUri() {
     final Path<QNm> qualified = new Path<QNm>().child(new QNm("rs")).child(new QNm("u", "p", "r"));
@@ -178,14 +300,14 @@ final class ProjectionIndexXmlRowsTest {
     final IndexDef withoutNamespace = IndexDefs.createProjectionIdxDef(path("/rs/r"), List.of(path("/rs/r/n")),
         List.of(Type.STR), 1, IndexDef.DbType.XML);
     try (final var database = open(); final var session = database.beginResourceSession("r")) {
-      load(session, "<rs><q:r xmlns:q='u' id='1'><q:n>a</q:n><n>b</n></q:r><r><n>c</n></r><r xmlns='u'><n>d</n></r></rs>",
-          false, Set.of(inNamespace, withoutNamespace));
+      load(session,
+          "<rs><q:r xmlns:q='u' id='1'><q:n>a</q:n><n>b</n></q:r><r><n>c</n></r><r xmlns='u'><n>d</n></r></rs>", false,
+          Set.of(inNamespace, withoutNamespace));
       XmlProjectionOracle.assertIndex(session, 1, inNamespace, "in the namespace");
       XmlProjectionOracle.assertIndex(session, 1, withoutNamespace, "without a namespace");
       try (final var trx = session.beginNodeReadOnlyTrx()) {
-        assertEquals(List.of("a", "d"), XmlProjectionOracle.rows(trx, inNamespace).stream().map(row -> row.cells()
-                                                                                                         .get(0)
-                                                                                                         .text()).toList());
+        assertEquals(List.of("a", "d"),
+            XmlProjectionOracle.rows(trx, inNamespace).stream().map(row -> row.cells().get(0).text()).toList());
         assertEquals(1, XmlProjectionOracle.rows(trx, withoutNamespace).size());
       }
     }
@@ -266,7 +388,7 @@ final class ProjectionIndexXmlRowsTest {
         controller.createProjectionIndexesAtLoadStart(definitions, trx, -1);
       }
       new XmlShredder.Builder(trx, XmlShredder.createStringReader(document), InsertPosition.AS_FIRST_CHILD).build()
-                                                                                                          .call();
+                                                                                                           .call();
       if (!armed) {
         controller.createIndexes(definitions, trx);
       }
@@ -275,9 +397,8 @@ final class ProjectionIndexXmlRowsTest {
   }
 
   private static IndexDef definition(final String record, final int id) {
-    return IndexDefs.createProjectionIdxDef(path(record),
-        List.of(path(record + "/@id"), path(record + "/n"), path(record + "/s"), path(record + "/d/e"),
-            path(record + "/t")),
+    return IndexDefs.createProjectionIdxDef(path(record), List.of(path(record + "/@id"), path(record + "/n"),
+        path(record + "/s"), path(record + "/d/e"), path(record + "/t")),
         List.of(Type.LON, Type.STR, Type.LON, Type.DBL, Type.DATI), id, IndexDef.DbType.XML);
   }
 

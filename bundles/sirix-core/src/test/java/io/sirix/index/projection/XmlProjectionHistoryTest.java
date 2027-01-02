@@ -30,9 +30,9 @@ import java.util.Random;
 import java.util.Set;
 
 /**
- * Random histories of XML edits. After each commit the rows of every index are compared with the rows
- * that {@link XmlProjectionOracle} computes from the document, and with those of an index built fresh at
- * that revision; at the end all older revisions are compared again.
+ * Random histories of XML edits. After each commit the rows of every index are compared with the
+ * rows that {@link XmlProjectionOracle} computes from the document, and with those of an index
+ * built fresh at that revision; at the end all older revisions are compared again.
  */
 @Verifies("TXN-916")
 @Verifies("FMT-312")
@@ -93,7 +93,7 @@ final class XmlProjectionHistoryTest {
         controller.createProjectionIndexesAtLoadStart(Set.copyOf(definitions), trx, -1);
       }
       new XmlShredder.Builder(trx, XmlShredder.createStringReader(document), InsertPosition.AS_FIRST_CHILD).build()
-                                                                                                          .call();
+                                                                                                           .call();
       if (!armed) {
         controller.createIndexes(Set.copyOf(definitions), trx);
       }
@@ -107,7 +107,8 @@ final class XmlProjectionHistoryTest {
       final String where = definition.getProjectionRootPath() + " in revision " + revision + " of " + history;
       XmlProjectionOracle.assertIndex(session, revision, definition, where);
       final List<byte[]> fresh = new ArrayList<>();
-      try (final var trx = session.beginNodeReadOnlyTrx(revision); final var paths = session.openPathSummary(revision)) {
+      try (final var trx = session.beginNodeReadOnlyTrx(revision);
+          final var paths = session.openPathSummary(revision)) {
         new ProjectionIndexBuilder(definition, paths, fresh::add).build(trx);
         XmlProjectionOracle.assertPayloads(XmlProjectionOracle.rows(trx, definition), definition, fresh,
             "built fresh, " + where);

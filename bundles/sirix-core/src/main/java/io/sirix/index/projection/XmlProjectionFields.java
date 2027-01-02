@@ -25,9 +25,9 @@ import java.util.Objects;
  *
  * <p>
  * A record path such as {@code //r} can select an element inside another record. The field
- * {@code //r/n} is then a field of the inner record alone, although its path class lies below both. So
- * the classes are kept per record class: a class belongs to the field of a record when the rest of the
- * field path, after the record path, leads from that record to it.
+ * {@code //r/n} is then a field of the inner record alone, although its path class lies below both.
+ * So the classes are kept per record class: a class belongs to the field of a record when the rest
+ * of the field path, after the record path, leads from that record to it.
  */
 final class XmlProjectionFields {
 

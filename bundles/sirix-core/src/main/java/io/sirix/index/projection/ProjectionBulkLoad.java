@@ -614,8 +614,8 @@ public final class ProjectionBulkLoad {
   }
 
   /**
-   * A record of an XML load was written to. A record inside another one is kept until the outermost one
-   * is complete, because its row comes after the rows of all records around it.
+   * A record of an XML load was written to. A record inside another one is kept until the outermost
+   * one is complete, because its row comes after the rows of all records around it.
    *
    * @return {@code false} when the change reaches back to a record that is already complete
    */
@@ -637,8 +637,8 @@ public final class ProjectionBulkLoad {
   }
 
   /**
-   * Whether a change below {@code parentKey} can reach a row that is already built. Node keys grow, so a
-   * parent that is not older than the open record cannot lie in an older record.
+   * Whether a change below {@code parentKey} can reach a row that is already built. Node keys grow,
+   * so a parent that is not older than the open record cannot lie in an older record.
    */
   boolean mayReachBehind(final long parentKey) {
     return lastExtractedRecordKey != Long.MIN_VALUE && parentKey < currentRecordKey;

@@ -72,8 +72,8 @@ public final class ProjectionIndexRowExtractor {
   private int[] fieldPcrColumns;
 
   /**
-   * Of an XML projection: the field classes of each record class. {@link #extractAt} installs those of
-   * the record it reads as the mapping above. {@code null} for JSON.
+   * Of an XML projection: the field classes of each record class. {@link #extractAt} installs those
+   * of the record it reads as the mapping above. {@code null} for JSON.
    */
   private final @Nullable XmlProjectionFields xmlFields;
 

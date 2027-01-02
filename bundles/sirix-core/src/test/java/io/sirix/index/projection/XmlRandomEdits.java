@@ -14,7 +14,9 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
-/** Random documents over few names and texts, so that records, fields and nesting come and go often. */
+/**
+ * Random documents over few names and texts, so that records, fields and nesting come and go often.
+ */
 public final class XmlRandomEdits {
 
   private static final String[] ELEMENTS = {"r", "r", "n", "s", "d", "e", "x"};
@@ -122,8 +124,15 @@ public final class XmlRandomEdits {
         }
       }
     }
-    history.append("edit ").append(edit).append(" at ").append(element).append(' ').append(name).append(" '")
-           .append(text).append("'; ");
+    history.append("edit ")
+           .append(edit)
+           .append(" at ")
+           .append(element)
+           .append(' ')
+           .append(name)
+           .append(" '")
+           .append(text)
+           .append("'; ");
   }
 
   private void rename(final XmlNodeTrx trx, final long root, final QNm name, final StringBuilder history) {

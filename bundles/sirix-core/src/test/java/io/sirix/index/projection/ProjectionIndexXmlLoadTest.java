@@ -35,9 +35,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Armed loads with several row groups, so that rows are built while the load goes on (TXN-916, item 6).
- * An edit in the same transaction can reach back to such a row; it must not fail, and the index must be
- * right or unavailable.
+ * Armed loads with several row groups, so that rows are built while the load goes on (TXN-916, item
+ * 6). An edit in the same transaction can reach back to such a row; it must not fail, and the index
+ * must be right or unavailable.
  */
 @Verifies("TXN-916")
 final class ProjectionIndexXmlLoadTest {
@@ -50,50 +50,40 @@ final class ProjectionIndexXmlLoadTest {
 
   enum Edit {
     NONE(true, trx -> {
-    }),
-    TEXT_OF_THE_FIRST_RECORD(false, trx -> {
+    }), TEXT_OF_THE_FIRST_RECORD(false, trx -> {
       moveToRecord(trx, 0);
       trx.moveToFirstChild();
       trx.moveToFirstChild();
       trx.setValue("changed");
-    }),
-    ATTRIBUTE_OF_THE_FIRST_RECORD(false, trx -> {
+    }), ATTRIBUTE_OF_THE_FIRST_RECORD(false, trx -> {
       moveToRecord(trx, 0);
       trx.moveToAttribute(0);
       trx.setValue("77");
-    }),
-    REMOVED_ATTRIBUTE(false, trx -> {
+    }), REMOVED_ATTRIBUTE(false, trx -> {
       moveToRecord(trx, 0);
       trx.moveToAttribute(0);
       trx.remove();
-    }),
-    NEW_FIELD_IN_THE_FIRST_RECORD(false, trx -> {
+    }), NEW_FIELD_IN_THE_FIRST_RECORD(false, trx -> {
       moveToRecord(trx, 1);
       trx.insertElementAsFirstChild(new QNm("s"));
-    }),
-    ELEMENT_IN_A_FIELD_OF_THE_FIRST_RECORD(false, trx -> {
+    }), ELEMENT_IN_A_FIELD_OF_THE_FIRST_RECORD(false, trx -> {
       moveToRecord(trx, 0);
       trx.moveToFirstChild();
       trx.insertElementAsFirstChild(new QNm("new"));
-    }),
-    REMOVE_THE_FIRST_RECORD(false, trx -> {
+    }), REMOVE_THE_FIRST_RECORD(false, trx -> {
       moveToRecord(trx, 0);
       trx.remove();
-    }),
-    INSERT_BEFORE_THE_FIRST_RECORD(false, trx -> {
+    }), INSERT_BEFORE_THE_FIRST_RECORD(false, trx -> {
       moveToRecord(trx, 0);
       trx.insertElementAsLeftSibling(new QNm("r"));
-    }),
-    RENAME_THE_FIRST_RECORD(false, trx -> {
+    }), RENAME_THE_FIRST_RECORD(false, trx -> {
       moveToRecord(trx, 0);
       trx.setName(new QNm("x"));
-    }),
-    RENAME_THE_ROOT(false, trx -> {
+    }), RENAME_THE_ROOT(false, trx -> {
       trx.moveToDocumentRoot();
       trx.moveToFirstChild();
       trx.setName(new QNm("other"));
-    }),
-    MOVE_THE_LAST_RECORD_TO_THE_FRONT(false, trx -> {
+    }), MOVE_THE_LAST_RECORD_TO_THE_FRONT(false, trx -> {
       trx.moveToDocumentRoot();
       trx.moveToFirstChild();
       final long root = trx.getNodeKey();
@@ -101,35 +91,28 @@ final class ProjectionIndexXmlLoadTest {
       final long last = trx.getNodeKey();
       trx.moveTo(root);
       trx.moveSubtreeToFirstChild(last);
-    }),
-    REPLACE_THE_FIRST_RECORD(false, trx -> {
+    }), REPLACE_THE_FIRST_RECORD(false, trx -> {
       moveToRecord(trx, 0);
       trx.replaceNode(XmlShredder.createStringReader("<r id='5'><n>z</n></r>"));
-    }),
-    TEXT_OF_THE_LAST_RECORD(true, trx -> {
+    }), TEXT_OF_THE_LAST_RECORD(true, trx -> {
       moveToLastRecord(trx);
       trx.moveToFirstChild();
       trx.moveToFirstChild();
       trx.setValue("changed");
-    }),
-    REMOVE_THE_LAST_RECORD(false, trx -> {
+    }), REMOVE_THE_LAST_RECORD(false, trx -> {
       moveToLastRecord(trx);
       trx.remove();
-    }),
-    INSERT_BEFORE_THE_LAST_RECORD(false, trx -> {
+    }), INSERT_BEFORE_THE_LAST_RECORD(false, trx -> {
       moveToLastRecord(trx);
       trx.insertElementAsLeftSibling(new QNm("r"));
-    }),
-    INSERT_AFTER_THE_LAST_RECORD(true, trx -> {
+    }), INSERT_AFTER_THE_LAST_RECORD(true, trx -> {
       moveToLastRecord(trx);
       trx.insertElementAsRightSibling(new QNm("r"));
-    }),
-    TWO_RECORDS_IN_THE_LAST_ONE(false, trx -> {
+    }), TWO_RECORDS_IN_THE_LAST_ONE(false, trx -> {
       moveToLastRecord(trx);
       trx.insertElementAsFirstChild(new QNm("r"));
       trx.insertElementAsLeftSibling(new QNm("r"));
-    }),
-    OUTSIDE_THE_RECORDS(true, trx -> {
+    }), OUTSIDE_THE_RECORDS(true, trx -> {
       trx.moveToDocumentRoot();
       trx.moveToFirstChild();
       trx.insertAttribute(new QNm("made"), "today");
@@ -248,8 +231,8 @@ final class ProjectionIndexXmlLoadTest {
     xml.append("</rs>");
     ((XmlIndexController) session.getWtxIndexController(trx.getRevisionNumber())).createProjectionIndexesAtLoadStart(
         Set.of(definition), trx, -1);
-    new XmlShredder.Builder(trx, XmlShredder.createStringReader(xml.toString()),
-        InsertPosition.AS_FIRST_CHILD).build().call();
+    new XmlShredder.Builder(trx, XmlShredder.createStringReader(xml.toString()), InsertPosition.AS_FIRST_CHILD).build()
+                                                                                                               .call();
   }
 
   private Database<XmlResourceSession> open() {

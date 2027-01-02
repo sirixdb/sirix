@@ -97,7 +97,9 @@ final class XmlProjectionOracle {
     trx.moveTo(parent);
   }
 
-  /** Whether the first {@code stepCount} steps select an element with the first {@code depth} names. */
+  /**
+   * Whether the first {@code stepCount} steps select an element with the first {@code depth} names.
+   */
   private static boolean matches(final List<Step<QNm>> steps, final int stepCount, final List<QNm> names,
       final int depth) {
     if (stepCount == 0) {
@@ -212,8 +214,10 @@ final class XmlProjectionOracle {
     }
     final var handle = ProjectionIndexCatalog.load(session, revision, definition);
     assertNotNull(handle, () -> "index usable: " + history);
-    assertPayloads(expected, definition, handle.rowGroupPayloads(ProjectionIndexCatalog.rowGroupMaterializer(session,
-        revision, definition.getID(), handle.rowGroupCount())), history);
+    assertPayloads(expected, definition,
+        handle.rowGroupPayloads(
+            ProjectionIndexCatalog.rowGroupMaterializer(session, revision, definition.getID(), handle.rowGroupCount())),
+        history);
   }
 
   static void assertPayloads(final List<Row> expected, final IndexDef definition, final List<byte[]> payloads,

@@ -7,8 +7,9 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Reads the number of an untyped XML text from its UTF-8 bytes (TXN-916, item 4). The common short
- * forms need neither a string nor an exception; only a text with many digits or a large exponent goes
- * through {@link Double#parseDouble}. An instance belongs to one thread and is used again for every cell.
+ * forms need neither a string nor an exception; only a text with many digits or a large exponent
+ * goes through {@link Double#parseDouble}. An instance belongs to one thread and is used again for
+ * every cell.
  */
 final class XmlNumberText {
 
@@ -49,7 +50,9 @@ final class XmlNumberText {
     return value == Math.rint(value) && Math.abs(value) <= MAX_EXACT_INTEGER && !isNegativeZero();
   }
 
-  /** Negative zero is equal to zero but is neither ordered nor printed like it, so no column holds it. */
+  /**
+   * Negative zero is equal to zero but is neither ordered nor printed like it, so no column holds it.
+   */
   boolean isNegativeZero() {
     return value == 0 && 1 / value < 0;
   }

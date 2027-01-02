@@ -933,8 +933,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
       // Without nested record classes there is no record below a record, and a class that the record
       // path cannot pass through has none either.
-      final boolean descend = structural.hasFirstChild()
-          && (record || enclosingRecordKey >= 0 ? nestedRoots : relevantPcrs.contains(pathNodeKey));
+      final boolean descend = structural.hasFirstChild() && (record || enclosingRecordKey >= 0
+          ? nestedRoots
+          : relevantPcrs.contains(pathNodeKey));
       currentKey = descend
           ? structural.getFirstChildKey()
           : nextNodeAfterSubtreeWithin(currentKey, movedNodeKey);
