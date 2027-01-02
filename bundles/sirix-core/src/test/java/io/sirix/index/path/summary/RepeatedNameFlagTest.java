@@ -409,6 +409,38 @@ final class RepeatedNameFlagTest {
     }
   }
 
+  /**
+   * The page is full when the member gets its new name, so that only an object holds it: the page
+   * from before the transaction still has the old name.
+   */
+  @Test
+  void aMemberRenamedInAFullPageHasNotItsOldNameAnyMore() {
+    final String text = "0123456789".repeat(40);
+    try (final JsonNodeTrx wtx = stored("[{\"old\":1,\"x\":1,\"y\":1,\"w\":1,\"z\":1},{\"old\":1}]")) {
+      moveToElement(wtx, 0);
+      wtx.moveToFirstChild();
+      final long member = wtx.getNodeKey();
+      for (int i = 0; i < 900; i++) {
+        insertText(wtx, "m" + i, text);
+      }
+      wtx.moveTo(member);
+      wtx.setObjectKeyName("new");
+      // So that the transaction does not remember just this name as the last one that left.
+      remove(wtx, 0, "w");
+      final PageContainer pages = requireNonNull(wtx.getStorageEngineWriter().getChangedDocumentPage(0));
+      final KeyValueLeafPage changed = (KeyValueLeafPage) pages.getModified();
+      assertNotNull(changed.getRecord((int) member), "fixture: an object");
+      assertEquals(0L, changed.getInlineRecords(0) >>> member & 1L, "fixture: nothing in the page");
+      insert(wtx, 0, "old");
+      assertEquals(Set.of(), flags(wtx));
+    }
+  }
+
+  private static void insertText(final JsonNodeTrx wtx, final String name, final String text) {
+    moveToElement(wtx, 1);
+    wtx.insertObjectRecordAsLastChild(name, new StringValue(text));
+  }
+
   /** Move to the member of a name in an element of the root array. */
   private static void moveToMember(final JsonNodeTrx wtx, final int element, final String name) {
     moveToElement(wtx, element);
