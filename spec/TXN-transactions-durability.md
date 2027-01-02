@@ -1130,8 +1130,8 @@ tell: the page opened last in each index, for the document also the one before i
 again right after an epoch had taken it. It MUST take such a page nevertheless when the transaction has not
 changed it since the epoch began; reading it is no reason to keep it, and neither is that the page came back from
 the epoch before because its large values had to be written first. A page that is left out stays open in the
-intent log and counts there. An epoch leaves out at most half as many pages as the log may hold, and together
-with the root pages of the indexes at most three quarters, so that every epoch takes new pages. A page that is
+intent log and counts there. An epoch leaves out at most half as many pages as the log may hold, so
+that every epoch takes new pages; the root pages of the indexes do not count there. A page that is
 written too early is written again, and the first copy stays in the file as space nobody can use. The record
 pages an import writes MUST therefore exceed the record pages it makes by a fixed number at most, however long
 the import is. This holds for an import with a limit for its automatic commit, as the stores set it; it keeps

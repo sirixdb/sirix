@@ -937,37 +937,32 @@ public final class TransactionIntentLog implements AutoCloseable {
       final boolean supersedesPriorEntry = existingKey != Constants.NULL_ID_INT && existingKey >= 0
           && priorGeneration >= 0 && priorGeneration != currentGeneration;
 
-      appendEntry(ref, value, existingKey, priorGeneration, supersedesPriorEntry);
+      // New entry
+      ensureCapacity();
+      noteHOTLeafOwners(value);
+      final boolean forwardedByReference;
+      try {
+        forwardedByReference = ref.bindToTransactionLog(size, currentGeneration, supersedesPriorEntry);
+      } catch (final RuntimeException | Error failure) {
+        forgetHOTLeafOwners(value);
+        throw failure;
+      }
+      entries[size] = value;
+      entryRefs[size] = ref;
+      value.setTransactionLogIdentity(currentGeneration, size);
+      final int newEntryIndex = size++;
+
+      // Legacy fallback for a reference constructed by old/manual field copying without sharing
+      // its resolution handle. Every in-tree copy path shares the handle; retaining this fallback
+      // makes an omitted integration path fail safe rather than lose a page.
+      if (supersedesPriorEntry && !forwardedByReference) {
+        final long oldPacked = ((long) priorGeneration << 32) | (existingKey & 0xFFFFFFFFL);
+        final long newPacked = ((long) currentGeneration << 32) | (newEntryIndex & 0xFFFFFFFFL);
+        forwardedEntries.put(oldPacked, newPacked);
+      }
     }
 
     releaseContainerGuards(value);
-  }
-
-  /** Add an entry to the current generation and let {@code ref} identify it there. */
-  private void appendEntry(final PageReference ref, final PageContainer value, final int existingKey,
-      final int priorGeneration, final boolean supersedesPriorEntry) {
-    ensureCapacity();
-    noteHOTLeafOwners(value);
-    final boolean forwardedByReference;
-    try {
-      forwardedByReference = ref.bindToTransactionLog(size, currentGeneration, supersedesPriorEntry);
-    } catch (final RuntimeException | Error failure) {
-      forgetHOTLeafOwners(value);
-      throw failure;
-    }
-    entries[size] = value;
-    entryRefs[size] = ref;
-    value.setTransactionLogIdentity(currentGeneration, size);
-    final int newEntryIndex = size++;
-
-    // Legacy fallback for a reference constructed by old/manual field copying without sharing
-    // its resolution handle. Every in-tree copy path shares the handle; retaining this fallback
-    // makes an omitted integration path fail safe rather than lose a page.
-    if (supersedesPriorEntry && !forwardedByReference) {
-      final long oldPacked = ((long) priorGeneration << 32) | (existingKey & 0xFFFFFFFFL);
-      final long newPacked = ((long) currentGeneration << 32) | (newEntryIndex & 0xFFFFFFFFL);
-      forwardedEntries.put(oldPacked, newPacked);
-    }
   }
 
   /** Release the guards of a container the log has just taken ownership of. */
@@ -1501,9 +1496,8 @@ public final class TransactionIntentLog implements AutoCloseable {
         continue;
       }
       container.leftOpen = false;
+      put(snapshotRefs[i], container);
       container.changedInEpoch = false;
-      noteDocumentPagePut(container);
-      appendEntry(snapshotRefs[i], container, i, snapshotGeneration, true);
       snapshotEntries[i] = null;
       snapshotRefs[i] = null;
     }

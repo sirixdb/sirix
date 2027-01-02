@@ -189,14 +189,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    */
   static final int MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT = Integer.getInteger("sirix.asyncFlush.maxLogEntries", 16);
 
-  /** Most record pages an async-flush epoch leaves open. */
-  private static final int MAX_OPEN_PAGES = MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT / 2;
-
   /**
-   * Most entries an epoch begins with. The rest of the log takes new pages, so every epoch makes
-   * progress.
+   * Most record pages an async-flush epoch leaves open. The other half of the log takes new pages, so
+   * every epoch makes progress; the root pages of the indexes are pinned and do not count there.
    */
-  private static final int MAX_ENTRIES_AT_EPOCH_START = MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT * 3 / 4;
+  private static final int MAX_OPEN_PAGES = MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT / 2;
 
   /**
    * Record pages live in 64 KiB frames; the storage-epoch bound of a plain transaction is sized in
@@ -2369,7 +2366,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (!spillingStorageEpochs) {
       // What is written here stays in the data file, so a page that will change again is left out. A
       // plain transaction spills to a file of its own instead and writes its pages once, at the commit.
-      log.chooseOpenPages(openPageLimit(indexRootsInCurrentEpoch()));
+      log.chooseOpenPages(MAX_OPEN_PAGES);
     }
     if (STAGE_ADOPTED_OVERFLOW_CARRIERS && carrierStagingSupported()) {
       // Only this epoch's mutable pages are visited. Materializing on the foreground thread exposes
@@ -4234,26 +4231,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         slot.set(slot.indexType, -1, -1, -1, null);
       }
     }
-  }
-
-  /**
-   * How many record pages an epoch may leave open beside the root pages of the indexes, which every
-   * epoch takes over into the next ({@link #reAddStructuralPagesToTil()}).
-   */
-  static int openPageLimit(final int indexRoots) {
-    return Math.min(MAX_OPEN_PAGES, MAX_ENTRIES_AT_EPOCH_START - indexRoots);
-  }
-
-  /** The root pages of the indexes this epoch has put into the log. */
-  private int indexRootsInCurrentEpoch() {
-    final int generation = log.getCurrentGeneration();
-    int roots = 0;
-    for (final PageReference reference : newRevisionRootPage.getReferences()) {
-      if (reference != null && reference.getActiveTilGeneration() == generation) {
-        roots++;
-      }
-    }
-    return roots;
   }
 
   /**

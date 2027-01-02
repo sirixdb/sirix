@@ -15,7 +15,6 @@ import io.sirix.counts.CountModel;
 import io.sirix.page.PageSectionDiag;
 import io.sirix.page.PageWriteTestSupport;
 import io.sirix.spec.Verifies;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -66,18 +65,6 @@ final class ImportPageRewriteWorkBudgetTest {
     RECORD_PAGES.requireLive();
     importTwice(model, N, 4);
     importTwice(model, 4 * N, 16);
-  }
-
-  /** An epoch that began with a full log would end at once, and so would every one after it. */
-  @Test
-  void anEpochBeginsWithRoomForNewPages() {
-    for (int indexRoots = 0; indexRoots <= StorageEpochTestSupport.IMPORT_BOUND; indexRoots++) {
-      final int open = StorageEpochTestSupport.openPageLimit(indexRoots);
-      assertTrue(open <= MOST_REWRITTEN, indexRoots + " index roots leave " + open + " pages open");
-      assertTrue(open <= 0 || indexRoots + open <= StorageEpochTestSupport.IMPORT_BOUND * 3 / 4,
-          indexRoots + " index roots and " + open + " open pages");
-    }
-    assertEquals(MOST_REWRITTEN, StorageEpochTestSupport.openPageLimit(0));
   }
 
   private void importTwice(final CountModel model, final int objects, final int leastEpochs) throws Exception {

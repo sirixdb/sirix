@@ -33,7 +33,9 @@ final class TransactionIntentLogOpenPageTest {
   /** More than any case leaves open. */
   private static final int PLENTY = 8;
 
-  private final TransactionIntentLog log = new TransactionIntentLog(mock(BufferManager.class, RETURNS_DEEP_STUBS), 64);
+  private static final int LOG_SLOTS = 64;
+
+  private final TransactionIntentLog log = new TransactionIntentLog(mock(BufferManager.class, RETURNS_DEEP_STUBS), LOG_SLOTS);
 
   private long nextKey;
 
@@ -215,6 +217,21 @@ final class TransactionIntentLogOpenPageTest {
     final Entry page = open(IndexType.DOCUMENT);
     when(((KeyValueLeafPage) page.container.getModified()).isAdoptedImmutableForFlush()).thenReturn(true);
     assertEquals(List.of(page.container), endEpoch(PLENTY));
+  }
+
+  /** An epoch may end with the last free slot of the log taken. */
+  @Test
+  void aFullLogLeavesItsNewestPagesOpen() {
+    final List<PageContainer> older = new ArrayList<>();
+    for (int i = 0; i < LOG_SLOTS - 2; i++) {
+      older.add(open(IndexType.DOCUMENT).container);
+    }
+    final Entry last = open(IndexType.DOCUMENT);
+    final Entry newest = open(IndexType.DOCUMENT);
+    assertEquals(older, endEpoch(PLENTY));
+    assertStaysOpen(last);
+    assertStaysOpen(newest);
+    assertEquals(2, log.liveEntryCount());
   }
 
   @Test
