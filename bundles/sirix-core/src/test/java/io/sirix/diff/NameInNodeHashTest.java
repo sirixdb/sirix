@@ -222,6 +222,54 @@ final class NameInNodeHashTest {
     });
   }
 
+  /** Elements, attributes and instructions have dictionaries of their own, in which one key is two names. */
+  @Test
+  void aKeyThatIsTheSameNameInOneDictionaryCanBeAnotherNameInTheNext() {
+    xml(session -> {
+      try (XmlNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertElementAsFirstChild(new QNm("Aa"));
+        trx.insertAttribute(new QNm("Aa"), "v");
+        final int key = trx.getLocalNameKey();
+        trx.commit();
+        trx.setName(new QNm("other"));
+        trx.setName(new QNm("BB"));
+        assertEquals(key, trx.getLocalNameKey());
+        trx.moveToParent();
+        assertEquals(key, trx.getLocalNameKey());
+        trx.commit();
+        assertOneXmlDifference(session);
+      }
+    });
+  }
+
+  static Stream<Arguments> namesWithAPartMore() {
+    final QNm plain = new QNm("n");
+    final QNm defaulted = new QNm("urn:x", "", "n");
+    final QNm prefixed = new QNm("urn:x", "p", "n");
+    return Stream.of(Arguments.of(plain, defaulted), Arguments.of(defaulted, prefixed), Arguments.of(plain, prefixed))
+                 .flatMap(pair -> Stream.of(pair, Arguments.of(pair.get()[1], pair.get()[0])));
+  }
+
+  @ParameterizedTest
+  @MethodSource("namesWithAPartMore")
+  void aNameThatGetsOrLosesAPartIsADifference(final QNm name, final QNm later) {
+    xml(session -> {
+      try (XmlNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertElementAsFirstChild(name);
+        trx.commit();
+        trx.setName(later);
+        trx.commit();
+        assertOneXmlDifference(session);
+      }
+    });
+  }
+
+  private static void assertOneXmlDifference(final XmlResourceSession session) {
+    final List<Difference> full = diff(session, 1, 2, DiffOptimized.NO).differences;
+    assertEquals(1, full.size(), full.toString());
+    assertEquals(full, diff(session, 1, 2, DiffOptimized.HASHED).differences);
+  }
+
   @Test
   void aNamespaceWithTheKeyOfARemovedPrefixIsADifference() {
     xml(session -> {
