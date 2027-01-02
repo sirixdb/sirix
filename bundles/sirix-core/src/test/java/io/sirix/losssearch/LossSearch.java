@@ -13,10 +13,13 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.backup.BackupManager;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.io.StorageType;
 import io.sirix.losssearch.Model.In;
 import io.sirix.losssearch.Model.Revision;
+import io.sirix.transfer.HistoryExport;
+import io.sirix.transfer.HistoryImport;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
@@ -42,7 +45,8 @@ import java.util.stream.Stream;
  * seeds, {@code live <dir> <seed>} lives one life of a writer that may be killed and that goes on where
  * the one before was interrupted, {@code settle <dir> <seed>} checks what is left of it, {@code power
  * <dir> <seed>} checks what power losses leave, {@code lose <dir> <seed>} leaves one such state, from which
- * a recorded writer can go on and lose the power again ({@code -Dloss.base}), {@code beside <dir> <seed>…} runs
+ * a recorded writer can go on and lose the power again ({@code -Dloss.base}), {@code moved <dir> <seed>...} takes the
+ * finished store through a backup and, for JSON, through an export, compares the new one and goes on writing in it, {@code beside <dir> <seed>…} runs
  * {@code -Dloss.threads} histories at a time in one process, {@code flip
  * <dir> <seed>} turns single bits of a finished store, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
  * does both in one, {@code shrink <dir> <seed>} looks for the steps a failure needs. With
@@ -159,6 +163,8 @@ public final class LossSearch {
               + new BitFlips(store.resolve("db")).run(Integer.getInteger("loss.flips", 40), random(plan, -7),
                   () -> verify(plan, store));
           delete(store);
+        } else if (args[0].equals("moved")) {
+          counts = moved(plan, directory, store);
         } else if (args[0].equals("settle")) {
           final StringBuilder found = new StringBuilder();
           settle(plan, store, found);
@@ -478,6 +484,54 @@ public final class LossSearch {
     }
     delete(store);
     return counts + "states=" + states;
+  }
+
+  /** What a backup and an export make of a finished store: the same history, in which a writer goes on. */
+  private static String moved(final Scenario plan, final Path directory, final Path store) throws IOException {
+    delete(store);
+    final StringBuilder counts = new StringBuilder(run(plan, store, KEEP, false)).append(' ');
+    if (plan.storage == StorageType.IN_MEMORY) {
+      return counts + "moves=0";
+    }
+    final Path copy = directory.resolve("m" + plan.seed);
+    for (final String way : plan.json
+        ? List.of("backup", "export")
+        : List.of("backup")) {
+      delete(copy);
+      Files.createDirectories(copy);
+      for (int i = 0; i < plan.resources; i++) {
+        Files.copy(store.resolve("r" + i + ".model"), copy.resolve("r" + i + ".model"));
+      }
+      Files.createFile(copy.resolve("created"));
+      try {
+        if (way.equals("backup")) {
+          BackupManager.backupDatabase(store.resolve("db"), copy.resolve("backup"));
+          BackupManager.restoreDatabase(copy.resolve("backup"), copy.resolve("db"));
+          delete(copy.resolve("backup"));
+        } else {
+          final Path export = copy.resolve("export");
+          try (Database<?> database = database(plan, store); var out = Files.newOutputStream(export)) {
+            new HistoryExport(database).allowPlaintext().write(out);
+          }
+          try (var in = Files.newInputStream(export)) {
+            new HistoryImport(in).into(copy.resolve("db"));
+          }
+          Files.delete(export);
+        }
+        counts.append(verify(plan, copy)).append(' ');
+        clearCaches();
+        counts.append(live(plan, copy)).append(' ');
+        clearCaches();
+        settle(plan, copy, counts);
+      } catch (final RuntimeException | Error e) {
+        throw new IllegalStateException("moved by " + way, e);
+      }
+    }
+    delete(copy);
+    delete(store);
+    return counts + "moves=" + (plan.json
+        ? 2
+        : 1);
   }
 
   private static void settle(final In in, final int head, final StringBuilder counts) {
