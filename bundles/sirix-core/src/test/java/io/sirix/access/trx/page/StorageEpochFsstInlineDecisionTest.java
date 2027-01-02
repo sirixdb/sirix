@@ -128,6 +128,38 @@ final class StorageEpochFsstInlineDecisionTest {
   }
 
   /**
+   * The first table of a resource, for strings that are all too long for a page until they are encoded. A
+   * spilling epoch has put them into carriers by the time the commit looks for samples, and the
+   * table has to be the one a plain transaction builds.
+   */
+  @ParameterizedTest
+  @EnumSource(value = HashType.class, names = {"NONE", "ROLLING"})
+  void spilledStringsAreSamplesForTheFirstTable(final HashType hash) throws IOException {
+    final Decisions plain = loadOnce(directory.resolve("plain"), hash, false);
+    final Decisions rotated = loadOnce(directory.resolve("rotated"), hash, true);
+    assertEquals(new TreeSet<Long>(), plain.carriers(), "the plain twin keeps every encoded value inline");
+    assertEquals(plain.carriers(), rotated.carriers(), "rotation must not change any inline-or-carrier decision");
+    assertEquals(plain.values(), rotated.values());
+    assertEquals(plain.tableIds(), rotated.tableIds(), "rotation must not change any page's table binding");
+  }
+
+  private Decisions loadOnce(final Path path, final HashType hash, final boolean rotate) throws IOException {
+    createResource(path, hash, StorageType.FILE_CHANNEL);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path, USER);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      insertRecords(writer, SMALL_RECORDS, new ArrayList<>(SMALL_RECORDS),
+          StorageEpochFsstInlineDecisionTest::oversizedCompressible);
+      if (rotate) {
+        flush(writer, false);
+      }
+      writer.commit(null, Instant.parse("2019-01-01T00:00:00Z"));
+    }
+    Databases.clearGlobalCaches();
+    return decisions(path);
+  }
+
+  /**
    * The replay rebuilds a page created in this transaction onto fresh, unbound pages. They must adopt
    * the owned fragment's binding: its strings were encoded at insert against the transaction's table,
    * and a page without that binding could neither decode them nor keep later edits inline.

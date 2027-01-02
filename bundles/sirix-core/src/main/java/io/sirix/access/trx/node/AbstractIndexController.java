@@ -362,7 +362,6 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
       }
     }
     validateSupportedIndexLifecycles(indexDefs, nodeWriteTrx);
-    requireBuildable(indexDefs, nodeWriteTrx);
     if (indexDefs.isEmpty()) {
       return;
     }
@@ -409,6 +408,7 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
             + ": that physical id was already initialized by a dropped or historical index; allocate a fresh id");
       }
     }
+    requireBuildable(indexDefs, nodeWriteTrx);
   }
 
   private static DatabaseType databaseType(final StorageEngineReader storageEngineReader) {
