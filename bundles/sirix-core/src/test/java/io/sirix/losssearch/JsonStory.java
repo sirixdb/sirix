@@ -62,9 +62,12 @@ import java.util.Set;
 
 /** A JSON history. */
 final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
+  /** Draws the calls that have to be refused, so that the histories of older seeds stay as they were. */
+  private final Random refusals;
 
   JsonStory(final Scenario plan, final String resource, final OutputStream file, final Model model) {
     super(plan, resource, file, model);
+    refusals = new Random(plan.seed);
   }
 
   @Override
@@ -347,9 +350,8 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
         return;
       }
     }
-    if (Scenario.BACK && random.nextInt(6) == 0) {
-      comeBack(random);
-      return;
+    if (refusals.nextInt(10) == 0) {
+      comesNotBack();
     }
     switch (random.nextInt(14)) {
       case 0, 1, 2 -> insert(random);
@@ -876,49 +878,40 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
         : at, revision, false);
   }
 
-  /** Copies a subtree of a committed revision. */
-  /** A node of an older revision comes back with the key it had then, if no node has that key now. */
-  private void comeBack(final Random random) {
-    pending();
-    w.awaitPendingAsyncCommit();
-    final int from = model.head() == 0
-        ? 0
-        : 1 + random.nextInt(model.head());
-    final Rec[] records = model.revisions.get(from).records();
-    final Set<Long> taken = new HashSet<>();
-    final List<Node> living = new ArrayList<>();
-    model.document.collect(living, true);
-    living.forEach(node -> taken.add(node.key));
-    final List<Rec> gone = Arrays.stream(records).filter(rec -> !taken.contains(rec.key())).toList();
-    if (gone.isEmpty()) {
+  /** VER-104: a removed node of a committed revision does not come back with its key, and the call changes nothing. */
+  private void comesNotBack() {
+    final int newest = session.getMostRecentRevisionNumber();
+    if (newest == 0) {
       return;
     }
-    final Rec chosen = gone.get(random.nextInt(gone.size()));
-    final Node parent = pick(random, at -> at.container() && (at.kind == Model.OBJECT) == (chosen.name() != null)
-        && (chosen.name() == null || !holds(at, chosen.name())));
-    final Node node = new Node(chosen.kind(), chosen.name(), chosen.value());
-    if (parent == null || barred(node, parent)) {
+    final Rec[] records = model.revisions.get(1 + refusals.nextInt(Math.min(newest, model.head()))).records();
+    if (records.length == 0 || model.document.children.isEmpty()) {
       return;
     }
-    final int at = random.nextInt(parent.children.size() + 1);
-    trace("node " + chosen.key() + " of revision " + from + " comes back at " + at + " of " + parent.key);
+    final Rec chosen = records[refusals.nextInt(records.length)];
+    final int from = 1 + refusals.nextInt(Math.min(newest, model.head()));
+    w.moveTo(model.document.children.getFirst().key);
+    final long cursor = w.getNodeKey();
+    final int writing = w.getRevisionNumber();
+    final long frontier = w.getMaxNodeKey();
+    trace("node " + chosen.key() + " of revision " + from + " does not come back");
     try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(from)) {
-      reader.moveTo(chosen.key());
-      if (at == 0) {
-        w.moveTo(parent.key);
-        w.copyNodeWithKey(reader, InsertPosition.AS_FIRST_CHILD);
-      } else if (at < parent.children.size() && random.nextBoolean()) {
-        w.moveTo(parent.children.get(at).key);
-        w.copyNodeWithKey(reader, InsertPosition.AS_LEFT_SIBLING);
-      } else {
-        w.moveTo(parent.children.get(at - 1).key);
-        w.copyNodeWithKey(reader, InsertPosition.AS_RIGHT_SIBLING);
+      if (!reader.moveTo(chosen.key())) {
+        return;
+      }
+      w.copyNodeWithKey(reader, InsertPosition.AS_FIRST_CHILD);
+      throw new AssertionError("the key " + chosen.key() + " of revision " + from + " was given again");
+    } catch (final IllegalStateException refused) {
+      if (!refused.getMessage().contains(Long.toString(chosen.key()))) {
+        throw refused;
       }
     }
-    arrived(node, parent, at, false);
-    Checker.same(chosen.key(), node.key, "key of the node that came back");
+    Checker.same(cursor, w.getNodeKey(), "cursor after a refused copy");
+    Checker.same(writing, w.getRevisionNumber(), "revision being written after a refused copy");
+    Checker.same(frontier, w.getMaxNodeKey(), "highest key after a refused copy");
   }
 
+  /** Copies a subtree of a committed revision. */
   private void copy(final Random random) {
     pending();
     w.awaitPendingAsyncCommit();

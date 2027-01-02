@@ -57,8 +57,6 @@ final class Scenario {
    * several changes as one, and the question what became of a commit.
    */
   static final boolean CALLS = Boolean.getBoolean("loss.calls");
-  /** Removed nodes come back with the key they had. Their history is wrong until case 27 is decided. */
-  static final boolean BACK = Boolean.getBoolean("loss.back");
   /** One of so many steps goes back to an older revision. */
   static final int REVERTING = Integer.getInteger("loss.reverting", 0);
 

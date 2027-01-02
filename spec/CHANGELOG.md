@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once). A call that names the key of a new node
+  refuses a key that a committed revision has used. The stored form is unchanged.
 - Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log), clause 3. A
   leaf that a split leaves alone is known as a leaf in the node above, also when that one is split too. The stored form is
   unchanged.

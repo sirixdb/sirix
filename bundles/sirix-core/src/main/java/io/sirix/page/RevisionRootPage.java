@@ -138,6 +138,9 @@ public final class RevisionRootPage extends AbstractForwardingPage {
 
   private boolean hasPredecessorTimestamp;
 
+  /** See {@link #getPredecessorMaxNodeKey()}; known to the writer only, and not stored. */
+  private long predecessorMaxNodeKey;
+
   /**
    * The references page instance.
    */
@@ -553,6 +556,27 @@ public final class RevisionRootPage extends AbstractForwardingPage {
       commitTimestampAssigned = true;
     }
     return revisionTimestampMicros;
+  }
+
+  /**
+   * Seed the highest node key of the last committed revision of this timeline, which is not the
+   * revision a reverting writer represents. Every key up to it is used (VER-104).
+   *
+   * @param nodeKey the node-key frontier of the last committed revision
+   */
+  public void seedPredecessorMaxNodeKey(final long nodeKey) {
+    predecessorMaxNodeKey = nodeKey;
+  }
+
+  /**
+   * The highest node key that a committed revision can hold, or 0 if there is none but the document's.
+   * The writer's own frontier, {@link #getMaxNodeKeyInDocumentIndex()}, grows with each insert; this
+   * one stays until the next commit.
+   *
+   * @return the node-key frontier of the last committed revision
+   */
+  public long getPredecessorMaxNodeKey() {
+    return predecessorMaxNodeKey;
   }
 
   /**

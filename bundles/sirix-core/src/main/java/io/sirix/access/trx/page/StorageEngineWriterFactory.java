@@ -135,6 +135,7 @@ public final class StorageEngineWriterFactory {
       resourceSession.restoreIndexCatalogue(representRevision, indexController.getIndexes());
 
       newRevisionRootPage.setMaxNodeKeyInDocumentIndex(lastCommitedRoot.getMaxNodeKeyInDocumentIndex());
+      newRevisionRootPage.seedPredecessorMaxNodeKey(lastCommitedRoot.getMaxNodeKeyInDocumentIndex());
       if (!uberPage.isBootstrap()) {
         // TXN-310: the strictly-increasing predecessor is the last committed revision of this
         // timeline. Cloning carries the REPRESENTED revision's timestamp, which is an older,

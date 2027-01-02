@@ -5467,6 +5467,7 @@ final class JsonNodeTrxImpl extends
         moveTo(anchor);
         throw new IllegalStateException("JSON revision copy already allocated node " + key);
       }
+      requireUnusedNodeKey(key);
       final NodeKind sourceKind = rtx.getKind();
       // processNode can copy a named container as an anonymous value when the destination
       // accepts only anonymous values. Preserve that existing identity-copy behavior.
@@ -5501,6 +5502,23 @@ final class JsonNodeTrxImpl extends
       if (lock != null) {
         lock.unlock();
       }
+    }
+  }
+
+  /**
+   * Refuses a key that a committed revision has used: a key is made once (VER-104), and the history of
+   * a node and the axes over its revisions rely on it. Only a revert brings such a node back. A commit
+   * that is due and would run before the copy counts as done, because the refusal has to come before
+   * it (TXN-921).
+   */
+  private void requireUnusedNodeKey(final long key) {
+    final long used = isCommitDueBeforeMutation()
+        ? getMaxNodeKey()
+        : storageEngineWriter.getActualRevisionRootPage().getPredecessorMaxNodeKey();
+    if (key <= used) {
+      throw new IllegalStateException("Node key " + key + " cannot be used again: the committed revisions have used"
+          + " every key up to " + used + ". Revert to a revision that holds the node, or insert its content as a new"
+          + " node.");
     }
   }
 

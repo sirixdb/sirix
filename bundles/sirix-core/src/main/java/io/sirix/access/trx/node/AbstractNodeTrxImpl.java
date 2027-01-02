@@ -1856,6 +1856,15 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   /**
+   * Whether {@link #accountMutation()} commits a revision before the mutation that is about to run,
+   * asked outside of a compound operation. The async-flush mode counts mutations to its next flush,
+   * which publishes nothing.
+   */
+  protected final boolean isCommitDueBeforeMutation() {
+    return afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH && isCountBasedCommitDue();
+  }
+
+  /**
    * The live intent log has reached its page bound. A storage epoch publishes nothing, so it is due
    * inside a publication scope as well; that is the same rule the async-flush mode already follows.
    */

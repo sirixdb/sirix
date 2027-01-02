@@ -62,8 +62,14 @@ public interface JsonNodeTrx extends JsonNodeReadOnlyTrx, NodeTrx {
 
   /**
    * Copy the current source node with its original key. Children are copied separately; the
-   * destination's allocation frontier never decreases. A deleted key may be restored even at or below
-   * that frontier, provided it is not live in the destination.
+   * destination's allocation frontier never decreases.
+   *
+   * <p>
+   * The key must be above every key of the destination's last committed revision, because a node key is
+   * made once (VER-104). A removed node of a committed revision does not come back this way: revert to a
+   * revision that holds it, or insert its content as a new node. A refusal changes nothing, and the
+   * transaction stays usable.
+   * </p>
    *
    * @param rtx the transaction positioned on the source node
    * @param position the insertion position relative to this transaction's cursor
@@ -71,7 +77,8 @@ public interface JsonNodeTrx extends JsonNodeReadOnlyTrx, NodeTrx {
    * @throws NullPointerException if either argument is {@code null}
    * @throws IllegalArgumentException if the source key is not positive or the position is
    *         {@link InsertPosition#AS_LAST_CHILD}
-   * @throws IllegalStateException if the destination already contains a live node with the source key
+   * @throws IllegalStateException if the destination already contains a live node with the source key,
+   *         or if a committed revision of the destination has used that key
    */
   JsonNodeTrx copyNodeWithKey(JsonNodeReadOnlyTrx rtx, InsertPosition position);
 

@@ -25,6 +25,7 @@ import io.sirix.service.InsertPosition;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -43,6 +44,7 @@ import static io.sirix.diff.DiffTestHelper.assertJsonCopyStructure;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Persistent identity must survive deletion followed by explicit-key recreation or revert. */
@@ -64,10 +66,12 @@ final class JsonDeletedKeyRegressionTest {
                      Arguments.of(type, true, false), Arguments.of(type, true, true)));
   }
 
+  /** VER-104: a removed node comes back with its key by a revert alone, and then its history has every step. */
   @ParameterizedTest
   @MethodSource("storageModes")
-  void explicitCopyRecreatesDeletedSlots(final VersioningType versioning, final boolean deweyIDs) throws Exception {
-    final long[] recreatedHashes;
+  @Verifies("VER-104")
+  void explicitCopyDoesNotRecreateDeletedSlots(final VersioningType versioning, final boolean deweyIDs)
+      throws Exception {
     try (final var sourceDb = createDatabase("source", versioning, deweyIDs);
         final var source = sourceDb.beginResourceSession(RESOURCE);
         final var targetDb = createDatabase("target", versioning, deweyIDs);
@@ -82,21 +86,26 @@ final class JsonDeletedKeyRegressionTest {
         copyNodes(reader, writer);
         writer.commit();
         assertLiveCopy(reader, writer, target.getWtxIndexController(writer.getRevisionNumber()));
+        final long highest = writer.getMaxNodeKey();
         assertTrue(writer.moveTo(1));
         writer.remove();
-        assertFalse(writer.moveTo(1));
+        for (long key = 1; key <= highest; key++) {
+          assertTrue(reader.moveTo(key));
+          final IllegalStateException refusal = assertThrows(IllegalStateException.class,
+              () -> writer.copyNodeWithKey(reader, InsertPosition.AS_FIRST_CHILD));
+          assertEquals("Node key " + key + " cannot be used again: the committed revisions have used every key up to "
+              + highest + ". Revert to a revision that holds the node, or insert its content as a new node.",
+              refusal.getMessage());
+          assertEquals(0, writer.getNodeKey(), "the cursor stays on the document");
+          assertEquals(highest, writer.getMaxNodeKey());
+          assertFalse(writer.moveTo(key));
+          writer.moveToDocumentRoot();
+        }
         assertIndexKeys(writer, target.getWtxIndexController(writer.getRevisionNumber()), Set.of());
-        copyNodes(reader, writer);
-        assertLiveCopy(reader, writer, target.getWtxIndexController(writer.getRevisionNumber()));
-        recreatedHashes = captureHashes(writer);
+        writer.commit();
+        writer.revertTo(1);
         writer.commit();
         assertLiveCopy(reader, writer, target.getWtxIndexController(writer.getRevisionNumber()));
-        assertHashes(recreatedHashes, writer);
-      }
-      assertEquals(DOCUMENT, serialize(target, 2));
-      try (final var reader = source.beginNodeReadOnlyTrx(1); final var committed = target.beginNodeReadOnlyTrx(2)) {
-        assertLiveCopy(reader, committed, target.getRtxIndexController(2));
-        assertHashes(recreatedHashes, committed);
       }
     }
     // Close both databases and reopen with fresh resource sessions and empty page caches.
@@ -106,11 +115,13 @@ final class JsonDeletedKeyRegressionTest {
         final var targetDb = Databases.openJsonDatabase(directory.toPath().resolve("target"));
         final var target = targetDb.beginResourceSession(RESOURCE);
         final var reader = source.beginNodeReadOnlyTrx(1);
-        final var reopened = target.beginNodeReadOnlyTrx(2)) {
-      assertEquals(DOCUMENT, serialize(target, 2));
-      assertLiveCopy(reader, reopened, target.getRtxIndexController(2));
-      assertHashes(recreatedHashes, reopened);
-      assertEquals(DOCUMENT, serialize(target, 1), "recreation must leave the earlier revision immutable");
+        final var reopened = target.beginNodeReadOnlyTrx(3)) {
+      assertEquals(DOCUMENT, serialize(target, 1));
+      assertEquals("null", serialize(target, 2), "an empty document");
+      assertEquals(DOCUMENT, serialize(target, 3));
+      assertLiveCopy(reader, reopened, target.getRtxIndexController(3));
+      assertTrue(reopened.moveTo(3));
+      assertArrayEquals(new int[] {1, 2, 3}, target.getRecordChangeRevisions(3), "made, removed, back by the revert");
     }
   }
 

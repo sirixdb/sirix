@@ -39,7 +39,7 @@ another process compares every revision with the model. Product code is not chan
 | 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
 | 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes, repaired | the same code, not run there |
 | 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
-| 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes | the same code, not run there |
+| 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes, repaired | the same code, not run there |
 | 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 
 ## Which cases still fail
@@ -499,7 +499,7 @@ Repaired: the rule is the one of case 24 (QRY-940, "No path summary"). Without a
 
 ### 27. A node that comes back with its old key has lost its history
 
-Found on 2 January by the calls that no history had made (`-Dloss.back=true`).
+Found on 2 January by the calls that no history had made (nodes that come back with their old key).
 
 Smallest example: store `[1,2]` (revision 1; `2` has the key 3), remove it (revision 2), and let it come back with
 `copyNodeWithKey` from revision 1 (revision 3). `getRecordChangeRevisions(3)` gives `[3]`. Read in revision 2, the history is
@@ -511,14 +511,11 @@ one in which it is gone. That is `[1, 2, 3]`.
 What is lost: the history of this node in the new and every later revision. The older revisions themselves are intact. No query and
 no function of the store uses this call; a program that uses the Java interface can.
 
-Not repaired, because it needs a decision. A longer list alone does not help: the axes, `sdb:item-history` and the check before a
-conditional write all rely on VER-104 and VER-208, by which a key is made once and only a revert brings a node back. Two ways:
-
-- **The call refuses a key that a committed revision has used** (proposed). A key above the highest one of the last commit is taken
-  as before. This keeps VER-104 as it is written, changes no stored byte and costs one comparison. It takes back a sentence of the
-  interface ("a deleted key may be restored") and one test of it, `explicitCopyRecreatesDeletedSlots`.
-- **Such a commit is marked like a revert.** All readers then look for the node where they look after a revert. The call stays as it
-  is, but the revision root and the feature bit of such a resource change, and an export says "revert" for a commit that was none.
+Repaired by decision of 2 January: the call refuses a key that a committed revision has used
+([write-up](docs/postmortems/removed-key-given-again.md)). A longer history alone would not have helped: the axes, `sdb:item-history` and
+the check before a conditional write all rely on VER-104 and VER-208, by which a key is made once and only a revert brings a node back.
+No part of the product makes the call. Five test classes do, and one test of them brought a committed key back; it is the test of the
+refusal now.
 
 ### 28. An insert into a full index is refused
 
@@ -751,10 +748,12 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 - `-Dloss.ways=true`: documents and fragments come in as text through both parsers, as items and as lines. Each loader has to make
   the nodes that the model says.
 - `-Dloss.calls=true`: members written in one call, XML subtrees replaced by a text or by an older subtree, moves to the left,
-  several XML changes as one, and the question what became of a commit. `-Dloss.back=true` is for case 27.
+  several XML changes as one, and the question what became of a commit.
 - `PartitionSearch`: files of records as one array, as an array in an object and as lines are cut into partitions and imported by
   several writers at once, with an index made before the last commit. Read one after the other, the parts have to be the file; a
   writer then goes on in each.
+- In every JSON history, one step in ten tries to give a node the key that a node of a committed revision has or had. The call has to
+  be refused, and cursor, keys and revision stay as they were (case 27).
 - `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is
   compared, and scans of the value, path and name index are compared with a count in the tree.
 - `PeriodSearch`: JSON and XML records with a period of validity. The functions for an instant, in the newest and in old
