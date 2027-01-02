@@ -1868,6 +1868,8 @@ With that repair, at `ea76f864a`, a part ran again with new seeds from 992101 on
 for a repeated name reads the records of a transaction's pages in their slots. That is right here, too, because a transaction takes the rows of a page into slots before it changes it; an assertion says so, and the tests of
 the flag, of its work budget and of the queries over repeated names run with both forms.
 
+On this code, `97aaf66fd`, all 37 processes of the table above ran again with new seeds from 993301 on: 3,002 tests, none failed and none skipped. Before them ran the whole suites ([results](#the-suites-on-the-final-code)) and the long run with seeds 3001 to 3060.
+
 ### Forms that a test chooses
 
 The histories run with the writer's own choice, and with the slotted form, the row form or a random one of both forced
