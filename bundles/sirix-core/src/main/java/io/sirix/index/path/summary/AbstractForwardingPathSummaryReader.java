@@ -52,6 +52,17 @@ public abstract class AbstractForwardingPathSummaryReader extends ForwardingObje
     return delegate().getCommitCredentials();
   }
 
+  /** No change starts from a path summary, so its revision has no origin. */
+  @Override
+  public boolean isRevisionRequested() {
+    throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public void markRevisionRequested() {
+    throw new UnsupportedOperationException();
+  }
+
   @Override
   public long getMaxNodeKey() {
     return delegate().getMaxNodeKey();

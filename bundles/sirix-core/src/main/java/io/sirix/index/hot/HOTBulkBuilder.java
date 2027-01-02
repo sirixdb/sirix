@@ -9,11 +9,14 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /**
@@ -129,6 +132,19 @@ public final class HOTBulkBuilder {
    */
   public static BuildResult build(final List<Entry> sortedEntries, final int revision, final IndexType indexType,
       final LongSupplier pageKeyAllocator) {
+    return build(sortedEntries, revision, indexType, pageKeyAllocator, null);
+  }
+
+  /**
+   * {@link #build(List, int, IndexType, LongSupplier)} for a caller that takes finished leaves before
+   * the whole tree is built, so that not all of them have to stay in memory (TXN-711).
+   *
+   * @param completeChildren takes the children of each indirect page once that page is assembled,
+   *        which is the last time the build looks at them; the taker may take a leaf out of its
+   *        reference
+   */
+  static BuildResult build(final List<Entry> sortedEntries, final int revision, final IndexType indexType,
+      final LongSupplier pageKeyAllocator, final @Nullable Consumer<PageReference[]> completeChildren) {
     Objects.requireNonNull(sortedEntries, "sortedEntries");
     Objects.requireNonNull(indexType, "indexType");
     Objects.requireNonNull(pageKeyAllocator, "pageKeyAllocator");
@@ -160,7 +176,7 @@ public final class HOTBulkBuilder {
       }
     }
 
-    final BulkContext ctx = new BulkContext(keys, values, revision, indexType, pageKeyAllocator);
+    final BulkContext ctx = new BulkContext(keys, values, revision, indexType, pageKeyAllocator, completeChildren);
     Page root = null;
     try {
       root = ctx.bulk(buildR(keys, 0, n - 1));
@@ -269,13 +285,14 @@ public final class HOTBulkBuilder {
     private final int revision;
     private final IndexType indexType;
     private final LongSupplier pageKeyAllocator;
+    private final @Nullable Consumer<PageReference[]> completeChildren;
     private int leafCount;
     private int indirectCount;
     private final LongSupplier indirectPageKeyAllocator;
     private final boolean storesPostings;
 
     BulkContext(final byte[][] keys, final byte[][] values, final int revision, final IndexType indexType,
-        final LongSupplier pageKeyAllocator) {
+        final LongSupplier pageKeyAllocator, final @Nullable Consumer<PageReference[]> completeChildren) {
       this.keys = keys;
       this.values = values;
       this.revision = revision;
@@ -285,6 +302,7 @@ public final class HOTBulkBuilder {
         case PATH, CAS, NAME, VALIDTIME -> true;
         default -> false;
       };
+      this.completeChildren = completeChildren;
       indirectPageKeyAllocator = () -> {
         final long pageKey = pageKeyAllocator.getAsLong();
         indirectCount++;
@@ -522,6 +540,9 @@ public final class HOTBulkBuilder {
         }
         final HOTIndirectPage result = assembleIndirect(discBits, partials, children, maxChildHeight + 1, revision,
             indexType, indirectPageKeyAllocator);
+        if (completeChildren != null) {
+          completeChildren.accept(children);
+        }
         return result;
       } catch (final RuntimeException | Error failure) {
         closeFreshPage(pendingChild, failure);

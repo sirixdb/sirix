@@ -332,4 +332,16 @@ public interface Reader extends AutoCloseable {
     }
     return result;
   }
+
+  /**
+   * Fixes the ids that the references of every page read from here on carry into cache keys. The
+   * storage engine reader that owns this reader calls it once, before the first page. A page that a
+   * reader finishes loading after a truncation has ended the reader's revision then still points into
+   * the removed history and never into the one that takes its offsets (TXN-404). Without a call the
+   * ids are those of the configuration passed with each read.
+   *
+   * @param databaseId the id of the database
+   * @param cacheIdentity {@link ResourceConfiguration#getCacheIdentity()} when the owner opened
+   */
+  default void bindCacheIdentity(final long databaseId, final long cacheIdentity) {}
 }

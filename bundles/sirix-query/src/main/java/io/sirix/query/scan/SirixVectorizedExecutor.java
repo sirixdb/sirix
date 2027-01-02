@@ -10,9 +10,11 @@ import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
 import io.sirix.access.ReadTransactionScope;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.index.projection.GroupBuffer;
 
+import io.sirix.query.RevisionOrigin;
 import io.sirix.utils.ChildCounts;
 import static io.sirix.utils.StringComparisons.compareCodePoints;
 
@@ -39,6 +41,7 @@ import io.brackit.query.jdm.Type;
 import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.util.simd.VectorizedPredicate;
+import io.sirix.query.compiler.optimizer.CheapFirstConjunctStage;
 import io.sirix.query.json.ComputedStrJsonItem;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -50,6 +53,7 @@ import io.sirix.settings.Fixed;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import io.sirix.index.pageskip.PageSkipRegistry;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.index.projection.CompositeGroupIdentity;
 import io.sirix.index.projection.DenseGlobalGroupAggTable;
 import io.sirix.index.projection.DistinctHash128Set;
@@ -112,6 +116,7 @@ import io.sirix.page.pax.RegionTable;
 import io.sirix.page.pax.StringDictSketch;
 import io.sirix.page.pax.StringRegion;
 import io.sirix.settings.Constants;
+import io.sirix.settings.StringCompressionType;
 
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
 import it.unimi.dsi.fastutil.bytes.ByteArrays;
@@ -503,17 +508,24 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
       private JsonNodeReadOnlyTrx cursor(final JsonResourceSession session, final int revision) {
         final JsonNodeReadOnlyTrx current = cursor;
-        if (current != null && cursorSession == session && cursorRevision == revision) {
-          return current;
-        }
-        return rebindCursor(session, revision);
+        return serves(current, session, revision)
+            ? current
+            : rebindCursor(session, revision);
+      }
+
+      /**
+       * The owner of the session may close the cursor, for example to let a truncation proceed (TXN-404).
+       */
+      private boolean serves(final @Nullable JsonNodeReadOnlyTrx current, final JsonResourceSession session,
+          final int revision) {
+        return current != null && cursorSession == session && cursorRevision == revision && !current.isClosed();
       }
 
       private synchronized JsonNodeReadOnlyTrx rebindCursor(final JsonResourceSession session, final int revision) {
         if (isClosed() && !isEnteredByCurrentThread()) {
           throw new IllegalStateException("Vectorized executor lifecycle is closed");
         }
-        if (cursor == null || cursor.isClosed() || cursorSession != session || cursorRevision != revision) {
+        if (!serves(cursor, session, revision)) {
           closeCursor();
           // Later queries on this thread reuse the cursor, whatever becomes of the one that opened it.
           cursor = ReadTransactionScope.outside(() -> session.beginNodeReadOnlyTrx(revision));
@@ -585,10 +597,29 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private final int revision;
 
   /**
+   * The resource's incarnation when this executor was built. A truncation ends it and lets later
+   * commits reuse {@link #revision} for other content (TXN-404). Meaningless while
+   * {@link #projectionRegistryKey} is {@code null}.
+   */
+  private final long incarnationId;
+
+  /**
+   * Whether the resource keeps a path summary. Taken when this executor was built, because a compiled
+   * query may ask after its session has closed (QRY-208).
+   */
+  private final boolean hasPathSummary;
+
+  /**
    * QRY-801: the revision a source that names none reads. Set by the store-bound cache or the compile
    * chain before the executor is published; the most recent revision otherwise.
    */
   private ImplicitRevisionResolver implicitRevisions = ImplicitRevisionResolver.MOST_RECENT;
+
+  /**
+   * The member names of {@link #revision} that an object may have twice; {@code null} until it is
+   * asked for.
+   */
+  private volatile @Nullable Set<String> repeatedNames;
 
   /** Omitted root count, resolved only when a route needs exact cardinality. */
   private volatile long unstoredTopLevelRecordCount = -1L;
@@ -610,17 +641,43 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return revision;
   }
 
+  /**
+   * Whether this executor answers for {@code revision} of the resource {@code current} is open on.
+   * After a truncation the number may name another revision than the one this executor memoised
+   * (TXN-404). Asked of a session the caller has open: this executor's own may be closed, and a
+   * closed one no longer learns of a truncation. An executor that could not learn its resource
+   * answers for none.
+   */
+  public boolean answersFor(final JsonResourceSession current, final int revision) {
+    return this.revision == revision && projectionRegistryKey != null
+        && incarnationId == current.getResourceConfig().getIncarnationId();
+  }
+
   private final int threads;
 
   /**
    * Wtx-visible serving mode: when non-null, the executor is bound to an OPEN write transaction and
    * serves queries from its uncommitted state. Only the projection fast paths run in this mode — they
    * read through the transaction log via {@code IndexController#openProjectionIndex} (which applies
-   * pending incremental maintenance first, read-your-writes) — and every miss returns {@code null} so
-   * the caller's generic pipeline (which reads the same transaction) answers. Result caches and the
-   * generic kernels are committed-revision scoped and are bypassed entirely.
+   * pending incremental maintenance first, read-your-writes) — and only for queries without a
+   * comparison. Every miss is declined or refused, so that the caller's generic pipeline (which reads
+   * the same transaction) answers. Result caches and the generic kernels are committed-revision
+   * scoped and are bypassed entirely.
    */
   private final @Nullable JsonNodeTrx wtx;
+
+  /** For a check of the predicate alone: an argument list without a field would be a new array. */
+  private static final String[] NO_FIELDS = {};
+
+  /** One signal for all queries that a live writer's projection does not answer; it has no trace. */
+  private static final VectorizedRouteRefusedException NOT_SERVED_ON_WRITER = notServedOnWriter();
+
+  private static VectorizedRouteRefusedException notServedOnWriter() {
+    final VectorizedRouteRefusedException refused =
+        new VectorizedRouteRefusedException("no projection answers for the live writer");
+    refused.setStackTrace(new StackTraceElement[0]);
+    return refused;
+  }
 
   /**
    * Cached resource-identifier string used as the {@link ProjectionIndexRegistry} lookup key.
@@ -993,9 +1050,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * Exact field-occurrence scopes used by {@code count($row.field)}. Unlike the value-scan resolver,
    * this retains the named OBJECT_KEY PathNode when the field is array-valued: fused array slots
    * carry the anonymous child key, but the named node's reference count is still the exact number of
-   * field occurrences. Stable for this executor's immutable (session, revision) view.
+   * field occurrences. Stable for this executor's immutable (session, revision) view. The key is the
+   * field alone and each value lists the source paths asked for, so that a probe composes no key.
    */
-  private final ConcurrentHashMap<String, CountPathScope> countPathScopeCache = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, FieldScope> countPathScopeCache = new ConcurrentHashMap<>();
+
+  /**
+   * Whether the root is an array, for the last state that was asked for: twice the state, plus one
+   * for an array. {@code -1} before the first question. See {@link #rootIsArray()}.
+   */
+  private volatile long rootArrayVerdict = -1L;
 
   /**
    * Cache of {@link #sourcePathIsPresent(String[])} verdicts, keyed by the source path alone. Stable
@@ -1203,7 +1267,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     this.wtx = wtx;
     this.executionLifecycle = executionLifecycle;
     this.ownsExecutionLifecycle = ownsExecutionLifecycle;
-    this.projectionRegistryKey = computeProjectionRegistryKey(session);
+    final ResourceConfiguration configuration = configurationOf(session);
+    this.projectionRegistryKey = configuration == null
+        ? null
+        : configuration.getResource().toString();
+    this.incarnationId = configuration == null
+        ? 0L
+        : configuration.getIncarnationId();
+    this.hasPathSummary = configuration != null && configuration.withPathSummary;
     workerPoolThreadIds = new LongArrayList(threads);
     final ThreadFactory tf = r -> {
       Thread t = new Thread(r, "sirix-vec-exec");
@@ -1229,10 +1300,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  private static String computeProjectionRegistryKey(final JsonResourceSession session) {
+  /**
+   * The settings that identify the session's resource, or {@code null} if the session does not give
+   * them, as a closed one, or they name no directory.
+   */
+  private static @Nullable ResourceConfiguration configurationOf(final JsonResourceSession session) {
     try {
-      return session.getResourceConfig().getResource().toString();
-    } catch (final Exception e) {
+      final ResourceConfiguration configuration = session.getResourceConfig();
+      return configuration == null || configuration.getResource() == null
+          ? null
+          : configuration;
+    } catch (final RuntimeException e) {
       return null;
     }
   }
@@ -1487,11 +1565,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   @Override
   public boolean canExecute(QueryContext ctx) {
-    return session != null;
+    RevisionOrigin.scanned(ctx, session, revision);
+    return true;
   }
 
   /**
-   * Decline an ORDERING comparison over a column that holds JSON {@code null}.
+   * Admit predicates under TXN-914 in {@code spec/TXN-transactions-durability.md}. Live writers
+   * decline predicates before consulting committed field shapes; committed readers check array
+   * representability and ordering comparisons over JSON {@code null}.
    *
    * <p>
    * JSONiq gives null a total comparison order: it is equal only to itself, and for
@@ -1517,19 +1598,27 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (predicate == null) {
       return true;
     }
+    return !declinesOnWriter(predicate) && acceptsPredicate(sourcePath, predicate, predicate);
+  }
+
+  /** The gate for one part of {@code whole}, whose fields the first question reads together. */
+  private boolean acceptsPredicate(final String[] sourcePath, final PredicateNode predicate,
+      final PredicateNode whole) {
     // Decomposed shapes first: these arrive ONLY under the count claim (the walker keeps every
     // anchored claim off for them), and the substitution is irreversible, so this is the last
     // point at which "cannot compute the totals" can still mean "generic pipeline" rather than
     // "wrong answer or runtime error".
     if (predicate instanceof PredicateNode.Not not) {
-      return topLevelRecordCountOrUnknown(sourcePath) >= 0L && acceptsPredicate(sourcePath, not.child());
+      // A conjunction that can hold without any of its fields has no records to scan for its count.
+      return !(not.child() instanceof PredicateNode.And and && and.findSoundAnchorField() == null)
+          && topLevelRecordCountOrUnknown(sourcePath) >= 0L && acceptsPredicate(sourcePath, not.child(), whole);
     }
     if (predicate instanceof PredicateNode.Or or && predicate.findSoundAnchorField() == null) {
       if (or.children().size() < 2 || or.children().size() > MAX_UNION_BRANCHES_LINEAR) {
         return false;
       }
       for (final PredicateNode branch : or.children()) {
-        if (branch.findSoundAnchorField() == null || !acceptsPredicate(sourcePath, branch)) {
+        if (branch.findSoundAnchorField() == null || !acceptsPredicate(sourcePath, branch, whole)) {
           return false;
         }
       }
@@ -1542,11 +1631,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // guard. With statistics off nothing here can be proven, so the predicate is served as before.
       final var resourceConfig = session.getResourceConfig();
       if (resourceConfig.withPathSummary) {
+        if (scalarPredicateHoldsArray(sourcePath, predicate, whole)) {
+          return false;
+        }
         // Keep the conservative array-only admission invariant documented by
         // anyFieldHoldsNonArrayValues; other field shapes use the generic pipeline.
         final Set<String> unboxed = new HashSet<>(2);
         collectArrayContainsFields(predicate, unboxed);
-        if (!unboxed.isEmpty() && anyFieldHoldsNonArrayValues(sourcePath, unboxed)) {
+        if (!unboxed.isEmpty() && anyFieldHoldsNonArrayValues(sourcePath, unboxed, whole)) {
           return false;
         }
       }
@@ -1558,11 +1650,72 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (ordered.isEmpty()) {
         return true;
       }
-      return !anyPathHoldsNull(sourcePath, ordered);
+      return !anyPathHoldsNull(sourcePath, ordered, whole);
     } catch (final RuntimeException e) {
       // Never let a gate throw — an unresolvable path simply keeps the previous behaviour.
       return true;
     }
+  }
+
+  /**
+   * A live writer leaves every comparison to the document. Whether a compared field holds an array or
+   * a null, and which key its name has, is only known for committed revisions.
+   */
+  private boolean declinesOnWriter(final @Nullable PredicateNode predicate) {
+    return wtx != null && predicate != null;
+  }
+
+  /**
+   * An unpredicated answer for a live writer. Only a projection can give it, and the SPI takes a
+   * {@code null} for a failure or an empty result, so a projection that cannot has to refuse.
+   */
+  private static Sequence servedOnWriter(final @Nullable Sequence projected) {
+    if (projected == null) {
+      throw NOT_SERVED_ON_WRITER;
+    }
+    return projected;
+  }
+
+  /** Whether this executor reads an open write transaction, where only a projection can serve. */
+  public boolean readsLiveWriter() {
+    return wtx != null;
+  }
+
+  /** Scalar comparisons must reach the document evaluator when atomization can fail. */
+  private boolean scalarPredicateHoldsArray(final String[] sourcePath, final PredicateNode predicate,
+      final PredicateNode whole) {
+    final String field = switch (predicate) {
+      case PredicateNode.NumCmp n -> n.field();
+      case PredicateNode.FpCmp n -> n.field();
+      case PredicateNode.DecCmp n -> n.field();
+      case PredicateNode.StrEq n -> n.field();
+      case PredicateNode.StrNe n -> n.field();
+      case PredicateNode.StrCmp n -> n.field();
+      case PredicateNode.StrContains n -> n.field();
+      default -> null;
+    };
+    if (field != null) {
+      return comparedPathScope(sourcePath, field, whole).anonymousArrayPathNodeKey() >= 0L;
+    }
+    // By position: each query asks this, and an iterator would be an object for each question.
+    if (predicate instanceof PredicateNode.And and) {
+      final List<PredicateNode> children = and.children();
+      for (int i = 0; i < children.size(); i++) {
+        if (scalarPredicateHoldsArray(sourcePath, children.get(i), whole)) {
+          return true;
+        }
+      }
+    } else if (predicate instanceof PredicateNode.Or or) {
+      final List<PredicateNode> children = or.children();
+      for (int i = 0; i < children.size(); i++) {
+        if (scalarPredicateHoldsArray(sourcePath, children.get(i), whole)) {
+          return true;
+        }
+      }
+    } else if (predicate instanceof PredicateNode.Not not) {
+      return scalarPredicateHoldsArray(sourcePath, not.child(), whole);
+    }
+    return false;
   }
 
   /** Fields the predicate unboxes with {@code []} (array membership), over the whole tree. */
@@ -1588,31 +1741,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * semantics to the generic pipeline. An absent path has no members; an unscoped one (ambiguous or
    * corrupt summary) cannot be proven and declines.
    */
-  private boolean anyFieldHoldsNonArrayValues(final String[] sourcePath, final Set<String> fields) {
+  private boolean anyFieldHoldsNonArrayValues(final String[] sourcePath, final Set<String> fields,
+      final PredicateNode whole) {
     for (final String field : fields) {
-      final CountPathScope scope = resolveCountPathScope(sourcePath, field);
-      if (scope.absent()) {
-        continue;
-      }
-      if (scope.namedPathNodeKey() < 0L) {
+      final CountPathScope scope = comparedPathScope(sourcePath, field, whole);
+      if (!scope.absent() && (scope.namedPathNodeKey() < 0L || scope.holdsOtherThanArrays())) {
         return true;
-      }
-      try (var rtx = session.beginNodeReadOnlyTrx(revision);
-          var summary = rtx.getResourceSession().openPathSummary(revision)) {
-        if (!summary.moveTo(scope.namedPathNodeKey())) {
-          return true;
-        }
-        final long keyReferences = summary.getPathNode().getReferences();
-        long arrayReferences = 0L;
-        if (scope.anonymousArrayPathNodeKey() >= 0L) {
-          if (!summary.moveTo(scope.anonymousArrayPathNodeKey())) {
-            return true;
-          }
-          arrayReferences = summary.getPathNode().getReferences();
-        }
-        if (keyReferences > arrayReferences) {
-          return true;
-        }
       }
     }
     return false;
@@ -1677,25 +1811,57 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   /**
    * Whether any of {@code fields} carries at least one JSON null on its path. Answered from the
-   * maintained per-path statistics — ONE transaction and ONE path summary for the whole predicate,
-   * never a scan. Opening them per field instead would put a transaction begin and a summary open per
-   * compared field on every compile, which is what the aggregate path next door already avoids.
+   * maintained per-path statistics, never by a scan. A path that cannot be resolved makes no claim
+   * either way and keeps the previous behaviour.
    */
-  private boolean anyPathHoldsNull(final String[] sourcePath, final Set<String> fields) {
-    try (var rtx = session.beginNodeReadOnlyTrx(revision);
-        PathSummaryReader summary = rtx.getResourceSession().openPathSummary(revision)) {
+  private boolean anyPathHoldsNull(final String[] sourcePath, final Set<String> fields, final PredicateNode whole) {
+    for (final String field : fields) {
+      if (comparedPathScope(sourcePath, field, whole).holdsNull()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The scope of one compared field. The first question reads what the whole predicate asks. */
+  private CountPathScope comparedPathScope(final String[] sourcePath, final String field, final PredicateNode whole) {
+    final CountPathScope known = knownCountPathScope(sourcePath, field);
+    if (known != null) {
+      return known;
+    }
+    readComparedShapes(sourcePath, whole);
+    return resolveCountPathScope(sourcePath, field);
+  }
+
+  /**
+   * Read with one transaction what a query over a committed revision asks before its first answer:
+   * the scopes and the name keys of all compared fields, whether the root is an array, and the names
+   * that an object may have twice.
+   */
+  private void readComparedShapes(final String[] sourcePath, final PredicateNode whole) {
+    final LinkedHashSet<String> fields = new LinkedHashSet<>();
+    collectLiterals(whole, fields, new LinkedHashSet<>());
+    final String[] ancestors = namedAncestorChain(sourcePath);
+    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+      // Not closed: it would close the reader of the transaction, which it shares.
+      final PathSummaryReader summary = PathSummaryReader.getInstance(rtx.getStorageEngineReader(), session);
       for (final String field : fields) {
-        final long pathNodeKey = resolveTargetPathNodeKey(sourcePath, field);
-        if (pathNodeKey == -1L) {
-          // Unresolvable path: no claim either way, keep the previous behaviour.
+        if (knownCountPathScope(sourcePath, field) != null) {
           continue;
         }
-        final PathNode pathNode = summary.getPathNodeForPathNodeKey(pathNodeKey);
-        if (pathNode != null && pathNode.getStatsNullCount() > 0L) {
-          return true;
+        final CountPathScope scope = computeCountPathScope(summary, ancestors, field);
+        keepCountPathScope(sourcePath, field, scope);
+        // A field below this source has its name in the document; any other is left to resolveFieldKey.
+        if (!scope.absent()) {
+          fieldKeyCache.put(field, keyOfStoredField(rtx, field));
         }
       }
-      return false;
+      if (isRootArraySource(sourcePath) && rootArrayVerdict < 0L) {
+        keepRootArrayVerdict(0L, movesToRootArray(rtx));
+      }
+      if (repeatedNames == null) {
+        repeatedNames = summary.repeatedNames();
+      }
     }
   }
 
@@ -1764,7 +1930,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     final SourceRef.Kind kind = source.kind();
     if (kind != SourceRef.Kind.VARIABLE && kind != SourceRef.Kind.CONTEXT_ITEM) {
-      return acceptsSource(source);
+      final boolean accepted = acceptsSource(source);
+      if (accepted && source.opensLatestRevision()) {
+        // The scan reads the resource in the place of jn:doc (QRY-814).
+        RevisionOrigin.read(ctx, session, revision);
+      }
+      return accepted;
     }
     try {
       final Sequence bound = kind == SourceRef.Kind.VARIABLE
@@ -1823,6 +1994,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   @Override
   public Sequence executeGroupByCount(QueryContext ctx, String[] sourcePath, String groupField) throws QueryException {
+    refuseRepeatedNames(sourcePath, null, groupField);
     // An absent source path selects nothing. Brackit's VectorizedGroupByExpr treats null as
     // "unsupported", so return a supported empty result. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -1832,9 +2004,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     try {
       if (wtx != null) {
         // Wtx mode: projection-only, no result caches (uncommitted state is
-        // mutable); a miss returns null and the interpreter — which reads
+        // mutable); a miss is refused and the interpreter — which reads
         // the same transaction — answers.
-        return tryProjectionIndexGroupByCountOnly(sourcePath, groupField);
+        return servedOnWriter(tryProjectionIndexGroupByCountOnly(sourcePath, groupField));
       }
       final String cacheKey = pathCacheKey(sourcePath, groupField);
       Sequence cached = groupByCountCache.get(cacheKey);
@@ -2100,6 +2272,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executePredicateCount(QueryContext ctx, String[] sourcePath, PredicateNode predicate)
       throws QueryException {
+    refuseRepeatedNames(sourcePath, predicate, NO_FIELDS);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return new Int64(0L);
@@ -2119,21 +2292,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // we fall through to the generic pipeline (caller handles this).
         return null;
       }
-      final String cacheKey = pathCacheKey(sourcePath, null) + "@@" + predicateCacheKey(predicate);
-      Long cached = filterCountCache.get(cacheKey);
-      if (cached == null) {
-        final long fresh = countPredicateTree(sourcePath, predicate);
-        if (fresh < 0L) {
-          return null; // undecomposable here — the translator's accepts gate should have declined
-        }
-        cached = filterCountCache.putIfAbsent(cacheKey, fresh);
-        if (cached == null)
-          cached = fresh;
-      }
-      return new Int64(cached);
+      final long matches = matchesOf(sourcePath, predicate);
+      // Below zero: undecomposable here — the translator's accepts gate should have declined.
+      return matches < 0L
+          ? null
+          : new Int64(matches);
     } catch (Exception e) {
-      throw new QueryException(e, ErrorCode.BIT_DYN_INT_ERROR, "Sirix vectorized predicate-count failed: %s",
-          e.getMessage());
+      throw vectorizedFailure(e, "predicate-count");
     }
   }
 
@@ -2275,6 +2440,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executePredicateGroupByCount(QueryContext ctx, String[] sourcePath, PredicateNode predicate,
       String groupField) throws QueryException {
+    refuseRepeatedNames(sourcePath, predicate, groupField);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return new ItemSequence();
@@ -2307,8 +2473,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           ? fresh
           : cached;
     } catch (Exception e) {
-      throw new QueryException(e, ErrorCode.BIT_DYN_INT_ERROR, "Sirix vectorized predicate-group-by-count failed: %s",
-          e.getMessage());
+      throw vectorizedFailure(e, "predicate-group-by-count");
     }
   }
 
@@ -2357,6 +2522,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executeGroupByCountMulti(QueryContext ctx, String[] sourcePath, String[] groupFields,
       String[] outNames, String countName, PredicateNode predicate) throws QueryException {
+    refuseRepeatedNames(sourcePath, predicate, groupFields);
     // An absent source path selects nothing. Brackit's VectorizedGroupByExpr treats null as
     // "unsupported", so return a supported empty result. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -2482,7 +2648,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * <p>
    * Anchor visibility caveat (shared with every anchor-based kernel here): records lacking the anchor
    * field are never visited. For the UNPREDICATED top-level-array case this is detected via
-   * {@link #requireDenseGroupField} and surfaces as a loud error rather than silently missing groups.
+   * {@link #requireDenseGroupField}, which refuses the route rather than miss groups.
    */
   /**
    * Projection-backed numeric aggregate: a NUMERIC_LONG column sweep over the covering projection's
@@ -4207,6 +4373,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     for (int i = 0; i < groupFields.length; i++) {
       groupIdxs[i] = indexOfStr(cp.fieldNames, groupFields[i]);
     }
+    requireDecidableElsewhere(sourcePath, cp);
     final int anchorNameKey = cp.fieldNameKeys[0];
     final boolean anchorIsGroupField = predicateOrNull == null;
     if (anchorNameKey == -1) {
@@ -4215,8 +4382,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // The correct result is ONE missing-key group covering every record,
         // which we can synthesize whenever the record total is known (top-
         // level array source). Multi-key grouping cannot be reconstructed
-        // (the secondary key values of unvisited records are unknown) — stay
-        // loud there rather than return silently wrong groups.
+        // (the secondary key values of unvisited records are unknown) — refuse
+        // there rather than return silently wrong groups.
         final long recordCount = topLevelRecordCountOrUnknown(sourcePath);
         if (recordCount > 0) {
           if (groupFields.length == 1) {
@@ -4225,7 +4392,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             return allMissing;
           }
           // No provably-dense group field existed (else the anchor would not be
-          // absent) — name the chosen anchor in the loud error.
+          // absent): the generic pipeline answers.
           requireDenseGroupField(sourcePath, cp.fieldNames[0], true, 0L);
         }
       }
@@ -4316,6 +4483,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
       perThread[idx] = local;
     });
+    cp.requireDecided(); // first: a refused scan stopped early, so it knows only some of the pages
     schedule.publish(anchorNameKey);
 
     final Object2LongOpenHashMap<String> merged = new Object2LongOpenHashMap<>();
@@ -4344,7 +4512,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // over a top-level array source the unvisited remainder is exactly the
       // missing-key group — synthesize it instead of erroring out (the
       // interpreter groups those records under the empty key). Multi-key
-      // grouping cannot be reconstructed this way — stay LOUD on a gap (only
+      // grouping cannot be reconstructed this way — refuse on a gap (only
       // reachable when no group field was provably dense: a dense anchor visits
       // every record, so counted == recordCount and this fixup is a no-op).
       final long recordCount = topLevelRecordCountOrUnknown(sourcePath);
@@ -4353,7 +4521,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           merged.addTo("m", recordCount - counted);
         } else if (!completeSparseMultiKeyGroups(sourcePath, cp, groupFields, groupIdxs, recordCount, merged, counted,
             mergedEvidence)) {
-          // The completion could not be trusted — keep the historical loud bail.
+          // The completion could not be trusted: the generic pipeline answers.
           requireDenseGroupField(sourcePath, cp.fieldNames[0], true, counted);
         }
       }
@@ -4464,6 +4632,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
         perThread[idx] = local;
       });
+      cp.requireDecided(); // first: a refused scan stopped early, so it knows only some of the pages
       schedule.publish(anchorNameKey);
       visited += mergeSparseGroupResults(perThread, perThreadEvidence, merged, mergedEvidence);
     }
@@ -4566,8 +4735,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Loud guard for the anchor-visibility gap: an anchor-based scan never sees a record that lacks the
-   * anchor field, while the generic pipeline groups such records under the empty key. Only
+   * Refuse the route for the anchor-visibility gap: an anchor-based scan never sees a record that
+   * lacks the anchor field, while the generic pipeline groups such records under the empty key. Only
    * enforceable when the record total is cheaply known (top-level array source) and path scoping is
    * sound (otherwise nested same-name fields could legitimately inflate the visited count).
    */
@@ -4580,9 +4749,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (recordCount < 0 || visited == recordCount) {
       return;
     }
-    throw new QueryException(ErrorCode.BIT_DYN_INT_ERROR,
-        "Vectorized group-by requires group field '%s' on every record: %s of %s records carry it" + " (nameKey=%s)",
-        groupField, visited, recordCount, resolveFieldKey(groupField));
+    throw new VectorizedRouteRefusedException(
+        "group field '" + groupField + "' is on " + visited + " of " + recordCount + " records");
   }
 
   /**
@@ -4726,8 +4894,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /**
    * Clone of {@link #loadFields} that ADDITIONALLY fills a typed view of every field. The legacy
    * {@link EvalScratch} fills keep their exact historical semantics (numbers truncate to long, null
-   * and complex values read as missing) because the integer-only predicate evaluator depends on them;
-   * the typed view is what the group-key encoder consumes.
+   * and complex values keep a kind of their own) because the predicate evaluator depends on them; the
+   * typed view is what the group-key encoder consumes.
    */
   private static void loadFieldsTypedGroups(final JsonNodeReadOnlyTrx rtx, final CompiledPredicate cp,
       final EvalScratch scratch, final TypedGroupScratch typed) {
@@ -4735,6 +4903,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       scratch.fieldKind[i] = 0;
       typed.kind[i] = TK_MISSING;
       typed.str[i] = null;
+    }
+    if (cp.hasArrayContains) {
+      Arrays.fill(scratch.arrayCounts, 0);
+      Arrays.fill(scratch.arrayCut, false);
     }
     if (!rtx.moveToFirstChild())
       return;
@@ -4749,15 +4921,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
       if (fi < 0)
         continue;
-      final NodeKind anchorKind = rtx.getKind();
-      switch (anchorKind) {
+      switch (rtx.getKind()) {
         case OBJECT_NAMED_NUMBER -> {
           final Number n = rtx.getNumberValue();
           if (n != null) {
             loadNumberIntoScratch(scratch, cp, fi, n);
             fillTypedNumber(typed, fi, n);
           }
-          continue;
         }
         case OBJECT_NAMED_BOOLEAN -> {
           final boolean b = rtx.getBooleanValue();
@@ -4765,7 +4935,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           scratch.fieldKind[fi] = FK_BOOL;
           typed.bool[fi] = b;
           typed.kind[fi] = TK_BOOL;
-          continue;
         }
         case OBJECT_NAMED_STRING -> {
           final String s = rtx.getValue();
@@ -4773,46 +4942,25 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           scratch.fieldKind[fi] = FK_STR;
           typed.str[fi] = s;
           typed.kind[fi] = TK_STR;
-          continue;
         }
         case OBJECT_NAMED_NULL -> {
-          // Legacy scratch: null reads as missing (predicate ops never match).
+          scratch.fieldKind[fi] = FK_NULL;
           typed.kind[fi] = TK_NULL;
-          continue;
         }
-        default -> {
-          /* OBJECT_KEY — descend */ }
-      }
-      if (!rtx.moveToFirstChild()) {
-        continue;
-      }
-      final NodeKind kind = rtx.getKind();
-      switch (kind) {
-        case NUMBER_VALUE -> {
-          final Number n = rtx.getNumberValue();
-          if (n != null) {
-            loadNumberIntoScratch(scratch, cp, fi, n);
-            fillTypedNumber(typed, fi, n);
+        case OBJECT_NAMED_ARRAY -> {
+          // The node is the field and its array at once, so its CHILDREN are the elements. The array is
+          // one value of its own kind, whatever it holds: its first element is not the field's value.
+          scratch.fieldKind[fi] = FK_COMPLEX;
+          typed.kind[fi] = TK_COMPLEX;
+          if (cp.fieldNeedsElements[fi]) {
+            loadArrayElements(rtx, scratch, fi);
           }
         }
-        case BOOLEAN_VALUE -> {
-          final boolean b = rtx.getBooleanValue();
-          scratch.boolVals[fi] = b;
-          scratch.fieldKind[fi] = FK_BOOL;
-          typed.bool[fi] = b;
-          typed.kind[fi] = TK_BOOL;
+        default -> { // OBJECT_NAMED_OBJECT
+          scratch.fieldKind[fi] = FK_COMPLEX;
+          typed.kind[fi] = TK_COMPLEX;
         }
-        case STRING_VALUE -> {
-          final String s = rtx.getValue();
-          scratch.strVals[fi] = s;
-          scratch.fieldKind[fi] = FK_STR;
-          typed.str[fi] = s;
-          typed.kind[fi] = TK_STR;
-        }
-        case NULL_VALUE -> typed.kind[fi] = TK_NULL;
-        default -> typed.kind[fi] = TK_COMPLEX;
       }
-      rtx.moveToParent();
     } while (rtx.moveToRightSibling());
   }
 
@@ -4849,6 +4997,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet[] doubleImages;
     final it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet[] inexactDecImages;
 
+    /** Whether a grouped record holds an array or an object under a group field. */
+    boolean complexKey;
+
     GroupKeyEvidence(final int nGroupFields) {
       longEncoded = new boolean[nGroupFields];
       largeIntegralDoubleImage = new boolean[nGroupFields];
@@ -4872,6 +5023,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     void mergeFrom(final GroupKeyEvidence o) {
       if (o == null)
         return;
+      complexKey |= o.complexKey;
       for (int g = 0; g < longEncoded.length; g++) {
         longEncoded[g] |= o.longEncoded[g];
         largeIntegralDoubleImage[g] |= o.largeIntegralDoubleImage[g];
@@ -4903,6 +5055,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      * </ol>
      */
     void requireConsistent(final String[] groupFields) {
+      if (complexKey) {
+        throw new VectorizedRouteRefusedException("a group field holds an array or an object");
+      }
       for (int g = 0; g < longEncoded.length; g++) {
         if (longEncoded[g] && largeIntegralDoubleImage[g]) {
           throw inconsistent(groupFields[g], "integer keys mixed with integral doubles at or above 2^53");
@@ -4976,8 +5131,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           final String s = typed.str[fi];
           out.append('s').append(s.length()).append(':').append(s);
         }
-        default -> throw new QueryException(ErrorCode.BIT_DYN_INT_ERROR,
-            "Vectorized group-by: group field '%s' has a non-atomic (object/array) value", groupFields[g]);
+        default -> {
+          // An array or an object is no grouping key; the interpreter raises the error.
+          out.append('c');
+          evidence.complexKey = true;
+        }
       }
     }
   }
@@ -5497,6 +5655,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (projected != null)
         return projected;
     }
+    requireDecidableElsewhere(sourcePath, cp);
     // The anchor is still the predicate's first field — the group field is
     // not necessarily selective, so we don't drive from it.
     final int anchorNameKey = cp.fieldNameKeys[0];
@@ -5559,7 +5718,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         final long[] rootOut = new long[batch.bitmapStride];
         while (true) {
           final long s = cursor.getAndAdd(STRIDE);
-          if (s >= scheduleSize)
+          if (s >= scheduleSize || cp.isUndecided())
             break;
           final long e = Math.min(s + STRIDE, scheduleSize);
           prefetchScheduledPages(reader, schedule, s, e, prefetchWindow);
@@ -5578,7 +5737,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (batch.size == 0)
               continue;
             final long[] bitmap;
-            if (compiled != null && !batch.hasDecimalRows) {
+            if (compiled != null && !batch.hasDecimalRows && !batch.hasOtherKinds) {
               compiled.evaluate(batch, rootOut);
               bitmap = rootOut;
             } else {
@@ -5614,7 +5773,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         final EvalScratch scratch = new EvalScratch(cp.fieldNames.length, cp.ops.length);
         while (true) {
           final long s = cursor.getAndAdd(STRIDE);
-          if (s >= scheduleSize)
+          if (s >= scheduleSize || cp.isUndecided())
             break;
           final long e = Math.min(s + STRIDE, scheduleSize);
           prefetchScheduledPages(reader, schedule, s, e, prefetchWindow);
@@ -5660,6 +5819,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       perThread[idx] = local;
       passedPerThread[idx] = passed;
     });
+    cp.requireDecided(); // first: a refused scan stopped early, so it knows only some of the pages
     schedule.publish(anchorNameKey);
 
     // Merge per-thread maps into a primitive-long accumulator (no boxing).
@@ -5706,6 +5866,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executePredicateAggregate(QueryContext ctx, String[] sourcePath, PredicateNode predicate, String func,
       String field) throws QueryException {
+    refuseRepeatedNames(sourcePath, predicate, field);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return statsToSequence(func, EMPTY_SOURCE_STATS);
@@ -5841,6 +6002,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return new Int64(projected);
       }
     }
+    requireDecidableElsewhere(sourcePath, cp);
     final int anchorNameKey = cp.fieldNameKeys[0];
     if (anchorNameKey == -1) {
       return switch (func) {
@@ -5852,8 +6014,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final int aggFieldIdx = aggField == null
         ? -1
         : indexOfStr(cp.fieldNames, aggField);
-    if (aggField != null && (aggFieldIdx < 0 || cp.fieldNameKeys[aggFieldIdx] == -1)) {
-      // Aggregate field not in this document — zero rows would contribute.
+    if (aggField != null && !cp.hasArrayContains && (aggFieldIdx < 0 || cp.fieldNameKeys[aggFieldIdx] == -1)) {
+      // Aggregate field not in this document — zero rows would contribute. The conditions still have to
+      // be evaluated: one of them may meet a value the interpreter raises an error for.
+      matchesOf(sourcePath, predicate);
       return switch (func) {
         case "count", "sum" -> new Int64(0L);
         case "avg", "min", "max" -> new ItemSequence();
@@ -5958,6 +6122,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
       }
     });
+    cp.requireDecided(); // first: a refused scan stopped early, so it knows only some of the pages
     schedule.publish(anchorNameKey);
 
     if (isCount) {
@@ -6213,83 +6378,94 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * and also remember its unique anonymous child for the slot fallback.
    */
   private CountPathScope resolveCountPathScope(final String[] sourcePath, final String field) {
-    if (field == null || !session.getResourceConfig().withPathSummary) {
+    if (field == null || !hasPathSummary) {
       return CountPathScope.UNSCOPED;
     }
-    final String cacheKey = pathCacheKey(sourcePath, field);
-    final CountPathScope cached = countPathScopeCache.get(cacheKey);
-    if (cached != null) {
-      return cached;
+    final CountPathScope known = knownCountPathScope(sourcePath, field);
+    if (known != null) {
+      return known;
     }
-    final CountPathScope resolved = computeCountPathScope(sourcePath, field);
-    final CountPathScope prior = countPathScopeCache.putIfAbsent(cacheKey, resolved);
-    return prior == null
-        ? resolved
-        : prior;
+    final CountPathScope resolved;
+    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+      // Not closed: it would close the reader of the transaction, which it shares.
+      final PathSummaryReader summary = PathSummaryReader.getInstance(rtx.getStorageEngineReader(), session);
+      resolved = computeCountPathScope(summary, namedAncestorChain(sourcePath), field);
+    }
+    keepCountPathScope(sourcePath, field, resolved);
+    return resolved;
   }
 
-  private CountPathScope computeCountPathScope(final String[] sourcePath, final String field) {
-    final String[] expectedAncestors = namedAncestorChain(sourcePath);
-    try (var rtx = session.beginNodeReadOnlyTrx(revision);
-        var summary = rtx.getResourceSession().openPathSummary(revision)) {
-      PathNode onlyMatch = null;
-      for (final PathNode candidate : summary.findPathsByLocalName(field)) {
-        if (!candidateMatchesAncestorChain(summary, candidate, expectedAncestors)) {
-          continue;
-        }
-        if (onlyMatch != null) {
-          // A consistent summary interns one node per exact path. Never turn corruption or an
-          // ambiguous scope into a resource-wide name count.
-          return CountPathScope.UNSCOPED;
-        }
-        onlyMatch = candidate;
+  private @Nullable CountPathScope knownCountPathScope(final String[] sourcePath, final String field) {
+    for (FieldScope known = countPathScopeCache.get(field); known != null; known = known.next) {
+      if (Arrays.equals(known.sourcePath, sourcePath)) {
+        return known.scope;
       }
-      if (onlyMatch == null) {
-        // The fully-qualified field path is provably absent in this revision. This is distinct
-        // from an unavailable summary: nested same-name fields must not turn count(missing) nonzero.
-        return CountPathScope.ABSENT;
+    }
+    return null;
+  }
+
+  private void keepCountPathScope(final String[] sourcePath, final String field, final CountPathScope resolved) {
+    final String[] ownSourcePath = sourcePath == null
+        ? null
+        : sourcePath.clone();
+    // Two callers that resolve a path at once may both list it, with the same scope.
+    countPathScopeCache.compute(field, (_, others) -> new FieldScope(ownSourcePath, resolved, others));
+  }
+
+  /** The scope of a field below one source path, and those below the other paths asked for so far. */
+  private static final class FieldScope {
+    private final String @Nullable [] sourcePath;
+    private final CountPathScope scope;
+    private final @Nullable FieldScope next;
+
+    private FieldScope(final String @Nullable [] sourcePath, final CountPathScope scope,
+        final @Nullable FieldScope next) {
+      this.sourcePath = sourcePath;
+      this.scope = scope;
+      this.next = next;
+    }
+  }
+
+  private static CountPathScope computeCountPathScope(final PathSummaryReader summary, final String[] ancestors,
+      final String field) {
+    PathNode onlyMatch = null;
+    for (final PathNode candidate : summary.findPathsByLocalName(field)) {
+      if (!candidateMatchesAncestorChain(summary, candidate, ancestors)) {
+        continue;
       }
-      final long anonymousArrayPathNodeKey = uniqueAnonymousArrayChild(summary, onlyMatch.getNodeKey());
-      if (anonymousArrayPathNodeKey == CountPathScope.AMBIGUOUS_ARRAY_CHILD) {
+      if (onlyMatch != null) {
+        // A consistent summary interns one node per exact path. Never turn corruption or an
+        // ambiguous scope into a resource-wide name count.
         return CountPathScope.UNSCOPED;
       }
-      return new CountPathScope(onlyMatch.getNodeKey(), anonymousArrayPathNodeKey, false);
+      onlyMatch = candidate;
     }
-  }
-
-  /** Return the sole anonymous ARRAY child, {@code -1} when absent, or the ambiguity sentinel. */
-  private static long uniqueAnonymousArrayChild(final PathSummaryReader summary, final long namedPathNodeKey) {
-    final long saved = summary.getNodeKey();
-    try {
-      if (!summary.moveTo(namedPathNodeKey) || !summary.moveToFirstChild()) {
-        return -1L;
-      }
-      long onlyChild = -1L;
-      do {
-        final PathNode child = summary.getPathNode();
-        if (child.getPathKind() != NodeKind.ARRAY || resolvedLocalName(summary, child) != null) {
-          continue;
-        }
-        if (onlyChild != -1L) {
-          return CountPathScope.AMBIGUOUS_ARRAY_CHILD;
-        }
-        onlyChild = child.getNodeKey();
-      } while (summary.moveToRightSibling());
-      return onlyChild;
-    } finally {
-      summary.moveTo(saved);
+    if (onlyMatch == null) {
+      // The fully-qualified field path is provably absent in this revision. This is distinct
+      // from an unavailable summary: nested same-name fields must not turn count(missing) nonzero.
+      return CountPathScope.ABSENT;
     }
+    final long namedPathNodeKey = onlyMatch.getNodeKey();
+    // The writer interns exactly one ARRAY_PATH_QNM child for this named path.
+    final long anonymousArrayPathNodeKey =
+        summary.findChild(namedPathNodeKey, PathSummaryWriter.ARRAY_PATH_QNM, NodeKind.ARRAY);
+    final long arrays = anonymousArrayPathNodeKey == -1L
+        ? 0L
+        : summary.getPathNodeForPathNodeKey(anonymousArrayPathNodeKey).getReferences();
+    return new CountPathScope(namedPathNodeKey, anonymousArrayPathNodeKey, false, onlyMatch.getReferences() > arrays,
+        onlyMatch.getStatsNullCount() > 0L);
   }
 
   /**
    * A named field path plus the alternate key carried by fused array-valued slots. {@code absent}
    * means the summary proved the exact field path does not exist; two negative keys without that
-   * proof require the cursor-ancestry source matcher.
+   * proof require the cursor-ancestry source matcher. {@code holdsOtherThanArrays} and
+   * {@code holdsNull} (which needs path statistics) are known for a named path only.
    */
-  private record CountPathScope(long namedPathNodeKey, long anonymousArrayPathNodeKey, boolean absent) {
-    private static final long AMBIGUOUS_ARRAY_CHILD = -2L;
-    private static final CountPathScope UNSCOPED = new CountPathScope(-1L, -1L, false);
-    private static final CountPathScope ABSENT = new CountPathScope(-1L, -1L, true);
+  private record CountPathScope(long namedPathNodeKey, long anonymousArrayPathNodeKey, boolean absent,
+      boolean holdsOtherThanArrays, boolean holdsNull) {
+    private static final CountPathScope UNSCOPED = new CountPathScope(-1L, -1L, false, false, false);
+    private static final CountPathScope ABSENT = new CountPathScope(-1L, -1L, true, false, false);
 
     private boolean matches(final long pathNodeKey) {
       return namedPathNodeKey < 0L || pathNodeKey == namedPathNodeKey
@@ -6298,8 +6474,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Whether the NAMED steps of {@code sourcePath} resolve to a path node in this revision's summary —
-   * the gate every serving entry point below opens with.
+   * Source admission gate: resolve named steps in this revision's summary, or check the document root
+   * kind for {@code /[]}.
    *
    * <p>
    * <b>Why serving must decline when they do not.</b> {@link #resolveTargetPathNodeKey} answers
@@ -6315,13 +6491,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *
    * <p>
    * Declining is always safe: every caller carries the generic pipeline as its fallback, and the
-   * generic pipeline reads the same binding. A source path with no named steps ({@code /[]} — the
-   * bench shape) has nothing to resolve and is admitted without touching the summary, so the hot
-   * analytical routes pay one map probe and no I/O.
+   * generic pipeline reads the same binding. The root {@code /[]} source must also prove the document
+   * is an array; {@link #rootIsArray()} decides that once for each state of the document.
    */
   private boolean sourcePathIsPresent(final String[] sourcePath) {
+    if (isRootArraySource(sourcePath)) {
+      return rootIsArray();
+    }
     final String[] named = namedAncestorChain(sourcePath);
-    if (named.length == 0) {
+    // A live writer's answers come from the projection alone, which has rows for this path only.
+    if (named.length == 0 || wtx != null) {
       return true;
     }
     // No summary means no claim either way — keep the previous behaviour rather than decline
@@ -6337,6 +6516,168 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final boolean present = computeSourcePathIsPresent(named);
     sourcePathPresenceCache.putIfAbsent(cacheKey, Boolean.valueOf(present));
     return present;
+  }
+
+  /**
+   * Whether an object may have a name twice that this evaluation uses, in its source path, its
+   * predicate or its fields (QRY-940). The kernels and the projection columns have both members, a
+   * query sees the first one; so every entry point leaves such an evaluation to the generic pipeline.
+   *
+   * <p>
+   * The names count wherever they stand in the document, because a kernel may know its fields by
+   * their name alone. A document without a repeated name costs one read of a field.
+   *
+   * @param fields the fields, each the names of a dereference chain joined with slashes
+   */
+  private boolean usesRepeatedName(final String @Nullable [] sourcePath, final @Nullable PredicateNode predicate,
+      final String @Nullable... fields) {
+    if (!hasPathSummary) {
+      return false; // Nothing knows it, see docs/KNOWN_LIMITATIONS.md.
+    }
+    final Set<String> repeated = repeatedNames();
+    if (repeated.isEmpty()) {
+      return false;
+    }
+    if (sourcePath != null) {
+      for (final String step : sourcePath) {
+        if (repeated.contains(step)) {
+          return true;
+        }
+      }
+    }
+    if (fields != null) {
+      for (final String field : fields) {
+        if (field != null && hasRepeatedStep(field, repeated)) {
+          return true;
+        }
+      }
+    }
+    if (predicate != null) {
+      final Set<String> used = new HashSet<>();
+      predicate.collectFields(used);
+      for (final String field : used) {
+        if (hasRepeatedStep(field, repeated)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * {@link #usesRepeatedName} for the entry points that Brackit calls: its expressions take
+   * {@code null} for an error, and only this signal makes them evaluate the generic pipeline.
+   */
+  private void refuseRepeatedNames(final String @Nullable [] sourcePath, final @Nullable PredicateNode predicate,
+      final String @Nullable... fields) {
+    if (usesRepeatedName(sourcePath, predicate, fields)) {
+      throw new VectorizedRouteRefusedException("an object may have a name of the query twice");
+    }
+  }
+
+  /**
+   * {@link #usesRepeatedName(String[], PredicateNode, String...)} for what a routed grouping adds.
+   */
+  private boolean usesRepeatedName(final String[] sourcePath, final GroupRouting routing) {
+    if (routing.membership() != null && usesRepeatedName(sourcePath, null, routing.membership().field())) {
+      return true;
+    }
+    if (routing.computed() != null) {
+      for (final ComputedLane lane : routing.computed()) {
+        if (usesRepeatedName(sourcePath, null, lane.fields())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean hasRepeatedStep(final String field, final Set<String> repeated) {
+    for (final String step : field.split("/", -1)) {
+      if (repeated.contains(step)) {
+        return true;
+      }
+    }
+    return repeated.contains(field); // A name may have a slash.
+  }
+
+  private Set<String> repeatedNames() {
+    if (wtx != null) {
+      return wtx.getPathSummary().repeatedNames();
+    }
+    final Set<String> known = repeatedNames;
+    if (known != null) {
+      return known;
+    }
+    try (var summary = session.openPathSummary(revision)) {
+      final Set<String> names = summary.repeatedNames();
+      repeatedNames = names;
+      return names;
+    }
+  }
+
+  /**
+   * Whether the document's root is an array. Decided once for a committed revision. A live writer has
+   * another state after each change, rollback and revert, which its mutation sequence tells apart, so
+   * its cursor moves only then.
+   */
+  private boolean rootIsArray() {
+    final long state = wtx == null
+        ? 0L
+        : wtx.getMutationSequence();
+    final long verdict = rootArrayVerdict;
+    if (verdict >> 1 == state) {
+      return (verdict & 1L) != 0L;
+    }
+    return wtx == null
+        ? readCommittedRootIsArray()
+        : readWriterRootIsArray();
+  }
+
+  private static boolean isRootArraySource(final String[] sourcePath) {
+    return sourcePath != null && sourcePath.length == 1 && "[]".equals(sourcePath[0]);
+  }
+
+  private boolean readCommittedRootIsArray() {
+    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+      final boolean array = movesToRootArray(rtx);
+      keepRootArrayVerdict(0L, array);
+      return array;
+    }
+  }
+
+  /**
+   * Under the transaction's lock: a timed commit replaces the engine below the cursor on a thread of
+   * its own, and counts no mutation for it. The answer is kept only for the state that it was read
+   * in.
+   */
+  private boolean readWriterRootIsArray() {
+    final boolean[] array = new boolean[1];
+    wtx.runLocked(() -> {
+      final long state = wtx.getMutationSequence();
+      final long cursor = wtx.getNodeKey();
+      try {
+        array[0] = movesToRootArray(wtx);
+      } finally {
+        wtx.moveTo(cursor);
+      }
+      if (state == wtx.getMutationSequence()) {
+        keepRootArrayVerdict(state, array[0]);
+      }
+    });
+    return array[0];
+  }
+
+  private void keepRootArrayVerdict(final long state, final boolean array) {
+    rootArrayVerdict = state << 1 | (array
+        ? 1L
+        : 0L);
+  }
+
+  /** Whether the root is an array, on which the cursor then stands. */
+  private static boolean movesToRootArray(final JsonNodeReadOnlyTrx rtx) {
+    rtx.moveToDocumentRoot();
+    return rtx.moveToFirstChild() && rtx.isArray();
   }
 
   /**
@@ -6446,46 +6787,38 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
       } while (summary.moveToRightSibling());
       return false;
-    } catch (final RuntimeException e) {
-      return false; // an unreadable summary scopes nothing; never fail a scan over it
     } finally {
       summary.moveTo(saved);
     }
   }
 
-  /** Sentinel local name of anonymous {@code ARRAY} path-summary layers. */
-  private static final String ARRAY_PATH_LOCAL_NAME = PathSummaryWriter.ARRAY_PATH_QNM.getLocalName();
-
   /**
-   * Local name of a path-summary node, or {@code null} for anonymous layers.
+   * Local name of a path-summary node, or {@code null} for an array layer, the only one without a
+   * name. A member may have any name, the empty one and that of the layers included (CONF-116), so
+   * the kind decides and not the name.
    *
    * <p>
    * {@link PathNode#getName()} is only populated for nodes created in THIS process — a deserialized
    * summary carries nameKeys, and reading the raw field made every named ancestor look anonymous
    * after re-open (the chain matcher then failed and the aggregate fell back to an UNSCOPED name
    * sweep — over-counting same-named fields under other roots). Resolve through the positioned reader
-   * instead, and treat the {@code __array__} sentinel as anonymous so fresh and re-opened summaries
-   * walk identically.
+   * instead, so fresh and re-opened summaries walk identically.
    */
-  private static String resolvedLocalName(final PathSummaryReader summary, final PathNode node) {
+  private static @Nullable String resolvedLocalName(final PathSummaryReader summary, final PathNode node) {
+    if (node.getPathKind() == NodeKind.ARRAY) {
+      return null;
+    }
     final QNm inMemory = node.getName();
     if (inMemory != null) {
-      final String local = inMemory.getLocalName();
-      return local.isEmpty() || ARRAY_PATH_LOCAL_NAME.equals(local)
-          ? null
-          : local;
+      return inMemory.getLocalName();
     }
     if (!summary.moveTo(node.getNodeKey())) {
       return null;
     }
     final QNm resolved = summary.getName();
-    if (resolved == null) {
-      return null;
-    }
-    final String local = resolved.getLocalName();
-    return local.isEmpty() || ARRAY_PATH_LOCAL_NAME.equals(local)
+    return resolved == null
         ? null
-        : local;
+        : resolved.getLocalName();
   }
 
   /**
@@ -6516,6 +6849,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     base.fieldNames = newNames;
     base.fieldNameKeys = newKeys;
     base.fieldUsedInPredicate = newUsed;
+    base.fieldNeedsElements = Arrays.copyOf(base.fieldNeedsElements, n);
+    base.fieldColumnKinds = Arrays.copyOf(base.fieldColumnKinds, n);
+    base.fieldColumnKinds[n - 1] = WhereRules.EVERY_KIND;
     return base;
   }
 
@@ -6664,6 +7000,45 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     /** Per field, whether the loader must walk its array elements. */
     boolean[] fieldNeedsElements;
 
+    /**
+     * Per field, the kinds of value that the column kernels decide as {@link #evalCompiled} does; a
+     * page with any other one is decided row by row.
+     */
+    int[] fieldColumnKinds;
+
+    /**
+     * Set by a worker that met a record only the interpreter can decide (QRY-208). Read after the
+     * workers have joined, by {@link #requireDecided()}: a refusal is a matter of the whole query,
+     * never of a row.
+     */
+    private volatile boolean undecided;
+
+    /** Remember that a record could not be decided here. */
+    void leaveUndecided() {
+      undecided = true;
+    }
+
+    /** Whether a worker already left a record undecided, so that the rest of the scan is of no use. */
+    boolean isUndecided() {
+      return undecided;
+    }
+
+    /** One of the {@link WhereRules} outcomes as a match; an undecided one refuses the query. */
+    boolean decide(final byte outcome) {
+      if (outcome == WhereRules.UNDECIDED) {
+        undecided = true;
+      }
+      return outcome == WhereRules.TRUE;
+    }
+
+    /** Refuse the route when a worker left a record undecided. Call it before a result is used. */
+    void requireDecided() {
+      if (undecided) {
+        throw new VectorizedRouteRefusedException(
+            "a condition meets a value that it cannot be compared with, which is an error of the interpreter");
+      }
+    }
+
     /** Long-row arm of a DEC_CMP node: provably false for every long. */
     static final byte DEC_ARM_FALSE = 0;
     /** Long-row arm: provably true for every long. */
@@ -6674,6 +7049,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     static final byte DEC_ARM_LE = 3;
     /** Long-row arm: {@code L == decLongLit}. */
     static final byte DEC_ARM_EQ = 4;
+    /** Long-row arm: {@code L != decLongLit}. */
+    static final byte DEC_ARM_NE = 5;
 
     /** Per-node opcode. Index 0 is the root. */
     byte[] ops;
@@ -6750,7 +7127,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * exactly servable there and must not be rejected by the row-scan guard. Field order in
    * {@code fieldNames} carries no meaning for those consumers; they resolve columns by name per leaf.
    */
-  private CompiledPredicate compile(final PredicateNode root, final boolean requireAnchor) {
+  private CompiledPredicate compile(final PredicateNode predicate, final boolean requireAnchor) {
+    // Conditions can raise errors, so they are evaluated in the order of the interpreter (QRY-208).
+    final PredicateNode root = WhereOrder.ofInterpreter(predicate, CheapFirstConjunctStage.enabled());
     // First pass: collect unique fields and string literals in deterministic order.
     final LinkedHashSet<String> fieldSet = new LinkedHashSet<>();
     final LinkedHashSet<String> strSet = new LinkedHashSet<>();
@@ -6791,6 +7170,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     cp.ops = unboxBytes(ops);
     markArrayContainsFields(cp, fieldIdx);
+    markColumnKinds(cp, fieldIdx);
     cp.children = unboxInts(children);
     cp.childStart = unboxInts(childStart);
     cp.childCount = unboxInts(childCount);
@@ -6828,14 +7208,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // an anchor-based scan would silently lose matches on sparse data. This detection-contract
     // failure must propagate; only VectorizedRouteRefusedException triggers a generic retry.
     if (!fieldSet.isEmpty()) {
-      final String soundAnchor = root.findSoundAnchorField();
-      if (soundAnchor == null) {
+      final String anyAnchor = root.findSoundAnchorField();
+      if (anyAnchor == null) {
         throw new QueryException(ErrorCode.BIT_DYN_INT_ERROR,
             "Vectorized scan cannot anchor predicate '%s': it may match records missing every "
                 + "referenced field. The query detection should not have claimed it — "
                 + "update brackit or rewrite the predicate.",
             predicateCacheKey(root));
       }
+      final String soundAnchor = WhereOrder.scannedField(root, anyAnchor, fieldSet);
       if (!soundAnchor.equals(fieldSet.iterator().next())) {
         final LinkedHashSet<String> reordered = new LinkedHashSet<>();
         reordered.add(soundAnchor);
@@ -6862,6 +7243,26 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         if (fi >= 0) {
           cp.fieldNeedsElements[fi] = true;
         }
+      }
+    }
+  }
+
+  /**
+   * Which kinds of value each field's conditions leave to the column kernels; see {@link WhereRules}.
+   */
+  private static void markColumnKinds(final CompiledPredicate cp, final ArrayList<Integer> fieldIdx) {
+    cp.fieldColumnKinds = new int[cp.fieldNames.length];
+    Arrays.fill(cp.fieldColumnKinds, WhereRules.EVERY_KIND);
+    for (int i = 0; i < cp.ops.length; i++) {
+      final int field = fieldIdx.get(i);
+      if (field >= 0) {
+        cp.fieldColumnKinds[field] &= switch (cp.ops[i]) {
+          case CompiledPredicate.OP_NUM_CMP, CompiledPredicate.OP_FP_CMP, CompiledPredicate.OP_DEC_CMP ->
+            WhereRules.NUMERIC_KINDS;
+          case CompiledPredicate.OP_BOOL_REF -> WhereRules.BOOLEAN_KINDS;
+          case CompiledPredicate.OP_ARRAY_CONTAINS -> WhereRules.EVERY_KIND; // never evaluated by column
+          default -> WhereRules.TEXT_KINDS;
+        };
       }
     }
   }
@@ -6922,6 +7323,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_FALSE;
         }
       }
+      case OP_NE -> {
+        if (floor.compareTo(ceil) == 0 && inLongRange(floor)) {
+          cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_NE;
+          cp.decLongLit[nodeIdx] = floor.longValueExact();
+        } else {
+          cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_TRUE; // no whole number equals it
+        }
+      }
       default -> cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_FALSE;
     }
   }
@@ -6964,6 +7373,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       case CompiledPredicate.DEC_ARM_GE -> v >= cp.decLongLit[nodeIdx];
       case CompiledPredicate.DEC_ARM_LE -> v <= cp.decLongLit[nodeIdx];
       case CompiledPredicate.DEC_ARM_EQ -> v == cp.decLongLit[nodeIdx];
+      case CompiledPredicate.DEC_ARM_NE -> v != cp.decLongLit[nodeIdx];
       default -> false;
     };
   }
@@ -7177,6 +7587,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      */
     String[][] arrayVals;
     int[] arrayCounts;
+    /** Per field, whether the elements end at one that a string comparison cannot decide. */
+    boolean[] arrayCut;
     /** Work stack for iterative AND/OR short-circuit evaluation. */
     int[] stackNode;
     boolean[] stackRes;
@@ -7190,18 +7602,21 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       fieldKind = new byte[nFields];
       arrayVals = new String[nFields][];
       arrayCounts = new int[nFields];
+      arrayCut = new boolean[nFields];
       stackNode = new int[Math.max(16, nNodes)];
       stackRes = new boolean[Math.max(16, nNodes)];
     }
   }
 
   /** Field-kind codes shared by {@link EvalScratch#fieldKind} and {@link EvalBatch#presentKind}. */
-  private static final byte FK_MISSING = 0;
-  private static final byte FK_LONG = 1;
-  private static final byte FK_BOOL = 2;
-  private static final byte FK_STR = 3;
-  private static final byte FK_DOUBLE = 4;
-  private static final byte FK_DECIMAL = 5;
+  private static final byte FK_MISSING = WhereRules.MISSING;
+  private static final byte FK_LONG = WhereRules.LONG;
+  private static final byte FK_BOOL = WhereRules.BOOLEAN;
+  private static final byte FK_STR = WhereRules.TEXT;
+  private static final byte FK_DOUBLE = WhereRules.DOUBLE;
+  private static final byte FK_DECIMAL = WhereRules.DECIMAL;
+  private static final byte FK_NULL = WhereRules.NULL;
+  private static final byte FK_COMPLEX = WhereRules.COMPLEX;
 
   /**
    * Classify a document number for predicate evaluation: {@link #FK_LONG} for exact integers,
@@ -8208,6 +8623,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     private final RoaringBitmap[] recordBuffers;
     private final long totalPages;
 
+    PageScanSchedule(final int[] pages, final long totalPages) {
+      this(pages, null, totalPages);
+    }
+
     PageScanSchedule(final int[] pages, final RoaringBitmap[] recordBuffers, final long totalPages) {
       this.pages = pages;
       this.recordBuffers = recordBuffers;
@@ -8239,8 +8658,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     /**
      * Merge the per-worker record buffers and publish the resulting bitmap to the page-skip registry
-     * under {@code anchorNameKey}. A no-op when the schedule wasn't recording. First publisher wins
-     * (see {@link PageSkipRegistry.Handle#record}); concurrent publishes of the same
+     * under {@code anchorNameKey}. A no-op when the schedule wasn't recording. The first publisher of a
+     * revision wins (see {@link PageSkipRegistry.Handle#record}); concurrent publishes of the same
      * {@code (resource, nameKey)} are safe and harmless.
      */
     void publish(final int anchorNameKey) {
@@ -8255,7 +8674,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       for (final RoaringBitmap b : recordBuffers)
         merged.or(b);
       merged.runOptimize();
-      PageSkipRegistry.handleFor(projectionRegistryKey).record(anchorNameKey, merged, totalPages);
+      PageSkipRegistry.handleFor(projectionRegistryKey).record(anchorNameKey, revision, incarnationId, merged);
     }
   }
 
@@ -8268,7 +8687,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * <li><b>PathSummary bitmap</b> — if {@code anchorPathNodeKey} resolves to a PathNode whose
    * persisted presence bitmap is non-null, the schedule iterates only those pages. This survives
    * restarts and is populated at write time.</li>
-   * <li><b>In-memory registry</b> — if a previous scan in this session already built the
+   * <li><b>In-memory registry</b> — if a previous scan of this revision already built the
    * per-{@code nameKey} bitmap, reuse it.</li>
    * <li><b>Full scan + record</b> — iterate all pages and populate the registry as a side effect, so
    * subsequent scans in the same session skip the pages where the anchor is absent.</li>
@@ -8285,7 +8704,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           if (pn != null) {
             final int[] persisted = pn.getPageKeysArray();
             if (persisted != null) {
-              return new PageScanSchedule(persisted, null, totalPages);
+              return new PageScanSchedule(persisted, totalPages);
             }
           }
         }
@@ -8297,14 +8716,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // Source 2 + 3: opportunistic in-memory registry. -1 is the MISSING
     // sentinel (unresolvable anchor — callers bail before scanning anyway);
     // every other value, NEGATIVE String hashes included, is a legitimate
-    // registry key.
+    // registry key. No scan gets here in an open write transaction, whose changes belong to no
+    // revision.
     if (projectionRegistryKey == null || anchorNameKey == -1) {
-      return new PageScanSchedule(null, null, totalPages);
+      return new PageScanSchedule(null, totalPages);
     }
-    final PageSkipRegistry.Handle handle = PageSkipRegistry.handleFor(projectionRegistryKey);
-    final int[] cached = handle.pagesForIfValid(anchorNameKey, totalPages);
+    final int[] cached =
+        PageSkipRegistry.handleFor(projectionRegistryKey).pagesOf(anchorNameKey, revision, incarnationId);
     if (cached != null) {
-      return new PageScanSchedule(cached, null, totalPages);
+      return new PageScanSchedule(cached, totalPages);
     }
     final RoaringBitmap[] buffers = new RoaringBitmap[eff];
     for (int i = 0; i < eff; i++)
@@ -8728,6 +9148,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.LE, cp.decLongLit[n]);
               case CompiledPredicate.DEC_ARM_EQ ->
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.EQ, cp.decLongLit[n]);
+              case CompiledPredicate.DEC_ARM_NE ->
+                ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.NE, cp.decLongLit[n]);
               // Constant false: no long is greater than Long.MAX_VALUE.
               case CompiledPredicate.DEC_ARM_FALSE ->
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.GT, Long.MAX_VALUE);
@@ -9447,14 +9869,63 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // unlocked it would race a delay-scheduled auto-commit running the
       // same maintenance.
       final ProjectionIndexRegistry.Handle[] out = new ProjectionIndexRegistry.Handle[1];
-      wtx.runLocked(() -> out[0] =
-          wtxIndexController().openProjectionIndex(wtx.getStorageEngineWriter(), sourcePath, requiredFields));
+      wtx.runLocked(() -> {
+        final ProjectionIndexRegistry.Handle handle =
+            wtxIndexController().openProjectionIndex(wtx.getStorageEngineWriter(), sourcePath, requiredFields);
+        out[0] = handle == null || anyColumnMissesArrays(handle, sourcePath, requiredFields)
+            ? null
+            : handle;
+      });
       return out[0];
     }
-    return maskedRows
+    final ProjectionIndexRegistry.Handle handle = maskedRows
         ? ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields,
             true)
         : ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields);
+    return handle == null || anyColumnMissesArrays(handle, sourcePath, requiredFields)
+        ? null
+        : handle;
+  }
+
+  /**
+   * Whether one of {@code fields} holds an array in a record while its column holds one value for
+   * each record. The builder looks a member up by the path of the field, and an array member has the
+   * path of its array layer, so the column has nothing there and does not say so: the record would
+   * count as one without the field, where the interpreter raises an error (QRY-208).
+   */
+  private boolean anyColumnMissesArrays(final ProjectionIndexRegistry.Handle handle, final String[] sourcePath,
+      final String[] fields) {
+    for (final String field : fields) {
+      final int column = handle.columnOf(field);
+      if (column >= 0 && holdsArrays(sourcePath, field) && (handle.rowGroupCount() == 0
+          || handle.columnKindOf(column) != ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SET)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether the path summary knows an array under {@code field}, which may be a chain of names. */
+  private boolean holdsArrays(final String[] sourcePath, final String field) {
+    final String chain = JsonPathText.chain(field);
+    final int last = chain.lastIndexOf('/');
+    final String[] path;
+    if (last < 0) {
+      path = sourcePath;
+    } else {
+      final String[] parents = chain.substring(0, last).split("/");
+      path = Arrays.copyOf(sourcePath, sourcePath.length + parents.length);
+      System.arraycopy(parents, 0, path, sourcePath.length, parents.length);
+    }
+    final String name = chain.substring(last + 1);
+    if (!hasPathSummary) {
+      return false; // a projection index needs the summary, so there is none to ask about
+    }
+    // An open write transaction has arrays that no revision knows; the caller holds its lock.
+    final CountPathScope scope = wtx == null
+        ? resolveCountPathScope(path, name)
+        : computeCountPathScope(wtx.getPathSummary(), namedAncestorChain(path), name);
+    return scope.anonymousArrayPathNodeKey() >= 0L;
   }
 
   private static @Nullable MaskedColumns maskedColumnsDecline(final String why) {
@@ -9486,6 +9957,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public @Nullable MaskedColumns maskedColumns(final String[] sourcePath, final long @Nullable [] rowKeys,
       final String[] fields, final boolean ownLanes) {
+    if (usesRepeatedName(sourcePath, null, fields)) {
+      return null;
+    }
     if (rowKeys != null && rowKeys.length == 0) {
       return maskedColumnsDecline("empty row mask");
     }
@@ -9960,6 +10434,46 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return lo;
   }
 
+  /**
+   * Prove that no condition is an error on a record without the scanned field (QRY-208). The scan
+   * does not visit such a record, the interpreter does, and evaluates there what {@link WhereOrder}
+   * lists. Nothing is listed for a conjunction that begins with the scanned field, and nothing is to
+   * prove for a field that every record holds; otherwise each condition is counted by itself, which
+   * refuses at the first value it cannot decide. The counts are kept with those of the other
+   * predicates.
+   */
+  private void requireDecidableElsewhere(final String[] sourcePath, final CompiledPredicate cp) throws Exception {
+    if (cp.ops.length <= 1) {
+      return;
+    }
+    final List<PredicateNode> conditions = WhereOrder.evaluatedWithout(cp.tree, cp.fieldNames[0]);
+    if (conditions.isEmpty() || isOnEveryRecord(sourcePath, cp.fieldNames[0])) {
+      return;
+    }
+    for (final PredicateNode condition : conditions) {
+      matchesOf(sourcePath, condition);
+    }
+  }
+
+  private boolean isOnEveryRecord(final String[] sourcePath, final String field) {
+    final long records = topLevelRecordCountOrUnknown(sourcePath);
+    return records >= 0L && recordsCarryingFieldOrUnknown(sourcePath, field) == records;
+  }
+
+  /** How many records match {@code predicate}, from the counts already known if possible. */
+  private long matchesOf(final String[] sourcePath, final PredicateNode predicate) throws Exception {
+    final String cacheKey = pathCacheKey(sourcePath, null) + "@@" + predicateCacheKey(predicate);
+    final Long known = filterCountCache.get(cacheKey);
+    if (known != null) {
+      return known;
+    }
+    final long matches = countPredicateTree(sourcePath, predicate);
+    if (matches >= 0L) {
+      filterCountCache.putIfAbsent(cacheKey, matches);
+    }
+    return matches;
+  }
+
   private long parallelGenericPredicateCount(final String[] sourcePath, final PredicateNode predicate)
       throws Exception {
     final CompiledPredicate cp = compile(predicate);
@@ -9999,6 +10513,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return projected;
       }
     }
+    requireDecidableElsewhere(sourcePath, cp);
     // Anchor on the first field — its nameKey drives slot iteration.
     final int anchorNameKey = cp.fieldNameKeys[0];
     if (anchorNameKey == -1)
@@ -10179,7 +10694,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             : null;
         while (true) {
           final long s = cursor.getAndAdd(STRIDE);
-          if (s >= scheduleSize)
+          if (s >= scheduleSize || cp.isUndecided())
             break;
           final long e = Math.min(s + STRIDE, scheduleSize);
           prefetchScheduledPages(reader, schedule, s, e, prefetchWindow);
@@ -10206,6 +10721,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
             if (matches.length == 0)
               continue;
+            // Before the zone map: the list says which pages have the field, not which ones match.
+            if (recordBuf != null)
+              recordBuf.add((int) pk);
             // Zone-map pre-check: if the anchor field's per-page tagMin/tagMax
             // proves no row on this page can satisfy the conjunctive NumCmp
             // constraints, skip the entire page without decoding a single
@@ -10229,13 +10747,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 }
               }
             }
-            if (recordBuf != null)
-              recordBuf.add((int) pk);
             collectColumns(kv, base, matches, cp, anchorPathNodeKey, structuralSourceMatcher, batch, rtx);
             if (batch.size == 0)
               continue;
             final long[] bitmap;
-            if (compiled != null && !batch.hasDecimalRows) {
+            if (compiled != null && !batch.hasDecimalRows && !batch.hasOtherKinds) {
               compiled.evaluate(batch, rootOut);
               bitmap = rootOut;
             } else {
@@ -10251,7 +10767,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         final EvalScratch scratch = new EvalScratch(cp.fieldNames.length, cp.ops.length);
         while (true) {
           final long s = cursor.getAndAdd(STRIDE);
-          if (s >= scheduleSize)
+          if (s >= scheduleSize || cp.isUndecided())
             break;
           final long e = Math.min(s + STRIDE, scheduleSize);
           prefetchScheduledPages(reader, schedule, s, e, prefetchWindow);
@@ -10297,9 +10813,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 final int trailing = headerScratch.pendingTrailingAnchorSlot;
                 final int leading = headerScratch.pendingFusedAnchorSlot;
                 headerScratch.clearPendingBoundary();
-                localCount +=
-                    decideOneArrayContains(leading, pk, rtx, arrayContainsLiteralBytes, structuralSourceMatcher)
-                        + decideOneArrayContains(trailing, pk, rtx, arrayContainsLiteralBytes, structuralSourceMatcher);
+                localCount += decideOneArrayContains(leading, pk, rtx, cp, arrayContainsLiteralBytes,
+                    structuralSourceMatcher)
+                    + decideOneArrayContains(trailing, pk, rtx, cp, arrayContainsLiteralBytes, structuralSourceMatcher);
                 if (recordBuf != null && anchorSlotOut[0] > 0)
                   recordBuf.add((int) pk);
                 continue;
@@ -10338,7 +10854,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 // IS the array. Going up to the record and walking every one of its children to
                 // come back down to this same node is what the general loader must do; here it is
                 // pure overhead, paid once per record.
-                if (arrayContainsAt(rtx, arrayContainsLiteralBytes))
+                if (arrayContainsAt(rtx, cp, arrayContainsLiteralBytes))
                   localCount++;
                 continue;
               }
@@ -10353,6 +10869,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
       perThread[idx] = localCount;
     });
+    cp.requireDecided(); // first: a refused scan stopped early, so it knows only some of the pages
     schedule.publish(anchorNameKey);
     long total = 0;
     for (final long c : perThread)
@@ -10371,8 +10888,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     for (int i = 0; i < scratch.fieldKind.length; i++)
       scratch.fieldKind[i] = 0;
     if (cp.hasArrayContains) {
-      for (int i = 0; i < scratch.arrayCounts.length; i++)
-        scratch.arrayCounts[i] = 0;
+      Arrays.fill(scratch.arrayCounts, 0);
+      Arrays.fill(scratch.arrayCut, false);
     }
     if (!rtx.moveToFirstChild())
       return;
@@ -10387,9 +10904,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
       if (fi < 0)
         continue;
-      // Fused OBJECT_NAMED_* carries the value inline — no descent. Legacy OBJECT_KEY falls through.
-      final NodeKind anchorKind = rtx.getKind();
-      switch (anchorKind) {
+      switch (rtx.getKind()) {
         case OBJECT_NAMED_NUMBER -> {
           final Number n = rtx.getNumberValue();
           if (n != null) {
@@ -10407,48 +10922,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           scratch.fieldKind[fi] = FK_STR;
           continue;
         }
-        case OBJECT_NAMED_NULL -> {
-          // Null never satisfies numeric/bool/string-eq ops — leave kind=0 (missing).
-          continue;
-        }
+        case OBJECT_NAMED_NULL -> scratch.fieldKind[fi] = FK_NULL;
         case OBJECT_NAMED_ARRAY -> {
           // Fused: this node is both the key and the array, so its CHILDREN are the elements.
-          if (cp.fieldNeedsElements[fi]) {
-            loadArrayElements(rtx, scratch, fi);
-          }
-          continue;
-        }
-        default -> {
-          /* OBJECT_KEY — descend */ }
-      }
-      if (!rtx.moveToFirstChild()) {
-        continue;
-      }
-      final NodeKind kind = rtx.getKind();
-      switch (kind) {
-        case NUMBER_VALUE -> {
-          final Number n = rtx.getNumberValue();
-          if (n != null) {
-            loadNumberIntoScratch(scratch, cp, fi, n);
-          }
-        }
-        case BOOLEAN_VALUE -> {
-          scratch.boolVals[fi] = rtx.getBooleanValue();
-          scratch.fieldKind[fi] = FK_BOOL;
-        }
-        case STRING_VALUE -> {
-          scratch.strVals[fi] = rtx.getValue();
-          scratch.fieldKind[fi] = FK_STR;
-        }
-        case ARRAY -> {
+          scratch.fieldKind[fi] = FK_COMPLEX;
           if (cp.fieldNeedsElements[fi]) {
             loadArrayElements(rtx, scratch, fi);
           }
         }
-        default -> {
-          /* unsupported field type — leave kind=0 (missing) */ }
+        default -> scratch.fieldKind[fi] = FK_COMPLEX;
       }
-      rtx.moveToParent();
     } while (rtx.moveToRightSibling());
   }
 
@@ -10902,7 +11385,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * @return {@code 1} if that record's array holds the literal, {@code 0} otherwise
    */
   private static long decideOneArrayContains(final int anchorSlot, final long pk, final JsonNodeReadOnlyTrx rtx,
-      final byte[] literal, final @Nullable SourcePathMatcher matcher) {
+      final CompiledPredicate cp, final byte[] literal, final @Nullable SourcePathMatcher matcher) {
     if (anchorSlot < 0) {
       return 0L;
     }
@@ -10915,7 +11398,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : matcher)) {
       return 0L;
     }
-    return rtx.moveTo(arrayKey) && arrayContainsAt(rtx, literal)
+    return rtx.moveTo(arrayKey) && arrayContainsAt(rtx, cp, literal)
         ? 1L
         : 0L;
   }
@@ -10974,9 +11457,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *
    * <p>
    * Allocation-free and short-circuiting: no scratch, no element list, and it stops at the first
-   * match — an existential needs nothing more. The cursor is left where it was found.
+   * match — an existential needs nothing more. An element before it that is neither a string nor null
+   * leaves the record undecided. The cursor is left where it was found.
    */
-  private static boolean arrayContainsAt(final JsonNodeReadOnlyTrx rtx, final byte[] literal) {
+  private static boolean arrayContainsAt(final JsonNodeReadOnlyTrx rtx, final CompiledPredicate cp,
+      final byte[] literal) {
     final NodeKind anchorKind = rtx.getKind();
     if (anchorKind != NodeKind.OBJECT_NAMED_ARRAY && anchorKind != NodeKind.ARRAY) {
       // A non-array here violates the array-only admission invariant in
@@ -10994,8 +11479,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // bytes removed the String but still copied the payload out of the page (~50 % of what was
       // left); valueEquals reads the length first, which settles most candidates without touching a
       // value byte, and compares the rest against the segment directly.
-      if (rtx.getKind() == NodeKind.STRING_VALUE && rtx.valueEquals(literal)) {
-        found = true;
+      final NodeKind kind = rtx.getKind();
+      if (kind == NodeKind.STRING_VALUE) {
+        if (rtx.valueEquals(literal)) {
+          found = true;
+          break;
+        }
+      } else if (kind != NodeKind.NULL_VALUE) {
+        cp.leaveUndecided();
         break;
       }
     } while (rtx.moveToRightSibling());
@@ -11008,9 +11499,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * {@code scratch.arrayVals[fi]}, leaving the cursor where it was.
    *
    * <p>
-   * Only string elements: the one shape {@code ArrayContains} tests. A non-string element is skipped
-   * rather than stringified — comparing {@code 3} against {@code "3"} is a match the interpreter does
-   * not make.
+   * Only string elements: the one shape {@code ArrayContains} tests. A {@code null} equals no string
+   * and is skipped. Any other element ends the list and is remembered in {@code scratch.arrayCut}:
+   * the interpreter raises a type error there unless it met a match before.
    *
    * <p>
    * The row is grown and reused across records; this runs once per record on the fallback path.
@@ -11022,8 +11513,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     String[] values = scratch.arrayVals[fi];
     int count = 0;
     do {
-      if (rtx.getKind() != NodeKind.STRING_VALUE) {
+      final NodeKind kind = rtx.getKind();
+      if (kind == NodeKind.NULL_VALUE) {
         continue;
+      }
+      if (kind != NodeKind.STRING_VALUE) {
+        scratch.arrayCut[fi] = true;
+        break;
       }
       if (values == null || count == values.length) {
         final String[] grown = new String[values == null
@@ -11168,7 +11664,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           case FK_DOUBLE -> scalarEvalDbl(scratch.dblVals[fi], cp.cmpOp[nodeIdx], (double) cp.longLit[nodeIdx]);
           case FK_DECIMAL ->
             scalarEvalCmp(scratch.decVals[fi].compareTo(BigDecimal.valueOf(cp.longLit[nodeIdx])), cp.cmpOp[nodeIdx]);
-          default -> false;
+          default -> cp.decide(WhereRules.compareOther(scratch.fieldKind[fi], cp.cmpOp[nodeIdx]));
         };
       }
       case CompiledPredicate.OP_FP_CMP: {
@@ -11181,7 +11677,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           case FK_LONG -> scalarEvalDbl((double) scratch.longVals[fi], cp.cmpOp[nodeIdx], cp.dblLit[nodeIdx]);
           case FK_DOUBLE -> scalarEvalDbl(scratch.dblVals[fi], cp.cmpOp[nodeIdx], cp.dblLit[nodeIdx]);
           case FK_DECIMAL -> scalarEvalDbl(scratch.decVals[fi].doubleValue(), cp.cmpOp[nodeIdx], cp.dblLit[nodeIdx]);
-          default -> false;
+          default -> cp.decide(WhereRules.compareOther(scratch.fieldKind[fi], cp.cmpOp[nodeIdx]));
         };
       }
       case CompiledPredicate.OP_DEC_CMP: {
@@ -11193,32 +11689,28 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           case FK_LONG -> evalDecLongArm(cp, nodeIdx, scratch.longVals[fi]);
           case FK_DOUBLE -> scalarEvalDbl(scratch.dblVals[fi], cp.cmpOp[nodeIdx], cp.decDblImage[nodeIdx]);
           case FK_DECIMAL -> evalDecOnDecimal(cp, nodeIdx, scratch.decVals[fi]);
-          default -> false;
+          default -> cp.decide(WhereRules.compareOther(scratch.fieldKind[fi], cp.cmpOp[nodeIdx]));
         };
       }
       case CompiledPredicate.OP_STR_EQ: {
         final int fi = cp.fieldIdx[nodeIdx];
-        if (scratch.fieldKind[fi] != 3)
-          return false;
+        if (scratch.fieldKind[fi] != FK_STR)
+          return cp.decide(WhereRules.compareOther(scratch.fieldKind[fi], OP_EQ));
         return cp.strLiterals[cp.strIdx[nodeIdx]].equals(scratch.strVals[fi]);
       }
       case CompiledPredicate.OP_STR_NE: {
         final int fi = cp.fieldIdx[nodeIdx];
-        // NOT `!OP_STR_EQ`. The kind guard is the missing-field semantics: a record without a
-        // string there fails the comparison rather than passing its negation. (A JSON null also
-        // lands here, and DOES satisfy `ne` per the spec — which is why acceptsPredicate declines
-        // this predicate over a null-bearing column instead of letting it reach this line.)
-        if (scratch.fieldKind[fi] != 3)
-          return false;
+        // NOT `!OP_STR_EQ`: a record without the field fails the comparison rather than passing its
+        // negation, while a null does satisfy it.
+        if (scratch.fieldKind[fi] != FK_STR)
+          return cp.decide(WhereRules.compareOther(scratch.fieldKind[fi], OP_NE));
         return !cp.strLiterals[cp.strIdx[nodeIdx]].equals(scratch.strVals[fi]);
       }
       case CompiledPredicate.OP_STR_CMP: {
         final int fi = cp.fieldIdx[nodeIdx];
-        // Same kind guard = missing-field semantics (JSON null: acceptsPredicate declines over
-        // null-bearing columns — null orders SMALLEST, which this line cannot express).
         // Use the same Unicode codepoint collation as the interpreter's Str#cmp.
-        if (scratch.fieldKind[fi] != 3)
-          return false;
+        if (scratch.fieldKind[fi] != FK_STR)
+          return cp.decide(WhereRules.compareOther(scratch.fieldKind[fi], cp.cmpOp[nodeIdx]));
         final int c = compareCodePoints(scratch.strVals[fi], cp.strLiterals[cp.strIdx[nodeIdx]]);
         return switch (cp.cmpOp[nodeIdx]) {
           case OP_GT -> c > 0;
@@ -11230,17 +11722,20 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
       case CompiledPredicate.OP_STR_CONTAINS: {
         final int fi = cp.fieldIdx[nodeIdx];
-        // Missing field: contains((), lit) = contains("", lit) = false — the kind guard IS that.
-        // (A JSON null would type-error in the interpreter; acceptsPredicate declines those.)
-        if (scratch.fieldKind[fi] != 3)
-          return false;
+        if (scratch.fieldKind[fi] != FK_STR)
+          return cp.decide(WhereRules.containsOther(scratch.fieldKind[fi]));
         return scratch.strVals[fi].contains(cp.strLiterals[cp.strIdx[nodeIdx]]);
       }
       case CompiledPredicate.OP_BOOL_REF: {
         final int fi = cp.fieldIdx[nodeIdx];
-        if (scratch.fieldKind[fi] != 2)
-          return false;
-        return scratch.boolVals[fi];
+        return switch (scratch.fieldKind[fi]) {
+          case FK_BOOL -> scratch.boolVals[fi];
+          case FK_LONG -> WhereRules.truth(scratch.longVals[fi]);
+          case FK_DOUBLE -> WhereRules.truth(scratch.dblVals[fi]);
+          case FK_DECIMAL -> WhereRules.truth(scratch.decVals[fi]);
+          case FK_STR -> WhereRules.truth(scratch.strVals[fi]);
+          default -> cp.decide(WhereRules.truthOther(scratch.fieldKind[fi]));
+        };
       }
       case CompiledPredicate.OP_ARRAY_CONTAINS: {
         // Existential over the field's elements. A record with no such field, or an empty array,
@@ -11253,6 +11748,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           if (literal.equals(elements[i])) {
             return true;
           }
+        }
+        if (scratch.arrayCut[fi]) {
+          cp.leaveUndecided();
         }
         return false;
       }
@@ -11310,6 +11808,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      * classes and fused kernels only model long/double rows).
      */
     boolean hasDecimalRows;
+    /**
+     * Whether the CURRENT page loaded a value that the column kernels do not decide as the record
+     * evaluator does: a null, a value of another type than the literal's, an array or an object. The
+     * page is then decided row by row.
+     */
+    boolean hasOtherKinds;
+    /** One record's values for the row-by-row evaluation of such a page. */
+    final EvalScratch rowScratch;
     /** [fieldIdx] → boolean[capacity] — valid iff presentKind[fieldIdx][i] == 2. */
     final boolean[][] boolCols;
     /** [fieldIdx] → String[capacity] — valid iff presentKind[fieldIdx][i] == 3. */
@@ -11380,6 +11886,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       this.boolCols = new boolean[nFields][cap];
       this.strCols = new String[nFields][cap];
       this.presentKind = new byte[nFields][cap];
+      this.rowScratch = new EvalScratch(nFields, nNodes);
       this.bitmapStride = (cap + 63) >>> 6;
       this.nodeBitmaps = new long[nNodes][bitmapStride];
       this.workBitmap = new long[bitmapStride];
@@ -11440,6 +11947,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final @Nullable SourcePathMatcher structuralSourceMatcher, final EvalBatch batch, final JsonNodeReadOnlyTrx rtx) {
     batch.size = 0;
     batch.hasDecimalRows = false;
+    batch.hasOtherKinds = false;
     if (anchorSlots.length == 0)
       return;
     batch.ensureCapacity(anchorSlots.length);
@@ -11499,7 +12007,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // Non-fused legacy slots no longer have a direct-read fast path and defer to rtx.
       final int anchorKindId = kv.getSlotNodeKindId(slot);
       final boolean anchorDirect = KeyValueLeafPage.isFusedObjectNamedKindId(anchorKindId)
-          && readFusedAnchorValueDirect(kv, anchorKindId, slot, anchorFieldIdx, row, batch);
+          && readFusedAnchorValueDirect(kv, anchorKindId, slot, anchorFieldIdx, row, cp, batch);
       if (!anchorDirect) {
         // Single-field: fall back to rtx right here (legacy behaviour kept).
         if (!multi) {
@@ -11666,19 +12174,19 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *         fallback.
    */
   private static boolean readFusedAnchorValueDirect(final KeyValueLeafPage kv, final int kindId, final int slot,
-      final int fieldIdx, final int row, final EvalBatch batch) {
+      final int fieldIdx, final int row, final CompiledPredicate cp, final EvalBatch batch) {
     switch (kindId) {
       case KeyValueLeafPage.FUSED_OBJECT_NAMED_NUMBER_KIND_ID: {
         final long v = kv.getFusedObjectNamedNumberValueLongFromSlot(slot);
         if (v == Long.MIN_VALUE)
           return false; // float/double/BigDecimal → rtx fallback
         batch.longCols[fieldIdx][row] = v;
-        batch.presentKind[fieldIdx][row] = 1;
+        setKind(batch, cp, fieldIdx, row, FK_LONG);
         return true;
       }
       case KeyValueLeafPage.FUSED_OBJECT_NAMED_BOOLEAN_KIND_ID: {
         batch.boolCols[fieldIdx][row] = kv.getFusedObjectNamedBooleanValueFromSlot(slot);
-        batch.presentKind[fieldIdx][row] = 2;
+        setKind(batch, cp, fieldIdx, row, FK_BOOL);
         return true;
       }
       case KeyValueLeafPage.FUSED_OBJECT_NAMED_STRING_KIND_ID: {
@@ -11687,8 +12195,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return false;
       }
       case KeyValueLeafPage.FUSED_OBJECT_NAMED_NULL_KIND_ID: {
-        // Null: leave presentKind[fieldIdx][row] = 0 (missing). Reported-null never
-        // satisfies the numeric / boolean / string-equality ops the compiler emits.
+        setKind(batch, cp, fieldIdx, row, FK_NULL);
         return true;
       }
       default:
@@ -11716,9 +12223,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
       if (fi < 0)
         continue;
-      // Fused OBJECT_NAMED_* carries the value inline — no descent. Legacy OBJECT_KEY falls through.
-      final NodeKind anchorKind = rtx.getKind();
-      switch (anchorKind) {
+      switch (rtx.getKind()) {
         case OBJECT_NAMED_NUMBER -> {
           final Number n = rtx.getNumberValue();
           if (n != null) {
@@ -11728,46 +12233,28 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
         case OBJECT_NAMED_BOOLEAN -> {
           batch.boolCols[fi][row] = rtx.getBooleanValue();
-          batch.presentKind[fi][row] = FK_BOOL;
+          setKind(batch, cp, fi, row, FK_BOOL);
           continue;
         }
         case OBJECT_NAMED_STRING -> {
           batch.strCols[fi][row] = rtx.getValue();
-          batch.presentKind[fi][row] = FK_STR;
+          setKind(batch, cp, fi, row, FK_STR);
           continue;
         }
-        case OBJECT_NAMED_NULL -> {
-          // Null never satisfies numeric/bool/string-eq ops — leave presentKind=0 (missing).
-          continue;
-        }
-        default -> {
-          /* OBJECT_KEY — descend */ }
+        case OBJECT_NAMED_NULL -> setKind(batch, cp, fi, row, FK_NULL);
+        default -> setKind(batch, cp, fi, row, FK_COMPLEX);
       }
-      if (!rtx.moveToFirstChild()) {
-        continue;
-      }
-      final NodeKind kind = rtx.getKind();
-      switch (kind) {
-        case NUMBER_VALUE -> {
-          final Number n = rtx.getNumberValue();
-          if (n != null) {
-            loadNumberIntoBatch(batch, cp, fi, row, n);
-          }
-        }
-        case BOOLEAN_VALUE -> {
-          batch.boolCols[fi][row] = rtx.getBooleanValue();
-          batch.presentKind[fi][row] = FK_BOOL;
-        }
-        case STRING_VALUE -> {
-          batch.strCols[fi][row] = rtx.getValue();
-          batch.presentKind[fi][row] = FK_STR;
-        }
-        default -> {
-          /* unsupported — leave presentKind[fi][row] = 0 */ }
-      }
-      rtx.moveToParent();
     } while (rtx.moveToRightSibling());
     return true;
+  }
+
+  /** Store what a row holds under a field, and note a value that the column kernels do not decide. */
+  private static void setKind(final EvalBatch batch, final CompiledPredicate cp, final int fi, final int row,
+      final byte kind) {
+    batch.presentKind[fi][row] = kind;
+    if (!WhereRules.contains(cp.fieldColumnKinds[fi], kind)) {
+      batch.hasOtherKinds = true;
+    }
   }
 
   /** Typed number load for the column batch — see {@link #classifyNumberForPredicate}. */
@@ -11777,15 +12264,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     switch (kind) {
       case FK_LONG -> {
         batch.longCols[fi][row] = n.longValue();
-        batch.presentKind[fi][row] = FK_LONG;
+        setKind(batch, cp, fi, row, FK_LONG);
       }
       case FK_DOUBLE -> {
         batch.dblCols[fi][row] = n.doubleValue();
-        batch.presentKind[fi][row] = FK_DOUBLE;
+        setKind(batch, cp, fi, row, FK_DOUBLE);
       }
       case FK_DECIMAL -> {
         batch.decCols[fi][row] = decimalOfNumber(n);
-        batch.presentKind[fi][row] = FK_DECIMAL;
+        setKind(batch, cp, fi, row, FK_DECIMAL);
         batch.hasDecimalRows = true;
       }
       default -> {
@@ -11809,12 +12296,43 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // Pages carrying DECIMAL rows route straight to the recursive
     // interpreter — the shape-specialised fused kernels only model
     // long/double rows and would silently skip them.
+    if (batch.hasOtherKinds) {
+      return evalBatchByRow(cp, batch);
+    }
     if (!batch.hasDecimalRows) {
       final long[] specialized = evalCompiledBatchSpecialized(cp, batch);
       if (specialized != null)
         return specialized;
     }
     return evalCompiledBatchRec(cp, 0, batch);
+  }
+
+  /** The record evaluator over the rows of a batch, for a page the column kernels cannot decide. */
+  private static long[] evalBatchByRow(final CompiledPredicate cp, final EvalBatch batch) {
+    final long[] out = batch.nodeBitmaps[0];
+    final EvalScratch scratch = batch.rowScratch;
+    final int fields = batch.presentKind.length;
+    Arrays.fill(out, 0, (batch.size + 63) >>> 6, 0L);
+    for (int row = 0; row < batch.size; row++) {
+      for (int f = 0; f < fields; f++) {
+        final byte kind = batch.presentKind[f][row];
+        scratch.fieldKind[f] = kind;
+        switch (kind) {
+          case FK_LONG -> scratch.longVals[f] = batch.longCols[f][row];
+          case FK_BOOL -> scratch.boolVals[f] = batch.boolCols[f][row];
+          case FK_STR -> scratch.strVals[f] = batch.strCols[f][row];
+          case FK_DOUBLE -> scratch.dblVals[f] = batch.dblCols[f][row];
+          case FK_DECIMAL -> scratch.decVals[f] = batch.decCols[f][row];
+          default -> {
+            // The kind says it all.
+          }
+        }
+      }
+      if (evalCompiled(cp, 0, scratch)) {
+        out[row >>> 6] |= 1L << (row & 63);
+      }
+    }
+    return out;
   }
 
   /**
@@ -12084,6 +12602,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             sentinel = Long.MAX_VALUE;
             sentinelCollides = (lit == Long.MAX_VALUE);
           }
+          case OP_NE -> {
+            sentinel = lit; // the one value that does not differ from the literal
+            sentinelCollides = false;
+          }
           default -> throw new IllegalStateException("bad cmpOp " + cmp);
         }
         if (sentinelCollides) {
@@ -12316,6 +12838,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   @Override
   public Sequence executeCountDistinct(QueryContext ctx, String[] sourcePath, String field) throws QueryException {
+    refuseRepeatedNames(sourcePath, null, field);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return new Int64(0L);
@@ -12324,7 +12847,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     try {
       if (wtx != null) {
         // Wtx mode: projection-only, no result caches — see executeGroupByCount.
-        return tryProjectionIndexCountDistinct(sourcePath, field);
+        return servedOnWriter(tryProjectionIndexCountDistinct(sourcePath, field));
       }
       final String cdKey = pathCacheKey(sourcePath, field);
       final Sequence cached = countDistinctResultCache.get(cdKey);
@@ -12348,11 +12871,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // is retained but only consumed by the cost-based optimizer's
       // cardinality estimator.
       //
-      // We don't delegate to executeGroupByCount because its
-      // ScanResult.GroupByResult hash map has a fixed 4 K capacity —
-      // workloads with more distinct values deadlock on linear probe
-      // when no slot is ever free. A dedicated kernel with a growable
-      // HashSet<ByteBuffer> handles any cardinality.
+      // We don't delegate to executeGroupByCount: a count needs neither the texts nor their
+      // occurrences, so the dedicated kernel keeps one 64-bit hash per distinct value.
       final int fieldKey = resolveFieldKey(field);
       // -1 = MISSING sentinel only — negative hashes are legitimate nameKeys.
       if (fieldKey == -1) {
@@ -12387,8 +12907,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       countDistinctResultCache.putIfAbsent(cdKey, computed);
       return computed;
     } catch (Exception e) {
-      throw new QueryException(e, ErrorCode.BIT_DYN_INT_ERROR, "Sirix vectorized count-distinct failed: %s",
-          e.getMessage());
+      throw vectorizedFailure(e, "count-distinct");
     }
   }
 
@@ -13262,6 +13781,27 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return merged.size();
   }
 
+  /** Whether the tag's dictionary holds an entry that only the page's symbol table can read. */
+  private static boolean holdsCompressedEntry(final MemorySegment payload, final StringRegion.Header header,
+      final int tag) {
+    for (int d = 0, n = header.tagStringDictSize[tag]; d < n; d++) {
+      if (StringRegion.isEntryCompressed(payload, header, tag, d)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The text of a compressed dictionary entry: values of pages with different symbols compare by it.
+   */
+  private static byte[] decodeDictEntry(final MemorySegment payload, final int off, final int len,
+      final byte[][] symbols) {
+    final byte[] encoded = new byte[len];
+    MemorySegment.copy(payload, ValueLayout.JAVA_BYTE, off, encoded, 0, len);
+    return FSSTCompressor.decode(encoded, symbols);
+  }
+
   /**
    * Dedicated count-distinct kernel. HFT-grade, zero-allocation on the per-page hot path:
    *
@@ -13358,9 +13898,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                     undecodable = true;
                     break;
                   }
-                  final byte[] encoded = new byte[len];
-                  MemorySegment.copy(payload, ValueLayout.JAVA_BYTE, off, encoded, 0, len);
-                  final byte[] raw = FSSTCompressor.decodeRaw(encoded, symbols);
+                  final byte[] raw = decodeDictEntry(payload, off, len, symbols);
                   local.add(fnv1a64(raw, 0, raw.length));
                 } else {
                   local.add(fnv1a64(stageDictEntry(payload, off, len), 0, len));
@@ -13408,11 +13946,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             }
           }
           if (valueBytes == null) {
-            // OBJECT_KEY (object/array-valued field — leaf is not on this slot) or
-            // FSST oversize — defer to rtx for the value read.
-            if (!rtx.moveTo(objectKeyNodeKey))
-              continue;
-            if (!rtx.moveToFirstChild())
+            // A string the inline read does not decode comes from its node. A value of another type is
+            // visited and not counted, so that the caller redoes the count by typed keys.
+            if (slotKindId != KeyValueLeafPage.FUSED_OBJECT_NAMED_STRING_KIND_ID || !rtx.moveTo(objectKeyNodeKey))
               continue;
             final byte[] rawValue = rtx.getValueBytes();
             if (rawValue == null || rawValue.length == 0)
@@ -13532,6 +14068,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executeBinaryAggregate(final QueryContext ctx, final String[] sourcePath, final String func,
       final String leftField, final String op, final String rightField) throws QueryException {
+    if (usesRepeatedName(sourcePath, null, leftField, rightField)) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -13685,6 +14224,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executeAggregate(QueryContext ctx, String[] sourcePath, String func, String field)
       throws QueryException {
+    refuseRepeatedNames(sourcePath, null, field);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return statsToSequence(func, EMPTY_SOURCE_STATS);
@@ -13699,7 +14239,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         if (projected != null) {
           return statsToSequence(func, projected);
         }
-        return tryServeDoubleAggregate(sourcePath, field, null, func);
+        return servedOnWriter(tryServeDoubleAggregate(sourcePath, field, null, func));
       }
       // Prefer an explicitly maintained projection; a summary shortcut must not shadow its serving route.
       final long[] projectedFirst = tryProjectionAggregate(sourcePath, field, null, aggMaskFor(func));
@@ -15336,6 +15876,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final String @Nullable [] keyRegexPattern, final String @Nullable [] keyRegexRepl,
       final long @Nullable [] keyDivMod, final boolean @Nullable [] keyStringify, final long @Nullable [] having,
       final @Nullable GroupRouting routing) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, groupFields) || usesRepeatedName(sourcePath, null, aggFields)
+        || (keyCondFields != null && usesRepeatedName(sourcePath, null, keyCondFields))
+        || (routing != null && usesRepeatedName(sourcePath, routing))) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -15580,6 +16125,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (projectionRegistryKey == null || !anyProjectionAvailable()) {
         return declineGroupAgg("no projection available");
       }
+      if (declinesOnWriter(predicateOrNull)) {
+        return declineGroupAgg("comparisons of a live writer are left to the document");
+      }
       final int keyCount = groupFields.length;
       if (keyCount < 1 || keyCount > ProjectionIndexByteScan.MAX_GROUP_COLUMNS || keyNames.length != keyCount) {
         return declineGroupAgg("keyCount " + keyCount + " vs max " + ProjectionIndexByteScan.MAX_GROUP_COLUMNS);
@@ -15614,7 +16162,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final boolean scalarSummaryShape = routing == null && countDescendingPlainKey(predicateOrNull, keyCount, funcs,
           aggFields, outNames, orderIndexes, orderAsc, limit, keyOffsets, keySubstr, keyCondFields, keyCondElse,
           keyRegexPattern, keyDivMod, keyStringify, having);
-      if (scalarSummaryShape && wtx == null) {
+      if (scalarSummaryShape && wtx == null && !holdsArrays(sourcePath, groupFields[0])) {
         final Map<String, Long> counts = ProjectionIndexCatalog.lookupScalarValueRowCounts(session,
             projectionRegistryKey, revision, sourcePath, groupFields[0]);
         if (counts != null) {
@@ -18716,8 +19264,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return null;
     }
     final Map<String, String> equalities = new HashMap<>(4);
-    if (!collectSortedEqualities(predicate, equalities) || equalities.isEmpty()) {
+    if (!collectSortedEqualities(predicate, equalities) || equalities.isEmpty()
+        || holdsArrays(sourcePath, groupFields[0]) || holdsArrays(sourcePath, field)) {
       return null;
+    }
+    for (final String compared : equalities.keySet()) {
+      if (holdsArrays(sourcePath, compared)) {
+        return null;
+      }
     }
     boolean minOnly = order == ProjectionSortedGroupScan.Order.MIN_ASC;
     for (final String function : funcs) {
@@ -18957,6 +19511,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   public Sequence executeConstGroupAggregate(final QueryContext ctx, final String[] sourcePath,
       final PredicateNode predicateOrNull, final String[] funcs, final String[] aggFields, final long[] offsets,
       final String[] outNames) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, aggFields)) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -18987,7 +19544,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final String[] sourcePath, final PredicateNode predicateOrNull, final String[] funcs, final String[] aggFields,
       final long[] offsets, final String[] outNames, final boolean wholeLeafOnly, final boolean budgetRefused) {
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable()) {
+      if (declinesOnWriter(predicateOrNull) || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return null;
       }
       // Only the plain scalar folds: an unrecognized function must decline HERE, not reach
@@ -21427,8 +21984,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public long[] predicateScanRecordKeys(final String[] sourcePath, final PredicateNode predicateOrNull,
       final long limit) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, NO_FIELDS)) {
+      return null;
+    }
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable() || predicateOrNull == null) {
+      if (projectionRegistryKey == null || !anyProjectionAvailable() || predicateOrNull == null || wtx != null) {
         return null;
       }
       // Unanchored: the mask visits every row with per-leaf presence — same contract as the
@@ -21514,6 +22074,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public Sequence predicateScanFieldValues(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String returnField, final long limit) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, returnField)) {
+      return null;
+    }
     try {
       if (projectionRegistryKey == null || !anyProjectionAvailable() || predicateOrNull == null || returnField == null
           || wtx != null) {
@@ -21656,6 +22219,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   public long[] sortedScanRecordKeys(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String[] orderFields, final boolean[] descending, final long limit) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, orderFields)) {
+      return null;
+    }
     return sortedScanRecordKeys(sourcePath, predicateOrNull, orderFields, descending, limit, false);
   }
 
@@ -21668,7 +22234,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private long[] sortedScanRecordKeys(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String[] orderFields, final boolean[] descending, final long limit, final boolean wholeLeafOnly) {
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable()) {
+      // The records are read from a committed revision afterwards, which a live writer's are not in.
+      if (wtx != null || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return null;
       }
       final int keyCount = orderFields.length;
@@ -22113,6 +22680,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public Sequence executeRowMaterialize(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String[] fields, final String[] outNames, final int[] direct, final int[][] codes, final long[][] consts) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, fields)) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -22120,7 +22690,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable()) {
+      if (declinesOnWriter(predicateOrNull) || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return null;
       }
       final CompiledPredicate cp = predicateOrNull == null
@@ -22306,6 +22876,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public Sequence executeComputedAggregate(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String func, final String[] fields, final int[] code, final long[] consts) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, fields)) {
+      return null;
+    }
     // An absent source path selects the empty sequence; serving it unscoped would answer
     // from same-named fields elsewhere in the resource. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
@@ -22313,7 +22886,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable()) {
+      if (declinesOnWriter(predicateOrNull) || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return null;
       }
       if (!validProgram(code, consts, fields.length)) {
@@ -24517,15 +25090,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
           if (!rtx.moveTo(objectKeyNodeKey))
             continue;
-          final NodeKind kind = rtx.getKind();
-          final Number n;
-          if (kind == NodeKind.OBJECT_NAMED_NUMBER) {
-            n = rtx.getNumberValue();
-          } else if (rtx.moveToFirstChild() && rtx.getKind() == NodeKind.NUMBER_VALUE) {
-            n = rtx.getNumberValue();
-          } else {
-            continue;
-          }
+          if (rtx.getKind() != NodeKind.OBJECT_NAMED_NUMBER)
+            continue; // visited and not folded: the caller sees the difference and refuses
+          final Number n = rtx.getNumberValue();
           if (n == null)
             continue;
           if (n instanceof Long || n instanceof Integer || n instanceof Short || n instanceof Byte) {
@@ -24815,21 +25382,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
               v = n.longValue();
             }
           } else {
-            // OBJECT_KEY (object/array-valued field) — value isn't a primitive on this slot.
-            // The aggregate target is a number field; non-fused matches with this nameKey
-            // would only contain numbers via descent through the rtx, but with fusion
-            // mandatory the only descent that yields a primitive is via the fused path.
-            // Defer to rtx for safety.
-            if (!rtx.moveTo(objectKeyNodeKey))
-              continue;
-            if (!rtx.moveToFirstChild())
-              continue;
-            final Number n = rtx.getNumberValue();
-            if (n == null)
-              continue;
-            if (isNonIntegralNumber(n))
-              flagsOut[0] = true;
-            v = n.longValue();
+            // A value of another type. An array is no number, whatever its first element is.
+            continue;
           }
           acc[0]++;
           accumulateChecked(acc, v, flagsOut);
@@ -24941,6 +25495,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // compares against the grouped total — a visited record that contributed nothing
     // (non-string / null / complex value) means this string kernel must be redone by
     // the typed kernel instead of silently dropping the record.
+    // Only a resource that compresses its texts has dictionary entries that are not the text itself.
+    final boolean compressedTexts = session.getResourceConfig().stringCompressionType == StringCompressionType.FSST;
     final long[] visitedPerThread = new long[eff];
 
     parallel(eff, i -> {
@@ -25063,7 +25619,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
               long fastPathTotal = 0L;
               for (int d = 0; d < dictSize; d++)
                 fastPathTotal += localDictCounts[d];
-              if (fastPathTotal != (long) anchorSlots.length) {
+              if (compressedTexts)
+                reader.ensureFsstSymbolTable(kv);
+              if (fastPathTotal != (long) anchorSlots.length
+                  || compressedTexts && kv.parsedFsstSymbols().length == 0 && holdsCompressedEntry(payload, sh, tag)) {
                 // Mismatch → fast path is incomplete for this page (likely
                 // a page-boundary record). Fall through to slow path, which
                 // walks OBJECT_KEY slots and handles cross-page children.
@@ -25079,7 +25638,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                     continue;
                   final int off = StringRegion.decodeStringOffset(payload, sh, tag, d);
                   final int len = StringRegion.decodeStringLength(payload, sh, tag, d);
-                  acc.addN(stageDictEntry(payload, off, len), 0, len, c);
+                  if (compressedTexts && StringRegion.isEntryCompressed(payload, sh, tag, d)) {
+                    final byte[] raw = decodeDictEntry(payload, off, len, kv.parsedFsstSymbols());
+                    acc.addN(raw, 0, raw.length, c);
+                  } else {
+                    acc.addN(stageDictEntry(payload, off, len), 0, len, c);
+                  }
                   if (DIAGNOSTICS_ENABLED)
                     diag.recordsMatched += c;
                 }
@@ -25130,11 +25694,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
           if (DIAGNOSTICS_ENABLED)
             diag.groupByRtxFallback++;
-          if (!rtx.moveTo(base + slot))
-            continue;
-          if (!rtx.moveToFirstChild())
-            continue;
-          byte[] valueBytes = rtx.getValueBytes();
+          if (slotKindId != KeyValueLeafPage.FUSED_OBJECT_NAMED_STRING_KIND_ID || !rtx.moveTo(objectKeyNodeKey))
+            continue; // visited and not counted: the caller redoes the grouping by typed keys
+          final byte[] valueBytes = rtx.getValueBytes();
           if (valueBytes != null && valueBytes.length > 0) {
             acc.add(valueBytes, 0, valueBytes.length);
             if (DIAGNOSTICS_ENABLED)
@@ -25180,17 +25742,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   // Filter operator encoding — int compare in hot loop, decoded once.
-  private static final int OP_GT = 1;
-  private static final int OP_LT = 2;
-  private static final int OP_GE = 3;
-  private static final int OP_LE = 4;
-  private static final int OP_EQ = 5;
+  private static final int OP_GT = WhereRules.GT;
+  private static final int OP_LT = WhereRules.LT;
+  private static final int OP_GE = WhereRules.GE;
+  private static final int OP_LE = WhereRules.LE;
+  private static final int OP_EQ = WhereRules.EQ;
   /**
    * {@code !=}. Its own code, never a negation of {@link #OP_EQ}: over a MISSING field the
    * interpreter yields the empty sequence, which a filter reads as false, whereas a negated equality
    * would read as true.
    */
-  private static final int OP_NE = 6;
+  private static final int OP_NE = WhereRules.NE;
 
   // Zone-map pre-check outcomes — lets the scan skip a tag range or shortcut
   // the count without iterating values.
@@ -25237,15 +25799,19 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     long[] ts = new long[4];
     int cnt = 0;
     for (int i = 0; i < n; i++) {
-      if (cp.ops[i] == CompiledPredicate.OP_NUM_CMP && cp.fieldIdx[i] == 0) {
-        if (cnt == ops.length) {
-          ops = Arrays.copyOf(ops, ops.length * 2);
-          ts = Arrays.copyOf(ts, ts.length * 2);
-        }
-        ops[cnt] = cp.cmpOp[i];
-        ts[cnt] = cp.longLit[i];
-        cnt++;
+      if (cp.ops[i] == CompiledPredicate.OP_AND) {
+        continue;
       }
+      if (cp.fieldIdx[i] != 0 || cp.ops[i] != CompiledPredicate.OP_NUM_CMP) {
+        break; // a page skipped for a later condition would hide the error of this one (QRY-208)
+      }
+      if (cnt == ops.length) {
+        ops = Arrays.copyOf(ops, ops.length * 2);
+        ts = Arrays.copyOf(ts, ts.length * 2);
+      }
+      ops[cnt] = cp.cmpOp[i];
+      ts[cnt] = cp.longLit[i];
+      cnt++;
     }
     if (cnt == 0)
       return null;
@@ -26246,13 +26812,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return wantTrue != null;
     }
 
-    /** String-equality plan; {@code null} literal bytes mean "provably no match". */
-    static RegionCountPlan string(final byte @Nullable [] literal) {
-      return literal == null
-          ? new RegionCountPlan(0L, -1L, null, null, null, null, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
-              null, null, null, null)
-          : new RegionCountPlan(0L, 0L, new byte[][] {literal}, null, null, null, DOUBLES_UNSERVABLE, 0.0d, null, null,
-              null, null);
+    /** String-equality plan. */
+    static RegionCountPlan string(final byte[] literal) {
+      return new RegionCountPlan(0L, 0L, new byte[][] {literal}, null, null, null, DOUBLES_UNSERVABLE, 0.0d, null, null,
+          null, null);
     }
 
     /**
@@ -26313,8 +26876,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * {@code null} when the predicate is not that shape.
    *
    * <p>
-   * Two different literals AND-ed together can never both hold, so that folds to the provably-empty
-   * plan rather than to a scan.
+   * Two different literals AND-ed together can never both hold, but no column can tell that the
+   * comparison of a value of another type is an error, so that shape is left to the records.
    */
   private static RegionCountPlan planRegionStringCount(final CompiledPredicate cp) {
     // The tree must be one connective over equality leaves on the anchor field. Mixing AND and OR
@@ -26352,7 +26915,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (literal == null) {
         literal = bytes;
       } else if (!Arrays.equals(literal, bytes)) {
-        return RegionCountPlan.string(null); // `f eq "a" and f eq "b"` — unsatisfiable
+        return null; // `f eq "a" and f eq "b"`: no match, but an error over a number (QRY-208)
       }
     }
     return RegionCountPlan.string(literal);
@@ -28799,7 +29362,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return declineFused(FusedDecline.ARM_REFUSED);
       }
       if (outcome == FUSED_ARM_EMPTY) {
-        return 0L;
+        return laterFusedColumnsAreComplete(page, leaves, field + 1, nameKeys, scratch)
+            ? 0L
+            : declineFused(FusedDecline.ARM_REFUSED);
       }
       accInitialized = true;
     }
@@ -28812,6 +29377,83 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       count += Long.bitCount(acc[w]);
     }
     return count;
+  }
+
+  /**
+   * Whether the columns of the leaves from {@code first} on hold every value their fields have on
+   * this page. The leaves start with the anchor and not with the condition the interpreter evaluates
+   * first, so a leaf that rules every record out must not hide a value of another type behind it
+   * (QRY-208).
+   */
+  private static boolean laterFusedColumnsAreComplete(final RegionsOnlyPage page, final FusedLeaf[] leaves,
+      final int first, final MemorySegment nameKeys, final RegionHeaderScratch scratch) {
+    for (int i = first; i < leaves.length; i++) {
+      final int nameKey = scratch.fusedFieldNameKey[i];
+      final int occurrences = nameKey == -1
+          ? 0
+          : ObjectKeyNameKeyRegion.countMatchingSlots(nameKeys, nameKey);
+      if (occurrences > 0
+          && completeFusedTag(page, leaves[i], scratch, scratch.fusedFieldPathNodeKey[i], nameKey, occurrences) < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The tag of a leaf's field in the column of the leaf's kind, or {@code -1} if that column does not
+   * account for every occurrence of the field on this page — prefix and trailing ones included. A
+   * value stored as something else (a double, a differently-pathed node) would go uncounted.
+   */
+  private static int completeFusedTag(final RegionsOnlyPage page, final FusedLeaf leaf,
+      final RegionHeaderScratch scratch, final long pathNodeKey, final int nameKey, final int occurrences) {
+    final int tag;
+    final int values;
+    if (leaf.kind() == FusedLeaf.KIND_BOOL) {
+      if (scratch.fusedBits == null) {
+        final MemorySegment bits = page.regionPayload(RegionTable.KIND_BOOLEAN);
+        if (bits == null || bits.byteSize() == 0) {
+          return -1;
+        }
+        scratch.bool.parseInto(bits);
+        scratch.fusedBits = bits;
+      }
+      final BooleanRegion.Header bh = scratch.bool;
+      tag = tagInKeySpace(bh, bh.tagKind == BooleanRegion.TAG_KIND_PATH_NODE, pathNodeKey, nameKey);
+      values = tag < 0
+          ? -1
+          : bh.tagCount[tag];
+    } else if (leaf.kind() == FusedLeaf.KIND_STR) {
+      if (scratch.fusedStrings == null) {
+        final MemorySegment strings = page.stringPayload();
+        if (strings == null || strings.byteSize() == 0 || page.stringHeaderInto(scratch.string) == null) {
+          return -1;
+        }
+        scratch.fusedStrings = strings;
+      }
+      final StringRegion.Header sh = scratch.string;
+      tag = tagInKeySpace(sh, sh.tagKind == StringRegion.TAG_KIND_PATH_NODE, pathNodeKey, nameKey);
+      values = tag < 0
+          ? -1
+          : sh.tagCount[tag];
+    } else {
+      if (scratch.fusedNumbers == null) {
+        final NumberRegion.Header parsed = page.numberHeaderInto(scratch.number);
+        final MemorySegment numbers = page.regionPayload(RegionTable.KIND_NUMBER);
+        if (parsed == null || numbers == null || numbers.byteSize() == 0) {
+          return -1;
+        }
+        scratch.fusedNumbers = numbers;
+      }
+      final NumberRegion.Header nh = scratch.number;
+      tag = tagInKeySpace(nh, nh.tagKind == NumberRegion.TAG_KIND_PATH_NODE, pathNodeKey, nameKey);
+      values = tag < 0
+          ? -1
+          : nh.tagCount[tag];
+    }
+    return values == occurrences
+        ? tag
+        : -1;
   }
 
   /**
@@ -28898,23 +29540,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static boolean applyFusedBoolLeaf(final RegionsOnlyPage page, final FusedLeaf leaf,
       final RegionHeaderScratch scratch, final long pathNodeKey, final int nameKey, final int matched, final int lead,
       final int m, final int words, final long[] acc, final boolean accInitialized) {
-    MemorySegment bits = scratch.fusedBits;
-    if (bits == null) {
-      bits = page.regionPayload(RegionTable.KIND_BOOLEAN);
-      if (bits == null || bits.byteSize() == 0) {
-        return false;
-      }
-      scratch.bool.parseInto(bits);
-      scratch.fusedBits = bits;
-    }
-    final BooleanRegion.Header bh = scratch.bool;
-    final int tag = tagInKeySpace(bh, bh.tagKind == BooleanRegion.TAG_KIND_PATH_NODE, pathNodeKey, nameKey);
-    // Completeness: the column must account for every occurrence of the field on this page —
-    // prefix and trailing ones included, the window offsets past them — or a value stored as
-    // something else (a double, a differently-pathed node) would go uncounted.
-    if (tag < 0 || bh.tagCount[tag] != matched) {
+    final int tag = completeFusedTag(page, leaf, scratch, pathNodeKey, nameKey, matched);
+    if (tag < 0) {
       return false;
     }
+    final BooleanRegion.Header bh = scratch.bool;
     if (!accInitialized) {
       // andInto masks its target, so the first leaf needs something to mask: all rows.
       fillAllRows(acc, m, words);
@@ -28922,7 +29552,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // One AND and one popcount per 64 rows, the negation folded into the AND rather than run as
     // a pass of its own. Its return value counts only what survives THIS leaf, so the total is
     // taken from the accumulator once every leaf has been applied.
-    BooleanRegionSimd.andInto(bits, bh.valueBitsOffset, bh.tagStart[tag] + lead, m, acc, !leaf.wantTrue());
+    BooleanRegionSimd.andInto(scratch.fusedBits, bh.valueBitsOffset, bh.tagStart[tag] + lead, m, acc, !leaf.wantTrue());
     return true;
   }
 
@@ -28930,22 +29560,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static int applyFusedStringLeaf(final RegionsOnlyPage page, final FusedLeaf leaf,
       final RegionHeaderScratch scratch, final StorageEngineReader reader, final long pathNodeKey, final int nameKey,
       final int matched, final int lead, final int m, final int words, final long[] acc, final boolean accInitialized) {
-    MemorySegment strings = scratch.fusedStrings;
-    if (strings == null) {
-      strings = page.stringPayload();
-      if (strings == null || strings.byteSize() == 0) {
-        return FUSED_ARM_REFUSE;
-      }
-      if (page.stringHeaderInto(scratch.string) == null) {
-        return FUSED_ARM_REFUSE;
-      }
-      scratch.fusedStrings = strings;
-    }
-    final StringRegion.Header sh = scratch.string;
-    final int tag = tagInKeySpace(sh, sh.tagKind == StringRegion.TAG_KIND_PATH_NODE, pathNodeKey, nameKey);
-    if (tag < 0 || sh.tagCount[tag] != matched) {
+    final int tag = completeFusedTag(page, leaf, scratch, pathNodeKey, nameKey, matched);
+    if (tag < 0) {
       return FUSED_ARM_REFUSE;
     }
+    final MemorySegment strings = scratch.fusedStrings;
+    final StringRegion.Header sh = scratch.string;
     // The literal against this page's dictionary. Encoded literals (FSST) go through the same
     // per-scan memo as the single-field path, keyed on the leaf's stable wrapper array; an
     // undecidable entry means the stored bytes are not the value and the record path owns the
@@ -28982,20 +29602,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static int applyFusedNumericLeaf(final RegionsOnlyPage page, final FusedLeaf leaf,
       final RegionHeaderScratch scratch, final long pathNodeKey, final int nameKey, final int matched, final int lead,
       final int m, final int words, final long[] acc, final boolean accInitialized) {
-    MemorySegment numbers = scratch.fusedNumbers;
-    if (numbers == null) {
-      final NumberRegion.Header parsed = page.numberHeaderInto(scratch.number);
-      numbers = page.regionPayload(RegionTable.KIND_NUMBER);
-      if (parsed == null || numbers == null || numbers.byteSize() == 0) {
-        return FUSED_ARM_REFUSE;
-      }
-      scratch.fusedNumbers = numbers;
-    }
-    final NumberRegion.Header nh = scratch.number;
-    final int tag = tagInKeySpace(nh, nh.tagKind == NumberRegion.TAG_KIND_PATH_NODE, pathNodeKey, nameKey);
-    if (tag < 0 || nh.tagCount[tag] != matched) {
+    final int tag = completeFusedTag(page, leaf, scratch, pathNodeKey, nameKey, matched);
+    if (tag < 0) {
       return FUSED_ARM_REFUSE;
     }
+    final MemorySegment numbers = scratch.fusedNumbers;
+    final NumberRegion.Header nh = scratch.number;
     final int zone = fusedNumericZoneOutcome(nh, tag, leaf);
     if (zone == FUSED_ZONE_EMPTY) {
       return FUSED_ARM_EMPTY; // an empty leaf empties the whole conjunction
@@ -29130,8 +29742,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     //
     // WHY THIS IS SOUND, AND WHAT IT DEPENDS ON. "No dictionary entry equals the literal" is the
     // same statement as "no row matches" only while the string column holds a value for EVERY
-    // occurrence of the field on this page. That is a property of the WRITER, not of anything
-    // checked here: the completeness oracle that would verify it (resolveStringTag, which the
+    // occurrence of the field on this page that is not null, which equals no text. A number, a truth
+    // value, an array or an object there is an error instead (QRY-208), so the kinds of the page's
+    // values, which are read together with the sketch, have to rule those out. That each text is in the
+    // column is a property of the WRITER, not of anything checked here: the completeness oracle that
+    // would verify it (resolveStringTag, which the
     // fragmented arm in countOwnedStringMatches runs BEFORE its sketch check) needs the string
     // column's header, and the whole point of consulting the sketch here is to answer without
     // reading that column at all — a page ruled out this way is never fetched with its dictionary.
@@ -29145,7 +29760,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // the fragmented arm's does — accepting the dictionary re-read that costs, because a Bloom
     // negative must never outrank a completeness certificate the page has not produced.
     final MemorySegment sketch = page.regionPayload(RegionTable.KIND_STRING_DICT_SKETCH);
-    if (sketch != null && noneMayBePresent(sketch, literals, encodedLiterals)) {
+    if (sketch != null && noneMayBePresent(sketch, literals, encodedLiterals)
+        && page.getRegionTable().knowsValueKinds()) {
+      if (!page.getRegionTable().holdsOnlyTextOrNull(anchorNameKey)) {
+        return -1L; // the records say whether the other values belong to this field or to one below it
+      }
       REGION_SKETCH_SKIPS.increment();
       return 0L;
     }

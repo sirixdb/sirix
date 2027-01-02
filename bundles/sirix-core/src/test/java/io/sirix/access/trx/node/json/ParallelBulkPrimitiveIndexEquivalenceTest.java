@@ -14,6 +14,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.page.StorageEpochTestSupport;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -29,6 +30,8 @@ import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.roaringbitmap.longlong.LongIterator;
 
 import java.io.ByteArrayInputStream;
@@ -92,12 +95,15 @@ final class ParallelBulkPrimitiveIndexEquivalenceTest {
 
   @AfterEach
   void tearDown() {
+    StorageEpochTestSupport.setPlainTransactionBound(0);
     JsonTestHelper.deleteEverything();
     Databases.getGlobalBufferManager().clearAllCaches();
   }
 
-  @Test
-  void aParallelImportAnswersIndexQueriesLikeASequentialImport() throws IOException {
+  /** @param bound the changed pages that start a flush, 0 for the size of the pool (TXN-711) */
+  @ParameterizedTest(name = "bound {0}")
+  @ValueSource(ints = {0, 16})
+  void aParallelImportAnswersIndexQueriesLikeASequentialImport(final int bound) throws IOException {
     final String corpus = corpus();
 
     try (Database<JsonResourceSession> sequentialDb = createDatabase(SEQUENTIAL_DB_PATH);
@@ -114,10 +120,12 @@ final class ParallelBulkPrimitiveIndexEquivalenceTest {
         }
 
         // Parallel leg: same definitions, worker-collected tuples, adversarial chunking.
+        StorageEpochTestSupport.setPlainTransactionBound(bound);
         try (JsonNodeTrx wtx = parallelSession.beginNodeTrx()) {
           parallelSession.getWtxIndexController(wtx.getRevisionNumber()).createIndexes(indexDefs(), wtx);
           ParallelBulkJsonImporter.assembleBytes(wtx, new ByteArrayInputStream(corpus.getBytes(StandardCharsets.UTF_8)),
               CHUNK_BUDGET_BYTES, BUILDERS);
+          assertEquals(bound > 0, StorageEpochTestSupport.rotatedEpochs(wtx) > 0, "pages left the memory");
           wtx.commit();
         }
 

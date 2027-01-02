@@ -9,6 +9,7 @@ import io.sirix.index.hot.PackedGaps;
 import io.sirix.index.hot.PostingDeltas;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionKeysSegments;
@@ -257,14 +258,19 @@ final class StoredForms {
         // These kinds hold no child references.
       }
       default -> {
-        final List<PageReference> references = decode(image).getReferences();
-        if (kind == PageKind.HOT_LEAF_PAGE) {
-          if (!references.isEmpty()) {
-            // A bare key: the entry that owns the side page holds its checksum.
-            add("reference:side-page");
+        final Page page = decode(image);
+        try {
+          final List<PageReference> references = page.getReferences();
+          if (kind == PageKind.HOT_LEAF_PAGE) {
+            if (!references.isEmpty()) {
+              // A bare key: the entry that owns the side page holds its checksum.
+              add("reference:side-page");
+            }
+          } else {
+            referenceBlock(references);
           }
-        } else {
-          referenceBlock(references);
+        } finally {
+          page.close(); // a leaf holds a frame
         }
       }
     }
@@ -397,6 +403,9 @@ final class StoredForms {
         add("NodeKind." + NodeKind.getKind(record == null
             ? (byte) kind
             : record.get(ValueLayout.JAVA_BYTE, 0)).name());
+        if (record != null) {
+          pathClass(Bytes.wrapForRead(record), page.getPageKey() * PageLayout.SLOT_COUNT + slot);
+        }
       }
       recordsOutside(page);
       if (page.getFsstSymbolTableId() != KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID) {
@@ -411,13 +420,23 @@ final class StoredForms {
     body(image, chunked);
   }
 
+  /** The flag of FMT-506, if the record is that of a path class. */
+  private void pathClass(final BytesIn<?> record, final long recordKey) {
+    if (NodeKind.getKind(record.readByte()) == NodeKind.PATH
+        && ((PathNode) NodeKind.PATH.deserialize(record, recordKey, null, configuration)).isNameRepeated()) {
+      add("path-node:repeated-name");
+    }
+  }
+
   /** The records of a page that lie on pages of their own. */
   private void recordsOutside(final KeyValueLeafPage page) throws IOException {
-    for (final PageReference overflow : page.getReferencesMap().values()) {
+    for (final Map.Entry<Long, PageReference> entry : page.getReferencesMap().entrySet()) {
+      final PageReference overflow = entry.getValue();
       final OverflowPage overflowRecord = (OverflowPage) decode(image(overflow.getKey()));
       final String kind = NodeKind.getKind(overflowRecord.getDataBytes()[0]).name();
       add("NodeKind." + kind);
       add("outside-its-page:" + kind);
+      pathClass(Bytes.wrapForRead(overflowRecord.getDataBytes()), entry.getKey());
       reference(overflow);
       hashForm(overflow.hasHash(), "SerializationType.HASH_FORM_CRC32C");
     }

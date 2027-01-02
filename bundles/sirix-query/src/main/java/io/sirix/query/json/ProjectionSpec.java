@@ -3,10 +3,10 @@ package io.sirix.query.json;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
-import io.brackit.query.util.path.PathParser;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.ProjectionSortedSpec;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.index.projection.ProjectionTemporalCodec;
 import org.jspecify.annotations.Nullable;
 
@@ -79,14 +79,13 @@ public record ProjectionSpec(String rootPath, List<String> fieldPaths, List<Stri
     final List<Path<QNm>> paths = new ArrayList<>(fieldPaths.size());
     final List<Type> types = new ArrayList<>(fieldTypes.size());
     for (int i = 0; i < fieldPaths.size(); i++) {
-      paths.add(Path.parse(fieldPaths.get(i), PathParser.Type.JSON));
+      paths.add(JsonPathText.parse(fieldPaths.get(i)));
       types.add(projectionType(fieldTypes.get(i)));
     }
     return sortedSpec == null
-        ? IndexDefs.createProjectionIdxDef(Path.parse(rootPath, PathParser.Type.JSON), paths, types, 0,
-            IndexDef.DbType.JSON)
-        : IndexDefs.createProjectionIdxDef(Path.parse(rootPath, PathParser.Type.JSON), paths, types, 0,
-            IndexDef.DbType.JSON, sortedSpec);
+        ? IndexDefs.createProjectionIdxDef(JsonPathText.parse(rootPath), paths, types, 0, IndexDef.DbType.JSON)
+        : IndexDefs.createProjectionIdxDef(JsonPathText.parse(rootPath), paths, types, 0, IndexDef.DbType.JSON,
+            sortedSpec);
   }
 
   private static Type projectionType(final String type) {

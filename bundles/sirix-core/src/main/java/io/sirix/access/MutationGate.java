@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Orders, within this JVM, the operations that create, replace, write or remove a database or one
@@ -105,9 +106,25 @@ public final class MutationGate {
    * @param resourceName the resource being created or written
    * @return a handle whose {@code close} releases both holds
    */
+  public static Handle acquireResource(final Path databaseFile, final String resourceName) {
+    return Objects.requireNonNull(holdResource(databaseFile, resourceName, true));
+  }
+
+  /**
+   * As {@link #acquireResource}, for a caller that can use another resource name: it does not wait
+   * for somebody who holds the resource. It still waits for an operation on the whole database.
+   *
+   * @param databaseFile the database directory containing the resource
+   * @param resourceName the resource being created
+   * @return a handle whose {@code close} releases both holds, or {@code null} if the resource is held
+   */
+  static @Nullable Handle tryAcquireResource(final Path databaseFile, final String resourceName) {
+    return holdResource(databaseFile, resourceName, false);
+  }
+
   // Both holds transfer to Handle.close(), which releases the resource before the database.
   @SuppressWarnings("java:S2222")
-  public static Handle acquireResource(final Path databaseFile, final String resourceName) {
+  private static @Nullable Handle holdResource(final Path databaseFile, final String resourceName, final boolean wait) {
     Objects.requireNonNull(resourceName, "resourceName");
     final Path path = key(databaseFile);
     DatabaseNotifications.assertMayRetireDatabase(path);
@@ -117,7 +134,14 @@ public final class MutationGate {
     database.lock();
     try {
       final var resource = retain(RESOURCES, resourcePath, ReentrantLock::new);
-      resource.lock.lock();
+      if (wait) {
+        resource.lock.lock();
+      } else if (!resource.lock.tryLock()) {
+        release(RESOURCES, resourcePath);
+        database.unlock();
+        release(DATABASES, path);
+        return null;
+      }
       return new Handle(() -> {
         resource.lock.unlock();
         release(RESOURCES, resourcePath);

@@ -404,6 +404,9 @@ class RunWiringTest(unittest.TestCase):
             commands = []
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 commands.append(command)
                 return 1
             with patch.object(mutation, 'resolve_targets', return_value=(['a.Foo'], [])), \
@@ -420,6 +423,9 @@ class RunWiringTest(unittest.TestCase):
                 'changed_lines': {'sirix-core': {SOURCE: [11]}}, 'dispositions_base': None}))
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 raise subprocess.TimeoutExpired(command, timeout)
             with patch.object(mutation, 'resolve_targets', return_value=(['a.Foo'], [])), \
                  patch.object(mutation, 'test_scope', return_value=(['a.FooTest*'], [], {})), \
@@ -445,6 +451,9 @@ class RunWiringTest(unittest.TestCase):
             seen = []
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 module = 'sirix-query' if ':sirix-query:' in command[1] else 'sirix-core'
                 if module == 'sirix-query':
                     seen.append(json.loads((work.output / 'results.json').read_text()))

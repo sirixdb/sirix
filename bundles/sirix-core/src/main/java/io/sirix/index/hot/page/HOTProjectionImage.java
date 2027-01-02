@@ -9,7 +9,6 @@ import io.sirix.page.PageReference;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.index.IndexType;
-import io.sirix.io.HashAlgorithm;
 import io.sirix.io.PageHasher;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.BytesIn;
@@ -115,8 +114,7 @@ public final class HOTProjectionImage {
       final long actual = PageHasher.computeLong(bytes, configuration.hashAlgorithm);
       final long expected = reference.getHashAsLong();
       if (actual != expected) {
-        throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expected),
-            HashAlgorithm.longToBytes(actual));
+        throw SirixCorruptionException.checksumMismatch(reference.getKey(), configuration, expected, actual);
       }
     }
     if (PageKind.getKind(bytes[0]) != PageKind.HOT_LEAF_PAGE) {

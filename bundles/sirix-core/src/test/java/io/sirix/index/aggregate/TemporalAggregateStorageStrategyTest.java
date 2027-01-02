@@ -3,6 +3,7 @@ package io.sirix.index.aggregate;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.page.AbstractForwardingStorageEngineReader;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
@@ -13,13 +14,17 @@ import io.sirix.index.aggregate.TemporalAggregateStorage.GroupHead;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.page.PageReference;
+import io.sirix.page.interfaces.Page;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.File;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -27,7 +32,10 @@ import java.util.Objects;
 import java.util.SplittableRandom;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -77,6 +85,79 @@ final class TemporalAggregateStorageStrategyTest {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession("index")) {
       verify(session, history);
+    }
+  }
+
+  /**
+   * What is read from a borrowed chunk counts only while its leaf still holds it. A leaf that is
+   * taken away after the chunk was lent is reported, and the next borrow has the stored bytes again.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aChunkBorrowedFromALeafThatWasTakenAwayIsNotStored() {
+    final var path = directory.toPath().resolve("lent");
+    final TemporalAggregateParts.Builder builder = parts.builder();
+    builder.add(10, 20, new long[] {7, 9}, 3, 1);
+    final byte[] part = builder.encode(true);
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("index").build());
+      try (JsonResourceSession session = database.beginResourceSession("index")) {
+        try (JsonNodeTrx writer = session.beginNodeTrx()) {
+          try (TemporalAggregateStorage storage = new TemporalAggregateStorage(writer.getStorageEngineWriter(), 0)) {
+            storage.putPart(1, part);
+          }
+          writer.commit();
+        }
+        try (StorageEngineReader snapshot = session.beginStorageEngineReader(session.getMostRecentRevisionNumber())) {
+          final LeafKeeper keeper = new LeafKeeper(snapshot);
+          try (TemporalAggregateStorage.Reader reader = new TemporalAggregateStorage.Reader(keeper, 0)) {
+            final TemporalAggregateParts.LendingStore store = (TemporalAggregateParts.LendingStore) reader.parts();
+            final byte[] stored = TemporalAggregateParts.chunk(part, 0);
+            assertArrayEquals(stored, Objects.requireNonNull(store.lend(1)).toArray(ValueLayout.JAVA_BYTE));
+            assertTrue(store.lentIsStored(), "nothing happened to the leaf");
+
+            assertNotNull(store.lend(1));
+            Objects.requireNonNull(keeper.leaf).close();
+            assertFalse(store.lentIsStored(), "the leaf was taken away while its chunk was borrowed");
+
+            assertArrayEquals(stored, Objects.requireNonNull(store.lend(1)).toArray(ValueLayout.JAVA_BYTE));
+            assertTrue(store.lentIsStored(), "the leaf was read again");
+          }
+        }
+      }
+    }
+  }
+
+  /** Remembers the leaf that was loaded last, which is the one a chunk is borrowed from. */
+  private static final class LeafKeeper extends AbstractForwardingStorageEngineReader {
+    private final StorageEngineReader delegate;
+    private @Nullable HOTLeafPage leaf;
+
+    private LeafKeeper(final StorageEngineReader delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public @Nullable Page loadHOTPage(final PageReference reference) {
+      return kept(delegate.loadHOTPage(reference));
+    }
+
+    @Override
+    public @Nullable Page loadHOTPageAndGuard(final PageReference reference) {
+      return kept(delegate.loadHOTPageAndGuard(reference));
+    }
+
+    private @Nullable Page kept(final @Nullable Page page) {
+      if (page instanceof final HOTLeafPage loaded) {
+        leaf = loaded;
+      }
+      return page;
+    }
+
+    @Override
+    protected StorageEngineReader delegate() {
+      return delegate;
     }
   }
 

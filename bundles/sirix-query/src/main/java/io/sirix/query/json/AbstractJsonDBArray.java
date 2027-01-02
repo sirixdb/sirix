@@ -1,5 +1,6 @@
 package io.sirix.query.json;
 
+import io.sirix.query.WriterAdmission;
 import io.sirix.utils.SirixCleaner;
 import io.sirix.utils.ChildCounts;
 import io.brackit.query.ErrorCode;
@@ -228,11 +229,20 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   AbstractJsonDBArray(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection,
       final JsonItemFactory jsonItemFactory) {
-    if (rtx.isDocumentRoot()) {
-      rtx.moveToFirstChild();
+    this(rtx, rtx, collection, jsonItemFactory);
+  }
+
+  /**
+   * As
+   * {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}.
+   */
+  AbstractJsonDBArray(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx,
+      final JsonDBCollection collection, final JsonItemFactory jsonItemFactory) {
+    if (cursor.isDocumentRoot()) {
+      cursor.moveToFirstChild();
     }
     this.rtx = rtx;
-    this.nodeKey = rtx.getNodeKey();
+    this.nodeKey = cursor.getNodeKey();
     this.collection = collection;
     this.jsonItemFactory = jsonItemFactory;
     jsonItemSequence = new JsonItemSequence();
@@ -245,9 +255,9 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     observedStructuralMutationSequence = cursorMayMutate
         ? ((JsonNodeTrx) rtx).getStructuralMutationSequence()
         : 0L;
-    childCount = cursorMayMutate || !rtx.getResourceSession().getResourceConfig().storeChildCount()
+    childCount = cursorMayMutate || !cursor.getResourceSession().getResourceConfig().storeChildCount()
         ? CHILD_COUNT_UNKNOWN
-        : rtx.getChildCount();
+        : cursor.getChildCount();
   }
 
   @Override
@@ -266,7 +276,16 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
   }
 
   @Override
+  public JsonNodeReadOnlyTrx getTrxUnpositioned() {
+    return rtx;
+  }
+
+  @Override
   public JsonNodeReadOnlyTrx getTrx() {
+    // All items of a query share one cursor; the one asked last has moved it (QRY-930).
+    if (!rtx.isClosed()) {
+      moveRtx();
+    }
     return rtx;
   }
 
@@ -344,20 +363,11 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   private JsonNodeTrx getReadWriteTrx() {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
-    final var trx = resourceSession.getNodeTrx().orElseGet(resourceSession::beginNodeTrx);
+    final var trx = WriterAdmission.admit(resourceSession, rtx);
 
     final var store = collection.getJsonDBStore();
     if (store != null) {
       store.registerWriteSession(resourceSession);
-    }
-
-    // If the read transaction is from an older revision than the write transaction,
-    // revert the write transaction to match the source revision.
-    // This enables editing historical versions and creating new branches.
-    final int sourceRevision = rtx.getRevisionNumber();
-    final int mostRecentRevision = resourceSession.getMostRecentRevisionNumber();
-    if (sourceRevision < mostRecentRevision) {
-      trx.revertTo(sourceRevision);
     }
 
     trx.moveTo(nodeKey);
@@ -467,7 +477,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() == other.getTrx().getRevisionNumber() + 1;
+    return this.getTrxUnpositioned().getRevisionNumber() == other.getTrxUnpositioned().getRevisionNumber() + 1;
   }
 
   @Override
@@ -480,7 +490,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() + 1 == other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() + 1 == other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -493,7 +503,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() > other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() > other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -506,7 +516,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() >= other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() >= other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -519,7 +529,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() < other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() < other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -532,7 +542,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() <= other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() <= other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -676,8 +686,8 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     final long to = Math.min(from + pagesPerSplit, pages);
     // Each piece opens its own transaction; nothing of this array's cursor state is shared, which
     // is what makes concurrent iteration of the pieces safe.
-    return new ArrayPageRangeSequence(rtx.getResourceSession(), rtx.getRevisionNumber(), nodeKey, collection,
-        jsonItemFactory, from, Math.max(from, to));
+    return new ArrayPageRangeSequence(rtx.getResourceSession(), rtx.getRevisionNumber(), rtx.isRevisionRequested(),
+        nodeKey, collection, jsonItemFactory, from, Math.max(from, to));
   }
 
   @Override

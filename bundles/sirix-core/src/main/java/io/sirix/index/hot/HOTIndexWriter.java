@@ -482,8 +482,7 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
             NodeReferencesSerializer.referencedKey(baseLeaf, ref),
             NodeReferencesSerializer.referencedPayloadLength(baseLeaf, ref),
             NodeReferencesSerializer.referencedPayloadHash(baseLeaf, ref),
-            storageEngineWriter.getResourceSession().getResourceConfig().verifyChecksumsOnRead,
-            storageEngineWriter::readSideOverflowPage));
+            storageEngineWriter.getResourceSession().getResourceConfig(), storageEngineWriter::readSideOverflowPage));
       } else {
         if (PackedGaps.weight(baseLeaf, ref) < hotChunkBytes) {
           return view; // A cold base cannot have live deltas: only a fold changes the base.

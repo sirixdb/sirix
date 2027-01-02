@@ -12,6 +12,7 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.PageContainer;
+import io.sirix.cache.ShardedPageCache;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -40,6 +41,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -244,6 +246,9 @@ final class TemporalAggregateMaintenanceWorkBudgetTest {
             : 4096, checkpointBoundary, "The distinct-endpoint fixture must reach the intended checkpoint tier");
         final long[] currentCheckpoint = new long[1];
         final int[] currentTier = new int[1];
+        final ShardedPageCache<HOTLeafPage> leafCache = assertInstanceOf(ShardedPageCache.class,
+            writer.getStorageEngineWriter().getBufferManager().getHOTLeafPageCache());
+        final long walksBefore = leafCache.membershipWalks();
         for (int publication = 1; publication <= publications; publication++) {
           writer.moveTo(amount);
           writer.setNumberValue(publication);
@@ -332,6 +337,14 @@ final class TemporalAggregateMaintenanceWorkBudgetTest {
             "Amortized summary-node reads must be bounded by changes: " + nodesRead);
         assertTrue(nodesWritten > 0 && nodesWritten <= 128L * publications,
             "Amortized summary-node writes must be bounded by changes: " + nodesWritten);
+        final long walks = leafCache.membershipWalks() - walksBefore;
+        // MEM-205: 4, 5 and 5 walks, for leaves that were read from the store and replaced. With a walk
+        // for every leaf that a split made in the transaction they were 12, 18 and 21.
+        assertTrue(walks <= 8, "The leaf cache must not be walked for leaves the publications made: " + walks);
+        if (Boolean.getBoolean("sirix.workBudget.print")) {
+          System.out.printf("TEMPORAL_AGGREGATE_CACHE_WALKS rows=%d changed=%d walks=%d cached=%d%n", rows,
+              publications, walks, leafCache.asMap().size());
+        }
         if (Boolean.getBoolean("sirix.workBudget.print")) {
           System.out.printf(
               "TEMPORAL_AGGREGATE_CASCADE_BUDGET rows=%d changed=%d chunkReads=%d chunkWrites=%d "

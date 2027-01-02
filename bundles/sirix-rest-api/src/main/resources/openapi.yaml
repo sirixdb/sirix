@@ -3,10 +3,7 @@
 # Source of truth: the route definitions in io.sirix.rest.SirixVerticle and the
 # handler classes under io.sirix.rest.crud. Where behavior is unusual it is
 # documented as implemented, not as one might wish it were; anything uncertain
-# carries a TODO comment instead of an invented contract. One operation is
-# ahead of its handler by maintainer decision: getPathSummary states the typed
-# path summary of REST-501 to REST-503, and spec/REST-api.md lists how the
-# served route still diverges under "Deferred endpoint conformance work".
+# carries a TODO comment instead of an invented contract.
 #
 # Served at runtime via GET /openapi.yaml (unauthenticated, like /health and
 # /metrics — it is static documentation).
@@ -40,14 +37,24 @@ info:
     the global roles. `/health`, `/metrics` and `/openapi.yaml` are
     unauthenticated.
 
-    Queries classified as XQuery Update expressions require the global
-    `modify` role before evaluation. Index creation/deletion, `sdb:commit`
-    and `sdb:rollback` also check permission at the mutation itself, before
-    opening, reverting or committing a write transaction, even when the query
-    is not classified as updating. These checks accept global `modify` or
-    `{database}-modify` for the target document's full collection name:
-    `orders-modify` does not authorize a mutation of `tenant-b/orders`.
-    Missing mutation permission returns 403 and leaves pending work intact.
+    What a query may change is decided where the engine changes it, whichever
+    function or expression asks: a writer on a resource, an index or a revert
+    needs `modify`, creating a resource or a database `create`, removing one
+    `delete`, and replacing a resource all three. Writing or removing a resource
+    or database created by the same request needs only `create`. Each right
+    counts when held globally or as `{database}-<role>` for the full database name
+    that changes: `orders-modify` does not authorize a mutation of
+    `tenant-b/orders`. A missing right returns 403 before the refused change;
+    earlier commits in the same query remain committed. An updating query of a
+    caller who holds none of the three rights anywhere is refused before
+    evaluation. A query that only reads needs `view` alone.
+
+    A query sent to the server opens no file, directory or URL there, whatever
+    the caller's roles, and answers 403 instead. That covers the functions of the
+    namespace `io`, `bit:mkdir`, `bit:load`, `jn:load` with two arguments,
+    `xn:serialize` with a file argument, a module import that names a location,
+    `bit:parse` of a document with a document type declaration, and a database
+    name that leads out of the data directory.
 
     Resource PUT, multipart `POST /{database}` and the query functions
     `jn:store`, `jn:load`, `xn:store` and `xn:load` require `create` permission.
@@ -67,9 +74,18 @@ info:
     Over REST, `jn:import`, `xn:import`, `jn:load`, `xn:load`,
     `jn:replace-resource-from` and `xn:replace-resource-from` accept inline
     content only. Loads accept document strings or sequences of strings with
-    their existing arguments. Server file paths, URLs and XML DTDs are refused
+    their existing arguments. Server file paths and URLs are refused
     with 400 (invalid query content); missing mutation permission returns 403.
     These content restrictions also apply when authentication is disabled.
+
+    An XML document may carry a document type definition, in a query and in a
+    request body. Its internal subset is applied: declared entities, attribute
+    defaults and attribute types. Nothing the document names is
+    ever opened. An external subset (unless the document says
+    `standalone="yes"` or the request sets `ignoreExternalDefinitions`), a
+    reference to an external entity and whatever else is
+    not supported or exceeds the bounds of expansion is refused with 400, and the
+    message names it (JAPI-320).
 
     Local development only: starting the server with `auth.mode=none` (or
     `SIRIX_AUTH_MODE=none`) disables authentication entirely — every request
@@ -84,7 +100,8 @@ info:
     existence preconditions map to 412; a missing precondition on a resource
     that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
-    databases/resources/nodes to 404 (500 on the history route and for the flat diff); stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+    databases/resources/nodes to 404 (500 on the history route and for the flat diff); stale revert heads and queries
+    that another request overtook (`code` `sdb:SIRIXDBF0008`) to 409 and pruned revert targets to 410; everything unexpected to 500.
 
     A write whose commit has an unknown outcome (the force of the commit failed)
     is answered 500 with five more members: `commitOutcome` (`"unknown"`),
@@ -99,6 +116,13 @@ info:
     the history has no `commitOutcome` member. The server resolves the outcome when no request holds the
     database open any more; a server that is never idle on that database needs a
     restart.
+
+    A query that fails after it has committed something, by `sdb:commit` or
+    `jn:store` for example, is answered with the status of its error and
+    `commitOutcome` `"committed"`: what it had committed before is saved, and
+    only the answer is incomplete. Do not send it again as it is. Status 200 is
+    sent only after every commit, so a client that has received it and loses
+    the connection knows that the changes are saved.
 
     ## Cross-origin requests
     A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
@@ -167,6 +191,7 @@ paths:
         - $ref: '#/components/parameters/plan'
         - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
+        - $ref: '#/components/parameters/prettyPrintXml'
       responses:
         '200':
           description: |
@@ -194,6 +219,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/RevisionConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -219,8 +245,25 @@ paths:
         (or `If-None-Match`, or a request `ETag`) is refused with 400; send a
         conditional query to `/{database}/{resource}`. A query without a precondition may not write
         to a resource configured with `requirePreconditions`: the write is
-        refused with 428 before it starts, and everything the query had not
-        yet committed is rolled back.
+        refused with 428 before it starts.
+
+        A query that fails or is refused saves nothing it has not committed
+        itself (REST-230): everything else is rolled back before the answer. An
+        index created by a query that changes nothing else is saved only when
+        the query commits it with `sdb:commit`.
+
+        A change belongs to the newest revision (REST-231). When another
+        request commits to the resource while the query is evaluated, the
+        server evaluates the query again, so both changes are saved. It answers
+        409 instead when the query has already committed something itself. An
+        update that names an older revision starts from that revision. A query
+        that changes several resources commits them one after the other: there
+        is no transaction over two resources, so a failure between two of these
+        commits leaves the earlier ones saved.
+
+        An updating query is evaluated once (QRY-813). An index it creates
+        together with an update of the same resource is saved in the same
+        revision.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
@@ -240,6 +283,7 @@ paths:
       operationId: executeQuery
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/prettyPrintXml'
       requestBody:
         required: true
         content:
@@ -299,6 +343,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/RevisionConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -578,6 +623,8 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
       requestBody:
         required: true
         content:
@@ -708,10 +755,11 @@ paths:
         `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
-        `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
-        (XML supports `maxLevel`, `nodeId` and `withMetaData` and is always
-        pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
-        node-key attributes).
+        `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
+        (XML supports `maxLevel`, `nodeId`, `withMetaData` and `prettyPrint`
+        and is written in the RESTful `rest:item` wrapping with `rest:id`
+        node-key attributes; without `prettyPrint` the document in it holds
+        exactly the stored content).
         With `diffAgainst` and full `withMetaData`, returns the aggregated tree
         of two JSON revisions, including deleted ghosts, endpoint change counts,
         collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
@@ -856,6 +904,9 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
+        - $ref: '#/components/parameters/prettyPrintXml'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
         - name: maxNodes
@@ -963,7 +1014,19 @@ paths:
           `replace json value of …` query instead).
         * `application/xml` — **XML update** (requires `modify`): like JSON,
           plus `replace`; when `insert` is omitted the target node is
-          **replaced** by the body.
+          **replaced** by the body. Without `nodeId`, or with `nodeId=0`, the
+          target is the root element, also when comments or processing
+          instructions stand before it; a document without a root element
+          offers its first node.
+
+        A position that the addressed node does not have is refused with 400
+        and the reason, and nothing is changed (REST-229). Only an element, an
+        object, an array and an empty document take a first child, and an
+        object takes the members of an object only. In JSON only the elements
+        of an array have siblings. An attribute and a namespace take nothing,
+        and a document takes no second root element.
+          An update that would give the document a second root element is
+          refused with 400 and commits nothing.
         * any other `Content-Type` — **resource-scoped query** (requires
           `view` only): the body is parsed as the same JSON object
           `POST /` accepts (`{"query": …}`), evaluated with the resource as
@@ -1009,6 +1072,9 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
+        - $ref: '#/components/parameters/prettyPrintXml'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -1292,9 +1358,10 @@ paths:
       description: |
         EXPERIMENTAL. Read the stored path classes for one committed revision
         of a JSON or XML resource. This operation requires VIEW access to the
-        database and always returns JSON. Rows are in path-summary preorder
-        and exclude the synthetic document root. Use typed segments for
-        structural identity. The path string is a Brackit display label.
+        database and always returns JSON, whatever Accept names. Rows are in
+        path-summary preorder and exclude the synthetic document root. Use typed
+        segments for structural identity. The path string is a Brackit display
+        label.
         If the index is disabled or has no classes at the selected revision,
         the response still identifies the revision and contains an empty list.
       operationId: getPathSummary
@@ -1316,7 +1383,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PathSummary'
         '400':
-          description: Invalid path component or invalid revision, including a revision greater than the head.
+          description: Invalid path component, query encoding or revision, including a revision greater than the head.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1524,7 +1591,13 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'JSON only: write each member and element on its own line, indented by two spaces per nesting level (any value, including empty, enables it). A record page (`nextTopLevelNodes`) is not indented.'
+      description: 'Indent the output (any value, including empty, enables it). In JSON each member and element is on its own line, indented by two spaces per nesting level; a record page (`nextTopLevelNodes`) is not indented. In XML nothing is added inside an element that has text among its children.'
+      schema: { type: string }
+      allowEmptyValue: true
+    prettyPrintXml:
+      name: prettyPrint
+      in: query
+      description: 'Indent an XML answer (any value, including empty, enables it): a query result, or the echo of a creation or an update. Without it the answer holds the content exactly as it is stored. Nothing is added inside an element that has text among its children. A JSON query result and a JSON echo are the same with and without it.'
       schema: { type: string }
       allowEmptyValue: true
     startResultSeqIndex:
@@ -1616,11 +1689,37 @@ components:
       description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features).
       schema: { type: boolean, default: false }
 
+    dropWhitespaceOnlyText:
+      name: dropWhitespaceOnlyText
+      in: query
+      description: |
+        XML only: whether texts of white space only, such as indentation, are
+        left out of the document. Every other text keeps all of its
+        characters, and an element with `xml:space="preserve"` keeps its white
+        space. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: false
+
+    ignoreExternalDefinitions:
+      name: ignoreExternalDefinitions
+      in: query
+      description: |
+        XML only: whether a document that names definitions outside itself, such
+        as an XHTML, DocBook or XMark file, is loaded without them. Nothing
+        outside the document is read, its internal subset still counts, and a
+        reference to an entity it does not declare is a 400 with the name of the
+        entity (JAPI-320). Without the parameter such a document is refused with
+        400. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: false
+
   responses:
     BadRequest:
       description: |
-        Malformed parameter, invalid query expression, unparsable body, or a
-        malformed `If-Match` token.
+        Malformed parameter or percent-encoding, invalid query expression,
+        unparsable body, or a malformed `If-Match` token.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1643,6 +1742,21 @@ components:
         content of the resource its path names: another resource, or the
         creation, replacement or removal of a resource or a database. The
         message names the target. The change was refused before it started.
+
+        Or another request committed to a resource after the query had read
+        what it wanted to change, and the query could not be evaluated again
+        (`code` is `sdb:SIRIXDBF0008`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RevisionConflict:
+      description: |
+        Another request committed to a resource after the query had read what it
+        wanted to change, and the query could not be evaluated again: it had
+        committed, created, replaced or removed something itself, or it changed
+        another resource in every attempt. What it had not committed itself is
+        not saved. `code`, `database`, `resource`, `revision` and
+        `newestRevision` say what was overtaken.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1701,9 +1815,10 @@ components:
     ServerError:
       description: |
         Unexpected server-side failure (details are logged, not returned). A
-        request body that is not well-formed is answered with this too, except
-        by `/token`, `/logout`, revert and `PUT` of a JSON resource, which
-        answer 400.
+        JSON request body that is not well-formed is answered with this too,
+        except by `/token`, `/logout`, revert, `PUT` of a resource and
+        `POST /{database}/{resource}` with a `nodeId`, which answer 400. An XML
+        document that is refused is answered with 400 and the reason.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1720,29 +1835,44 @@ components:
         message:
           type: string
           examples: ["revision 7 out of range [1, 3]"]
+        code:
+          type: string
+          enum: ['sdb:SIRIXDBF0008']
+          description: >-
+            Present only on the 409 of a query that another request overtook, together with
+            `database`, `resource`, `revision` and `newestRevision`.
+        newestRevision:
+          type: integer
+          description: With `code`, the newest revision of the resource when the change was refused.
         commitOutcome:
           type: string
-          enum: [unknown, refused]
+          enum: [unknown, refused, committed]
           description: >-
-            Present only on a 500. `unknown`: the commit of this request has an unknown
+            `committed`, with any status and without the members below unless `code` is present:
+            the query failed after it had committed something; that is saved, and only the answer
+            is incomplete. The other values are present only on a 500. `unknown`: the commit of this request has an unknown
             outcome, and the revision may or may not exist. `refused`: this write changed
             nothing in the resource, because an earlier commit of it has an unknown outcome.
         database:
           type: string
-          description: With `commitOutcome`, the database of the commit with the unknown outcome.
+          description: >-
+            With `commitOutcome` `unknown` or `refused`, the database of the commit with the unknown outcome; with
+            `code`, the one of the resource that was overtaken.
         resource:
           type: string
-          description: With `commitOutcome`, the resource of the commit with the unknown outcome.
+          description: >-
+            With `commitOutcome` `unknown` or `refused`, the resource of the commit with the unknown outcome; with
+            `code`, the one that was overtaken.
         revision:
           type: integer
           description: >-
-            With `commitOutcome`, the revision the commit with the unknown outcome would
-            have created.
+            With `commitOutcome` `unknown` or `refused`, the revision the commit with the unknown outcome would
+            have created; with `code`, the revision the change was evaluated on.
         commitTimestamp:
           type: string
           format: date-time
           description: >-
-            With `commitOutcome`, the commit timestamp of that revision. The commit
+            With `commitOutcome` `unknown` or `refused`, the commit timestamp of that revision. The commit
             happened only if the resource's history lists the revision with this timestamp;
             its absence is an answer only if the history has no `commitOutcome` member.
 
@@ -2270,9 +2400,9 @@ components:
                 description: Brackit display label, for example `/store/[]/title`.
               references:
                 type: integer
-                format: int32
+                format: int64
                 minimum: 1
-                maximum: 2147483647
+                maximum: 9223372036854775807
                 description: Stored count of document occurrences represented by this row.
               level:
                 type: integer

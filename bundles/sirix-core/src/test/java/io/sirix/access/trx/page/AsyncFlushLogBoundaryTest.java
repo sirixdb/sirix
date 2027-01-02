@@ -98,7 +98,7 @@ final class AsyncFlushLogBoundaryTest {
           final KeyValueLeafPage page = new KeyValueLeafPage(pageKey++, IndexType.DOCUMENT, config,
               writer.getRevisionNumber(), null, null, false);
           final PageReference reference =
-              new PageReference().setDatabaseId(config.getDatabaseId()).setResourceId(config.getID());
+              new PageReference().setDatabaseId(config.getDatabaseId()).setResourceId(config.getCacheIdentity());
           log.put(reference, PageContainer.getInstance(page, page));
         }
 
@@ -117,7 +117,7 @@ final class AsyncFlushLogBoundaryTest {
           final KeyValueLeafPage page = new KeyValueLeafPage(pageKey++, IndexType.DOCUMENT, config,
               writer.getRevisionNumber(), null, null, false);
           final PageReference reference =
-              new PageReference().setDatabaseId(config.getDatabaseId()).setResourceId(config.getID());
+              new PageReference().setDatabaseId(config.getDatabaseId()).setResourceId(config.getCacheIdentity());
           log.put(reference, PageContainer.getInstance(page, page));
         }
 
@@ -130,7 +130,7 @@ final class AsyncFlushLogBoundaryTest {
           final KeyValueLeafPage page = new KeyValueLeafPage(pageKey++, IndexType.DOCUMENT, config,
               writer.getRevisionNumber(), null, null, false);
           final PageReference reference =
-              new PageReference().setDatabaseId(config.getDatabaseId()).setResourceId(config.getID());
+              new PageReference().setDatabaseId(config.getDatabaseId()).setResourceId(config.getCacheIdentity());
           log.put(reference, PageContainer.getInstance(page, page));
         }
         assertTrue(wtx.moveTo(arrayNodeKey));

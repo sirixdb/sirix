@@ -574,7 +574,8 @@ class SirixVerticle : CoroutineVerticle() {
         }.coroutineHandler {
             DiffHandler(location, authz).handle(it)
         }
-        get("/:database/:resource/pathSummary").produces("application/json").coroutineHandler {
+        // Always JSON, whatever the resource type and Accept (REST-501), so the route names no format.
+        get("/:database/:resource/pathSummary").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
@@ -587,6 +588,7 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         route().failureHandler(routerFailureHandler())
+        errorHandler(HttpResponseStatus.BAD_REQUEST.code(), undecodableRequestHandler())
     }
 
     /**

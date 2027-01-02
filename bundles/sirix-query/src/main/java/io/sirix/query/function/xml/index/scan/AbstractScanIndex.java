@@ -14,13 +14,22 @@ import io.brackit.query.sequence.LazySequence;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 
 import java.util.Iterator;
+import java.util.function.Supplier;
 
 public abstract class AbstractScanIndex extends AbstractFunction {
   public AbstractScanIndex(QNm name, Signature signature, boolean isBuiltIn) {
     super(name, signature, isBuiltIn);
   }
 
-  public Sequence getSequence(final XmlDBNode doc, final Iterator<NodeReferences> index) {
+  /**
+   * The items an index scan finds.
+   *
+   * @param doc an item of the revision that is scanned
+   * @param index opens the index; an iterator is used up by one pass, so that each pass over the
+   *        sequence opens its own (QRY-930)
+   * @return the items, in the order of the index
+   */
+  public Sequence getSequence(final XmlDBNode doc, final Supplier<Iterator<NodeReferences>> index) {
     return new LazySequence() {
       @Override
       public Iter iterate() {
@@ -30,7 +39,7 @@ public abstract class AbstractScanIndex extends AbstractFunction {
           @Override
           public Item next() {
             if (s == null) {
-              s = new SirixNodeKeyStream(index, doc.getCollection(), doc.getTrx());
+              s = new SirixNodeKeyStream(index.get(), doc.getCollection(), doc.getTrx());
             }
             return (Item) s.next();
           }

@@ -140,7 +140,7 @@ public final class Diff extends AbstractFunction {
     if (document == null) {
       throw new QueryException(new QNm("Resource not found: " + resourceName));
     }
-    ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+    ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
 
     // The Dewey-ID fast path reads the pre-computed per-revision diff sidecar. Its core reader does
     // the strict single read plus identity, integrity, Unicode, schema, and fragment-node checks;

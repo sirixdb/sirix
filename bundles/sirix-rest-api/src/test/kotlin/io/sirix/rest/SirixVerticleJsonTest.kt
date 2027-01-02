@@ -1647,6 +1647,7 @@ class SirixVerticleJsonTest {
 
                 hashCode = response.getHeader(HttpHeaders.ETAG.toString())
 
+                // TXN-921: a bare word is no JSON. It is refused, not taken for a string, and changes nothing.
                 response = client.postAbs(updateURLInsertAsRightSibling).putHeader(
                     HttpHeaders.AUTHORIZATION
                         .toString(), "Bearer $accessToken"
@@ -1654,6 +1655,16 @@ class SirixVerticleJsonTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/json")
                     .putHeader(HttpHeaders.ETAG.toString(), hashCode)
                     .sendBuffer(Buffer.buffer("foobar")).coAwait()
+
+                testContext.verify { assertEquals(400, response.statusCode()) }
+
+                response = client.postAbs(updateURLInsertAsRightSibling).putHeader(
+                    HttpHeaders.AUTHORIZATION
+                        .toString(), "Bearer $accessToken"
+                ).putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/json")
+                    .putHeader(HttpHeaders.ACCEPT.toString(), "application/json")
+                    .putHeader(HttpHeaders.ETAG.toString(), hashCode)
+                    .sendBuffer(Buffer.buffer("\"foobar\"")).coAwait()
 
                 testContext.verify {
                     val expectUpdatedString = """
@@ -1724,6 +1735,7 @@ class SirixVerticleJsonTest {
                     assertEquals(200, response.statusCode())
                 }
 
+                // TXN-921: a bare word is no JSON. It is refused, not taken for a string, and changes nothing.
                 response = client.postAbs(updateURLInsertAsFirstChild).putHeader(
                     HttpHeaders.AUTHORIZATION
                         .toString(), "Bearer $accessToken"
@@ -1731,6 +1743,16 @@ class SirixVerticleJsonTest {
                     .putHeader(HttpHeaders.ACCEPT.toString(), "application/json")
                     .putHeader(HttpHeaders.ETAG.toString(), hashCode)
                     .sendBuffer(Buffer.buffer("test")).coAwait()
+
+                testContext.verify { assertEquals(400, response.statusCode()) }
+
+                response = client.postAbs(updateURLInsertAsFirstChild).putHeader(
+                    HttpHeaders.AUTHORIZATION
+                        .toString(), "Bearer $accessToken"
+                ).putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/json")
+                    .putHeader(HttpHeaders.ACCEPT.toString(), "application/json")
+                    .putHeader(HttpHeaders.ETAG.toString(), hashCode)
+                    .sendBuffer(Buffer.buffer("\"test\"")).coAwait()
 
                 testContext.verify {
                     val expectUpdatedString = """

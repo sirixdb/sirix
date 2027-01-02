@@ -58,6 +58,24 @@ Categories used:
   auto-commit mode (`-Dsirix.import.asyncFlush=false`) restores
   progress-checkpoint revisions where a crash loses only the tail.
 
+### A repeated member name in a resource without a path summary
+
+If an object has a name twice, a query sees the first member
+([QRY-940](../spec/QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives)). The path summary says which names
+are repeated. A resource that was created without one (`buildPathSummary(false)`) cannot say it, and the vectorized executor
+still serves its aggregates, filters and groups: `sum(for $r in D[] return $r.a)` over `[{"a":1,"a":2}]` is 3 there, not 1.
+The default is a path summary. Leaving every such resource to the scan would take the fast path from documents that have no
+repeated name ([REPEATED_NAMES.md](REPEATED_NAMES.md#a-resource-without-a-path-summary)).
+
+### Memory of a replacement
+
+- **Replacing a resource with 2 GB of JSON needs more than 512 MB of heap.** With that heap the process ends
+  with an `OutOfMemoryError`; the old content stays. An import into a new or an existing resource has no such
+  limit. A replacement fills its copy in a plain transaction, whose bound is a number of pages that does not
+  regard the heap ([TXN-407](../spec/TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all),
+  gap note). REST `PUT`, the command line and the MCP server use plain transactions as well. That is read in
+  the code; what they need was not measured. Give such a process a larger heap.
+
 ## Platform
 
 - **Windows + MEMORY_MAPPED storage: interrupted-first-commit recovery cannot re-initialize in
@@ -81,6 +99,12 @@ Categories used:
   ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry),
   clause 2). After a failed mutation in this mode, roll back or close the writer before judging
   the failure.
+- **Windows + MEMORY_MAPPED storage: `truncateTo` is refused.** For the same reason an explicit
+  truncation throws `UnsupportedOperationException` there and changes nothing, open readers or not
+  ([TXN-404](../spec/TXN-transactions-durability.md#txn-404--explicit-truncate)). A coordinated
+  commit over several resources cannot withdraw the commit of such a resource and reports incomplete
+  compensation. Crash recovery fails with the files as they were if it has uncommitted bytes to cut
+  off. Use `FILE_CHANNEL` for a resource that must be truncated.
 
 ## Disabled-but-by-design
 

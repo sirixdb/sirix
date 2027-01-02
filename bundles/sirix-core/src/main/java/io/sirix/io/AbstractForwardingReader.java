@@ -35,6 +35,11 @@ public abstract class AbstractForwardingReader extends ForwardingObject implemen
   }
 
   @Override
+  public void bindCacheIdentity(final long databaseId, final long cacheIdentity) {
+    delegate().bindCacheIdentity(databaseId, cacheIdentity);
+  }
+
+  @Override
   public CompletableFuture<? extends Page> readAsync(PageReference reference,
       @Nullable ResourceConfiguration resourceConfiguration) {
     return delegate().readAsync(reference, resourceConfiguration);

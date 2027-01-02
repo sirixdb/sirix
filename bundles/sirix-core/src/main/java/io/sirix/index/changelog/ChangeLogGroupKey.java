@@ -1,11 +1,12 @@
 package io.sirix.index.changelog;
 
+import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.CharacterCodingException;
 import java.util.List;
 import java.util.Objects;
 
@@ -66,7 +67,7 @@ public final class ChangeLogGroupKey {
       } else if (kinds[column] == ChangeLogSlab.BOOLEAN) {
         offset = putBoolean(key, offset, row.numbers[column] != 0);
       } else {
-        offset = putString(key, offset, ((String) row.text[column]).getBytes(StandardCharsets.UTF_8));
+        offset = putString(key, offset, Utf8.encode((String) row.text[column]));
       }
     }
     return key;
@@ -114,12 +115,10 @@ public final class ChangeLogGroupKey {
         length += 2;
       } else if (!Character.isSurrogate(unit)) {
         length += 3;
-      } else if (Character.isSupplementaryCodePoint(text.codePointAt(at))) {
+      } else {
+        // A pair; encoding refuses half of one.
         length += 4;
         at++;
-      } else {
-        // A surrogate without its partner is stored as a question mark.
-        length++;
       }
     }
     return length;
@@ -280,7 +279,11 @@ public final class ChangeLogGroupKey {
 
   public static String stringAt(final byte[] key, final int offset) {
     final int length = stringLength(key, offset);
-    return new String(key, offset + 1 + numberBytes(key[offset] & 0xFF), length, StandardCharsets.UTF_8);
+    try {
+      return Utf8.decode(key, offset + 1 + numberBytes(key[offset] & 0xFF), length);
+    } catch (final CharacterCodingException e) {
+      throw new IllegalStateException("Temporal group string is not UTF-8", e);
+    }
   }
 
   private static int stringLength(final byte[] key, final int offset) {

@@ -20,6 +20,9 @@ public final class FirstAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends N
   /** Sirix {@link ResourceSession}. */
   private final ResourceSession<R, W> resourceSession;
 
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
+
   /** Node key to lookup and retrieve. */
   private final long nodeKey;
 
@@ -35,6 +38,7 @@ public final class FirstAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends N
   public FirstAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
     this.resourceSession = requireNonNull(resourceSession);
     nodeKey = rtx.getNodeKey();
+    walk = new HistoryWalk(rtx, resourceSession.getMostRecentRevisionNumber());
     first = true;
   }
 
@@ -42,7 +46,7 @@ public final class FirstAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends N
   protected R computeNext() {
     if (first) {
       first = false;
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(1);
+      final R rtx = walk.reached(resourceSession.beginNodeReadOnlyTrx(1));
       return movedToOrClosed(rtx, nodeKey)
           ? rtx
           : endOfData();

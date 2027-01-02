@@ -3,6 +3,7 @@
  */
 package io.sirix.access.trx.node.json;
 
+import com.google.gson.stream.JsonReader;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.RecordToRevisionsIndex;
@@ -40,6 +41,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -105,6 +107,9 @@ import org.jspecify.annotations.Nullable;
  * protocol.
  */
 public final class ParallelBulkJsonImporter {
+
+  /** U+FEFF in UTF-8. */
+  private static final byte[] BYTE_ORDER_MARK = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
 
   private static final long NULL_KEY = Fixed.NULL_NODE_KEY.getStandardProperty();
   private static final QNm ARRAY_PATH_QNM = new QNm("__array__");
@@ -511,17 +516,24 @@ public final class ParallelBulkJsonImporter {
       throw new IllegalArgumentException(
           "parallel bulk import requires the standard JsonNodeTrx implementation, got " + wtx.getClass().getName());
     }
-    final ProjectionBulkLoad[] projectionLoads = refuseUnsupportedShape(impl);
     try {
-      final PushbackInputStream stream = new PushbackInputStream(input, 1);
-      if (!nextIsArray(stream)) {
-        // Not a top-level array: nothing to parallelize — the sequential assembler is the
-        // general path for every other shape. Its own record sink notifies the projection
-        // listener, which feeds any armed load exactly as it does for a sequential import.
-        BulkJsonTreeAssembler.assemble(wtx, Utf8.reader(stream));
-        return;
-      }
-      new ParallelBulkJsonImporter(impl, chunkCharBudget, projectionLoads).run(stream, Math.max(1, parallelism));
+      impl.runBulkLoad(() -> refuseUnsupportedShape(impl), projectionLoads -> {
+        final PushbackInputStream stream = new PushbackInputStream(input, BYTE_ORDER_MARK.length);
+        skipByteOrderMark(stream);
+        if (!nextIsArray(stream)) {
+          // Not a top-level array: nothing to parallelize — the sequential assembler is the
+          // general path for every other shape. Its own record sink notifies the projection
+          // listener, which feeds any armed load exactly as it does for a sequential import.
+          if (impl.getResourceSession().getResourceConfig().storeNodeHistory()) {
+            // The assembler keeps no node history. The ordinary load does, and takes the same texts (TXN-922).
+            wtx.insertSubtreeAsFirstChild(new JsonReader(Utf8.reader(stream)), JsonNodeTrx.Commit.NO);
+          } else {
+            BulkJsonTreeAssembler.assemble(wtx, new BulkJsonScanner(Utf8.reader(stream)));
+          }
+          return;
+        }
+        new ParallelBulkJsonImporter(impl, chunkCharBudget, projectionLoads).run(stream, Math.max(1, parallelism));
+      });
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -588,6 +600,15 @@ public final class ParallelBulkJsonImporter {
       loads[count++] = load;
     }
     return loads;
+  }
+
+  /** Skips one byte order mark in front of the input (TXN-922). */
+  private static void skipByteOrderMark(final PushbackInputStream stream) throws IOException {
+    final byte[] first = new byte[BYTE_ORDER_MARK.length];
+    final int count = stream.readNBytes(first, 0, first.length);
+    if (!Arrays.equals(first, BYTE_ORDER_MARK)) {
+      stream.unread(first, 0, count);
+    }
   }
 
   /** Peeks past leading whitespace; pushes the decisive byte back either way. */
@@ -875,9 +896,7 @@ public final class ParallelBulkJsonImporter {
           } finally {
             chunkBytes.release();
           }
-          drainIndexTuples(builder.indexTuples());
-          drainPathStats(builder.pathStatsBatch());
-          stitchAndAdopt(builtPages, lastKey);
+          drainAndAdopt(builder, builtPages, lastKey);
         } else {
           final long submittedLastKey = lastKey;
           final ChunkBuild build = new ChunkBuild(chunkBytes, () -> {
@@ -962,15 +981,18 @@ public final class ParallelBulkJsonImporter {
     // Materialise the PATH/CAS/NAME indexes: every chunk's tuples are drained, so one flush per
     // family builds each trie in a single pass, before the caller's commit persists it.
     for (final PathIndexBuilder pathIndexBuilder : pathIndexBuilders) {
-      pathIndexBuilder.finish();
+      pathIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
     for (final CASIndexBuilder casIndexBuilder : casIndexBuilders) {
-      casIndexBuilder.finish();
+      casIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
     for (final NameIndexBuilder nameIndexBuilder : nameIndexBuilders) {
-      nameIndexBuilder.finish();
+      nameIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
 
+    if (buildPathSummary) {
+      pathSummaryWriter.forgetMembers(); // the workers stored them
+    }
     // Root array + document fixups, once, with GLOBAL counts.
     // Each chunk counted its own containers; the root array and the document, open across all of
     // them, gain the chunks' record totals, and the document the array itself.
@@ -1044,19 +1066,28 @@ public final class ParallelBulkJsonImporter {
       final long lastKey, final long rootArrayKey, final long rootArrayPcr, final long leftBoundaryKey,
       final long trailingSiblingKey, final Long2ObjectOpenHashMap<Object2LongOpenHashMap<String>> memoSnapshot)
       throws IOException {
-    // Stream UTF-8 directly from the fixed-size slab chain. BulkJsonScanner owns a 64 Ki-char
-    // refill buffer, so decode never needs a chunk-sized char[] and the worker still avoids a
-    // String or full-chunk copy.
-    final BulkJsonTreeAssembler building = new BulkJsonTreeAssembler(
-        builder, null, buildPathSummary, new BulkJsonScanner(Utf8.reader(chunkBytes.prepareRead(chunkByteLength)),
-            BulkJsonScanner.defaultBufferChars(), sharedNames),
-        firstKey, true, rootArrayKey, rootArrayPcr, leftBoundaryKey, trailingSiblingKey);
-    building.prefillPcrMemo(memoSnapshot);
-    if (builder.pathStatsBatch() != null) {
-      building.collectPathStatsInto(builder.pathStatsBatch());
+    boolean built = false;
+    try {
+      // Stream UTF-8 directly from the fixed-size slab chain. BulkJsonScanner owns a 64 Ki-char
+      // refill buffer, so decode never needs a chunk-sized char[] and the worker still avoids a
+      // String or full-chunk copy.
+      final BulkJsonTreeAssembler building = new BulkJsonTreeAssembler(builder, null, buildPathSummary,
+          BulkJsonScanner.ofElements(Utf8.reader(chunkBytes.prepareRead(chunkByteLength)), sharedNames), firstKey, true,
+          rootArrayKey, rootArrayPcr, leftBoundaryKey, trailingSiblingKey);
+      building.prefillPcrMemo(memoSnapshot);
+      if (builder.pathStatsBatch() != null) {
+        building.collectPathStatsInto(builder.pathStatsBatch());
+      }
+      building.run();
+      final List<KeyValueLeafPage> pages = builder.finish(lastKey);
+      built = true;
+      return pages;
+    } finally {
+      if (!built) {
+        // Text that cannot be stored, malformed input: only this build knows its pages.
+        builder.abandon();
+      }
     }
-    building.run();
-    return builder.finish(lastKey);
   }
 
   /**
@@ -1109,9 +1140,7 @@ public final class ParallelBulkJsonImporter {
     try {
       final List<KeyValueLeafPage> builtPages = next.pages().get();
       inFlight.removeFirst();
-      drainIndexTuples(next.builder().indexTuples());
-      drainPathStats(next.builder().pathStatsBatch());
-      stitchAndAdopt(builtPages, next.lastKey());
+      drainAndAdopt(next.builder(), builtPages, next.lastKey());
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("interrupted while awaiting a chunk build", e);
@@ -1175,6 +1204,9 @@ public final class ParallelBulkJsonImporter {
           pathSummaryWriter.addReferences(step.pcr, delta);
         }
       }
+      for (final FusedSliceAndScan.PathStep step : chunk.repeatedSteps()) {
+        pathSummaryWriter.setNameRepeated(step.pcr);
+      }
     }
     // Name occurrence deltas + the worker's name table.
     final Object2IntOpenHashMap<String> table = new Object2IntOpenHashMap<>(chunk.nameTallies().size());
@@ -1228,6 +1260,29 @@ public final class ParallelBulkJsonImporter {
   }
 
   // ==== stitch + adopt =========================================================================
+
+  private void drainAndAdopt(final WorkerPageBuilder builder, final List<KeyValueLeafPage> pages, final long lastKey) {
+    drainOrRetire(pages, () -> {
+      drainIndexTuples(builder.indexTuples());
+      drainPathStats(builder.pathStatsBatch());
+    });
+    stitchAndAdopt(pages, lastKey);
+  }
+
+  /**
+   * Runs {@code drain}, which comes before anyone else owns {@code pages}; if it fails, they go back.
+   */
+  static void drainOrRetire(final List<KeyValueLeafPage> pages, final Runnable drain) {
+    boolean drained = false;
+    try {
+      drain.run();
+      drained = true;
+    } finally {
+      if (!drained) {
+        WorkerPageBuilder.retireAll(pages);
+      }
+    }
+  }
 
   private void stitchAndAdopt(final List<KeyValueLeafPage> pages, final long lastKey) {
     currentChunkLastKey = lastKey;

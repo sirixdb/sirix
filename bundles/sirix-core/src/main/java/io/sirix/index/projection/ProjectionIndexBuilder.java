@@ -13,6 +13,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.index.IndexDef;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.settings.Constants;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathNode;
@@ -44,16 +45,16 @@ import java.util.function.Consumer;
 import java.util.function.LongFunction;
 
 /**
- * Walks a JSON resource's current revision and materialises one row per record (= node whose
- * pathNodeKey matches the projection's root path) into {@link ProjectionIndexRowGroupPage}s.
- * Completed leaves are delivered to the internal synchronous sink in append order so the caller can
- * stream them into the HOT backing tree without holding more than one leaf in memory. The public
- * {@code Consumer<byte[]>} surface is preserved by a serialising adapter; internal persistence
- * paths borrow the live page and encode detached column segments directly. Stable record keys need
- * not be monotone in document traversal order. The builder greedily keeps every key greater than
- * the last routing-backbone key on that backbone and marks every inversion as a sparse order
- * exception. Exception rows stay in document order and receive exact persistent locators when their
- * bounded row group is emitted.
+ * Walks a JSON resource's current revision and materialises records into
+ * {@link ProjectionIndexRowGroupPage}s. JSON array row membership follows TXN-914 in
+ * {@code spec/TXN-transactions-durability.md}. Completed leaves are delivered to the internal
+ * synchronous sink in append order so the caller can stream them into the HOT backing tree without
+ * holding more than one leaf in memory. The public {@code Consumer<byte[]>} surface is preserved by
+ * a serialising adapter; internal persistence paths borrow the live page and encode detached column
+ * segments directly. Stable record keys need not be monotone in document traversal order. The
+ * builder greedily keeps every key greater than the last routing-backbone key on that backbone and
+ * marks every inversion as a sparse order exception. Exception rows stay in document order and
+ * receive exact persistent locators when their bounded row group is emitted.
  *
  * <h2>Traversal shape</h2> The builder is driven directly rather than via the node-visitor pattern
  * CAS/PATH/NAME indexes use — projection extraction needs to look at each matching record's
@@ -122,11 +123,12 @@ public final class ProjectionIndexBuilder {
   private boolean[] segmentColumns = new boolean[0];
 
   /**
-   * Resolved pathNodeKeys of the projection root (e.g. {@code $doc[]}). Multi-PCR roots — the same
-   * path shape under sibling subtrees — are supported: every node whose pathNodeKey is in this set is
-   * a record (set) root.
+   * Resolved pathNodeKeys of the projection root (e.g. {@code /[]}). Multi-PCR roots — the same path
+   * shape under sibling subtrees — are supported. A PCR match still requires the node-kind admission
+   * described on this class.
    */
   private final LongSet rootPathNodeKeys;
+  private final boolean arrayElementRoot;
 
   /** Strict ancestor pathNodeKeys of every root PCR — guides pruned descent. */
   private final LongSet rootAncestorPathNodeKeys;
@@ -646,6 +648,8 @@ public final class ProjectionIndexBuilder {
     this.globalDictionaryMode = globalDictionaryMode();
     this.streaming = streaming;
     this.orderLabelResolver = orderLabelResolver;
+    this.arrayElementRoot =
+        isArrayLayerPath(Objects.requireNonNull(indexDef.getProjectionRootPath(), "projection root path"));
     if (streaming) {
       this.rootPathNodeKeys = LongSets.EMPTY_SET;
       this.rootAncestorPathNodeKeys = LongSets.EMPTY_SET;
@@ -665,7 +669,7 @@ public final class ProjectionIndexBuilder {
     final Set<Path<QNm>> rootSet = new HashSet<>();
     rootSet.add(rootPath);
     final Set<Long> rootPcrs = pathSummary.getPCRsForPaths(rootSet);
-    if (rootPcrs.isEmpty()) {
+    if (rootPcrs.isEmpty() && !arrayElementRoot) {
       throw new IllegalStateException("Projection root path '" + rootPath + "' did not resolve to any pathNodeKey — "
           + "declare the index after the resource has records matching the root");
     }
@@ -863,9 +867,8 @@ public final class ProjectionIndexBuilder {
    * definition's HOT sub-tree for explicit index creation. All writes ride the given writer; the
    * caller's commit persists them.
    *
-   * @param emptyRecordSetAllowed creation fails loudly when the root path resolves to no path class
-   *        (declaring an index over a non-existent record set is a caller error), while the explicit
-   *        initializer may persist a truthful empty projection
+   * @param emptyRecordSetAllowed allow an unmatched exact-path root to produce an empty projection;
+   *        an unmatched JSON array-element root can always produce an empty projection
    */
   public static void buildAndPersist(final IndexDef indexDef, final PathSummaryReader pathSummary,
       final JsonNodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter,
@@ -1321,9 +1324,9 @@ public final class ProjectionIndexBuilder {
     final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
     final String[] paths = new String[fieldPaths.size()];
     for (int i = 0; i < paths.length; i++) {
-      paths[i] = fieldPaths.get(i).toString();
+      paths[i] = JsonPathText.print(fieldPaths.get(i));
     }
-    final String rootPath = indexDef.getProjectionRootPath().toString();
+    final String rootPath = JsonPathText.print(indexDef.getProjectionRootPath());
     final String[] names = ProjectionIndexChangeListener.trailingFieldNames(indexDef);
     final Map<Integer, Map<String, Long>> persistedSetSummaries = setSummaries.writeAll(storage, columnKinds);
     final ProjectionIndexMetadata metadata = new ProjectionIndexMetadata(rootPath, paths, names, columnKinds,
@@ -1340,8 +1343,8 @@ public final class ProjectionIndexBuilder {
   }
 
   /**
-   * Walk the resource from the document root, materialising one projection row per node whose
-   * pathNodeKey is a projection-root PCR. Flushes any partially-filled trailing leaf on completion.
+   * Walk the resource from the document root using the row membership contract documented on this
+   * class. Flushes any partially-filled trailing leaf on completion.
    */
   public void build(final JsonNodeReadOnlyTrx rtx) {
     if (streaming) {
@@ -1410,8 +1413,7 @@ public final class ProjectionIndexBuilder {
   /**
    * Generic pruned descent: walk from docRoot, descending only into subtrees whose pathNodeKey is an
    * ancestor of any root PCR (pre-computed from PathSummary). When a descendant matches a root
-   * pathNodeKey, process it as a record — either as an array whose children are rows, or as a
-   * single-record itself.
+   * pathNodeKey, select rows using the membership contract documented on this class.
    *
    * <p>
    * Cost bound: O(ancestor-depth + records + record-field-walk) — independent of the total document
@@ -1437,6 +1439,9 @@ public final class ProjectionIndexBuilder {
    * the projection root, processing each root-matching node. Returns true if any record(s) were
    * processed.
    */
+  // Keep the existing primitive traversal together; extracting its branches changes hot-loop
+  // inlining.
+  @SuppressWarnings("java:S3776")
   private boolean descendToRoots(final JsonNodeReadOnlyTrx rtx, final long parentKey) {
     rtx.moveTo(parentKey);
     if (!rtx.moveToFirstChild())
@@ -1511,7 +1516,7 @@ public final class ProjectionIndexBuilder {
             rtx.moveTo(elementKey);
           } while (rtx.moveToRightSibling());
         }
-      } else {
+      } else if (!arrayElementRoot) {
         extractRow(rtx, matchKey);
       }
       rtx.moveTo(matchKey);
@@ -1779,9 +1784,8 @@ public final class ProjectionIndexBuilder {
   }
 
   /**
-   * True when the current rtx position is a record root under this projection. Matches by pathNodeKey
-   * so the check is O(1) — no path walk — and correctly handles both OBJECT- and ARRAY-rooted records
-   * (any kind whose pathNodeKey matches the declared root counts).
+   * Tests for a root-path PCR match in O(1), without a path walk. The caller must still distinguish
+   * array containers from records and reject non-array matches for array-element roots.
    */
   private boolean isRecordRoot(final JsonNodeReadOnlyTrx rtx) {
     if (rtx.isDocumentRoot())

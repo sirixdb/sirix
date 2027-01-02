@@ -9,9 +9,33 @@ import java.nio.charset.CharacterCodingException
 import java.nio.file.Path
 import java.time.Instant
 import io.sirix.api.NodeCursor
+import io.sirix.exception.SirixUsageException
 import io.sirix.api.WritePrecondition.InsertionSide
 import io.vertx.core.http.HttpHeaders
 
+/**
+ * REST-229: stages a change at the cursor. Whether the position exists at a node of this kind, and takes what
+ * the body holds, is decided by the engine; its refusal is a fault of the request.
+ *
+ * @param insert the insertion mode as the request writes it
+ * @throws IllegalArgumentException (400) naming the mode, the node and the reason, if the engine refuses the place
+ */
+internal fun stageAt(wtx: NodeCursor, insert: String, change: () -> Unit) {
+    // The cursor moves with the change.
+    val key = wtx.nodeKey
+    val kind = wtx.kind
+    try {
+        change()
+    } catch (refused: SirixUsageException) {
+        // A more special refusal, such as that of a value that cannot be stored, has an answer of its own.
+        if (refused.javaClass != SirixUsageException::class.java) {
+            throw refused
+        }
+        throw IllegalArgumentException(
+            "insert=$insert is not possible at node $key ($kind): ${refused.message?.trim()}", refused
+        )
+    }
+}
 
 abstract class AbstractUpdateHandler(protected val location: Path) {
     suspend fun handle(ctx: RoutingContext): Route {
@@ -23,19 +47,19 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
 
-        val body = textOf(ctx.body().buffer()!!)
+        val document = ctx.body().buffer() ?: throw IllegalArgumentException("The request has no body")
 
         // A non-numeric nodeId must be a client error — toLongOrNull silently degraded
         // "?nodeId=abc" to "no nodeId", redirecting the update to the document root.
         val nodeIdAsLong = nodeId?.let { requireLongParam("nodeId", it) }
 
-        update(databaseName, resource, nodeIdAsLong, insertionMode, body, ctx)
+        update(databaseName, resource, nodeIdAsLong, insertionMode, document, ctx)
 
         return ctx.currentRoute()!!
     }
 
     /** TXN-921: `asString` would store U+FFFD in the place of bytes that are not UTF-8. */
-    private fun textOf(body: Buffer): String =
+    protected fun textOf(body: Buffer): String =
         try {
             Utf8.decode(body.bytes)
         } catch (e: CharacterCodingException) {
@@ -47,7 +71,7 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         resPathName: String,
         nodeId: Long?,
         insertionMode: String?,
-        resFileToStore: String,
+        document: Buffer,
         ctx: RoutingContext
     )
 

@@ -7,6 +7,7 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.io.IOStorage;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.serialize.JsonSerializer;
@@ -41,6 +42,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -96,6 +98,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 @Verifies("TXN-302")
 @Verifies("TXN-303")
+@ExtendWith(ExhaustiveStructuralChecks.class)
 public final class PowerLossSimulationTest {
 
   static final String RESOURCE = "powerloss-resource";
@@ -695,7 +698,7 @@ public final class PowerLossSimulationTest {
     return resourceDir(dbPath).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve("sirix.revisions");
   }
 
-  private static Path commitMarkerPath(final Path dbPath) {
+  static Path commitMarkerPath(final Path dbPath) {
     return resourceDir(dbPath).resolve(ResourceConfiguration.ResourcePaths.TRANSACTION_INTENT_LOG.getPath())
                               .resolve(".commit");
   }

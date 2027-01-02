@@ -6,33 +6,27 @@ import io.sirix.index.vector.ops.VectorDistanceType;
 /**
  * Immutable parameter set for HNSW graph construction and search.
  *
- * @param m               number of bidirectional links per node (default 16)
- * @param mMax0           max links at layer 0 (default 2*m)
- * @param efConstruction  search width during construction (default 200)
- * @param efSearch        search width during query (default 50)
- * @param mL              level generation factor (default 1/ln(m))
- * @param distanceType    distance metric type
- * @param dimension       vector dimensionality
+ * @param m number of bidirectional links per node, at least 2 (default 16)
+ * @param mMax0 max links at layer 0, at least 2 (default 2*m)
+ * @param efConstruction search width during construction (default 200)
+ * @param efSearch search width during query (default 50)
+ * @param mL level generation factor (default 1/ln(m))
+ * @param distanceType distance metric type
+ * @param dimension vector dimensionality
  */
-public record HnswParams(
-    int m,
-    int mMax0,
-    int efConstruction,
-    int efSearch,
-    double mL,
-    VectorDistanceType distanceType,
-    int dimension
-) {
+public record HnswParams(int m, int mMax0, int efConstruction, int efSearch, double mL, VectorDistanceType distanceType,
+    int dimension) {
 
   /**
    * Validates all parameters on construction.
    */
   public HnswParams {
-    if (m <= 0) {
-      throw new IllegalArgumentException("m must be positive: " + m);
+    // With a single link per vector a layer falls into pairs.
+    if (m < 2) {
+      throw new IllegalArgumentException("m must be at least 2: " + m);
     }
-    if (mMax0 <= 0) {
-      throw new IllegalArgumentException("mMax0 must be positive: " + mMax0);
+    if (mMax0 < 2) {
+      throw new IllegalArgumentException("mMax0 must be at least 2: " + mMax0);
     }
     if (efConstruction <= 0) {
       throw new IllegalArgumentException("efConstruction must be positive: " + efConstruction);
@@ -58,21 +52,13 @@ public record HnswParams(
   /**
    * Creates default HNSW parameters for the given dimension and distance type.
    *
-   * @param dimension    vector dimensionality
+   * @param dimension vector dimensionality
    * @param distanceType distance metric
    * @return default parameter set
    */
   public static HnswParams defaults(final int dimension, final VectorDistanceType distanceType) {
     final int defaultM = 16;
-    return new HnswParams(
-        defaultM,
-        defaultM * 2,
-        200,
-        50,
-        1.0 / Math.log(defaultM),
-        distanceType,
-        dimension
-    );
+    return new HnswParams(defaultM, defaultM * 2, 200, 50, 1.0 / Math.log(defaultM), distanceType, dimension);
   }
 
   /**
@@ -82,13 +68,15 @@ public record HnswParams(
    * @return mMax0 for layer 0, m for all other layers
    */
   public int maxNeighbors(final int layer) {
-    return layer == 0 ? mMax0 : m;
+    return layer == 0
+        ? mMax0
+        : m;
   }
 
   /**
    * Creates a new builder pre-populated with the given dimension and distance type.
    *
-   * @param dimension    vector dimensionality
+   * @param dimension vector dimensionality
    * @param distanceType distance metric
    * @return a new builder
    */

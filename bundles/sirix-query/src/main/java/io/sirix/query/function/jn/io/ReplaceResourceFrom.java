@@ -18,6 +18,7 @@ import io.sirix.query.function.jn.JNFun;
 import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.utils.Utf8;
 import io.brackit.query.util.io.URIHandler;
 
@@ -90,7 +91,7 @@ public final class ReplaceResourceFrom extends AbstractFunction {
 
       // Acquire the source before the target is prepared (REST-210): an unavailable source must
       // leave the replaced resource and its revisions unchanged.
-      try (final JsonReader reader = new JsonReader(Utf8.reader(URIHandler.getInputStream(source)))) {
+      try (final JsonReader reader = new WaitingJsonReader(Utf8.reader(URIHandler.getInputStream(source)))) {
         ResourceReplacements.replace(JNFun.ERR_RESOURCE_NOT_FOUND, collectionName, collection.getDatabase(),
             resourceName, () -> ReplaceResource.releaseSession(collection, resourceName),
             staged -> collection.importResource(staged, reader, options));

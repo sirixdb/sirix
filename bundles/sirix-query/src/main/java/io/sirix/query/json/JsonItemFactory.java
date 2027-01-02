@@ -61,32 +61,46 @@ public final class JsonItemFactory {
   }
 
   public JsonItem getSequence(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
-    switch (rtx.getKind()) {
+    return getSequence(rtx, rtx, collection);
+  }
+
+  /**
+   * Build the item for the cursor's node where the item keeps another view of the same cursor, as a
+   * proxy that other threads may use. The node is read directly, without the checks of the proxy.
+   *
+   * @param cursor the cursor, positioned on the node
+   * @param rtx what the item reads with from now on; stands on the same node
+   * @param collection the collection the node belongs to
+   * @return the item for the node, never {@code null}
+   */
+  public JsonItem getSequence(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx,
+      final JsonDBCollection collection) {
+    switch (cursor.getKind()) {
       case JSON_DOCUMENT:
         return new JsonDBDocument(rtx, collection);
       case ARRAY:
-        return new JsonDBArray(rtx, collection);
+        return new JsonDBArray(cursor, rtx, collection);
       case OBJECT:
-        return new JsonDBObject(rtx, collection);
+        return new JsonDBObject(cursor, rtx, collection);
       // iter#32 Phase 2: fused structural OBJECT_NAMED_OBJECT/ARRAY play the OBJECT/ARRAY
       // role under fusion — return the matching DB view anchored at the fused record.
       case OBJECT_NAMED_OBJECT:
-        return new JsonDBObject(rtx, collection);
+        return new JsonDBObject(cursor, rtx, collection);
       case OBJECT_NAMED_ARRAY:
-        return new JsonDBArray(rtx, collection);
+        return new JsonDBArray(cursor, rtx, collection);
       // iter#31 Option B: fused OBJECT_NAMED_* is a LEAF carrying BOTH name and inline
       // primitive value. When the factory is asked to turn the current cursor position
       // into a JsonItem, it's being asked for the VALUE — the caller has already resolved
       // the name (via filter axes or direct lookup). Return the inline primitive as its
       // typed JSON atomic item.
       case OBJECT_NAMED_STRING:
-        return new AtomicStrJsonDBItem(rtx, collection, rtx.getValueBytes());
+        return new AtomicStrJsonDBItem(rtx, collection, cursor.getValueBytes());
       case OBJECT_NAMED_BOOLEAN:
-        return new AtomicBooleanJsonDBItem(rtx, collection, new Bool(rtx.getBooleanValue()));
+        return new AtomicBooleanJsonDBItem(rtx, collection, new Bool(cursor.getBooleanValue()));
       case OBJECT_NAMED_NULL:
         return new AtomicNullJsonDBItem(rtx, collection);
       case OBJECT_NAMED_NUMBER: {
-        final Number fusedNumber = rtx.getNumberValue();
+        final Number fusedNumber = cursor.getNumberValue();
         if (fusedNumber instanceof Integer) {
           return new IntNumericJsonDBItem(rtx, collection, new Int32(fusedNumber.intValue()));
         } else if (fusedNumber instanceof Long) {
@@ -104,13 +118,13 @@ public final class JsonItemFactory {
         throw new AssertionError();
       }
       case STRING_VALUE:
-        return new AtomicStrJsonDBItem(rtx, collection, rtx.getValueBytes());
+        return new AtomicStrJsonDBItem(rtx, collection, cursor.getValueBytes());
       case BOOLEAN_VALUE:
-        return new AtomicBooleanJsonDBItem(rtx, collection, new Bool(rtx.getBooleanValue()));
+        return new AtomicBooleanJsonDBItem(rtx, collection, new Bool(cursor.getBooleanValue()));
       case NULL_VALUE:
         return new AtomicNullJsonDBItem(rtx, collection);
       case NUMBER_VALUE:
-        final Number number = rtx.getNumberValue();
+        final Number number = cursor.getNumberValue();
 
         if (number instanceof Integer) {
           return new IntNumericJsonDBItem(rtx, collection, new Int32(number.intValue()));

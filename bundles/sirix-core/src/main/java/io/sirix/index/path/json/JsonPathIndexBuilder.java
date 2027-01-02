@@ -75,7 +75,7 @@ public final class JsonPathIndexBuilder extends AbstractJsonNodeVisitor implemen
   }
 
   @Override
-  public void finishIndexBuild() {
-    pathIndexBuilder.finish();
+  public void finishIndexBuild(final Runnable flushIfDue) {
+    pathIndexBuilder.finish(flushIfDue);
   }
 }

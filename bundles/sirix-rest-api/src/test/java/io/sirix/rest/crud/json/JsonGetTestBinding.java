@@ -7,15 +7,14 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.JsonDBCollection;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.ext.web.RoutingContext;
-import kotlin.coroutines.Continuation;
 import org.jspecify.annotations.Nullable;
 
 final class JsonGetTestBinding {
   private JsonGetTestBinding() {}
 
-  static @Nullable Object collection(final JsonGet handler, final String name,
-      final Database<JsonResourceSession> database, final Continuation<? super JsonDBCollection> continuation) {
-    return handler.getDBCollection(name, database, continuation);
+  static JsonDBCollection collection(final JsonGet handler, final String name,
+      final Database<JsonResourceSession> database) {
+    return handler.getDBCollection(name, database);
   }
 
   static void bind(final JsonGet handler, final JsonNodeReadOnlyTrx reader, final JsonDBCollection collection,

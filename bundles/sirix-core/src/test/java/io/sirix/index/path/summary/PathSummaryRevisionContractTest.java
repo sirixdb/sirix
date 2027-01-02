@@ -37,6 +37,11 @@ final class PathSummaryRevisionContractTest {
           assertThrows(UnsupportedOperationException.class, reader::getLastModifiedRevisionNumber);
           assertThrows(UnsupportedOperationException.class, forwarding::getPreviousRevisionNumber);
           assertThrows(UnsupportedOperationException.class, forwarding::getLastModifiedRevisionNumber);
+          // QRY-814: no change starts from a path summary.
+          assertThrows(UnsupportedOperationException.class, reader::isRevisionRequested);
+          assertThrows(UnsupportedOperationException.class, reader::markRevisionRequested);
+          assertThrows(UnsupportedOperationException.class, forwarding::isRevisionRequested);
+          assertThrows(UnsupportedOperationException.class, forwarding::markRevisionRequested);
         }
       }
     }

@@ -6,6 +6,7 @@ import io.sirix.index.projection.ProjectionIndexHOTStorage.RowGroupDirectory;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import it.unimi.dsi.fastutil.HashCommon;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -21,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class NeutralGroupTransformTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   private static final byte DICT = ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_DICT;
   private static final byte LONG = ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG;
   private static final ColumnPredicate[] SELECTED = {ColumnPredicate.numeric(1, ProjectionIndexScan.Op.GT, 0L)};
@@ -95,7 +100,7 @@ final class NeutralGroupTransformTest {
   }
 
   private static NumericGroupAggTable table(final boolean dense) {
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, 0L, 3);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, 0L, 3));
     return dense
         ? table.useDenseIndex()
         : table;
@@ -104,7 +109,7 @@ final class NeutralGroupTransformTest {
   @Test
   void divisionWithoutOtherAnnotationsStillChangesGroupingIdentity() {
     final Fixture fixture = fixture(pattern(14, "a"));
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, 0L, 2);
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, 0L, 2));
     final long[] decline = new long[1];
     scanNumeric(fixture, table, null, new long[] {2L, 0L}, decline);
     assertEquals(0L, decline[0]);
@@ -115,7 +120,7 @@ final class NeutralGroupTransformTest {
   @Test
   void nonzeroOffsetsChangeKeysAndOverflowStillDeclines() {
     final Fixture fixture = fixture(pattern(14, "a"));
-    final NumericGroupAggTable shifted = new NumericGroupAggTable(0, 16, true, 0L, 2);
+    final NumericGroupAggTable shifted = MEMORY.keep(new NumericGroupAggTable(0, 16, true, 0L, 2));
     final long[] decline = new long[1];
     scanNumeric(fixture, shifted, new long[] {-3L}, null, decline);
     assertEquals(0L, decline[0]);
@@ -123,7 +128,7 @@ final class NeutralGroupTransformTest {
     assertNumericCount(shifted, -3L, 2L);
     assertNumericCount(shifted, -2L, 12L);
 
-    final NumericGroupAggTable overflow = new NumericGroupAggTable(0, 16, true, 0L, 2);
+    final NumericGroupAggTable overflow = MEMORY.keep(new NumericGroupAggTable(0, 16, true, 0L, 2));
     scanNumeric(fixture, overflow, new long[] {Long.MAX_VALUE}, null, decline);
     assertEquals(1L, decline[0], "a later overflowing key must invalidate the partial answer");
   }

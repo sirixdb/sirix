@@ -2,6 +2,7 @@ package io.sirix.index.projection;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * and the abort-time estimate that counts the never-flushed worker tables.
  */
 final class GroupTableSpillPassPlanTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
 
   @Test
   @DisplayName("every pass count partitions the key space into consecutive shares differing by at most one")
@@ -102,7 +106,7 @@ final class GroupTableSpillPassPlanTest {
   void estimateCountsAbandonedTablesAndTheShare() {
     // A pass owning 8 of 32 partitions saw 1,000 groups over a quarter of the leaves: 16,000 estimated.
     final GroupTableSpill spill =
-        new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, false, 0L, 0), 8, 16, 3_000L);
+        MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, false, 0L, 0), 8, 16, 3_000L));
     spill.noteLeavesScanned(25);
     spill.noteAbandonedLocal(600);
     spill.noteAbandonedLocal(400);
@@ -120,7 +124,7 @@ final class GroupTableSpillPassPlanTest {
   @DisplayName("releasing an aborted pass drops its shared tables and keeps every counter the estimate needs")
   void releaseDropsTheTablesAndKeepsTheCounters() {
     final GroupTableSpill spill =
-        new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, false, 0L, 0), 0, 32, 50L);
+        MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, false, 0L, 0), 0, 32, 50L));
     final NumericGroupAggTable local = spill.freshLocal();
     for (long key = 1; key <= 120; key++) {
       local.acquire(key, key);
@@ -137,7 +141,7 @@ final class GroupTableSpillPassPlanTest {
     assertEquals(120, heldBefore, "every spilled group sits in exactly one shared partition table");
     // Rebuild the shared state (takeOrCreate detached it) and release it the way an abort does.
     final GroupTableSpill again =
-        new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, false, 0L, 0), 0, 32, 50L);
+        MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, false, 0L, 0), 0, 32, 50L));
     again.noteLeavesScanned(10);
     again.noteAbandonedLocal(30);
     final NumericGroupAggTable local2 = again.freshLocal();
@@ -319,7 +323,8 @@ final class GroupTableSpillPassPlanTest {
       spill.close();
       assertFalse(workspace.isClosed(), "a spill does not close the workspace of its scan");
     }
-    final GroupTableSpill alone = new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 1 << 12, true, 0L, 0));
+    final GroupTableSpill alone =
+        MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 1 << 12, true, 0L, 0)));
     final NumericGroupAggTable local = alone.freshLocal();
     final GroupWorkspace own = alone.workspace();
     assertSame(own, local.workspace(), "its tables draw from the workspace it opened");
@@ -411,7 +416,7 @@ final class GroupTableSpillPassPlanTest {
   private static IntFunction<NumericGroupAggTable> recordingFactory(final List<Integer> hints) {
     return hint -> {
       hints.add(hint);
-      return new NumericGroupAggTable(1, hint, true, 0L, 0);
+      return MEMORY.keep(new NumericGroupAggTable(1, hint, true, 0L, 0));
     };
   }
 
@@ -428,7 +433,7 @@ final class GroupTableSpillPassPlanTest {
       // Planned exactly: 3,000 per partition, hinted 3,150 — every shared table holds its share as built.
       final List<Integer> hints = new ArrayList<>();
       final GroupTableSpill planned =
-          new GroupTableSpill(32, 59, recordingFactory(hints), groups, 0, 32, Long.MAX_VALUE);
+          MEMORY.keep(new GroupTableSpill(32, 59, recordingFactory(hints), groups, 0, 32, Long.MAX_VALUE));
       assertEquals(3_150, planned.sharedHint());
       hints.clear();
       final long presizedBefore = GroupTableSpill.presizedSharedCount();
@@ -454,7 +459,7 @@ final class GroupTableSpillPassPlanTest {
       // Planned a hundredfold short: the same groups grow the tables — and the witness counts it.
       final List<Integer> shortHints = new ArrayList<>();
       final GroupTableSpill planShort =
-          new GroupTableSpill(32, 59, recordingFactory(shortHints), 32 * 30, 0, 32, Long.MAX_VALUE);
+          MEMORY.keep(new GroupTableSpill(32, 59, recordingFactory(shortHints), 32 * 30, 0, 32, Long.MAX_VALUE));
       assertEquals(31, planShort.sharedHint(), "30 + 5 % (integer) per partition");
       final NumericGroupAggTable local2 = planShort.freshLocal();
       for (long key = 1; key <= groups; key++) {
@@ -470,7 +475,7 @@ final class GroupTableSpillPassPlanTest {
           "3,000 groups in a 32-bucket table rehash at least six times per partition: " + planShort.sharedRehashes());
       // An aborted pass's release sums the same witness, so a blind pass's growth is never lost.
       final GroupTableSpill planShortAborted =
-          new GroupTableSpill(32, 59, recordingFactory(new ArrayList<>()), 32 * 30, 0, 32, Long.MAX_VALUE);
+          MEMORY.keep(new GroupTableSpill(32, 59, recordingFactory(new ArrayList<>()), 32 * 30, 0, 32, Long.MAX_VALUE));
       final NumericGroupAggTable local4 = planShortAborted.freshLocal();
       for (long key = 1; key <= groups; key++) {
         local4.acquire(key, key);
@@ -484,7 +489,7 @@ final class GroupTableSpillPassPlanTest {
       // Blind: no hint, the shared tables are asked for at the worker hint and never pre-sized.
       final List<Integer> blindHints = new ArrayList<>();
       final GroupTableSpill blind =
-          new GroupTableSpill(32, 59, recordingFactory(blindHints), 0L, 0, 32, Long.MAX_VALUE);
+          MEMORY.keep(new GroupTableSpill(32, 59, recordingFactory(blindHints), 0L, 0, 32, Long.MAX_VALUE));
       assertEquals(-1, blind.sharedHint());
       final long presizedBeforeBlind = GroupTableSpill.presizedSharedCount();
       final NumericGroupAggTable local3 = blind.freshLocal();
@@ -514,7 +519,7 @@ final class GroupTableSpillPassPlanTest {
     try {
       final List<Integer> hints = new ArrayList<>();
       final GroupTableSpill spill =
-          new GroupTableSpill(32, 59, recordingFactory(hints), 96_000L, 0, 32, Long.MAX_VALUE);
+          MEMORY.keep(new GroupTableSpill(32, 59, recordingFactory(hints), 96_000L, 0, 32, Long.MAX_VALUE));
       assertFalse(spill.flushOffset(), "the walk is fixed");
       assertEquals(-1, spill.sharedHint(), "no pre-size");
       final long presizedBefore = GroupTableSpill.presizedSharedCount();
@@ -534,7 +539,8 @@ final class GroupTableSpillPassPlanTest {
     }
     GroupTableSpill.setFlushOffsetForTesting(1);
     try {
-      assertTrue(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0)).flushOffset());
+      assertTrue(
+          MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0))).flushOffset());
     } finally {
       GroupTableSpill.setFlushOffsetForTesting(offsetBefore);
     }
@@ -543,8 +549,8 @@ final class GroupTableSpillPassPlanTest {
   @Test
   @DisplayName("a flush that dies of memory still counts its table's groups toward the abort-time estimate")
   void failedFlushCountsItsGroupsAsAbandoned() {
-    final GroupTableSpill spill =
-        new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0), 0, 32, Long.MAX_VALUE);
+    final GroupTableSpill spill = MEMORY.keep(
+        new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0), 0, 32, Long.MAX_VALUE));
     final NumericGroupAggTable local = spill.freshLocal();
     for (long key = 1; key <= 40; key++) {
       local.acquire(key, key);
@@ -565,7 +571,8 @@ final class GroupTableSpillPassPlanTest {
   @Test
   @DisplayName("the leaf cursor deals every row group exactly once, in order, and then only the end")
   void leafCursorDealsEveryRowGroupOnce() {
-    final GroupTableSpill spill = new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0));
+    final GroupTableSpill spill =
+        MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0)));
     final int leaves = 1000;
     final int morsel = 64;
     final boolean[] claimed = new boolean[leaves];
@@ -592,14 +599,15 @@ final class GroupTableSpillPassPlanTest {
     assertThrows(IllegalArgumentException.class, () -> spill.claimLeaves(leaves, 0));
     assertThrows(IllegalArgumentException.class, () -> spill.claimLeaves(-1, morsel));
     // A fresh spill (a new pass) starts over.
-    assertEquals(0,
-        new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0)).claimLeaves(leaves, morsel));
+    assertEquals(0, MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0)))
+                          .claimLeaves(leaves, morsel));
   }
 
   @Test
   @DisplayName("concurrent claimers partition the row groups without a gap or an overlap")
   void concurrentClaimersPartitionTheRowGroups() throws Exception {
-    final GroupTableSpill spill = new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0));
+    final GroupTableSpill spill =
+        MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 16, true, 0L, 0)));
     final int leaves = 100_000;
     final int morsel = 64;
     final int workers = 8;

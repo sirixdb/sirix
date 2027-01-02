@@ -11,6 +11,7 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.exception.SirixException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.json.JsonNumber;
@@ -158,7 +159,13 @@ public final class JsonItemShredder implements Callable<Long> {
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    insertNewContent();
+    final long mutationSequence = wtx.getMutationSequence();
+    try {
+      insertNewContent();
+    } catch (final RuntimeException | Error failure) {
+      FailedLoad.forbidCommit(wtx, mutationSequence, failure);
+      throw failure;
+    }
     commit.commit(wtx);
     return revision;
   }
@@ -516,6 +523,10 @@ public final class JsonItemShredder implements Callable<Long> {
       case AS_LEFT_SIBLING -> key = wtx.insertObjectRecordAsLeftSibling(name, value).getNodeKey();
       case AS_RIGHT_SIBLING -> key = wtx.insertObjectRecordAsRightSibling(name, value).getNodeKey();
       default -> throw new AssertionError();// Should not happen
+    }
+    if (insert == InsertPosition.AS_LEFT_SIBLING || insert == InsertPosition.AS_RIGHT_SIBLING) {
+      // Only the first member stands beside the node of the call, the others follow it (TXN-923).
+      insert = InsertPosition.AS_FIRST_CHILD;
     }
 
     final NodeKind cursorKind = wtx.getKind();

@@ -1,6 +1,7 @@
 package io.sirix.index.projection;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.SplittableRandom;
 
@@ -11,10 +12,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class DenseGroupIndexTest {
 
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   @Test
   void denseRecordsMatchSparseBucketsAcrossGrowthCollisionsAndRepeatedGroups() {
-    final NumericGroupAggTable sparse = new NumericGroupAggTable(2, 16, true, 3L, 2);
-    final NumericGroupAggTable dense = new NumericGroupAggTable(2, 16, true, 3L, 2).useDenseIndex();
+    final NumericGroupAggTable sparse = MEMORY.keep(new NumericGroupAggTable(2, 16, true, 3L, 2));
+    final NumericGroupAggTable dense = MEMORY.keep(new NumericGroupAggTable(2, 16, true, 3L, 2)).useDenseIndex();
     final SplittableRandom random = new SplittableRandom(193);
     final long[] identity = new long[2];
     for (int row = 0; row < 180_000; row++) {
@@ -54,7 +58,7 @@ final class DenseGroupIndexTest {
   void indexChunksRecycleAndProbeOnlyLookupKeepsFullKeys() {
     try (GroupWorkspace workspace = new GroupWorkspace()) {
       final NumericGroupAggTable table =
-          new NumericGroupAggTable(1, 16, true).useDenseIndex().attachWorkspace(workspace);
+          MEMORY.keep(new NumericGroupAggTable(1, 16, true)).useDenseIndex().attachWorkspace(workspace);
       for (int key = 1; key <= 100_000; key++) {
         final int handle = table.acquire(key, key);
         GroupLanes.increment(table.storageAtAccBase(handle), table.offsetAtAccBase(handle));
@@ -81,7 +85,7 @@ final class DenseGroupIndexTest {
 
   @Test
   void countOnlyDenseStripesPreserveZeroAndPassOwnership() {
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16).useDenseIndex();
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16)).useDenseIndex();
     table.setPassRange(60, 0, 8);
     long accepted = 0L;
     for (int row = 0; row < 160_000; row++) {

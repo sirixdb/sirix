@@ -23,6 +23,7 @@ package io.sirix.access.trx.node.xml;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ResourceStore;
 import io.sirix.access.User;
@@ -131,26 +132,22 @@ public final class XmlResourceSessionImpl extends AbstractResourceSession<XmlNod
     } else {
       pathSummaryWriter = null;
     }
-    // Synchronize commit and other public methods if needed.
-    final var isAutoCommitting = maxNodeCount > 0 || !autoCommitDelay.isZero();
-    final var transactionLock = isAutoCommitting
-        ? new TransactionExecutionLock()
-        : null;
     final var resourceConfig = getResourceConfig();
-    return new XmlNodeTrxImpl(this, nodeReadTrx, pathSummaryWriter, maxNodeCount, transactionLock, autoCommitDelay,
-        new XmlNodeHashing(resourceConfig, nodeReadTrx, storageEngineWriter), nodeFactory, afterCommitState,
-        new RecordToRevisionsIndex(storageEngineWriter));
+    return new XmlNodeTrxImpl(this, nodeReadTrx, pathSummaryWriter, maxNodeCount, new TransactionExecutionLock(),
+        autoCommitDelay, new XmlNodeHashing(resourceConfig, nodeReadTrx, storageEngineWriter), nodeFactory,
+        afterCommitState, new RecordToRevisionsIndex(storageEngineWriter));
   }
 
   @SuppressWarnings("unchecked")
   @Override
   public XmlIndexController getRtxIndexController(final int revision) {
-    return rtxIndexControllers.computeIfAbsent(revision, _ -> createIndexController(revision));
+    return rtxIndexController(rtxIndexControllers, revision, this::createIndexController);
   }
 
   @SuppressWarnings("unchecked")
   @Override
   public XmlIndexController getWtxIndexController(final int revision) {
+    ResourceAccessScope.checkWrite(this);
     return wtxIndexControllers.computeIfAbsent(revision, _ -> createIndexController(revision));
   }
 

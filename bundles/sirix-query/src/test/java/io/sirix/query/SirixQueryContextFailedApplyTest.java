@@ -257,7 +257,7 @@ final class SirixQueryContextFailedApplyTest {
     final JsonNodeReadOnlyTrx reader = mock(JsonNodeReadOnlyTrx.class);
     when(reader.getResourceSession()).thenReturn(session);
     final JsonDBItem target = mock(JsonDBItem.class);
-    when(target.getTrx()).thenReturn(reader);
+    when(target.getTrxUnpositioned()).thenReturn(reader);
     final QueryException applyFailure = new QueryException(new QNm("apply failed"));
     final UpdateOp operation = mock(UpdateOp.class);
     when(operation.getTarget()).thenReturn(target);

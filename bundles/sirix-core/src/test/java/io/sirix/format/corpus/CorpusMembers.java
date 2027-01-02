@@ -248,6 +248,7 @@ final class CorpusMembers {
              .commit();
       history.set(0, "string", "y".repeat(100_000)).commit();
       history.removeField(0, "string").commit();
+      history.repeatName(0, "long").commit();
     }));
     // Without change files: their reader refuses a number of more than 1,024 digits.
     members.add(json("json-huge-number", settings -> settings.storeDiffs(false), history -> {

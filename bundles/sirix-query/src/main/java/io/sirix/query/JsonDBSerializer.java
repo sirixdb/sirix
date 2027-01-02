@@ -71,6 +71,8 @@ public final class JsonDBSerializer implements Serializer, AutoCloseable {
 
   private final Set<JsonNodeReadOnlyTrx> trxSet;
 
+  private final DocumentValues documents = new DocumentValues();
+
   public JsonDBSerializer(final Appendable out, final boolean prettyPrint) {
     this(out, prettyPrint, false);
   }
@@ -156,7 +158,7 @@ public final class JsonDBSerializer implements Serializer, AutoCloseable {
   }
 
   private void serializeItem(final Item item) throws IOException {
-    if (item instanceof StructuredDBItem<?> node && node.getTrx() instanceof JsonNodeReadOnlyTrx trx) {
+    if (item instanceof StructuredDBItem<?> node && node.getTrxUnpositioned() instanceof JsonNodeReadOnlyTrx trx) {
       trxSet.add(trx);
 
       var serializerBuilder =
@@ -183,7 +185,7 @@ public final class JsonDBSerializer implements Serializer, AutoCloseable {
         columnarWriter.drain();
       }
       try (final var out = new StringWriter(); final var printWriter = new PrintWriter(out)) {
-        new StringSerializer(printWriter).serialize(item);
+        new StringSerializer(printWriter).serialize(documents.of(item));
         this.out.append(out.toString());
       }
     } else {

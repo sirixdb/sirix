@@ -12,15 +12,19 @@ import io.brackit.query.node.stream.ArrayStream;
 import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.MutationGate;
+import io.sirix.access.ReplacementNames;
 import io.sirix.api.Database;
 import io.sirix.query.DocumentFailures;
 import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.ResourceAdditions;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixException;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 
@@ -32,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 import static java.util.Objects.requireNonNull;
 
@@ -173,7 +178,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     int opened = 0;
     try {
       for (int revision = first; revision <= last; revision++) {
-        final JsonDBItem document = openDocument(session, revision);
+        final JsonDBItem document = openDocument(session, revision, true);
         if (document != null) {
           documents[opened++] = document;
         }
@@ -184,7 +189,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     } catch (final RuntimeException | Error failure) {
       for (int i = 0; i < opened; i++) {
         final JsonDBItem document = documents[i];
-        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
+        FailedLookupCleanup.closeAfter(failure,
+            () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned()));
       }
       throw failure;
     }
@@ -194,14 +200,14 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     // Borrowed-session ownership is defined by Database.beginResourceSession: close only our trx.
     final JsonResourceSession resource = database.beginResourceSession(resName);
     // The engine selects the floor revision; getItem owns the reader, including empty revision 0.
-    return getItem(resource.beginNodeReadOnlyTrx(pointInTime));
+    return getItem(RevisionOrigin.of(resource.beginNodeReadOnlyTrx(pointInTime), true));
   }
 
   private JsonDBItem getDocumentInternal(final String resName, final int revision) {
     final JsonResourceSession resource = database.beginResourceSession(resName);
     return openDocument(resource, revision == -1
         ? implicitRevision(resource)
-        : revision);
+        : revision, revision != -1);
   }
 
   @Override
@@ -231,7 +237,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
         ? implicitRevision(resourceSession)
         : revision;
     try {
-      return openDocument(resourceSession, version);
+      return openDocument(resourceSession, version, revision != -1);
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);
     }
@@ -260,12 +266,15 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
    * opened for it. A reader that cannot be opened leaves nothing behind (TXN-205), and the borrowed
    * session stays open for everybody else who uses it.
    * </p>
+   *
+   * @param requested whether the query asked for that revision (QRY-814)
    */
-  private @Nullable JsonDBItem openDocument(final JsonResourceSession session, final int revision) {
+  private @Nullable JsonDBItem openDocument(final JsonResourceSession session, final int revision,
+      final boolean requested) {
     if (revision == 0) {
       return null;
     }
-    return getItem(session.beginNodeReadOnlyTrx(revision));
+    return getItem(RevisionOrigin.of(session.beginNodeReadOnlyTrx(revision), requested));
   }
 
   private JsonDBItem getItem(final JsonNodeReadOnlyTrx rtx) {
@@ -293,16 +302,14 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
           ? resourceName + "1"
           : resourceName;
     }
-    return createAndWriteResource(resolvedName, reader, resourceOptions, false);
+    createAndWriteResource(resolvedName, reader, resourceOptions, false);
+    return written(resolvedName);
   }
 
   @Override
   public void importResource(final String resourceName, final @Nullable JsonReader reader, final Object options) {
     final Options resourceOptions = OptionsFactory.createOptions(requireNonNull(options), jsonDbStore.options());
-    final JsonDBItem result = createAndWriteResource(resourceName, reader, resourceOptions, true);
-    if (result != null) {
-      ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
-    }
+    createAndWriteResource(resourceName, reader, resourceOptions, true);
   }
 
   @Override
@@ -313,7 +320,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       requireNonNull(reader);
     }
     final Options resourceOptions = OptionsFactory.createOptions(options, jsonDbStore.options());
-    addUnderFreeNames(readers, resourceOptions);
+    addUnderFreeNames(readers, resourceOptions, database.listResources().size(), true);
   }
 
   @Override
@@ -329,9 +336,9 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final List<JsonReader> readers = new ArrayList<>(uris.size());
     try {
       for (final String uri : uris) {
-        readers.add(new JsonReader(Utf8.reader(URIHandler.getInputStream(uri))));
+        readers.add(new WaitingJsonReader(Utf8.reader(URIHandler.getInputStream(uri))));
       }
-      addUnderFreeNames(readers, resourceOptions);
+      addUnderFreeNames(readers, resourceOptions, database.listResources().size(), true);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     } finally {
@@ -345,78 +352,67 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     }
   }
 
-  /** Write each reader into a new resource under the next free automatic name (#1478). */
-  private void addUnderFreeNames(final List<JsonReader> readers, final Options resourceOptions) {
-    final int[] next = {database.listResources().size()};
-    for (final JsonReader reader : readers) {
-      final JsonDBItem result = writeUnderFreeName(next, reader, resourceOptions, true);
-      if (result != null) {
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
-      }
-    }
-  }
-
   /**
-   * Write {@code reader} into a new resource named {@code resource<n>} for the first free
-   * {@code n >= next[0]}, advancing {@code next[0]} past it (#1478). A name is claimed by creating
-   * it, which fails for a name that already exists - even one another caller created a moment ago -
-   * so an automatic name never writes into an existing resource. Claiming and writing happen under
-   * the name's resource hold, which orders them with a replacement.
+   * Write each reader into a new resource under the next free automatic name (#1478), all or none.
    */
-  private JsonDBItem writeUnderFreeName(final int[] next, final JsonReader reader, final Options resourceOptions,
+  private List<String> addUnderFreeNames(final List<JsonReader> readers, final Options resourceOptions, final int first,
       final boolean bulkImport) {
-    while (true) {
-      final String candidate = "resource" + next[0]++;
-      try (var gate = MutationGate.acquireResource(databaseDirectory(), candidate)) {
-        MutationAuthorization.requireStore(name, candidate, false);
-        if (database.createResource(ResourceConfigurations.create(candidate, resourceOptions))) {
-          return writeResource(candidate, reader, resourceOptions, bulkImport);
-        }
-        if (!database.existsResource(candidate)) {
-          throw new DocumentException("Could not create resource '%s'", candidate);
-        }
+    return ResourceAdditions.publish(database, creation -> {
+      int next = first;
+      for (final JsonReader reader : readers) {
+        next = ResourceAdditions.addUnderFreeName(creation, name, next,
+            resource -> ResourceConfigurations.create(resource, resourceOptions),
+            resource -> writeNewResource(resource, reader, resourceOptions, bulkImport));
       }
-    }
-  }
-
-  private JsonDBItem createAndWriteResource(final String resourceName, final @Nullable JsonReader reader,
-      final Options resourceOptions, final boolean bulkImport) {
-    try (var gate = MutationGate.acquireResource(databaseDirectory(), resourceName)) {
-      prepareResource(resourceName, resourceOptions);
-      return writeResource(resourceName, reader, resourceOptions, bulkImport);
-    }
+    });
   }
 
   /**
-   * Create-if-absent for one resource, atomic against another caller racing the same name.
+   * Write into the resource {@code resourceName}, which is added if there is none (TXN-407).
    *
    * <p>
-   * The resource's own gate hold spans the existence test, the authorization decision that follows
-   * from it and the creation, so a loser of the race cannot act on a stale "absent": it re-reads
-   * existence inside the gate, and when {@code createResource} reports the resource already there it
-   * is authorized again as a write, which needs MODIFY. Neither a silent overwrite nor a skipped
-   * check is reachable. Callers racing <em>different</em> resources of this database take different
-   * holds and never wait on each other.
+   * The hold of the name spans the existence test, the authorization decision that follows from it
+   * and the write, so a loser of a race for the name cannot act on a stale "absent": an existing
+   * resource needs MODIFY. Neither a silent overwrite nor a skipped check is reachable. Callers
+   * racing <em>different</em> resources of this database take different holds and never wait on each
+   * other.
    * </p>
    */
-  private void prepareResource(final String resourceName, final Options resourceOptions) {
-    MutationAuthorization.requireStore(name, resourceName, database.existsResource(resourceName));
-    if (!database.createResource(ResourceConfigurations.create(resourceName, resourceOptions))) {
-      MutationAuthorization.requireStore(name, resourceName, true);
+  private void createAndWriteResource(final String resourceName, final @Nullable JsonReader reader,
+      final Options resourceOptions, final boolean bulkImport) {
+    try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resourceName)) {
+      final boolean exists = database.existsResource(resourceName);
+      MutationAuthorization.requireStore(name, resourceName, exists);
+      if (exists) {
+        // One transaction: a failure leaves no part of the content in somebody's resource.
+        writeResource(database.beginResourceSession(resourceName),
+            session -> ResourceAdditions.beginUpdate(session, resourceOptions.numberOfNodesBeforeAutoCommit()), reader,
+            resourceOptions);
+      } else if (ReplacementNames.isReplacementName(resourceName)) {
+        // The replacement that reserved the name publishes or discards it (TXN-405).
+        database.createResource(ResourceConfigurations.create(resourceName, resourceOptions));
+        writeNewResource(resourceName, reader, resourceOptions, bulkImport);
+      } else {
+        ResourceAdditions.publish(database,
+            creation -> writeNewResource(
+                ResourceAdditions.stage(creation, resourceName,
+                    resource -> ResourceConfigurations.create(resource, resourceOptions)),
+                reader, resourceOptions, bulkImport));
+      }
     }
   }
 
-  /** The database directory, so a resource hold can be keyed within it. */
-  private Path databaseDirectory() {
-    return database.getDatabaseConfig().getDatabaseFile();
+  private void writeNewResource(final String resourceName, final @Nullable JsonReader reader,
+      final Options resourceOptions, final boolean bulkImport) {
+    writeResource(database.beginResourceSession(resourceName), bulkImport
+        ? jsonDbStore::beginImportTrx
+        : JsonResourceSession::beginNodeTrx, reader, resourceOptions);
   }
 
-  private JsonDBItem writeResource(final String resName, final @Nullable JsonReader reader,
-      final Options resourceOptions, final boolean bulkImport) {
-    final JsonResourceSession resourceSession = database.beginResourceSession(resName);
-    try (final JsonNodeTrx wtx = bulkImport
-        ? jsonDbStore.beginImportTrx(resourceSession)
-        : resourceSession.beginNodeTrx()) {
+  private void writeResource(final JsonResourceSession resourceSession,
+      final Function<JsonResourceSession, JsonNodeTrx> writer, final @Nullable JsonReader reader,
+      final Options resourceOptions) {
+    try (final JsonNodeTrx wtx = writer.apply(resourceSession)) {
       if (reader != null) {
         wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
       }
@@ -426,8 +422,14 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       resourceSession.close();
       throw e;
     }
-    // The write is committed: from here on this is a lookup, which never closes the session (QRY-801).
-    return getItem(resourceSession.beginNodeReadOnlyTrx());
+  }
+
+  /**
+   * The newest document of a resource this call has written: a lookup, which never closes the session
+   * (QRY-801).
+   */
+  private JsonDBItem written(final String resourceName) {
+    return getItem(database.beginResourceSession(resourceName).beginNodeReadOnlyTrx());
   }
 
   public JsonDBItem add(final String resourceName, final JsonReader reader) {
@@ -471,7 +473,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
         final int version = implicitRevision(resource);
         final JsonDBItem item;
         try {
-          item = openDocument(resource, version);
+          item = openDocument(resource, version, false);
         } catch (final SirixException e) {
           throw DocumentFailures.of(e);
         }
@@ -481,7 +483,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       }
     } catch (final RuntimeException | Error failure) {
       for (final JsonDBItem document : documents) {
-        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
+        FailedLookupCleanup.closeAfter(failure,
+            () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned()));
       }
       throw failure;
     }
@@ -498,7 +501,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
 
   private JsonDBItem add(final JsonReader reader, final Object options) {
     final Options resourceOptions = OptionsFactory.createOptions(options, jsonDbStore.options());
-    return writeUnderFreeName(new int[] {database.listResources().size() + 1}, reader, resourceOptions, false);
+    return written(
+        addUnderFreeNames(List.of(reader), resourceOptions, database.listResources().size() + 1, false).getFirst());
   }
 
   @Override

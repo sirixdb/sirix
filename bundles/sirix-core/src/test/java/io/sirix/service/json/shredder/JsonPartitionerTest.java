@@ -19,6 +19,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import io.sirix.spec.Verifies;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
@@ -448,13 +449,12 @@ final class JsonPartitionerTest {
   }
 
   /**
-   * A record-less tail — everything after a trailing comma, or trailing whitespace — must not become
-   * a partition. Shredding it would create a whole resource whose entire content is an empty array.
+   * A record-less tail, which is trailing whitespace, must not become a partition. Shredding it would
+   * create a whole resource whose entire content is an empty array.
    */
   @Test
   void aRecordLessTailDoesNotBecomeAPartition() throws IOException {
-    for (final String json : new String[] {"[{\"a\":1},{\"b\":2},]", "[{\"a\":1},{\"b\":2}   ]",
-        "[{\"a\":1},{\"b\":2},   ]"}) {
+    for (final String json : new String[] {"[{\"a\":1},{\"b\":2}   ]", "[{\"a\":1},{\"b\":2}]\n "}) {
       final Plan plan = plan(json, 3);
 
       assertEquals(2L, plan.recordCount(), json);
@@ -594,10 +594,28 @@ final class JsonPartitionerTest {
   /** What stands between the last record and the end of the array belongs to no record. */
   @Test
   void aSolePartitionEndsWithItsLastRecord() throws IOException {
-    for (final String tail : new String[] {"", ",", "  ", " , "}) {
+    for (final String tail : new String[] {"", "  ", "\n"}) {
       final Path file = write("[{\"a\":1},{\"b\":2}" + tail + "]");
       assertEquals(records("[{\"a\":1},{\"b\":2}]"), readAll(file, JsonPartitioner.plan(file, 1)), tail);
     }
+  }
+
+  /** A cut drops the comma it is made at, so the reader of a part cannot see that one is too many. */
+  @Test
+  @Verifies("TXN-922")
+  void aCommaWithoutARecordIsRefused() throws IOException {
+    for (final String array : new String[] {"[1,2,]", "[1,2 , ]", "[,1,2]", "[1,,2]", "[1, ,2]", "[,]", "[1,2],",
+        ",[1,2]"}) {
+      final Path file = write(array);
+      for (int parts = 1; parts <= 3; parts++) {
+        final int count = parts;
+        assertThrows(SirixIOException.class, () -> JsonPartitioner.plan(file, count, Format.ARRAY, NO_MINIMUM, null),
+            array);
+      }
+    }
+    final Path wrapped = write("{\"data\":[1,2,]}");
+    assertThrows(SirixIOException.class,
+        () -> JsonPartitioner.plan(wrapped, 2, Format.NESTED_ARRAY, NO_MINIMUM, "data"));
   }
 
   // ==================== Argument validation ====================

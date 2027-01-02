@@ -14,8 +14,11 @@ import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.Page;
 
 import java.time.Instant;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * A delegating {@link Writer} that throws at a configurable {@link Point} after a configurable
@@ -49,7 +52,9 @@ public final class FaultInjectingWriter implements Writer {
    * Reader methods inherited from {@link Writer}'s {@code extends Reader} are not injected — recovery
    * doesn't depend on read failures. The spill-file writes
    * ({@code writeSpilled}/{@code copySpilledPage}/{@code flushSpilledBufferedWrites}) are forwarded
-   * but carry no point: nothing in the durability contract turns on them.
+   * but carry no point: nothing in the durability contract turns on them. The bytes of index leaves
+   * that left the memory are the exception (TXN-710): the transaction reads them again, so both ways
+   * have a point.
    *
    * <p>
    * {@code AFTER_UBER_PAGE_REFERENCE_WRITE} and {@code BEFORE_DISCARD_SPILLED_WRITES} are NOT
@@ -62,7 +67,7 @@ public final class FaultInjectingWriter implements Writer {
    * (TXN-307).
    */
   public enum Point {
-    BEFORE_WRITE, AFTER_WRITE, BEFORE_UBER_PAGE_REFERENCE_WRITE, AFTER_UBER_PAGE_REFERENCE_WRITE, BEFORE_DISCARD_SPILLED_WRITES, AFTER_DISCARD_SPILLED_WRITES, BEFORE_TRUNCATE_TO, AFTER_TRUNCATE_TO, BEFORE_TRUNCATE, AFTER_TRUNCATE, BEFORE_FORCE_ALL, AFTER_FORCE_ALL, BEFORE_CLOSE, AFTER_CLOSE,
+    BEFORE_WRITE, AFTER_WRITE, BEFORE_UBER_PAGE_REFERENCE_WRITE, AFTER_UBER_PAGE_REFERENCE_WRITE, BEFORE_DISCARD_SPILLED_WRITES, AFTER_DISCARD_SPILLED_WRITES, BEFORE_TRUNCATE_TO, AFTER_TRUNCATE_TO, BEFORE_TRUNCATE, AFTER_TRUNCATE, BEFORE_FORCE_ALL, AFTER_FORCE_ALL, BEFORE_CLOSE, AFTER_CLOSE, BEFORE_WRITE_SPILLED_BYTES, BEFORE_READ_SPILLED_BYTES,
   }
 
   /** Exception thrown at the injection point — distinct so tests can catch it cleanly. */
@@ -73,12 +78,21 @@ public final class FaultInjectingWriter implements Writer {
   }
 
   private final Writer delegate;
+  private final Consumer<Runnable> syncRunner;
   private volatile Point activePoint;
+  private volatile Point followUp;
   private final AtomicInteger countdown = new AtomicInteger();
   private Runnable beforeDiscardSpilledWrites;
+  private boolean damageSpilledBytes;
 
   public FaultInjectingWriter(final Writer delegate) {
+    this(delegate, Runnable::run);
+  }
+
+  /** @param syncRunner runs the calls that sync files */
+  FaultInjectingWriter(final Writer delegate, final Consumer<Runnable> syncRunner) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
+    this.syncRunner = Objects.requireNonNull(syncRunner, "syncRunner");
   }
 
   /**
@@ -99,9 +113,16 @@ public final class FaultInjectingWriter implements Writer {
     return this;
   }
 
+  /** After the pending injection fired, the next call of {@code point} fails as well. */
+  public FaultInjectingWriter thenAt(final Point point) {
+    this.followUp = Objects.requireNonNull(point, "point");
+    return this;
+  }
+
   /** Disarm any pending injection; subsequent calls delegate normally. */
   public FaultInjectingWriter clear() {
     this.activePoint = null;
+    this.followUp = null;
     this.countdown.set(0);
     return this;
   }
@@ -109,6 +130,21 @@ public final class FaultInjectingWriter implements Writer {
   /** Whether the injector is armed for {@code point}. */
   public boolean isArmedFor(final Point point) {
     return this.activePoint == point;
+  }
+
+  /** The next read of spilled bytes gets one that is not what was written. */
+  public void damageNextSpilledBytes() {
+    damageSpilledBytes = true;
+  }
+
+  /** Whether the damage asked for was not read yet. */
+  public boolean isDamagePending() {
+    return damageSpilledBytes;
+  }
+
+  /** Whether an injection is pending. */
+  public boolean isArmed() {
+    return activePoint != null;
   }
 
   /** Run a one-shot fixture action before spill cleanup (post-beacon in the commit path). */
@@ -128,7 +164,9 @@ public final class FaultInjectingWriter implements Writer {
     if (this.countdown.decrementAndGet() != 0) {
       return;
     }
-    this.activePoint = null;
+    this.activePoint = followUp;
+    this.followUp = null;
+    this.countdown.set(1);
     throw new SimulatedCrashException("FaultInjectingWriter: crash at " + point);
   }
 
@@ -147,7 +185,7 @@ public final class FaultInjectingWriter implements Writer {
   public Writer writeUberPageReference(final ResourceConfiguration resourceConfiguration,
       final PageReference pageReference, final Page page, final BytesOut<?> bufferedBytes) {
     maybeFire(Point.BEFORE_UBER_PAGE_REFERENCE_WRITE);
-    delegate.writeUberPageReference(resourceConfiguration, pageReference, page, bufferedBytes);
+    syncRunner.accept(() -> delegate.writeUberPageReference(resourceConfiguration, pageReference, page, bufferedBytes));
     maybeFire(Point.AFTER_UBER_PAGE_REFERENCE_WRITE);
     return this;
   }
@@ -178,6 +216,24 @@ public final class FaultInjectingWriter implements Writer {
   public void copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final BytesOut<?> bufferedBytes) {
     delegate.copySpilledPage(resourceConfiguration, pageReference, bufferedBytes);
+  }
+
+  @Override
+  public long writeSpilledBytes(final long offset, final MemorySegment source, final int length, final int extent) {
+    maybeFire(Point.BEFORE_WRITE_SPILLED_BYTES);
+    return delegate.writeSpilledBytes(offset, source, length, extent);
+  }
+
+  @Override
+  public void readSpilledBytes(final long offset, final MemorySegment destination, final int length) {
+    maybeFire(Point.BEFORE_READ_SPILLED_BYTES);
+    delegate.readSpilledBytes(offset, destination, length);
+    if (damageSpilledBytes) {
+      damageSpilledBytes = false;
+      final int position = length / 2;
+      final byte stored = destination.get(ValueLayout.JAVA_BYTE, position);
+      destination.set(ValueLayout.JAVA_BYTE, position, (byte) (stored ^ 1));
+    }
   }
 
   /**
@@ -215,9 +271,14 @@ public final class FaultInjectingWriter implements Writer {
   @Override
   public Writer truncateTo(final int revision) {
     maybeFire(Point.BEFORE_TRUNCATE_TO);
-    delegate.truncateTo(revision);
+    syncRunner.accept(() -> delegate.truncateTo(revision));
     maybeFire(Point.AFTER_TRUNCATE_TO);
     return this;
+  }
+
+  @Override
+  public void mirrorFrontierBeacon() {
+    delegate.mirrorFrontierBeacon();
   }
 
   @Override

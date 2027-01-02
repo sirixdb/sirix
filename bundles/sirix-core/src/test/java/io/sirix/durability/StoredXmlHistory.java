@@ -31,6 +31,7 @@ import io.sirix.settings.StringCompressionType;
 import org.jspecify.annotations.Nullable;
 import org.roaringbitmap.longlong.LongIterator;
 
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -58,10 +59,15 @@ public final class StoredXmlHistory implements ModelledHistory {
   /** The elements of a record that the projection holds, in stores that have one. */
   private static final List<String> PROJECTED = List.of("name", "note");
 
+  /** FMT-505: the type name of the resource has one occurrence in each of them. */
+  private static final List<NodeKind> TYPE_NAME_DICTIONARIES =
+      List.of(NodeKind.ELEMENT, NodeKind.ATTRIBUTE, NodeKind.NAMESPACE, NodeKind.PROCESSING_INSTRUCTION);
+
   private final Plan plan;
   /** Whether the store has a projection. */
   private final boolean projection;
   private final java.nio.file.Path location;
+  private final String resource;
   /** Index 0 is the empty revision of the bootstrap. */
   private final List<Node> revisions = new ArrayList<>();
   private final SplittableRandom random;
@@ -71,9 +77,16 @@ public final class StoredXmlHistory implements ModelledHistory {
   private @Nullable SirixDeweyID last;
 
   public StoredXmlHistory(final Plan plan, final boolean projection, final java.nio.file.Path location) {
+    this(plan, projection, location, RESOURCE);
+  }
+
+  /** The history of one resource; {@link #create} makes the database unless another one did. */
+  public StoredXmlHistory(final Plan plan, final boolean projection, final java.nio.file.Path location,
+      final String resource) {
     this.plan = plan;
     this.projection = projection;
     this.location = location;
+    this.resource = resource;
     random = new SplittableRandom(plan.seed());
   }
 
@@ -120,9 +133,14 @@ public final class StoredXmlHistory implements ModelledHistory {
 
   @Override
   public StoredXmlHistory continuedAt(final java.nio.file.Path copy, final int newest) {
-    final StoredXmlHistory continued = new StoredXmlHistory(plan, projection, copy);
+    final StoredXmlHistory continued = new StoredXmlHistory(plan, projection, copy, resource);
     continued.revisions.addAll(revisions.subList(0, newest + 1));
     return continued;
+  }
+
+  @Override
+  public void revertedElsewhere(final int revision) {
+    revisions.add(revisions.get(revision).copy());
   }
 
   @Override
@@ -134,7 +152,7 @@ public final class StoredXmlHistory implements ModelledHistory {
   public int recoveredRevision(final java.nio.file.Path crashed) {
     Databases.clearGlobalCaches();
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(crashed);
-        XmlResourceSession session = database.beginResourceSession(RESOURCE)) {
+        XmlResourceSession session = database.beginResourceSession(resource)) {
       return session.getMostRecentRevisionNumber();
     }
   }
@@ -142,7 +160,7 @@ public final class StoredXmlHistory implements ModelledHistory {
   @Override
   public Phrases.Use valuePageUse() {
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(location);
-        XmlResourceSession session = database.beginResourceSession(RESOURCE);
+        XmlResourceSession session = database.beginResourceSession(resource);
         XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       return Phrases.Use.of(reader.getStorageEngineReader());
     }
@@ -158,9 +176,11 @@ public final class StoredXmlHistory implements ModelledHistory {
 
   @Override
   public void create() {
-    Databases.createXmlDatabase(new DatabaseConfiguration(location));
+    if (!Files.exists(location)) {
+      Databases.createXmlDatabase(new DatabaseConfiguration(location));
+    }
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(location)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+      database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .versioningApproach(plan.versioning())
                                                    .maxNumberOfRevisionsToRestore(plan.window())
                                                    .buildPathSummary(true)
@@ -170,7 +190,7 @@ public final class StoredXmlHistory implements ModelledHistory {
                                                    .useDeweyIDs(random.nextBoolean())
                                                    .useTextCompression(random.nextBoolean())
                                                    .build());
-      try (XmlResourceSession session = database.beginResourceSession(RESOURCE);
+      try (XmlResourceSession session = database.beginResourceSession(resource);
           XmlNodeTrx writer = session.beginNodeTrx()) {
         final Node root = new Node(NodeKind.ELEMENT, "root", null);
         writer.insertElementAsFirstChild(new QNm("root"));
@@ -203,7 +223,7 @@ public final class StoredXmlHistory implements ModelledHistory {
   @Override
   public String step() {
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(location);
-        XmlResourceSession session = database.beginResourceSession(RESOURCE);
+        XmlResourceSession session = database.beginResourceSession(resource);
         XmlNodeTrx writer = session.beginNodeTrx()) {
       final int newest = newestRevision();
       final int kind = random.nextInt(12);
@@ -427,7 +447,7 @@ public final class StoredXmlHistory implements ModelledHistory {
     final long before = compared;
     Databases.clearGlobalCaches();
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(store);
-        XmlResourceSession session = database.beginResourceSession(RESOURCE)) {
+        XmlResourceSession session = database.beginResourceSession(resource)) {
       when = plan + "\n  " + what;
       same(newest, session.getMostRecentRevisionNumber(), "newest revision");
       for (int revision = 1; revision <= newest; revision++) {
@@ -439,6 +459,9 @@ public final class StoredXmlHistory implements ModelledHistory {
               ? reader.getDeweyID()
               : null;
           same(true, reader.moveToFirstChild(), "the document has a node");
+          for (final NodeKind kind : TYPE_NAME_DICTIONARIES) {
+            same(1L, reader.getNameCount("xs:untyped", kind), "the type name among the names of " + kind);
+          }
           node(reader, root, 0, -1);
           same(false, reader.moveToRightSibling(), "the document has a second node");
           for (final Node node : root.all()) {

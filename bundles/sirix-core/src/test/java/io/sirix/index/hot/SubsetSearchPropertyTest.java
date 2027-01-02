@@ -5,6 +5,7 @@ import java.util.SplittableRandom;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * the machine's width and again with 16-byte vectors, so the engine's answer comes from both forms.
  */
 @Verifies("CONV-310")
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class SubsetSearchPropertyTest {
 
   @Property(tries = 2000, seed = "14820001")

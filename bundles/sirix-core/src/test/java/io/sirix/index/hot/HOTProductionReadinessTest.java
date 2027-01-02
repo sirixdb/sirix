@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.Arrays;
 
@@ -35,6 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("HOT Production Readiness Regression Tests")
 class HOTProductionReadinessTest {
+
+  @RegisterExtension
+  final LeafPages leaves = new LeafPages();
 
   @BeforeAll
   static void initAllocator() {
@@ -195,7 +199,7 @@ class HOTProductionReadinessTest {
     void testInsertAfterUndersizedSlotMemory() {
       // Simulate a zero-copy deserialized page: create normally, serialize, then
       // create a new page with exact-fit slotMemory
-      HOTLeafPage original = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage original = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       for (int i = 0; i < 5; i++) {
         byte[] key = ("key" + i).getBytes();
         byte[] value = ("val" + i).getBytes();
@@ -221,7 +225,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("splitToWithInsert returns false and preserves source when MSDB is -1 (all identical keys)")
     void testSourcePreservedWhenCannotSplit() {
-      HOTLeafPage source = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage source = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Insert a single key — with count=1, findMsdbBit returns -1
       // but findMsdbWithNewKey may find a valid MSDB. So use a new key
@@ -233,7 +237,7 @@ class HOTProductionReadinessTest {
 
       // Try splitting with the same key — this will find the key already exists
       // (isNew=false), then findMsdbBit with 1 entry returns -1 → false
-      HOTLeafPage target = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage target = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] sameKey = "onlykey".getBytes();
       byte[] newValue = "val2".getBytes();
 
@@ -247,7 +251,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("splitToWithInsert preserves all entries on success (balanced case)")
     void testAllEntriesPreservedOnSuccess() {
-      HOTLeafPage source = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage source = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       for (int i = 0; i < 20; i++) {
         byte[] key = String.format("key%03d", i).getBytes();
@@ -258,7 +262,7 @@ class HOTProductionReadinessTest {
       final int originalCount = source.getEntryCount();
       assertEquals(20, originalCount);
 
-      HOTLeafPage target = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage target = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKey = "key010x".getBytes(); // sorts between existing keys
       byte[] newVal = "vnew".getBytes();
 
@@ -274,12 +278,12 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("Degenerate split — all existing keys on left, new key alone on right")
     void testDegenerateSplitAllLeft() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page.put("aaa1".getBytes(), "v1".getBytes());
       page.put("aaa2".getBytes(), "v2".getBytes());
       page.put("aaa3".getBytes(), "v3".getBytes());
 
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKey = "zzz".getBytes();
       byte[] newVal = "vn".getBytes();
 
@@ -294,11 +298,11 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("Degenerate split — all existing keys on right, new key alone on left")
     void testDegenerateSplitAllRight() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page.put("mmm1".getBytes(), "v1".getBytes());
       page.put("mmm2".getBytes(), "v2".getBytes());
 
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKey = "aaa".getBytes();
       byte[] newVal = "vn".getBytes();
 
@@ -312,10 +316,10 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("Split with exactly 2 entries produces 1+1 distribution")
     void testTwoEntrySplit() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page.put("apple".getBytes(), "v1".getBytes());
 
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKey = "banana".getBytes();
       byte[] newVal = "v2".getBytes();
 
@@ -339,7 +343,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("acquireGuard returns false after close()")
     void testAcquireGuardAfterClose() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       assertTrue(page.acquireGuard(), "Should acquire guard on fresh page");
       page.releaseGuard();
 
@@ -351,7 +355,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("acquireGuard returns false after markOrphaned with no guards")
     void testAcquireGuardAfterOrphaned() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       page.markOrphaned();
 
@@ -361,7 +365,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("releaseGuard + orphaned triggers close")
     void testReleaseGuardOrphanedTriggersClose() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       assertTrue(page.acquireGuard());
       page.markOrphaned();
@@ -376,7 +380,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("Double close is safe")
     void testDoubleCloseIsSafe() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page.close();
       assertDoesNotThrow(page::close, "Double close must not throw");
     }
@@ -567,7 +571,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("canFit returns false when MAX_ENTRIES reached")
     void testCanFitMaxEntries() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Fill to MAX_ENTRIES
       for (int i = 0; i < HOTLeafPage.MAX_ENTRIES; i++) {
@@ -586,7 +590,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("canFit returns false for entry larger than page")
     void testCanFitOversizedEntry() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       byte[] hugeValue = new byte[HOTLeafPage.DEFAULT_SIZE + 1];
       assertFalse(page.canFit("key".getBytes(), hugeValue), "canFit should return false for entry larger than page");
     }
@@ -665,7 +669,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("Page auto-compacts and inserts when fragmented")
     void testAutoCompactOnFragmentedPage() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Fill page with large values using put() (raw bytes, no NodeReferences format)
       for (int i = 0; i < 20; i++) {
@@ -801,7 +805,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("Undersized page remains functional after ensureMutableSlotMemory expansion")
     void testPageFunctionalAfterExpansion() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Insert data, then verify the page works for further mutations
       for (int i = 0; i < 10; i++) {
@@ -825,14 +829,14 @@ class HOTProductionReadinessTest {
     void testMultipleExpansionCycles() {
       // This test exercises the release-after-assign pattern: we create a page,
       // close it, create a new one, ensuring old memory was properly released
-      HOTLeafPage page1 = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page1 = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page1.put("key1".getBytes(), "val1".getBytes());
 
       // Close page1 — releases its memory
       page1.close();
 
       // Create a new page, insert same data — should not corrupt
-      HOTLeafPage page2 = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage page2 = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       page2.put("key1".getBytes(), "val1".getBytes());
       page2.put("key2".getBytes(), "val2".getBytes());
 
@@ -885,7 +889,7 @@ class HOTProductionReadinessTest {
     @Test
     @DisplayName("Fill → split → verify all keys accessible across both pages")
     void testFillSplitVerifyAllKeys() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Insert 100 keys with deterministic values
       final int count = 100;
@@ -898,7 +902,7 @@ class HOTProductionReadinessTest {
       assertEquals(count, page.getEntryCount());
 
       // Split
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] splitKey = page.splitTo(right);
       assertNotNull(splitKey);
 

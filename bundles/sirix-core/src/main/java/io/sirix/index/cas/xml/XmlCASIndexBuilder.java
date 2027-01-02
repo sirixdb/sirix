@@ -61,8 +61,8 @@ final class XmlCASIndexBuilder extends AbstractXmlNodeVisitor implements IndexBu
   }
 
   @Override
-  public void finishIndexBuild() {
-    mIndexBuilderDelegate.finish();
+  public void finishIndexBuild(final Runnable flushIfDue) {
+    mIndexBuilderDelegate.finish(flushIfDue);
   }
 
 }

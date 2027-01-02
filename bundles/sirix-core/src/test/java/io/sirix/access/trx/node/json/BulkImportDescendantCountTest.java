@@ -62,7 +62,6 @@ final class BulkImportDescendantCountTest {
     final String nestedObject =
         "{\"a\":{\"b\":[1,2,{\"c\":null,\"d\":[[],{}]}],\"e\":{}},\"f\":[],\"g\":\"x\",\"h\":2.5}";
     cases.add(Arguments.of("assembler object", 0, nestedObject));
-    cases.add(Arguments.of("assembler scalar", 0, "7"));
     cases.add(Arguments.of("assembler empty object", 0, "{}"));
     cases.add(Arguments.of("assembler array", 0, records(300)));
     for (final int workers : new int[] {1, 4}) {

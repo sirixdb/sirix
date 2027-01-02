@@ -7,8 +7,8 @@ import io.brackit.query.jsonitem.object.ArrayObject;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.api.Database;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.StorageType;
@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -125,8 +125,8 @@ class JsonCollectionRootTest {
 
   /**
    * An import whose write fails releases its session, with the readers borrowed before it. Once the
-   * write is committed, only the reader of the answer can fail, and that is a lookup: QRY-801 leaves
-   * the session and its readers open.
+   * write is committed nothing can fail any more: the import answers nothing and opens no reader, and
+   * QRY-801 leaves the session and its readers open.
    */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
@@ -144,14 +144,18 @@ class JsonCollectionRootTest {
       if (afterCommit) {
         doThrow(failure).when(failingSession).beginNodeReadOnlyTrx();
       } else {
-        doThrow(failure).when(failingSession).beginNodeTrx(anyInt());
-        doThrow(failure).when(failingSession).beginNodeTrx(anyInt(), any(AfterCommitState.class));
+        // An import into a resource that exists is one transaction, without intermediate commits (TXN-407).
+        doThrow(failure).when(failingSession).beginNodeTrx(anyInt(), eq(AfterCommitState.KEEP_OPEN_ASYNC_FLUSH));
       }
       final JsonDBCollection collection = new JsonDBCollectionImpl("db", boundary, store);
       try (final JsonReader reader = JsonShredder.createStringReader("{\"v\":2}")) {
-        final RuntimeException refused = assertThrows(RuntimeException.class,
-            () -> collection.importResource("root", reader, new ArrayObject(new QNm[0], new Sequence[0])));
-        assertSame(failure, refused);
+        final ArrayObject defaults = new ArrayObject(new QNm[0], new Sequence[0]);
+        if (afterCommit) {
+          collection.importResource("root", reader, defaults);
+        } else {
+          assertSame(failure,
+              assertThrows(RuntimeException.class, () -> collection.importResource("root", reader, defaults)));
+        }
       }
       assertEquals(!afterCommit, session.isClosed());
       assertEquals(!afterCommit, retainedReader.isClosed());

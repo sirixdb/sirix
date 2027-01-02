@@ -378,12 +378,74 @@ final class TemporalAggregateCatchUpWorkBudgetTest {
     }
   }
 
+  /**
+   * A group that only the outstanding revisions have is answered with the others: one record moves to
+   * a group of its own after the last maintained revision. And a count of the values of a field,
+   * asked without its sum or its extrema, is read: the stored parts are read for what was asked only.
+   */
+  @Test
+  void aGroupOfTheOutstandingRevisionsAloneIsAnsweredAndACountOfValuesIsRead() throws Exception {
+    final var path = directory.toPath().resolve("tail");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("records")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .validTimePaths("lo", "hi")
+                                                   .storeDiffs(false)
+                                                   .build());
+    }
+    try (
+        var store =
+            BasicJsonDBStore.newBuilder().location(directory.toPath()).storageType(StorageType.FILE_CHANNEL).build();
+        JsonResourceSession session = store.lookup("tail").getDatabase().beginResourceSession("records")) {
+      build(session, 8, 0, false, 0, List.of("count(*)", "count(n)", "sum(n)"));
+      try (JsonNodeTrx writer = session.beginNodeTrx()) {
+        // The group of the first record: the value of its first field.
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        writer.setNumberValue(2);
+        writer.commit();
+      }
+      assertEquals(1,
+          Objects.requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource()).maintainedRevision());
+      Databases.clearGlobalCaches();
+      ProjectionIndexCatalog.clearCache();
+      ProjectionIndexRegistry.clear();
+      final String counts = "for $r in jn:doc('tail','records',%s)[] "
+          + "where xs:dateTime($r.lo) le xs:dateTime('1970-01-01T00:00:00.001Z') "
+          + "and xs:dateTime('1970-01-01T00:00:00.001Z') lt xs:dateTime($r.hi) "
+          + "let $g := $r.g, $n := $r.n group by $g let $c := count($r), $p := count($n) "
+          + "order by $g return {\"g\":$g,\"c\":$c,\"p\":$p}";
+      try (var context = SirixQueryContext.createWithJsonStore(store);
+          var chain = SirixCompileChain.createWithJsonStore(store)) {
+        for (final String[] revision : new String[][] {{"1", "{\"g\":1,\"c\":8,\"p\":8}"},
+            {"2", "{\"g\":1,\"c\":7,\"p\":7}{\"g\":2,\"c\":1,\"p\":1}"}}) {
+          final var capture =
+              WorkCapture.of(SERVED, QueryWorkCounters.GROUP_AGGREGATES)
+                         .call(() -> run(new Query(chain, String.format(counts, revision[0])), context));
+          assertEquals(revision[1], capture.result(), "revision " + revision[0]);
+          capture.work()
+                 .assertExactly(SERVED, 1, "The counts must come from the aggregates")
+                 .assertExactly(QueryWorkCounters.GROUP_AGGREGATES, 0, "A new group must not cause a source scan");
+        }
+      }
+    }
+  }
+
   private static void build(final JsonResourceSession session, final int rows) {
     build(session, rows, 20, false, 17);
   }
 
   private static void build(final JsonResourceSession session, final int rows, final int changed,
       final boolean repeated, final int maximumLag) {
+    build(session, rows, changed, repeated, maximumLag, List.of("count(*)", "sum(n)", "min(n)", "max(n)"));
+  }
+
+  private static void build(final JsonResourceSession session, final int rows, final int changed,
+      final boolean repeated, final int maximumLag, final List<String> aggregates) {
     try (JsonNodeTrx writer = session.beginNodeTrx()) {
       final StringBuilder json = new StringBuilder(rows * 110).append('[');
       for (int row = 0; row < rows; row++) {
@@ -407,7 +469,7 @@ final class TemporalAggregateCatchUpWorkBudgetTest {
           List.of(Type.LON, Type.LON, Type.STR, Type.STR), 0, IndexDef.DbType.JSON);
       session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(projection), writer);
       TemporalAggregateDeclarations.declare(session.getWtxIndexController(writer.getRevisionNumber()), writer, "/[]",
-          List.of("g"), List.of("count(*)", "sum(n)", "min(n)", "max(n)"));
+          List.of("g"), aggregates);
       final DerivedIndexMaintainer.Resource resource =
           Objects.requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource());
       resource.pause();

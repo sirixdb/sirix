@@ -120,7 +120,7 @@ artifacts {
 }
 
 // CONV-504. The same Gradle patterns drive test and the compiled-class check below.
-// Keep the storage package list in one place. New packages fall into non-index.
+// Keep each package list in one place. New packages fall into non-index.
 // See docs/CI_CORE_HEADROOM.md for the workload behind this cut.
 def hotPropertyClasses = 'io/sirix/index/hot/HOTStructuralPropertyTest*.class'
 def indexClasses = 'io/sirix/index/**/*.class'
@@ -133,9 +133,12 @@ def linuxCoreLanes = [
         'storage': new PatternSet().include(storageClasses),
         'non-index': new PatternSet().exclude(indexClasses).exclude(storageClasses)
 ]
+def platformIndexClasses = ['index', 'axis', 'diff', 'settings'].collect {
+    "io/sirix/${it}/**/*.class".toString()
+}
 def platformCoreLanes = [
-        'index': new PatternSet().include(indexClasses),
-        'non-index': new PatternSet().exclude(indexClasses)
+        'index': new PatternSet().include(platformIndexClasses),
+        'non-index': new PatternSet().exclude(platformIndexClasses)
 ]
 
 tasks.register('verifyCoreTestLanes') {
@@ -154,9 +157,21 @@ tasks.register('verifyCoreTestLanes') {
                 selected.each { owners[it].add(lane) }
                 logger.lifecycle("${platform}/${lane}: ${selected.size()} compiled classes")
             }
-            classes.files.each { file ->
-                if (owners[file].size() != 1) {
-                    throw new GradleException("${platform}: expected one lane for ${file}, found ${owners[file]}")
+            classes.visit { entry ->
+                if (!entry.directory) {
+                    def assigned = owners[entry.file]
+                    if (assigned.size() != 1) {
+                        throw new GradleException("${platform}: expected one lane for ${entry.relativePath}, found ${assigned}")
+                    }
+                    if (platform == 'platforms') {
+                        def path = entry.relativePath.pathString
+                        def expected = path.startsWith('io/sirix/index/') || path.startsWith('io/sirix/axis/') ||
+                                path.startsWith('io/sirix/diff/') || path.startsWith('io/sirix/settings/') ?
+                                'index' : 'non-index'
+                        if (assigned != [expected]) {
+                            throw new GradleException("${platform}: expected ${expected} for ${path}, found ${assigned}")
+                        }
+                    }
                 }
             }
         }
@@ -374,6 +389,7 @@ def durabilityTest = tasks.register('durabilityTest', Test) {
     filter {
         includeTestsMatching 'io.sirix.crash.PowerLossSimulationTest'
         includeTestsMatching 'io.sirix.crash.CrashRecoveryInjectionTest'
+        includeTestsMatching 'io.sirix.crash.BulkLoadCrashTest'
         includeTestsMatching 'io.sirix.index.aggregate.DerivedIndexCrashRecoveryTest'
     }
 }
@@ -428,8 +444,14 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
     filter {
         // Paired HOT puts must not count one-off top-tier compile-request allocations.
         includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
+        // The three kinds of load are compared to the byte.
+        includeTestsMatching 'io.sirix.budget.XmlLoadAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.XmlReaderAllocationBudgetTest'
+        // Its two documents are compared in bytes: escape analysis must not differ between them.
+        includeTestsMatching 'io.sirix.budget.XmlRootElementGuardBudgetTest'
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.HeldRecordPagesAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.NameReleaseAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.DeweyIdAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.DiffReadWorkObservationAllocationTest'
         includeTestsMatching 'io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest'
@@ -438,7 +460,10 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.service.json.serialize.JsonContainerAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.CommitTimestampProbeAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.GuardedChannelAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.access.trx.page.BoundedParallelPassAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.index.hot.BoundedParallelSortAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.OwnHashAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.ImportAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.TextEncodingAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.RuntimeRequirementsAllocationBudgetTest'
         includeTestsMatching 'io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest'
@@ -446,9 +471,16 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.budget.ReferenceBlockWriteAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.LifecycleLockAllocationBudgetTest'
+        // A class that another test of the process mocks allocates more in its constructor.
+        includeTestsMatching 'io.sirix.access.trx.node.json.WriterStateAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.access.trx.node.ReaderStateAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.NodeHistoryReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.NodeHistoryLookupAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.ValueKindsAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.ValuePageAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.ReadableRecordAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.access.trx.node.ReaderAdmissionAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.CommitsInProgressAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ValidTimeTimestampAllocationBudgetTest'
         includeTestsMatching 'io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
@@ -464,6 +496,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.index.hot.NarrowSubsetSearchAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.HOTSubInsertAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.LongPostingListAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.index.hot.HOTInsertComparisonAllocationBudgetTest'
     }
 }
 
@@ -556,6 +589,7 @@ def storageEpochStoreIdentityTest = tasks.register('storageEpochStoreIdentityTes
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochStoreIdentityTest'
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochDifferentialTest'
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochFsstInlineDecisionTest'
+        includeTestsMatching 'io.sirix.access.trx.node.ParkedIndexLeavesPropertyTest'
     }
 }
 
@@ -833,6 +867,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/cache/Lz4OwnershipFailureTest*.class'
     exclude 'io/sirix/access/ConfigurationStartupTest*.class'
     exclude 'io/sirix/budget/HeldRecordPagesAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/NameReleaseAllocationBudgetTest*.class'
     exclude 'io/sirix/index/interval/ValidTimeDisabledLookupCacheTest*.class'
     exclude 'io/sirix/index/projection/GlobalValueDictionaryReadViewMissPathTest*.class'
     exclude 'io/sirix/budget/InlineSlotCopyAllocationBudgetTest*.class'
@@ -849,18 +884,31 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/hot/NarrowSubsetSearchAllocationTest*.class'
     exclude 'io/sirix/index/hot/HOTSubInsertAllocationTest*.class'
     exclude 'io/sirix/index/hot/LongPostingListAllocationBudgetTest*.class'
+    exclude 'io/sirix/index/hot/HOTInsertComparisonAllocationBudgetTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
+    exclude 'io/sirix/budget/ReadableRecordAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
+    exclude 'io/sirix/access/trx/node/json/WriterStateAllocationBudgetTest*.class'
+    exclude 'io/sirix/access/trx/node/ReaderStateAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/NodeHistoryReadAllocationBudgetTest*.class'
     exclude 'io/sirix/page/NodeHistoryLookupAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/ValueKindsAllocationBudgetTest*.class'
     exclude 'io/sirix/page/ValuePageAllocationBudgetTest*.class'
+    exclude 'io/sirix/access/trx/node/ReaderAdmissionAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/CommitsInProgressAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/XmlLoadAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/XmlReaderAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/XmlRootElementGuardBudgetTest*.class'
     exclude 'io/sirix/budget/HOTBoundSeekAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/GuardedChannelAllocationBudgetTest*.class'
+    exclude 'io/sirix/access/trx/page/BoundedParallelPassAllocationBudgetTest*.class'
+    exclude 'io/sirix/index/hot/BoundedParallelSortAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/OwnHashAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/ImportAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/TextEncodingAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/RuntimeRequirementsAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/node/xml/XmlHashFoldAllocationBudgetTest*.class'
@@ -885,6 +933,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/access/trx/page/StorageEpochStoreIdentityTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochDifferentialTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochFsstInlineDecisionTest*.class'
+    exclude 'io/sirix/access/trx/node/ParkedIndexLeavesPropertyTest*.class'
     dependsOn validTimeDisabledLookupCacheTest
     dependsOn dictionaryReadViewAllocationTest
     dependsOn zeroAllocationBudgetTest

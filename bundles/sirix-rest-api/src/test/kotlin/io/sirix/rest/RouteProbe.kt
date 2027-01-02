@@ -27,7 +27,7 @@ internal class RouteProbe(
             if (request.body == null) sent.send().coAwait() else sent.sendBuffer(Buffer.buffer(request.body)).coAwait()
             null
         } catch (undescribed: AssertionError) {
-            undescribed.message.takeIf { request.operation.aheadOfTheServer.isEmpty() }
+            undescribed.message
         } catch (failure: Exception) {
             "${request.operation.id}: $NO_ANSWER (${failure.javaClass.simpleName})"
         }

@@ -206,6 +206,13 @@ public interface FlyweightNode extends DataRecord {
    * Set the owning KeyValueLeafPage. Called after bind/serializeToHeap so resize-in-place can
    * re-serialize on width changes.
    *
+   * <p>
+   * A bound node without an owner is one a cursor reads: its page may be a committed one, and nobody
+   * may set a field of it. The setters of the structural fields and of the name keys do not check it.
+   * They need not: whoever changes a record gets it from {@code prepareRecordForModification} or a
+   * node factory, which bind with an owner or return an unbound node, or installs the cursor's node
+   * in the modified page first, which unbinds it.
+   *
    * @param ownerPage the owner page
    */
   default void setOwnerPage(KeyValueLeafPage ownerPage) {

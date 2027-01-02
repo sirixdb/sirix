@@ -2,6 +2,7 @@ package io.sirix.access.trx.node;
 
 import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.access.DatabaseNotifications;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
@@ -12,6 +13,7 @@ import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.Indexes;
 import io.sirix.index.hot.HOTCommitNormalizer;
+import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.UberPage;
@@ -87,6 +89,14 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   void requireCommitRecovery();
 
   /**
+   * Withdraws {@link #requireCommitRecovery()} after the files hold exactly one durable history.
+   *
+   * @throws io.sirix.exception.SirixIOException if the marker cannot be removed; the next writer then
+   *         recovers, which changes nothing
+   */
+  void endCommitRecovery();
+
+  /**
    * Fences this resource after a commit whose durability cannot be determined. The first call decides
    * the report; later calls return that first report. {@code spec: TXN-705}
    *
@@ -124,12 +134,12 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   boolean durabilityBarrierFailed();
 
   /**
-   * Leaves the history in doubt if a durability barrier of this resource failed: called by a
-   * truncation that failed. {@code spec: TXN-705} clause 1
+   * Leaves the history in doubt: called by a truncation that failed while it wrote the beacons, which
+   * may name either history from then on. {@code spec: TXN-705} clause 1
    *
-   * @return whether the history is in doubt
+   * @param cause the failure
    */
-  boolean leaveHistoryInDoubtIfBarrierFailed();
+  void leaveHistoryInDoubt(Throwable cause);
 
   /**
    * Whether a failed truncation leaves the history of this resource in doubt. {@code spec: TXN-705}
@@ -149,6 +159,14 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   void assertCanRetire();
 
+  /**
+   * Refuses to close this session from inside a change of a writer that would close with it, or of a
+   * writer of its resource that commits by itself. {@code spec: TXN-506} clause 6
+   *
+   * @throws IllegalStateException if this thread is inside such a change or a commit callback
+   */
+  void assertCanClose();
+
   DatabaseNotifications getNotifications();
 
   void runPreCommitCallback(Runnable callback);
@@ -157,12 +175,50 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   DatabaseNotifications.Retirement retireHistory(int revision);
 
+  /**
+   * Whether explicit truncation is refused because of {@link IOStorage#mayRefuseToShortenFiles()}.
+   */
+  boolean mayRefuseToShortenFiles();
+
+  /**
+   * Refuse a truncation to {@code revision} that readers of user sessions block already, before it
+   * waits for anything. {@link #beginRevisionRemoval(int)} decides. {@code spec: TXN-404}
+   *
+   * @throws SirixRevisionInUseException if such a reader holds a later revision
+   */
+  void requireNoUserReadersAbove(int revision);
+
+  /**
+   * Close all revisions after {@code revision} to readers, or refuse because an open reader holds one
+   * of them. The caller holds the commit lock and has changed nothing yet. {@code spec: TXN-404}
+   *
+   * @return the scope of the removal; closing it admits readers again
+   * @throws SirixRevisionInUseException if any reader of this resource holds a later revision
+   */
+  RevisionRemoval beginRevisionRemoval(int revision);
+
+  /** The scope in which revisions are removed. */
+  @FunctionalInterface
+  interface RevisionRemoval extends AutoCloseable {
+    @Override
+    void close();
+  }
+
   @Nullable
   InternalNodeTrx<?> enterHistoryRetirement(InternalNodeTrx<?> owner);
 
   void exitHistoryRetirement(@Nullable InternalNodeTrx<?> previous);
 
   boolean isHistoryRetirementOwner(InternalNodeTrx<?> owner);
+
+  /**
+   * The incarnation id of the resource's configuration, also of a closed session: what a cached query
+   * executor keeps stays usable when its session is closed.
+   */
+  long getIncarnationId();
+
+  /** The configuration that this session was opened with, also of a closed session. */
+  ResourceConfiguration getRetainedConfig();
 
   void assertAccess(int revision);
 
@@ -217,6 +273,13 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   void removeRevisionListener(IntConsumer listener);
 
+  /**
+   * Like {@link #addRevisionListener(IntConsumer)}, for a callback that only needs to know that a
+   * revision exists: it gets no read scope, so its delivery never holds a revision open.
+   */
+  void addRevisionSignal(IntConsumer signal);
+
+  void removeRevisionSignal(IntConsumer signal);
 
   void closeWriteTransaction(int transactionID);
 

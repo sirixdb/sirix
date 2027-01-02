@@ -693,6 +693,14 @@ with `IllegalArgumentException`; persisted counts outside I10's global range rai
 `IllegalStateException` before layout or child decoding. Structural detection and writer
 publication/preflight guards enforce the same I10 rule as `HOTInvariantValidator`.
 
+**What the writer guard reads** ([FMT-311](../spec/FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log)).
+`nodeStructurallyMalformed` judges I10, I3, I4 and I7 on the node, and I8, I11 and I12 for the children
+the transaction changed: one it made, or one the transaction log holds. Each of them is compared with
+the child in front and the child behind, of which exactly the leaf at that edge is read. Two stored
+children side by side are not read; the insert which put them there judged them, and the insert at
+hand proves that it kept them (§4.8). With `hot.validate.structural.exhaustive` the guard reads and
+judges every child, as it did before.
+
 ---
 
 ## 3. Node and page formats
@@ -1024,8 +1032,10 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
    the result is
    adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired
    (`#loadHOTLeafPageWithVersioning`, `#adoptCompleteHOTLeaf`).
-6. `SirixIOException` → null, which `HOTTrieReader` turns into
-   `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#compareFirstKeyOfChild`).
+6. An unreadable page fails with a `SirixIOException` that names it, never with null
+   ([FMT-248](../spec/FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read)). A child reference that
+   leads to no page of the trie is `IllegalStateException("HOT structural corruption: ...")`
+   (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#compareFirstKeyOfChild`).
 
 HOT cache sizing, residency and requested-slot admission are owned by
 [Projection read performance](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
@@ -1867,7 +1877,8 @@ about. No per-entry estimate can see that, and the shape is not exotic: the guar
 when `K` parts from the leaf's range at a high bit, which is precisely when that bit tends to fall
 inside the leaf's prefix. The free bytes count from the full 64 KiB page. A stored leaf is in memory of
 its exact size and gets a full page when it is written to, so its memory has no room, however small the
-leaf is (`HOTStraddlingLastChildTest.theLeafTakesAKeyInPlace`). A leaf with a packed body (its ordinary
+leaf is (`HOTStraddlingLastChildTest.theLeafTakesAKeyInPlace`). In an index that limits
+its leaves (FMT-237, FMT-604) the free bytes count from the limit, because the insert splits the leaf there. A leaf with a packed body (its ordinary
 size is not known before it is expanded) is not certain to have room.
 
 `HOTOrderingGuardTest` pins both overflows from an assembled state — a full root over bits 1–7 of
@@ -2160,12 +2171,36 @@ node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md#
   Before this rule the detector checked `isClosed()` once and read unguarded; an eviction during the
   read made it report I5, I8 or I12 in a sound trie and end the transaction
   (`docs/postmortems/2026-11-18-hot-validator-unguarded-leaf-read.md`).
-- **Only production call**: `validatePublishedStructuralScopeBounded` after a structural publication,
-  when `VALIDATE_STRUCTURAL_MUTATIONS` (default on) and the scope fits the bounded budget; oversized
-  scopes are counted in `STRUCTURAL_VALIDATION_OVERSIZE_SKIPPED` and not checked
+- **Before the pages of an insert enter the log** (`hot/AbstractHOTIndexWriter.java#registerFreshSubtree`, the one place every
+  structural publication passes; [FMT-311](../spec/FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log)
+  clause 1). `hot/AbstractHOTIndexWriter.java#madeNodesMalformed` runs the writer guard of §2.8 on every node the insert made, with one
+  addition: the node has to lead each key read at an edge to the child which holds it. Then
+  `hot/AbstractHOTIndexWriter.java#requireUntouchedChildrenKept` compares the new part with the nodes of the route it replaces, both in
+  memory. Every child the insert neither made nor changed has to be there once, under the same
+  reference (page key, log key and checksum), in the same order. A child which is not there was taken
+  over: a node is judged by its children, a leaf by its first and last key, which have to be readable
+  in the new part on pages in memory; a page the insert never read is read once for that, on the way
+  to the refusal. Two things show in memory that a kept child stands where its keys lead
+  (`hot/AbstractHOTIndexWriter.java#keptPartialKeysDefect`): each one of its partial key has its branch in the node or was a one of
+  that child before, at the same key bit, and two kept children which stood in one node and stand in
+  one node again are told apart by the same key bit. A one without a branch is no fault by itself: the
+  shapes of `HOTConstructedShapeIntegrationTest` hold such ones in stored nodes, and they stay true of
+  the keys below the child. A child for which the two do not hold is read and judged by keys
+  (`hot/AbstractHOTIndexWriter.java#keptChildOutOfPlace`, counted in `STRUCTURAL_KEPT_CHILD_READ`): the last key in front of it, its own
+  first and last key and the first key behind it are in order, and the node leads each to the child
+  which holds it. A kept child node below a parent whose most significant bit moved
+  down is read for its own (the split of a full node whose children are nodes). A refusal counts
+  `STRUCTURAL_CONSERVATION_FAILURE`. Scratch arrays of the writer; nothing is allocated.
+- **After the pages entered the log**: `validatePublishedStructuralScopeBounded` runs the detector over
+  the published part when `VALIDATE_STRUCTURAL_MUTATIONS` (default on) and the part fits the bounded
+  budget; oversized parts are counted in `STRUCTURAL_VALIDATION_OVERSIZE_SKIPPED` and not checked
   (`hot/AbstractHOTIndexWriter.java#validatePublishedStructuralScope`, `#validatePublishedStructuralScopeBounded`, called from `#dispatchInsert`). The key's own route is always checked by
   `validatePublishedStructuralPath` (`#validatePublishedStructuralPath`): it proves every node on the route the transaction
-  log resolves well-formed and that route ending in a live leaf. Once per outermost mutation that
+  log resolves well-formed and that route ending in a live leaf. Neither reads a stored page which is
+  not on the route: the detector and the guard pass over a child which is neither in the log nor on
+  its reference (FMT-311 clause 2). With `hot.validate.structural.exhaustive` both read every child and
+  every page of the part, as they did before; the property, stress and power-loss tests run so
+  (`ExhaustiveStructuralChecks`, `HOTExhaustiveStructuralChecksTest`). Once per outermost mutation that
   published — the dispatch's own splice, and a periodic leaf consolidation that published a fresh
   parent — it also asks the terminal leaf for the key, never inside the dispatch `subInsertAt` runs,
   whose route from the root is not yet final. That terminus is read-your-write: a fresh page published
@@ -2232,7 +2267,10 @@ a page in the TIL is stored at the commit, so only pages the operation changes g
 
 Before a structural split, integration or recompression reads child heights, the writer resolves
 every required direct child and retains guards on cache-backed leaves through the operation,
-releasing them on success or failure. A swizzled leaf alone has no lifetime guarantee: even the
+releasing them on success or failure. Required are the children of a full node above height 1 which
+the operation may split, as far up the route as each node is full: a node of height 1 holds leaves
+only, and a fold into a node which is not full needs the pages of what is folded in
+(`HOTIncrementalInsert.heightOfTallest`; FMT-311 clause 3). A swizzled leaf alone has no lifetime guarantee: even the
 allocating writer thread can synchronously evict it under allocator pressure. TIL-owned pages
 already have transaction lifetime. `ensurePathChildrenLoaded`, `ensureNodeChildrenLoaded` and
 `ChildPageGuards` implement this boundary; `HOTStructuralChildEvictionTest` exercises it under
@@ -2455,7 +2493,8 @@ unless noted.
 | `sirix.hot.prefetch.window` | 16 | sibling window width for range-scan hints; also the size of the hint scratch array | `hot/reader/HOTTrieReader.java#PREFETCH_WINDOW`, `#spanScratch` |
 | `sirix.hot.prefetch.parallelism` | 0 | permits for virtual-thread sibling prefetch on non-advisory backends; 0 disables | `hot/reader/HOTTrieReader.java#PREFETCH_LIMIT`, `#initialPrefetchLimit` |
 | `sirix.hotLookupCache.maxEntries` | budget-derived, 1 024 to 65 536 before the heap-share bound | lookup-cache capacity; 0 disables; negative or invalid values warn and use the default; values above 2^24 are clamped. The [heap-envelope share](DERIVED_QUERY_CACHES.md#heap-envelope) further caps defaults and overrides; fewer than eight affordable entries disables retention | `cache/BufferManagerImpl.java#hotLookupCacheEntries` and constructor |
-| `hot.validate.structural.disable` | false (validation on) | skips post-publication detector and route validation | `hot/AbstractHOTIndexWriter.java#VALIDATE_STRUCTURAL_MUTATIONS`, `#dispatchInsert` |
+| `hot.validate.structural.disable` | false (validation on) | skips the comparison before the pages enter the log, the post-publication detector and route validation | `hot/AbstractHOTIndexWriter.java#VALIDATE_STRUCTURAL_MUTATIONS`, `#dispatchInsert`, `#registerFreshSubtree` |
+| `hot.validate.structural.exhaustive` | false | the structural checks read and judge every child of every node of the route and every page of the published part, not only what the insert made or changed (FMT-311 clause 5); tests switch it per class | `hot/AbstractHOTIndexWriter.java#setExhaustiveStructuralChecks`, `#nodeStructurallyMalformed` |
 | `sirix.filechannel.prefetchBatch` | 32 (clamped 0..1024) | the batch size `FileChannelReader` advertises; 0 turns off the advisory route, so HOT falls back to the (disabled) virtual-thread route | `io/filechannel/FileChannelReader.java#PREFETCH_BATCH` |
 | `sirix.mm.prefetchBatch` / `sirix.mm.prefetchSpan` | 128 / 64 KiB | the same for the memory-mapped backend | `io/memorymapped/MMFileReader.java#PREFETCH_BATCH`, `#PREFETCH_SPAN_BYTES` |
 

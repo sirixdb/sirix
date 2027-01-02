@@ -4,8 +4,11 @@ import java.util.Map;
 import java.util.Objects;
 
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.compiler.EvaluatedOnceModule;
 import io.sirix.query.compiler.optimizer.SirixOptimizer;
 import io.sirix.query.function.RetiredStoreFlag;
+import io.sirix.query.function.ServerFileAccess;
+import io.sirix.query.function.ServerFileModuleResolver;
 import io.sirix.query.compiler.optimizer.mesh.Mesh;
 import io.sirix.query.compiler.translator.SirixPipelineStrategy;
 import io.sirix.query.compiler.translator.SirixBlockPipelineStrategy;
@@ -28,6 +31,8 @@ import io.brackit.query.compiler.optimizer.Optimizer;
 import io.brackit.query.compiler.translator.BlockPipelineStrategy;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.compiler.translator.Translator;
+import io.brackit.query.function.json.JSONFun;
+import io.brackit.query.module.Functions;
 import io.brackit.query.module.Module;
 import io.brackit.query.util.Cfg;
 
@@ -66,6 +71,10 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     SDBFun.register();
     XMLFun.register();
     JNFun.register();
+    // Brackit registers these on first use of the class. Registered here, behind Sirix's functions of
+    // the same names, they are in the table before it is guarded.
+    JSONFun.register();
+    ServerFileAccess.guard(new Functions().getPredefinedFunctions());
   }
 
   /** The XML node store. */
@@ -348,6 +357,8 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
   private SirixCompileChain(final XmlDBStore nodeStore, final JsonDBStore jsonItemStore, final boolean parallel,
       final boolean ordered, final JsonResourceSession autoExecutorSession, final int autoExecutorRevision,
       final boolean autoWire) {
+    // REST-226: an import opens the location it names while the query is compiled.
+    super(new ServerFileModuleResolver());
     this.nodeStore = nodeStore == null
         ? BasicXmlDBStore.newBuilder().build()
         : nodeStore;
@@ -379,6 +390,13 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     return executor;
   }
 
+  /** The revision this chain's executor answers for: the pinned one, or the most recent one now. */
+  private int autoExecutorTarget() {
+    return autoExecutorRevision == MOST_RECENT_REVISION
+        ? Objects.requireNonNull(autoExecutorSession).getMostRecentRevisionNumber()
+        : autoExecutorRevision;
+  }
+
   /**
    * Resolve the auto-executor, constructing it lazily against {@link #autoExecutorSession} if not yet
    * built. Callers must hold a happens-before guarantee against concurrent construction by the
@@ -389,30 +407,15 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     if (autoExecutorSession == null || closed && !executorLifecycle.isEnteredByCurrentThread())
       return null;
     SirixVectorizedExecutor exec = autoExecutor;
-    // A chain pinned to an explicit revision keeps one executor for its whole life; that revision
-    // is immutable, so its caches can never go stale.
-    if (autoExecutorRevision != MOST_RECENT_REVISION) {
-      if (exec != null)
-        return exec;
-      synchronized (this) {
-        if (closed && !executorLifecycle.isEnteredByCurrentThread()) {
-          return null;
-        }
-        exec = autoExecutor;
-        if (exec == null) {
-          exec = newAutoExecutor(autoExecutorRevision);
-          autoExecutor = exec;
-        }
-      }
-      return exec;
-    }
     // "Most recent" has to mean most recent AT EACH COMPILE, not at the first one. The executor is
     // pinned to a revision and memoises answers for it — aggregates, path statistics, decoded
     // columns — so holding on to the one built before a commit makes every later query on this
     // chain answer from the pre-commit state. It reads as a stale cache long after the write that
-    // invalidated it, and only for callers that used the auto-wiring.
-    int mostRecent = autoExecutorSession.getMostRecentRevisionNumber();
-    if (exec != null && exec.getRevision() == mostRecent)
+    // invalidated it, and only for callers that used the auto-wiring. A chain pinned to an explicit
+    // revision keeps its executor, because that revision is immutable. Both hold until a truncation
+    // lets a later commit reuse the number (TXN-404).
+    int revision = autoExecutorTarget();
+    if (exec != null && exec.answersFor(autoExecutorSession, revision))
       return exec;
     SirixVectorizedExecutor superseded = null;
     synchronized (this) {
@@ -422,11 +425,11 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
       // A compile can wait here while another compile publishes a newer revision. Re-read after
       // acquiring the monitor so the delayed compile cannot replace that executor with the stale
       // "latest" revision it observed before waiting.
-      mostRecent = autoExecutorSession.getMostRecentRevisionNumber();
+      revision = autoExecutorTarget();
       exec = autoExecutor;
-      if (exec == null || exec.getRevision() != mostRecent) {
+      if (exec == null || !exec.answersFor(autoExecutorSession, revision)) {
         superseded = exec;
-        exec = newAutoExecutor(mostRecent);
+        exec = newAutoExecutor(revision);
         autoExecutor = exec;
       }
     }
@@ -455,7 +458,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
       SequentialPipelineStrategy.setThreadVectorizedExecutor(
           new RevisionTrackingExecutor(this::ensureAutoExecutor, executorLifecycle));
       try {
-        return super.compile(query);
+        return EvaluatedOnceModule.of(super.compile(query));
       } finally {
         SequentialPipelineStrategy.clearThreadVectorizedExecutor();
       }
@@ -463,12 +466,12 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     if (storeBoundExecutors == null || SequentialPipelineStrategy.getVectorizedExecutor() != null) {
       // Auto-wiring off, or the caller registered an executor of their own — theirs wins, and
       // clearing the thread-local afterwards would throw away a registration we did not make.
-      return super.compile(query);
+      return EvaluatedOnceModule.of(super.compile(query));
     }
     // Nothing was registered, so whatever is on the thread-local when we return is ours to remove.
     // The executor itself is installed by parse(), which is where the query first exists as a tree.
     try {
-      return super.compile(query);
+      return EvaluatedOnceModule.of(super.compile(query));
     } finally {
       SequentialPipelineStrategy.clearThreadVectorizedExecutor();
     }

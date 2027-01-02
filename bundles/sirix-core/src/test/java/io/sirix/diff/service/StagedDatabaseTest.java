@@ -2,6 +2,8 @@ package io.sirix.diff.service;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.spec.Verifies;
@@ -20,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockStatic;
 
@@ -71,6 +74,20 @@ final class StagedDatabaseTest {
     assertSame(failure, StagedDatabase.settle(staged, failure));
     assertTrue(Databases.existsDatabase(staged));
     Databases.removeDatabase(staged);
+  }
+
+  /** Whoever hands over an open database never gets it back, also if its resource is missing. */
+  @Test
+  void aStagedDatabaseWithoutItsResourceIsClosed() {
+    final Path staged = directory.resolve("staged");
+    assertTrue(Databases.createXmlDatabase(new DatabaseConfiguration(staged)));
+    final Database<XmlResourceSession> database = Databases.openXmlDatabase(staged);
+
+    assertThrows(RuntimeException.class, () -> new StagedDatabase<>(database));
+
+    assertFalse(database.isOpen());
+    Databases.removeDatabase(staged);
+    assertFalse(Files.exists(staged));
   }
 
   private static CommitOutcomeUnknownException unknown(final Throwable cause) {

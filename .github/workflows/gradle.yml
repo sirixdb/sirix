@@ -183,10 +183,12 @@ jobs:
           key: build-${{ github.run_id }}
       - name: Verify documented work-budget selection (CONV-301)
         run: python3 .github/scripts/work_budget_selection.py
-      - name: Test query, Kotlin, benchmarks, and PIT tooling
+      # sirix-api-manifest compares the committed API manifest and the frozen releases with the
+      # compiled engine (JAPI-110, JAPI-119, JAPI-120).
+      - name: Test query, Kotlin, benchmarks, PIT tooling, and the API manifest
         run: >-
           ./gradlew :sirix-query:test :sirix-kotlin-api:test :sirix-kotlin-cli:test
-          :sirix-benchmarks:test :sirix-pit-changed-lines:test
+          :sirix-benchmarks:test :sirix-pit-changed-lines:test :sirix-api-manifest:test
           ${{ needs.Build.outputs.sonar-enabled == 'true' && '-Pcoverage' || '' }} --parallel --info --stacktrace
       # These also ran in the old Sonar build. Keep their probes, including offline REST's
       # contribution to the query report, without starting the Docker-backed REST suite.
@@ -196,6 +198,7 @@ jobs:
           ./gradlew :sirix-query:jacocoTestReport :sirix-kotlin-api:jacocoTestReport
           :sirix-kotlin-cli:jacocoTestReport :sirix-mcp:jacocoTestReport :sirix-rest-api:jacocoTestReport
           :sirix-benchmarks:jacocoTestReport :sirix-pit-changed-lines:jacocoTestReport
+          :sirix-api-manifest:jacocoTestReport
           -x :sirix-rest-api:test --info --stacktrace
       - name: Upload PIT tooling coverage
         if: needs.Build.outputs.sonar-enabled == 'true'
@@ -204,6 +207,15 @@ jobs:
           name: coverage-pit-tooling
           overwrite: true
           path: tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload API manifest tooling coverage
+        if: needs.Build.outputs.sonar-enabled == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-api-manifest
+          overwrite: true
+          path: tools/api-manifest/build/reports/jacoco/test/jacocoTestReport.xml
           if-no-files-found: error
           retention-days: 3
       - name: Upload query, Kotlin, MCP, and offline REST coverage
@@ -665,7 +677,9 @@ jobs:
   MutationParts:
     name: PIT analysis of a divided change (${{ matrix.lane }} ${{ matrix.part }})
     # CONV-207: one part of a change too large for one analysis. It gives no verdict; the mutation
-    # job of its lane judges all parts together.
+    # job of its lane judges all parts together. A part of the core lane has 150 minutes for PIT: the
+    # coverage of the whole test selection takes 12 to 20 of them in every part, and so does each
+    # mutant that hangs, where nearly every test class covers the mutated lines.
     env:
       ORG_GRADLE_PROJECT_errorProne: 'true'
     needs: [Build, PythonTooling]
@@ -674,7 +688,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 165
     strategy:
       fail-fast: false
       matrix:
@@ -701,8 +715,9 @@ jobs:
           LANE: ${{ matrix.lane }}
           MODULES: ${{ matrix.lane == 'pr-mutation' && '--skip' || '--only' }}
           PART: ${{ matrix.part }}
+          SECONDS_OF_PIT: ${{ matrix.lane == 'pr-mutation' && '9000' || '2400' }}
         run: >-
-          python3 .github/scripts/pr_mutation.py run --seconds 2400 --blocking --part "$PART"
+          python3 .github/scripts/pr_mutation.py run --seconds "$SECONDS_OF_PIT" --blocking --part "$PART"
           "$MODULES" sirix-rest-api --output "$RUNNER_TEMP/$LANE"
       - name: Upload the evidence of the part
         if: always()
@@ -777,6 +792,12 @@ jobs:
         with:
           name: coverage-pit-tooling
           path: tools/pit-changed-lines/build/reports/jacoco/test
+      - name: Download API manifest tooling coverage
+        if: needs.TestQuery.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: coverage-api-manifest
+          path: tools/api-manifest/build/reports/jacoco/test
       - name: Merge core coverage and verify reports
         env:
           CORE: ${{ needs.TestCore.result }}
@@ -794,6 +815,7 @@ jobs:
           fi
           if [[ "$QUERY" == 'success' ]]; then
             test -s tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml
+            test -s tools/api-manifest/build/reports/jacoco/test/jacocoTestReport.xml
             modules+=(sirix-query sirix-kotlin-api sirix-kotlin-cli sirix-mcp sirix-rest-api sirix-benchmarks)
           fi
           for module in "${modules[@]}"; do
@@ -1053,8 +1075,9 @@ jobs:
           # Pinned: a contract shared with the client can then change on either side first without
           # breaking this lane. This commit, the client's merged change for SirixDB 1.0, has tests
           # that accept NONE and ROLLING and expect POSTORDER to be refused (CONF-111 / REST-216).
-          # Move the pin when the client changes.
-          ref: 3f69734b9b43232c32231b0689086a6c326c26a6
+          # Its tests compare XML answers by content, so they pass with indented and with exact
+          # answers (REST-227). Move the pin when the client changes.
+          ref: 52f8af866127f560d7aff4178f93c1720d585c27
           path: ./sirix-python-client
       - name: Setup Python
         uses: actions/setup-python@v5

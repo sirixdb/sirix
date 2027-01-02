@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
@@ -66,13 +67,13 @@ final class GuardedChannelAllocationBudgetTest {
     try {
       DurabilityFence.of(resource.resolve("data"));
       final Path removed = directory.resolve("removed").resolve("data");
-      DurabilityFence.of(removed).leaveHistoryInDoubt(published);
+      DurabilityFence.of(removed).leaveHistoryInDoubt(published, new IOException("injected"));
       final Path replaced = directory.resolve("replaced").resolve("data");
-      DurabilityFence.of(replaced).leaveHistoryInDoubt(published);
+      DurabilityFence.of(replaced).leaveHistoryInDoubt(published, new IOException("injected"));
       DurabilityFence.moveUnder(removed, replaced);
       final DurabilityFence ended = DurabilityFence.of(directory.resolve("ended"));
       DurabilityFence.discardUnder(directory.resolve("ended"));
-      ended.leaveHistoryInDoubt(published);
+      ended.leaveHistoryInDoubt(published, new IOException("injected"));
       DurabilityFence.discardUnder(directory.resolve("replaced"));
 
       final UberPage beacon = new UberPage(3);

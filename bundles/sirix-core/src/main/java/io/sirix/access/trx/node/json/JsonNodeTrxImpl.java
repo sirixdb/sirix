@@ -22,6 +22,9 @@
 package io.sirix.access.trx.node.json;
 
 import io.sirix.access.trx.node.NodeRevisions;
+import io.sirix.cache.PageGuard;
+import io.sirix.service.FailedLoad;
+import io.sirix.service.json.JsonText;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import io.sirix.utils.Utf8;
 import com.fasterxml.jackson.core.JsonParser;
@@ -35,6 +38,7 @@ import io.sirix.access.trx.node.AbstractNodeHashing;
 import io.sirix.access.trx.node.AbstractNodeReadOnlyTrx;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.ImportedCommit;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.trx.node.RecordToRevisionsIndex;
@@ -99,8 +103,11 @@ import io.sirix.service.json.shredder.JacksonJsonShredder;
 import io.sirix.service.json.shredder.JsonItemShredder;
 import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
+import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -116,14 +123,22 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 import io.sirix.service.json.replay.JsonIdentityDelta;
 import io.sirix.service.json.replay.JsonReplayPaths;
-import io.sirix.service.json.replay.JsonReplayHistory;
+import io.sirix.service.json.replay.JsonDetachedSideState;
+import io.sirix.service.json.replay.JsonReplayManifest;
+import io.sirix.service.json.replay.JsonReplayRecord;
+import io.sirix.service.json.replay.JsonReplaySideState;
+import io.sirix.service.json.replay.JsonRevisionStream;
+import io.sirix.service.json.replay.JsonSourceSideState;
 import io.sirix.index.projection.ProjectionIndexChangeListener;
+import io.sirix.index.path.summary.MemberLookup;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.interval.json.JsonValidTimeIndexListener;
 import io.sirix.service.json.replay.JsonReplayTransitionValidator;
@@ -211,6 +226,9 @@ final class JsonNodeTrxImpl extends
    * Determines if a value can be replaced, used for replacing an object record.
    */
   private boolean canRemoveValue;
+
+  /** What the caller of the running insert knows about the new member's name. */
+  private MemberLookup memberLookup = MemberLookup.NONE;
 
   /**
    * @return {@code true} when the cursor is positioned on the synthetic primitive-value child of a
@@ -312,7 +330,7 @@ final class JsonNodeTrxImpl extends
       final InternalResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx> resourceSession,
       final InternalJsonNodeReadOnlyTrx nodeReadTrx,
       @Nullable final PathSummaryWriter<JsonNodeReadOnlyTrx> pathSummaryWriter, final int maxNodeCount,
-      @Nullable final TransactionExecutionLock transactionLock, final Duration afterCommitDelay,
+      final TransactionExecutionLock transactionLock, final Duration afterCommitDelay,
       final JsonNodeHashing nodeHashing, final JsonNodeFactory nodeFactory, final AfterCommitState afterCommitState,
       final RecordToRevisionsIndex nodeToRevisionsIndex) {
     super(new JsonNodeTrxThreadFactory(), resourceSession.getResourceConfig().hashType, nodeReadTrx, nodeReadTrx,
@@ -383,13 +401,18 @@ final class JsonNodeTrxImpl extends
   private JsonNodeTrx insertSubtree(final JsonReader reader, final InsertPosition insertionPosition,
       final Commit commit, final CheckParentNode checkParentNode, final SkipRootToken doSkipRootJsonToken) {
     requireNonNull(reader);
+    if (reader instanceof final WaitingJsonReader waiting) {
+      waiting.loadInto(this);
+    }
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootJsonToken, () -> {
-      final var peekedJsonToken = reader.peek();
-      if (peekedJsonToken != JsonToken.BEGIN_OBJECT && peekedJsonToken != JsonToken.BEGIN_ARRAY) {
-        throw new SirixUsageException("JSON to insert must begin with an array or object.");
-      }
-      return new InputShape(peekedJsonToken == JsonToken.BEGIN_OBJECT, peekedJsonToken == JsonToken.BEGIN_ARRAY);
+      final var peekedJsonToken = JsonText.strict(reader).peek();
+      return switch (peekedJsonToken) {
+        case BEGIN_OBJECT -> new InputShape(true, false);
+        case BEGIN_ARRAY -> new InputShape(false, true);
+        case STRING, NUMBER, BOOLEAN, NULL -> shapeOfSingleValue(insertionPosition, doSkipRootJsonToken);
+        default -> throw noValueToInsert();
+      };
     }, (skipToken, position) -> {
       final var shredderBuilder = new JsonShredder.Builder(this, reader, position);
       if (skipToken == SkipRootToken.YES) {
@@ -463,13 +486,14 @@ final class JsonNodeTrxImpl extends
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootJsonToken, () -> {
       final com.fasterxml.jackson.core.JsonToken firstToken = parser.nextToken();
-      if (firstToken != com.fasterxml.jackson.core.JsonToken.START_OBJECT
-          && firstToken != com.fasterxml.jackson.core.JsonToken.START_ARRAY) {
-        throw new SirixUsageException("JSON to insert must begin with an array or object.");
-      }
       tokenHolder[0] = firstToken;
-      return new InputShape(firstToken == com.fasterxml.jackson.core.JsonToken.START_OBJECT,
-          firstToken == com.fasterxml.jackson.core.JsonToken.START_ARRAY);
+      return switch (firstToken) {
+        case START_OBJECT -> new InputShape(true, false);
+        case START_ARRAY -> new InputShape(false, true);
+        case VALUE_STRING, VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT, VALUE_TRUE, VALUE_FALSE, VALUE_NULL ->
+          shapeOfSingleValue(insertionPosition, doSkipRootJsonToken);
+        case null, default -> throw noValueToInsert();
+      };
     }, (skipToken, position) -> {
       final var shredderBuilder = new JacksonJsonShredder.Builder(this, parser, position);
       shredderBuilder.firstToken(tokenHolder[0]);
@@ -510,7 +534,7 @@ final class JsonNodeTrxImpl extends
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootToken, () -> {
       if (!item.itemType().isObject() && !item.itemType().isArray()) {
-        throw new SirixUsageException("JSON to insert must begin with an array or object.");
+        throw noValueToInsert();
       }
       return new InputShape(item.itemType().isObject(), item.itemType().isArray());
     }, (skipToken, position) -> {
@@ -523,12 +547,26 @@ final class JsonNodeTrxImpl extends
   }
 
   /**
-   * Immutable holder for the shape of the input being inserted (object vs array).
+   * Immutable holder for the shape of the input being inserted: object, array or a single value.
    *
    * @param isObject {@code true} if the input starts with an object
    * @param isArray {@code true} if the input starts with an array
    */
   private record InputShape(boolean isObject, boolean isArray) {
+  }
+
+  /** A single value is a whole document; a fragment inside of one has to be a container (TXN-922). */
+  private InputShape shapeOfSingleValue(final InsertPosition insertionPosition, final SkipRootToken skipRootToken) {
+    final boolean isChild =
+        insertionPosition == InsertPosition.AS_FIRST_CHILD || insertionPosition == InsertPosition.AS_LAST_CHILD;
+    if (!isChild || skipRootToken == SkipRootToken.YES || getKind() != NodeKind.JSON_DOCUMENT) {
+      throw noValueToInsert();
+    }
+    return new InputShape(false, false);
+  }
+
+  private static SirixUsageException noValueToInsert() {
+    return new SirixUsageException("JSON to insert must begin with an array or object.");
   }
 
   /**
@@ -571,6 +609,7 @@ final class JsonNodeTrxImpl extends
       boolean mutationStarted = false;
       try {
         assertRunning();
+        requireNodeAtCursor();
 
         final InputShape inputShape = inputValidator.validate();
         final SkipRootToken skipRootJsonToken =
@@ -606,7 +645,11 @@ final class JsonNodeTrxImpl extends
         try {
           shredderExecutor.execute(skipRootJsonToken, insertionPosition);
         } finally {
-          endCountedOperation();
+          // A close that went first while the input was awaited has freed what the counts are written to
+          // (TXN-506).
+          if (!isClosed()) {
+            endCountedOperation();
+          }
         }
 
         moveToInsertedSubtree(nodeKey, insertionPosition);
@@ -693,12 +736,13 @@ final class JsonNodeTrxImpl extends
     if (selectedRoot > oldFrontier) {
       final boolean countsOnly = countMaintenance.isEnabled();
       final long parentKey = getParentKey();
+      final Runnable containerStored = this::flushChangedPagesIfDue;
       long counted = 0;
       do {
         if (countsOnly) {
           counted += storeImportedSubtreeCounts();
         } else {
-          bulkHashes.addNewSubtree(getNodeKey());
+          bulkHashes.addNewSubtree(getNodeKey(), containerStored);
         }
         if (skipRootJsonToken != SkipRootToken.YES) {
           break;
@@ -724,7 +768,7 @@ final class JsonNodeTrxImpl extends
         if (checkParentNode == CheckParentNode.YES) {
           final NodeKind parentKind = getParentKind();
           if (parentKind != NodeKind.ARRAY && parentKind != NodeKind.OBJECT_NAMED_ARRAY) {
-            throw new IllegalStateException("Current parent node must be an array node.");
+            throw new SirixUsageException("The node has no siblings in an array.");
           }
         }
         yield skipRootToken;
@@ -737,7 +781,7 @@ final class JsonNodeTrxImpl extends
       final InputShape inputShape) {
     if (nodeKind != NodeKind.JSON_DOCUMENT && nodeKind != NodeKind.ARRAY && nodeKind != NodeKind.OBJECT
         && nodeKind != NodeKind.OBJECT_NAMED_OBJECT && nodeKind != NodeKind.OBJECT_NAMED_ARRAY) {
-      throw new IllegalStateException("Current node must either be the document root, an array or an object key.");
+      throw new SirixUsageException("Inserting a child requires the document root, an array or an object.");
     }
     if (inputShape.isObject()) {
       if (nodeKind == NodeKind.OBJECT || nodeKind == NodeKind.OBJECT_NAMED_OBJECT) {
@@ -745,7 +789,7 @@ final class JsonNodeTrxImpl extends
       }
     } else if (inputShape.isArray()) {
       if (nodeKind != NodeKind.ARRAY && nodeKind != NodeKind.JSON_DOCUMENT && nodeKind != NodeKind.OBJECT_NAMED_ARRAY) {
-        throw new IllegalStateException("Current node in storage must be an array node.");
+        throw new SirixUsageException("An object takes the members of an object only.");
       }
     }
     return skipRootToken;
@@ -1054,6 +1098,27 @@ final class JsonNodeTrxImpl extends
     throw new IllegalArgumentException("Unexpected ObjectRecordValue kind: " + value.getKind());
   }
 
+  @Override
+  public JsonNodeTrx insertAbsentMemberAsLastChild(final String key, final ObjectRecordValue<?> value,
+      final int lookedUpIn) {
+    if (lock != null) {
+      lock.lock();
+    }
+    try {
+      memberLookup = lookedUpIn == getRevisionNumber()
+          ? MemberLookup.ABSENT_NOW
+          : lookedUpIn == storageEngineWriter.getRevisionToRepresent()
+              ? MemberLookup.ABSENT_BEFORE
+              : MemberLookup.NONE;
+      return insertObjectRecordAsLastChild(key, value);
+    } finally {
+      memberLookup = MemberLookup.NONE;
+      if (lock != null) {
+        lock.unlock();
+      }
+    }
+  }
+
   /**
    * P2 fused-structural emission: insert a single OBJECT_NAMED_OBJECT (kindId 52) or
    * OBJECT_NAMED_ARRAY (kindId 53) record as the first child of the current OBJECT cursor.
@@ -1107,6 +1172,7 @@ final class JsonNodeTrxImpl extends
       }
 
       adaptNodesAndHashesForInsertAsChild(nodeKey, parentKey, leftSibKey, rightSibKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       moveTo(nodeKey);
 
@@ -1128,6 +1194,15 @@ final class JsonNodeTrxImpl extends
       if (lock != null) {
         lock.unlock();
       }
+    }
+  }
+
+  /**
+   * A member was linked into an object: its path class gets the flag if it repeats a name (TXN-915).
+   */
+  private void noteMemberAdded(final long pathNodeKey, final long objectKey, final long memberKey) {
+    if (buildPathSummary) {
+      pathSummaryWriter.memberAdded(pathNodeKey, objectKey, memberKey, memberLookup);
     }
   }
 
@@ -1368,6 +1443,38 @@ final class JsonNodeTrxImpl extends
     notifyPrimitiveNumberIndexChange(node, pathNodeKey, numericValue, false);
   }
 
+  /** The part of a bulk load that writes. */
+  @FunctionalInterface
+  interface BulkLoad<A> {
+    void run(A admitted) throws IOException;
+  }
+
+  /**
+   * Runs a bulk load as the one mutation it is. The loader holds this transaction's page writer, and
+   * what it has written is no document until it returns: neither the node count nor the timer of the
+   * transaction commits in between, and after a failure only a rollback is left.
+   * {@code spec: TXN-309}
+   *
+   * @param admission refuses the load by an exception, which leaves the transaction usable, or
+   *        returns what the load needs
+   * @param load the load
+   * @throws IOException if the input fails
+   */
+  <A> void runBulkLoad(final Supplier<A> admission, final BulkLoad<A> load) throws IOException {
+    beginAtomicOperation();
+    try {
+      final A admitted = admission.get();
+      try {
+        load.run(admitted);
+      } catch (final IOException | RuntimeException | Error failure) {
+        markRollbackOnly(failure);
+        throw failure;
+      }
+    } finally {
+      endAtomicOperation();
+    }
+  }
+
   void bulkAccountRecord(final int mutations) {
     bulkAccountMutations(mutations);
   }
@@ -1448,6 +1555,7 @@ final class JsonNodeTrxImpl extends
       }
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       if (!nodeHashing.isBulkInsert()) {
         adaptUpdateOperationsForInsert(id, nodeKey);
@@ -1694,6 +1802,7 @@ final class JsonNodeTrxImpl extends
       }
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       if (!nodeHashing.isBulkInsert()) {
         adaptUpdateOperationsForInsert(id, nodeKey);
@@ -1748,6 +1857,7 @@ final class JsonNodeTrxImpl extends
           createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       adaptNodesAndHashesForInsertAsChild(nodeKey, parentKey, leftSibKey, rightSibKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       if (indexController.hasAnyPrimitiveIndex()) {
         notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT,
@@ -1814,6 +1924,7 @@ final class JsonNodeTrxImpl extends
           createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       // Fused records carry the inline primitive on the same slot; path-statistics must observe
       // the value exactly like the non-fused insertPrimitiveAsSibling path does.
@@ -1989,6 +2100,7 @@ final class JsonNodeTrxImpl extends
           createFusedObjectNamedNode(key, value, text, parentKey, leftSibKey, rightSibKey, pathNodeKey, id);
 
       insertAsSibling(nodeKey, parentKey, leftSibKey, rightSibKey, pathNodeKey);
+      noteMemberAdded(pathNodeKey, parentKey, nodeKey);
 
       recordFusedPrimitiveStat(pathNodeKey, value, text, nodeKey);
 
@@ -3011,6 +3123,21 @@ final class JsonNodeTrxImpl extends
     return null;
   }
 
+  /**
+   * The moved subtree is linked at its new place, and its records still have their old path classes.
+   */
+  private void adaptPathsForMove(final long movedNodeKey, final long formerParentKey, final long newParentKey) {
+    final boolean member = nodeReadOnlyTrx.getKind().playsObjectKeyRole();
+    if (member) {
+      pathSummaryWriter.memberRemoved(nodeReadOnlyTrx.getPathNodeKey(), formerParentKey);
+    }
+    pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
+    if (member) {
+      nodeReadOnlyTrx.moveTo(movedNodeKey);
+      noteMemberAdded(nodeReadOnlyTrx.getPathNodeKey(), newParentKey, movedNodeKey);
+    }
+  }
+
   @Override
   public JsonNodeTrx moveSubtreeToFirstChild(final long fromKey) {
     if (lock != null) {
@@ -3094,7 +3221,7 @@ final class JsonNodeTrxImpl extends
 
           // Re-attribute every path-bearing record, including anonymous and fused arrays.
           if (buildPathSummary && originalParentKey != nodeAnchor.getNodeKey()) {
-            pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
+            adaptPathsForMove(movedNodeKey, originalParentKey, newParentKey);
           }
 
           // Adapt index-structures (after move).
@@ -3222,7 +3349,7 @@ final class JsonNodeTrxImpl extends
 
           // Re-attribute every path-bearing record, including anonymous and fused arrays.
           if (buildPathSummary && originalParentKey != parentKey) {
-            pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
+            adaptPathsForMove(movedNodeKey, originalParentKey, newParentKey);
           }
 
           // Adapt index-structures (after move).
@@ -3355,12 +3482,13 @@ final class JsonNodeTrxImpl extends
         pathNodeKey = nameNode.getPathNodeKey();
       } else if (currentNode instanceof ArrayNode arrayNode) {
         pathNodeKey = arrayNode.getPathNodeKey();
-      } else if ((currentNode.getKind() == NodeKind.STRING_VALUE || currentNode.getKind() == NodeKind.NUMBER_VALUE
-          || currentNode.getKind() == NodeKind.BOOLEAN_VALUE || currentNode.getKind() == NodeKind.NULL_VALUE)
-          && currentNode.getParentKey() != Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+      } else if (currentNode.getKind() == NodeKind.STRING_VALUE || currentNode.getKind() == NodeKind.NUMBER_VALUE
+          || currentNode.getKind() == NodeKind.BOOLEAN_VALUE || currentNode.getKind() == NodeKind.NULL_VALUE) {
+        // A null has no entry, but a numeric CAS index has to learn that its path holds one.
         final long nodeKey = currentNode.getNodeKey();
         moveToParent();
-        pathNodeKey = getPathNodeKey();
+        // The path an insertion and a removal use: a value below the document root has path 0.
+        pathNodeKey = getPathNodeKey(nodeReadOnlyTrx.getStructuralNode());
         moveTo(nodeKey);
       }
       if (pathNodeKey != -1) {
@@ -3587,10 +3715,11 @@ final class JsonNodeTrxImpl extends
 
       // CRITICAL FIX: Acquire a separate guard on the current node's page
       // to prevent it from being modified/evicted during the PostOrderAxis traversal
-      final var nodePageGuard = storageEngineWriter.acquireGuardForNode(nodeReadOnlyTrx.getNodeKey());
+      final long removedKey = nodeReadOnlyTrx.getNodeKey();
+      PageGuard nodePageGuard = storageEngineWriter.acquireGuardForNode(removedKey);
 
       try {
-        final StructNode node = nodeReadOnlyTrx.getStructuralNode();
+        StructNode node = nodeReadOnlyTrx.getStructuralNode();
 
         // One count bracket for the whole removal: the removed subtree and every path node the
         // removal drops are applied once per ancestor (TXN-901, TXN-902). It opens after the last
@@ -3623,9 +3752,19 @@ final class JsonNodeTrxImpl extends
         // consumers (BasicJsonDiff, jn:diff serializer) lose the entry entirely.
         adaptUpdateOperationsForRemove(node.getDeweyID(), node.getNodeKey());
 
-        removeDescendants();
+        if (node.hasFirstChild()) {
+          removeDescendants();
+          // The page of the root may have been written out in between. The cursor is on the root again,
+          // bound to the page that is changed from now on.
+          nodePageGuard.close();
+          nodePageGuard = storageEngineWriter.acquireGuardForNode(removedKey);
+          node = nodeReadOnlyTrx.getStructuralNode();
+        }
 
         if (node.getKind().playsObjectKeyRole()) {
+          if (buildPathSummary) {
+            pathSummaryWriter.memberRemoved(((NameNode) node).getPathNodeKey(), removedParentKey);
+          }
           removeName();
         } else {
           removeValue();
@@ -3691,6 +3830,7 @@ final class JsonNodeTrxImpl extends
   private void removeDescendants() {
     for (final var axis = new PostOrderAxis(this); axis.hasNext();) {
       final long currentNodeKey = axis.nextLong();
+      flushChangedPagesInOperationIfDue();
       final DiffTuple staleTuple = updateOperationsUnordered.remove(currentNodeKey);
       if (staleTuple != null && staleTuple.getDiff() == DiffFactory.DiffType.REPLACEDNEW) {
         final long originalKey = staleTuple.getOldNodeKey();
@@ -3972,9 +4112,6 @@ final class JsonNodeTrxImpl extends
       notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
 
       final int nameKey = node.getLocalNameKey();
-      final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-      page.removeName(nameKey, NodeKind.OBJECT_NAMED_OBJECT, storageEngineWriter);
-
       if (buildPathSummary) {
         pathSummaryWriter.remove((ImmutableNameNode) node);
 
@@ -3999,6 +4136,7 @@ final class JsonNodeTrxImpl extends
           }
         }
       }
+      releaseObjectKeyName(nameKey);
     } else if (kind == NodeKind.OBJECT_NAMED_OBJECT || kind == NodeKind.OBJECT_NAMED_ARRAY) {
       // Fused structural records (OBJECT_NAMED_OBJECT/ARRAY) carry a name + nested subtree.
       // The subtree is removed by the caller's PostOrderAxis cascade; here we only need to
@@ -4010,9 +4148,6 @@ final class JsonNodeTrxImpl extends
       notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
 
       final int nameKey = node.getLocalNameKey();
-      final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-      page.removeName(nameKey, NodeKind.OBJECT_NAMED_OBJECT, storageEngineWriter);
-
       if (buildPathSummary) {
         // OBJECT_NAMED_ARRAY's pathNodeKey points at the `__array__/ARRAY` entry (level N+1)
         // because insertion bumped both that and its OBJECT_KEY parent (level N). Symmetric
@@ -4027,7 +4162,20 @@ final class JsonNodeTrxImpl extends
           pathSummaryWriter.decrementObjectKeyRefByKey(objectKeyParentForFusedArray);
         }
       }
+      releaseObjectKeyName(nameKey);
     }
+  }
+
+  /**
+   * Give up one record's occurrence of a field name. The path summary resolves names through the
+   * dictionary, and a name that is gone leaves its key to the next colliding name, so the summary has
+   * to be adapted before this is called (TXN-911 clause 6).
+   *
+   * @param nameKey the dictionary key the record held
+   */
+  private void releaseObjectKeyName(final int nameKey) {
+    storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                       .removeName(nameKey, NodeKind.OBJECT_NAMED_OBJECT, storageEngineWriter);
   }
 
   @Override
@@ -4104,13 +4252,10 @@ final class JsonNodeTrxImpl extends
       }
       notifySubtreeIndexChange(nameNode.getNodeKey(), IndexController.ChangeType.DELETE);
 
-      // Fused NamePage entries live in the OBJECT_KEY namespace, so remove+create always uses OBJECT_KEY.
-      final NodeKind nameNamespaceKind = NodeKind.OBJECT_NAMED_OBJECT;
+      // Fused NamePage entries live in the OBJECT_KEY namespace. The old name stays in the dictionary
+      // until the path summary has let go of it: see releaseObjectKeyName below.
       final int oldNameKey = nameNode.getLocalNameKey();
-      final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-      page.removeName(oldNameKey, nameNamespaceKind, storageEngineWriter);
-
-      final int newNameKey = storageEngineWriter.createNameKey(key, nameNamespaceKind);
+      final int newNameKey = storageEngineWriter.createNameKey(key, NodeKind.OBJECT_NAMED_OBJECT);
 
       // Install the stable cursor record in the modified page before touching its fields.
       // On a sparse page it can still be bound to the complete page. setRecord detaches that
@@ -4124,6 +4269,7 @@ final class JsonNodeTrxImpl extends
 
       // Adapt path summary.
       if (buildPathSummary) {
+        pathSummaryWriter.memberRemoved(oldPathNodeKey, node.getParentKey());
         // OBJECT_NAMED_ARRAY's pathNodeKey points at the `__array__/ARRAY`
         // layer (one level deeper than the field-name OBJECT_KEY entry). Renaming the field
         // means renaming the OBJECT_KEY parent of that ARRAY entry — the ARRAY entry itself
@@ -4145,6 +4291,7 @@ final class JsonNodeTrxImpl extends
               OPType.SETNAME);
         }
       }
+      releaseObjectKeyName(oldNameKey);
 
       // Array fields anchor their path key at the synthetic ARRAY layer, already adopted above.
       // Other kinds use the target path node selected by adaptPathForChangedNode.
@@ -4159,6 +4306,7 @@ final class JsonNodeTrxImpl extends
       if (updateHashes) {
         hashes.finish();
       }
+      noteMemberAdded(nameNode.getPathNodeKey(), node.getParentKey(), node.getNodeKey());
       if (buildPathSummary) {
         for (final var listener : indexController.getChangeListenerSnapshot()) {
           listener.pathSummaryImported(true);
@@ -4832,9 +4980,150 @@ final class JsonNodeTrxImpl extends
     final Set<IndexDef> initialDefinitions = manifest.baseRevision() == 0
         ? Set.copyOf(indexController.getIndexes().getIndexDefs())
         : Set.of();
+    installRevision(delta, new JsonSourceSideState(source, manifest), initialDefinitions, null,
+        source.getStorageEngineReader()
+              .getActualRevisionRootPage()
+              .getLastRevertRevision() == manifest.targetRevision());
+    replaySourceResource = manifest.sourceResource();
+    replaySourceIdentity = manifest.sourceIdentity();
+    replaySourceRevision = manifest.targetRevision();
+    replayDestinationRevision = manifest.destinationRevision();
+  }
+
+  @Override
+  public void importRevision(final JsonRevisionStream revision) {
+    requireNonNull(revision);
+    runLocked(() -> {
+      requireCleanImportEpoch();
+      if (revision.revision() != getRevisionNumber()) {
+        throw new IllegalArgumentException(
+            "Revision " + revision.revision() + " is not the next one, which is " + getRevisionNumber());
+      }
+      if (getMaxNodeKey() == 0) {
+        loadRevision(revision);
+        return;
+      }
+      final List<IndexDef> definitions = revision.definitions();
+      final var side = new JsonDetachedSideState(revision, storageEngineWriter);
+      final var delta = JsonIdentityDelta.read(detachedManifest(revision), revision);
+      requireSameKinds(delta);
+      installRevision(delta, side, Set.of(), new ImportedState(revision.commit(), definitions == null
+          ? List.copyOf(indexController.getIndexes().getIndexDefs())
+          : definitions), false);
+    });
+  }
+
+  /** What a revision from outside the store says beside its nodes, paths and node histories. */
+  private record ImportedState(ImportedCommit commit, List<IndexDef> definitions) {
+  }
+
+  /** No operation gives a node another kind, so a comparison of revisions does not expect it. */
+  private void requireSameKinds(final JsonIdentityDelta delta) {
+    for (final var target : delta.puts().values()) {
+      if (moveTo(target.key()) && getKind() != target.kind()) {
+        throw new IllegalStateException("Node " + target.key() + " is of another kind than before");
+      }
+    }
+  }
+
+  /** The epoch of a revision from outside the store: its own revision numbers stay. */
+  private JsonReplayManifest detachedManifest(final JsonRevisionStream revision) {
+    final var config = resourceSession.getResourceConfig();
+    return new JsonReplayManifest(JsonReplayManifest.VERSION, config.getResource(), config.resourceUuid,
+        revision.revision() - 1, revision.revision(), revision.revision(), getMaxNodeKey(), revision.maxNodeKey(),
+        config.areDeweyIDsStored, config.hashType);
+  }
+
+  /**
+   * Load the first content of the empty document. The nodes arrive with all their links, so each one
+   * is written once and forgotten; storage epochs write full pages out in between. The tree is
+   * checked, and the path statistics and indexes are built, from the stored nodes.
+   */
+  private void loadRevision(final JsonRevisionStream revision) {
+    suppressUpdateDiffs = true;
+    final var controller = (JsonIndexController) indexController;
+    final List<IndexDef> stated = revision.definitions();
+    final List<IndexDef> definitions = stated == null
+        ? List.copyOf(controller.getIndexes().getIndexDefs())
+        : stated;
+    final Set<IndexDef> missing = controller.dropForImport(definitions, true, this);
+    final var side = new JsonDetachedSideState(revision, storageEngineWriter);
+    importPaths(side);
+    final JsonReplayManifest manifest = detachedManifest(revision);
+    storageEngineWriter.getActualRevisionRootPage().setMaxNodeKeyInDocumentIndex(revision.maxNodeKey());
+    long nodes = 1;
+    while (revision.nextNode()) {
+      final JsonReplayRecord record = revision.node();
+      if (record == null || record.key() > revision.maxNodeKey()) {
+        throw new IllegalStateException("Node " + revision.key() + " does not exist");
+      }
+      requirePath(record);
+      final String name = record.name();
+      if (name != null) {
+        storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                           .importJsonName(record.nameKey(), name, storageEngineWriter);
+      }
+      final StructNode node = JsonReplayNodeFactory.stage(record, manifest, hashFunction);
+      JsonReplayNodeFactory.link(node, record);
+      storageEngineWriter.persistRecord(node, IndexType.DOCUMENT, -1);
+      if (record.key() != 0) {
+        nodes++;
+      }
+      bulkAccountMutations(1);
+    }
+    while (revision.nextHistory()) {
+      JsonDetachedSideState.importHistoryEntry(storageEngineWriter, revision);
+      bulkAccountMutations(1);
+    }
+    // An empty document has no names, and so no kept ones.
+    importKeptNames(JsonDetachedSideState.keptNames(revision, new Int2ObjectRBTreeMap<>()));
+    final boolean statistics = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+    JsonImportedTree.check(this, nodes, () -> {
+      if (statistics) {
+        transferPathStatForRecord(nodeReadOnlyTrx.getNode(), true);
+      }
+    });
+    moveToDocumentRoot();
+    controller.buildForImport(missing, definitions, this);
+    moveToDocumentRoot();
+    commitImported(revision.commit());
+  }
+
+  private void importKeptNames(final Int2ObjectSortedMap<String> kept) {
+    storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                       .importKeptJsonNames(kept, storageEngineWriter);
+  }
+
+  private JsonReplayPaths.Changes importPaths(final JsonReplaySideState side) {
+    final var importedPaths = side.importPaths(storageEngineWriter);
+    if (pathSummaryWriter != null) {
+      pathSummaryWriter.getPathSummary().applyImportedChanges(importedPaths.records(), importedPaths.logicalRoots());
+    }
+    return importedPaths;
+  }
+
+  private void requirePath(final JsonReplayRecord record) {
+    if (record.pathKey() > 0
+        && (pathSummaryWriter == null || !pathSummaryWriter.getPathSummary().moveTo(record.pathKey()))) {
+      throw new IllegalStateException(
+          "Node " + record.key() + " names path " + record.pathKey() + ", which does not exist");
+    }
+  }
+
+  /**
+   * @param sourceReverted whether the source is another resource and its commit published a revert;
+   *        an {@code imported} revision says so itself
+   */
+  private void installRevision(final JsonIdentityDelta delta, final JsonReplaySideState side,
+      final Set<IndexDef> initialDefinitions, final @Nullable ImportedState imported, final boolean sourceReverted) {
+    final var manifest = delta.manifest();
     beginCompoundOperation();
     try {
       checkAccessAndCommit();
+      final var controller = (JsonIndexController) indexController;
+      final Set<IndexDef> missing = imported == null
+          ? initialDefinitions
+          : controller.dropForImport(imported.definitions(), false, this);
       if (!initialDefinitions.isEmpty()) {
         // Preflight guarantees a fresh, clean document epoch. The only uncommitted state belongs
         // to these declarations. Abort their exact load owners and retire their fresh trees;
@@ -4853,7 +5142,22 @@ final class JsonNodeTrxImpl extends
           }
         }
       }
+      final Int2ObjectSortedMap<String> keptNamesBefore =
+          storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                             .keptJsonNames(storageEngineWriter);
+      final LongSet reclassified = replayReclassifiedValues(delta);
       final LongSet additionalIndexKeys = replayAdditionalIndexKeys(delta);
+      additionalIndexKeys.addAll(reclassified);
+      final boolean derivesStatistics =
+          side.derivesStatistics() && pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+      final LongSet recounted = derivesStatistics
+          ? replayRecountedValues(delta)
+          : LongSets.EMPTY_SET;
+      if (derivesStatistics) {
+        replayStatistics(delta.deletes(), false);
+        replayStatistics(recounted, false);
+        replayStatistics(reclassified, false);
+      }
       // Direct record import cannot truthfully emit a public mutation sidecar. Cache miss is safe.
       suppressUpdateDiffs = true;
       for (final long key : additionalIndexKeys) {
@@ -4891,10 +5195,17 @@ final class JsonNodeTrxImpl extends
       moveToDocumentRoot();
       replayCheckpoint("links-installed");
       JsonReplayTransitionValidator.validate(this, delta);
-      final var importedPaths = JsonReplayPaths.importChanges(source, storageEngineWriter, manifest);
-      JsonReplayHistory.importChanges(source, storageEngineWriter, manifest);
-      if (pathSummaryWriter != null) {
-        pathSummaryWriter.getPathSummary().applyImportedChanges(importedPaths.records(), importedPaths.logicalRoots());
+      final var importedPaths = importPaths(side);
+      side.importHistory(storageEngineWriter);
+      importKeptNames(side.keptNames(keptNamesBefore));
+      if (imported != null) {
+        for (final var record : delta.puts().values()) {
+          requirePath(record);
+        }
+      }
+      if (derivesStatistics) {
+        replayStatistics(recounted, true);
+        replayStatistics(reclassified, true);
       }
       for (final var listener : indexController.getChangeListenerSnapshot()) {
         listener.pathSummaryImported(importedPaths.namespaceChanged());
@@ -4914,24 +5225,24 @@ final class JsonNodeTrxImpl extends
           }
         }
       }
-      if (!initialDefinitions.isEmpty()) {
-        ((JsonIndexController) indexController).completeInitialIdentityImport(initialDefinitions, this);
+      if (imported != null) {
+        controller.buildForImport(missing, imported.definitions(), this);
+      } else {
+        controller.completeInitialIdentityImport(missing, this);
       }
       moveToDocumentRoot();
       replayCheckpoint("derived-state-finalized");
       replayCheckpoint("before-publish");
-      if (source.getStorageEngineReader()
-                .getActualRevisionRootPage()
-                .getLastRevertRevision() == manifest.targetRevision()) {
-        // TXN-406: the source commit published a revert, so its copy publishes one too. History
-        // readers and the conditional-write gate then answer in the copy as in the source.
-        storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
+      if (imported != null) {
+        commitImported(imported.commit());
+      } else {
+        if (sourceReverted) {
+          // TXN-406: the source commit published a revert, so its copy publishes one too. History
+          // readers and the conditional-write gate then answer in the copy as in the source.
+          storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
+        }
+        commit();
       }
-      commit();
-      replaySourceResource = manifest.sourceResource();
-      replaySourceIdentity = manifest.sourceIdentity();
-      replaySourceRevision = manifest.targetRevision();
-      replayDestinationRevision = manifest.destinationRevision();
     } catch (final RuntimeException | Error failure) {
       if (resourceSession.getMostRecentRevisionNumber() < manifest.destinationRevision()) {
         try {
@@ -4964,7 +5275,7 @@ final class JsonNodeTrxImpl extends
    */
   private LongSet replayAdditionalIndexKeys(final JsonIdentityDelta delta) {
     if (!hasFilteredReplayIndex()) {
-      return LongSets.emptySet();
+      return new LongOpenHashSet();
     }
     final LongSet additional = new LongOpenHashSet();
     final LongSet visited = new LongOpenHashSet();
@@ -4999,6 +5310,79 @@ final class JsonNodeTrxImpl extends
       }
     }
     return additional;
+  }
+
+  /**
+   * An array element has no path of its own: it counts, and is indexed, under the class of its array.
+   * When the array changes its class, its unchanged elements have to follow.
+   */
+  private LongSet replayReclassifiedValues(final JsonIdentityDelta delta) {
+    final LongSet values = new LongOpenHashSet();
+    if (!buildPathSummary) {
+      return values;
+    }
+    for (final var target : delta.puts().values()) {
+      if ((target.kind() != NodeKind.ARRAY && target.kind() != NodeKind.OBJECT_NAMED_ARRAY) || !moveTo(target.key())
+          || getPathNodeKey() == target.pathKey() || !moveToFirstChild()) {
+        continue;
+      }
+      do {
+        final long key = getNodeKey();
+        switch (getKind()) {
+          case STRING_VALUE, NUMBER_VALUE, BOOLEAN_VALUE, NULL_VALUE -> {
+            if (!delta.puts().containsKey(key) && !delta.deletes().contains(key)) {
+              values.add(key);
+            }
+          }
+          default -> {
+            // Every other node names its own class.
+          }
+        }
+      } while (moveToRightSibling());
+    }
+    return values;
+  }
+
+  /**
+   * The written nodes whose value, or whose path class, is another one than before. The others keep
+   * their place in the statistics: to take a value out marks the bounds it touches as unknown.
+   */
+  private LongSet replayRecountedValues(final JsonIdentityDelta delta) {
+    final LongSet recounted = new LongOpenHashSet();
+    for (final var target : delta.puts().values()) {
+      if (target.kind() != NodeKind.JSON_DOCUMENT && !(moveTo(target.key()) && holdsValueOf(target, delta))) {
+        recounted.add(target.key());
+      }
+    }
+    return recounted;
+  }
+
+  /** Whether the node under the cursor counts like the record that replaces it. */
+  private boolean holdsValueOf(final JsonReplayRecord target, final JsonIdentityDelta delta) {
+    final boolean sameValue = switch (target.kind()) {
+      case STRING_VALUE, OBJECT_NAMED_STRING -> getValue().equals(target.stringValue());
+      case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> getNumberValue().equals(target.numberValue());
+      case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> getBooleanValue() == target.booleanValue();
+      default -> true;
+    };
+    if (!sameValue || target.kind().playsObjectKeyRole()) {
+      return sameValue && getPathNodeKey() == target.pathKey();
+    }
+    // An array element counts under the class of its array.
+    if (getParentKey() != target.parent()) {
+      return false;
+    }
+    final JsonReplayRecord parent = delta.puts().get(target.parent());
+    return parent == null || !moveToParent() || getPathNodeKey() == parent.pathKey();
+  }
+
+  /** Subtract the values of the nodes from the statistics of their path classes, or add them. */
+  private void replayStatistics(final LongSet keys, final boolean add) {
+    for (final var iterator = keys.iterator(); iterator.hasNext();) {
+      if (moveTo(iterator.nextLong())) {
+        transferPathStatForRecord(nodeReadOnlyTrx.getNode(), add);
+      }
+    }
   }
 
   private boolean hasFilteredReplayIndex() {
@@ -5178,6 +5562,7 @@ final class JsonNodeTrxImpl extends
       }
       validateCopyPosition(rtx.getKind(), insert);
       accountMutation();
+      final long mutationSequence = getMutationSequence();
 
       // One publication scope and one count bracket: the copy inserts its records one at a time,
       // so an automatic commit between them would publish half the copied subtree (TXN-902).
@@ -5189,6 +5574,9 @@ final class JsonNodeTrxImpl extends
         } finally {
           endCountedOperation();
         }
+      } catch (final RuntimeException | Error failure) {
+        FailedLoad.forbidCommit(this, mutationSequence, failure);
+        throw failure;
       } finally {
         endAtomicOperation();
       }

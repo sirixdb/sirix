@@ -103,6 +103,9 @@ that the import maintains: 41 CAS leaves (449 KB), 17 name index leaves (575 KB)
 written ahead of the commit to bound the memory the log pins, by a rule of their own; see the note
 of TXN-314. The dead share of that import falls from 35 % to 21.5 %, and what is left are HOT pages.
 
+The same fault was found a second time, on the branch for overtaken changes, by the size of the data file after an import of 200 MB. Its rule for the pages to hold was another one; this one
+stays, and its test does, too: `ImportPageRewriteWorkBudgetTest` compares the record pages an import writes with those it makes.
+
 ## Loss proof
 
 | Check | Histories | Result |

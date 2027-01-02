@@ -19,6 +19,8 @@ import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.NewDatabase;
+import io.sirix.query.ResourceAdditions;
+import io.sirix.query.WriterRelease;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -36,6 +38,7 @@ import io.sirix.index.IndexDef;
 import io.sirix.index.projection.ProjectionBulkLoad;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.service.json.shredder.ParallelJsonShredder;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.settings.VersioningType;
@@ -67,6 +70,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
+import static io.sirix.query.StoreDatabasePaths.directoryOf;
 import static io.sirix.query.StoreDatabasePaths.resolveForCreate;
 
 /**
@@ -441,7 +445,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
      * Whether bulk imports use the asynchronous background pre-flush (default) or synchronous
      * intermediate auto-commits (one revision per threshold crossing). Synchronous auto-commits give
      * durable checkpoints during the import at the cost of commit barriers on the import path and
-     * parser-progress revisions in the history.
+     * parser-progress revisions in the history. An import into a resource that exists publishes one
+     * revision either way ({@code spec: TXN-407} clause 3).
      *
      * @param useAsyncFlushForImports {@code false} to restore synchronous intermediate commits
      * @return this builder instance
@@ -555,9 +560,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     if (ReplacementNames.isStagedName(resourceSession.getResourceConfig().getName())) {
       return resourceSession.beginNodeTrx();
     }
-    final StorageType resourceStorageType = resourceSession.getResourceConfig().getStorageType();
     if (useAsyncFlushForImports
-        && (resourceStorageType == StorageType.FILE_CHANNEL || resourceStorageType == StorageType.MEMORY_MAPPED)) {
+        && ResourceAdditions.hasStorageEpochs(resourceSession.getResourceConfig().getStorageType())) {
       return resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
     }
     return resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit);
@@ -598,7 +602,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public JsonDBCollection create(final String name) {
-    final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
+    final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(directoryOf(location, name)));
     try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile());
         final var created = createNew(name, dbConf, new CreationRollback(name))) {
       final JsonDBCollection collection = new JsonDBCollectionImpl(name, created.database(), this);
@@ -795,7 +799,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final @Nullable ProjectionSpec projection) {
     // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -938,7 +942,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         try {
           for (final String uri : uris) {
             requireNonNull(uri);
-            partitions.add(new AcquiredJsonReader(new JsonReader(Utf8.reader(URIHandler.getInputStream(uri)))));
+            partitions.add(new AcquiredJsonReader(new WaitingJsonReader(Utf8.reader(URIHandler.getInputStream(uri)))));
           }
         } catch (final IOException failure) {
           throw new UncheckedIOException(failure);
@@ -982,7 +986,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final Supplier<? extends List<? extends Callable<JsonReader>>> acquirePartitions, final Object options) {
     // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -1094,7 +1098,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     // Resolve the options ONCE for all resources of this call, and before the first side effect:
     // a refused option creates nothing (CONF-111).
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -1140,7 +1144,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       return null;
     }
 
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -1179,7 +1183,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
   }
 
   private Path databasePath(final String name) {
-    return databasePath(location.resolve(name));
+    return databasePath(directoryOf(location, name));
   }
 
   private Path databasePath(final Path dbPath) {
@@ -1196,7 +1200,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public void drop(final String name) {
-    drop(name, location.resolve(name));
+    drop(name, directoryOf(location, name));
   }
 
   @Override
@@ -1258,6 +1262,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public void makeDir(final String path) {
+    ResourceAccessScope.checkServerFile();
     try {
       Files.createDirectory(Paths.get(path));
     } catch (final IOException e) {
@@ -1274,6 +1279,23 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public void registerWriteSession(final JsonResourceSession session) {
     sessionsWithWriteTrx.add(requireNonNull(session));
+  }
+
+  @Override
+  public void rollbackWriters(final Throwable failure) {
+    requireNonNull(failure);
+    // Forget the sessions first: whatever fails below, the close no longer commits their writers.
+    final JsonResourceSession[] sessions = sessionsWithWriteTrx.toArray(new JsonResourceSession[0]);
+    sessionsWithWriteTrx.clear();
+    for (final JsonResourceSession session : sessions) {
+      try {
+        if (!session.isClosed()) {
+          session.getNodeTrx().ifPresent(writer -> WriterRelease.rollbackAndClose(writer, failure));
+        }
+      } catch (final RuntimeException releaseFailure) {
+        failure.addSuppressed(releaseFailure);
+      }
+    }
   }
 
   @Override

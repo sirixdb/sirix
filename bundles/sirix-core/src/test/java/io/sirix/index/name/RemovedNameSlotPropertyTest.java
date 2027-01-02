@@ -162,6 +162,29 @@ final class RemovedNameSlotPropertyTest {
     assertEquals(1, names.getCount(2112));
   }
 
+  /**
+   * A key has one stored entry, also when an import gives the key of a removed name to another name.
+   */
+  @Example
+  void anImportedNameReplacesTheUnusedEntryAtItsKey() {
+    final Records records = new Records();
+    final Names names = Names.getInstance(0);
+    names.importName(2112, "Aa", records.writer);
+    names.importName(2113, "BB", records.writer);
+    names.removeName(2112, records.writer);
+
+    names.importName(2112, "C#", records.writer);
+
+    assertEquals(4, records.stored.size(), "nothing is left of the removed name");
+    assertEquals("C#", names.getName(2112));
+    assertEquals(1, names.getCount(2112));
+    final Names loaded = Names.fromStorage(records.writer, 0, records.maximumKey() + 1);
+    assertTrue(loaded.contentEquals(names));
+    names.removeName(2113, records.writer);
+    names.removeName(2112, records.writer);
+    assertTrue(records.stored.isEmpty(), "no name is left");
+  }
+
   @Example
   void theLastOfAChainTakesTheUnusedEntriesInFrontOfItAlong() {
     final Records records = new Records();

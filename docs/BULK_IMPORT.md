@@ -46,6 +46,14 @@ new NdjsonAsArrayInputStream(inputStream, recordLimit)
 
 ### Scope
 
+A load is one mutation. A transaction with a node limit or a timer does not commit in the middle of it, in any
+`AfterCommitState`, and after a failed load only `rollback()` is left. The load is one revision; if the process ends
+before your commit, the resource shows the revision before the load. The files keep the size they had; the next load
+uses the space again. The memory of a load does not grow with its size in any
+`AfterCommitState` on `FILE_CHANNEL` and `MEMORY_MAPPED`: 5.7 GB of nodes load with a heap of 512 MiB
+([measurements](model-checking/cost/README.md#a-bulk-load-larger-than-the-heap)). To make parts of the input
+durable on the way, load each part with `insertSubtreeAs…`.
+
 Both loaders refuse, up front, configurations they do not faithfully reproduce: `hashType` other
 than `NONE`, stored DeweyIDs, a non-empty target document. Both store the descendant count of
 every container they build, on a resource that stores counts. The sequential assembler also refuses

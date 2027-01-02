@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -28,6 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class GroupStripeSpillTest {
 
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   private static final int PARTITIONS = 32;
   private static final int SHIFT = 64 - 5;
 
@@ -35,7 +39,7 @@ final class GroupStripeSpillTest {
    * One aggregate column, aux on: stripe = key + [count, firstSeen, present, sum, min, max] + aux.
    */
   private static NumericGroupAggTable table(final int hint, final int idWidth) {
-    return new NumericGroupAggTable(1, hint, true, 0L, idWidth);
+    return MEMORY.keep(new NumericGroupAggTable(1, hint, true, 0L, idWidth));
   }
 
   /**
@@ -113,7 +117,7 @@ final class GroupStripeSpillTest {
     final int threshold = GroupTableSpill.setFlushGroupsForTesting(64);
     try {
       final GroupTableSpill spill =
-          new GroupTableSpill(PARTITIONS, SHIFT, hint -> table(hint, 0), 0L, 0, PARTITIONS, budget);
+          MEMORY.keep(new GroupTableSpill(PARTITIONS, SHIFT, hint -> table(hint, 0), 0L, 0, PARTITIONS, budget));
       final List<NumericGroupAggTable> finals = new ArrayList<>();
       for (int w = 0; w < workers; w++) {
         NumericGroupAggTable local = spill.freshLocal();
@@ -206,7 +210,7 @@ final class GroupStripeSpillTest {
       // 64 groups spill 4,096 stripes over 32 partitions — 128 per partition, of which only 64 are
       // distinct. Without compaction the spill would count every stripe as resident state.
       final GroupTableSpill spill =
-          new GroupTableSpill(PARTITIONS, SHIFT, hint -> table(hint, 0), 0L, 0, PARTITIONS, 1_000L);
+          MEMORY.keep(new GroupTableSpill(PARTITIONS, SHIFT, hint -> table(hint, 0), 0L, 0, PARTITIONS, 1_000L));
       final long compactionsBefore = GroupTableSpill.compactionCount();
       for (int flushes = 0; flushes < 64; flushes++) {
         final NumericGroupAggTable local = spill.freshLocal();
@@ -241,7 +245,7 @@ final class GroupStripeSpillTest {
       // 50 groups, spilled 40 times = 2,000 stripes against a budget of 100. The distinct state
       // fits; a spill that judged its buffers would abort and split the scan for nothing.
       final GroupTableSpill fits =
-          new GroupTableSpill(PARTITIONS, SHIFT, hint -> table(hint, 0), 0L, 0, PARTITIONS, 100L);
+          MEMORY.keep(new GroupTableSpill(PARTITIONS, SHIFT, hint -> table(hint, 0), 0L, 0, PARTITIONS, 100L));
       for (int flush = 0; flush < 40; flush++) {
         final NumericGroupAggTable local = fits.freshLocal();
         for (long key = 1; key <= 50; key++) {
@@ -257,7 +261,7 @@ final class GroupStripeSpillTest {
 
       // And the budget still binds on DISTINCT groups: 300 of them over the same budget aborts.
       final GroupTableSpill over =
-          new GroupTableSpill(PARTITIONS, SHIFT, hint -> table(hint, 0), 0L, 0, PARTITIONS, 100L);
+          MEMORY.keep(new GroupTableSpill(PARTITIONS, SHIFT, hint -> table(hint, 0), 0L, 0, PARTITIONS, 100L));
       final NumericGroupAggTable local = over.freshLocal();
       for (long key = 1; key <= 300; key++) {
         fold(local, key, key, key);

@@ -1,5 +1,6 @@
 package io.sirix.page;
 
+import io.sirix.ClosingExtension;
 import io.sirix.node.Bytes;
 import io.sirix.node.HashCountEntryNode;
 import io.sirix.node.BytesOut;
@@ -19,6 +20,7 @@ import io.sirix.settings.Constants;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -51,6 +53,9 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class PageTest {
+
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
 
   /**
    * {@link Holder} instance.
@@ -90,8 +95,8 @@ public class PageTest {
       final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();
       pagePersister.serializePage(resourceConfig, data, handler, SerializationType.DATA);
       final var pageBytes = data.toByteArray();
-      final Page deserializedPage =
-          pagePersister.deserializePage(resourceConfig, Bytes.wrapForRead(data.toByteArray()), SerializationType.DATA);
+      final Page deserializedPage = OWNED.own(
+          pagePersister.deserializePage(resourceConfig, Bytes.wrapForRead(data.toByteArray()), SerializationType.DATA));
       final BytesOut<?> reserializedData = Bytes.elasticOffHeapByteBuffer();
       pagePersister.serializePage(resourceConfig, reserializedData, deserializedPage, SerializationType.DATA);
       final var deserializedPageBytes = reserializedData.toByteArray();
@@ -114,9 +119,9 @@ public class PageTest {
     // final RevisionRootPage revRootPage = new RevisionRootPage();
 
     // NodePage setup.
-    final KeyValueLeafPage nodePage = new KeyValueLeafPage(XmlTestHelper.random.nextInt(Integer.MAX_VALUE),
+    final KeyValueLeafPage nodePage = OWNED.own(new KeyValueLeafPage(XmlTestHelper.random.nextInt(Integer.MAX_VALUE),
         IndexType.DOCUMENT, storageEngineReader.getResourceSession().getResourceConfig(),
-        storageEngineReader.getRevisionNumber(), arena.allocate(SIXTYFOUR_KB), null);
+        storageEngineReader.getRevisionNumber(), arena.allocate(SIXTYFOUR_KB), null));
     for (int i = 0; i < Constants.NDP_NODE_COUNT - 1; i++) {
       final DataRecord record = XmlTestHelper.generateOne();
       nodePage.setRecord(record);

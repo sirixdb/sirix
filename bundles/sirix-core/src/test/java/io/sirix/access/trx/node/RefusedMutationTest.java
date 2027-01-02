@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
+import com.google.gson.stream.JsonReader;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Type;
@@ -34,6 +35,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.node.NodeKind;
@@ -405,8 +407,6 @@ final class RefusedMutationTest {
             (w, r) -> w.insertSubtreeAsLeftSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
         xml("stream right sibling of document", w -> {
         }, (w, r) -> w.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
-        xml("stream right sibling of root", XmlNodeTrx::moveToFirstChild,
-            (w, r) -> w.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
         xml("remove document", w -> {
         }, (w, r) -> w.remove()), xml("text as document child", w -> {
         }, (w, r) -> w.insertTextAsFirstChild("v")), xml("element child of attribute",
@@ -453,11 +453,6 @@ final class RefusedMutationTest {
           w.moveToFirstChild();
         }, (w, r) -> w.insertCommentAsFirstChild("value")), xml("replace document with stream", w -> {
         }, (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x/>"))),
-        xml("replace root with stream after a top-level PI", w -> {
-          w.moveToFirstChild();
-          w.insertPIAsLeftSibling("pre", "v");
-          w.moveToRightSibling();
-        }, (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x/>"))),
         xml("replace attribute with stream", RefusedMutationTest::xmlAttribute,
             (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x/>"))),
         xml("replace namespace with stream", RefusedMutationTest::xmlNamespace,
@@ -484,13 +479,6 @@ final class RefusedMutationTest {
           r.moveToFirstChild();
           w.replaceNode(r);
         }), xml("replace document with element", w -> {
-        }, (w, r) -> {
-          r.moveToFirstChild();
-          w.replaceNode(r);
-        }), xml("replace root with element after a top-level PI", w -> {
-          w.moveToFirstChild();
-          w.insertPIAsLeftSibling("pre", "v");
-          w.moveToRightSibling();
         }, (w, r) -> {
           r.moveToFirstChild();
           w.replaceNode(r);
@@ -562,6 +550,39 @@ final class RefusedMutationTest {
   }
 
   /** What is in place needs no move, so nothing about the load speaks against the call. */
+  /**
+   * A place the current node does not have is a wrong use of the call, for a subtree as for a single
+   * value.
+   */
+  @Test
+  @Verifies("TXN-921")
+  @Verifies("REST-229")
+  void aJsonSubtreeIsRefusedWhereItCannotStand() {
+    json("subtree", JsonNodeTrx::moveToFirstChild, (writer, _) -> {
+      final long array = writer.getNodeKey();
+      jsonScalar(writer);
+      refuseSubtree(writer::insertSubtreeAsFirstChild, "[3]", "{\"b\":3}");
+      writer.moveToDocumentRoot();
+      jsonMember(writer);
+      refuseSubtree(writer::insertSubtreeAsFirstChild, "[3]", "{\"b\":3}");
+      refuseSubtree(writer::insertSubtreeAsLeftSibling, "[3]", "{\"b\":3}");
+      refuseSubtree(writer::insertSubtreeAsRightSibling, "[3]", "{\"b\":3}");
+      writer.moveToDocumentRoot();
+      jsonObject(writer);
+      refuseSubtree(writer::insertSubtreeAsFirstChild, "[3]");
+      writer.moveTo(array);
+      refuseSubtree(writer::insertSubtreeAsLeftSibling, "[3]", "{\"b\":3}");
+      refuseSubtree(writer::insertSubtreeAsRightSibling, "[3]", "{\"b\":3}");
+      throw new SirixUsageException("All refused.");
+    }).run().accept(directory.resolve("database"));
+  }
+
+  private static void refuseSubtree(final Consumer<JsonReader> call, final String... contents) {
+    for (final String content : contents) {
+      assertThrows(SirixUsageException.class, () -> call.accept(JsonShredder.createStringReader(content)), content);
+    }
+  }
+
   @Test
   @Verifies("JAPI-312")
   void aMoveToTheSamePlaceIsAcceptedDuringAnAppendOnlyLoad() {

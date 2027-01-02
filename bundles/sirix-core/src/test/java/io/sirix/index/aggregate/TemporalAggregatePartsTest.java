@@ -137,6 +137,53 @@ final class TemporalAggregatePartsTest {
     assertEquals(11, reused.max(0));
   }
 
+  /**
+   * A reader keeps the value lists of a read as scratch. Every read answers from its own lists only:
+   * neither those of an earlier read with other values, nor those of the changes beside a read that
+   * asked for no extrema, nor those of a read that failed reach a later answer.
+   */
+  @Test
+  void aReadDoesNotSeeTheValueListsOfTheReadBefore() {
+    final TemporalAggregateParts index = new TemporalAggregateParts(SPEC, 8);
+    final Store store = new Store();
+    final TemporalAggregateParts.Builder builder = index.builder();
+    builder.add(10, 20, new long[] {7}, 1, 1);
+    builder.add(30, 40, new long[] {3}, 1, 1);
+    store.parts.put(1L, builder.encode(true));
+    final long[] ids = {1};
+    final TemporalAggregateParts.PointReader reader = index.reader(store);
+
+    assertEquals(3, reader.point(ids, 35).min(0));
+    final AggregateSummary after = reader.point(ids, 15);
+    assertEquals(7, after.min(0), "the 3 of the read before is not a value at 15");
+    assertEquals(7, after.max(0));
+    assertEquals(3, reader.point(ids, 35).max(0), "the 7 of the read before is not a value at 35");
+
+    // The changes beside a read give their lists also where no extrema are asked.
+    final TemporalAggregateParts.SummaryBuilder changes = index.summaryBuilder();
+    changes.add(10, 20, new long[] {7}, 1, -1);
+    changes.add(10, 20, new long[] {11}, 1, 1);
+    final TemporalAggregateParts.Delta tail = changes.snapshot();
+    final long all = TemporalAggregateParts.ALL_LANES;
+    assertEquals(11, reader.point(ids, 15, tail, all, all, 0).sumLongExact(0));
+    final AggregateSummary plain = reader.point(ids, 15);
+    assertEquals(7, plain.min(0), "the changes of the read before are not part of this one");
+    assertEquals(7, plain.max(0));
+
+    // A read that fails after it has taken lists: with extrema and no changes, ...
+    assertThrows(NullPointerException.class, () -> reader.point(new long[] {1, 2}, 35));
+    assertEquals(7, reader.point(ids, 15).min(0), "the 3 of the failed read is not a value at 15");
+    // ... and without extrema beside changes that take a value away where there is none.
+    final TemporalAggregateParts.SummaryBuilder tooMany = index.summaryBuilder();
+    tooMany.add(10, 20, new long[] {7}, 1, -1);
+    final TemporalAggregateParts.Delta negative = tooMany.snapshot();
+    assertThrows(IllegalStateException.class, () -> reader.point(new long[0], 15, negative, all, all, 0));
+    final AggregateSummary last = reader.point(ids, 15);
+    assertEquals(1, last.count());
+    assertEquals(7, last.min(0));
+    assertEquals(7, last.max(0));
+  }
+
   @Test
   void signedPartsAndCheckpointsMatchHistoricalScanOracle() {
     final TemporalAggregateParts index = new TemporalAggregateParts(SPEC, 8);

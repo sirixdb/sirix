@@ -121,10 +121,10 @@ public final class ValidTimeIntervalIndex {
     if (definition == null) {
       return null;
     }
-    final var reader = document.getTrx().getStorageEngineReader();
+    final var reader = document.getTrxUnpositioned().getStorageEngineReader();
     final JsonIndexController controller =
         (JsonIndexController) document.getResourceSession()
-                                      .getRtxIndexController(document.getTrx().getRevisionNumber());
+                                      .getRtxIndexController(document.getTrxUnpositioned().getRevisionNumber());
     if (!controller.isExactValidTimeArray(reader, definition, document.getNodeKey(), array.len())) {
       return null;
     }
@@ -152,9 +152,9 @@ public final class ValidTimeIntervalIndex {
     if (definition == null) {
       return null;
     }
-    final var reader = document.getTrx().getStorageEngineReader();
+    final var reader = document.getTrxUnpositioned().getStorageEngineReader();
     final JsonIndexController controller =
-        document.getResourceSession().getRtxIndexController(document.getTrx().getRevisionNumber());
+        document.getResourceSession().getRtxIndexController(document.getTrxUnpositioned().getRevisionNumber());
     if (!controller.isExactValidTimeArray(reader, definition, document.getNodeKey(), array.len())) {
       return null;
     }
@@ -195,7 +195,7 @@ public final class ValidTimeIntervalIndex {
   private static Sequence exactRangeSequence(final JsonDBItem document, final ValidTimeConfig config,
       final boolean strictStart, final boolean strictEnd, final IndexDef definition, final StorageEngineReader reader,
       final JsonIndexController controller, final IntervalDomain domain, final Instant lo, final Instant hi) {
-    final int revision = document.getTrx().getRevisionNumber();
+    final int revision = document.getTrxUnpositioned().getRevisionNumber();
     final long arrayKey = document.getNodeKey();
     final long lowerPoint = domain.point(lo);
     final long upperPoint = domain.point(hi);
@@ -221,7 +221,7 @@ public final class ValidTimeIntervalIndex {
 
   private static long[] collectRangeKeys(final JsonDBItem document, final RelationalIntervalTree tree,
       final long lowerPoint, final long upperPoint, final boolean strictStart, final boolean strictEnd) {
-    final long maximum = document.getTrx().getMaxNodeKey();
+    final long maximum = document.getTrxUnpositioned().getMaxNodeKey();
     if (maximum >= 0 && maximum <= ValidTimeRangeKeys.MAXIMUM_KEY
         && maximum <= Math.max(65536L, ((Array) document).len() * 32L)) {
       // At most 2 MiB, and only a compact resource domain. Sparse/large resources retain the
@@ -280,8 +280,8 @@ public final class ValidTimeIntervalIndex {
             : null;
     if (exactCohort != null) {
       final JsonIndexController controller =
-          document.getResourceSession().getRtxIndexController(document.getTrx().getRevisionNumber());
-      final var reader = document.getTrx().getStorageEngineReader();
+          document.getResourceSession().getRtxIndexController(document.getTrxUnpositioned().getRevisionNumber());
+      final var reader = document.getTrxUnpositioned().getStorageEngineReader();
       // A known exact cohort needs no closed stab for endpoint verification. Membership still
       // excludes matching intervals in nested/sibling arrays; the proof never loads on an empty stab.
       if (controller.isKnownExactValidTimeArray(reader, exactCohort, document.getNodeKey(), ((Array) document).len())) {
@@ -293,9 +293,9 @@ public final class ValidTimeIntervalIndex {
       final long[] keys = ((ValidTimeKeySequence) sequence).matchingKeys();
       if (keys.length != 0 && exactCohort != null) {
         final JsonIndexController controller =
-            document.getResourceSession().getRtxIndexController(document.getTrx().getRevisionNumber());
-        controller.isExactValidTimeArray(document.getTrx().getStorageEngineReader(), exactCohort, document.getNodeKey(),
-            ((Array) document).len());
+            document.getResourceSession().getRtxIndexController(document.getTrxUnpositioned().getRevisionNumber());
+        controller.isExactValidTimeArray(document.getTrxUnpositioned().getStorageEngineReader(), exactCohort,
+            document.getNodeKey(), ((Array) document).len());
       }
       return keys;
     }
@@ -312,7 +312,7 @@ public final class ValidTimeIntervalIndex {
   }
 
   static boolean isMutable(final JsonDBItem document) {
-    final var reader = document.getTrx().getStorageEngineReader();
+    final var reader = document.getTrxUnpositioned().getStorageEngineReader();
     return reader instanceof StorageEngineWriter || reader.hasTrxIntentLog();
   }
 
@@ -325,7 +325,7 @@ public final class ValidTimeIntervalIndex {
   static Evidence candidates(final JsonDBItem document, final Instant instant, final boolean strictStart,
       final boolean strictEnd, final int indexId) {
     final IntervalDomain domain = new IntervalDomain();
-    final var reader = document.getTrx().getStorageEngineReader();
+    final var reader = document.getTrxUnpositioned().getStorageEngineReader();
     final var tree = ValidTimeIntervalIndexFactory.createReaderTree(reader, indexId, domain);
     final ChunkCandidates candidates = new ChunkCandidates(document, indexId, true);
     final long point = domain.point(instant);
@@ -343,7 +343,7 @@ public final class ValidTimeIntervalIndex {
    */
   static long[] exactCohortMembers(final JsonDBItem document, final Instant instant, final int indexId) {
     final IntervalDomain domain = new IntervalDomain();
-    final var reader = document.getTrx().getStorageEngineReader();
+    final var reader = document.getTrxUnpositioned().getStorageEngineReader();
     final var tree = ValidTimeIntervalIndexFactory.createReaderTree(reader, indexId, domain);
     final ChunkCandidates candidates = new ChunkCandidates(document, indexId, false);
     tree.stabHalfOpenChunks(domain.point(instant), candidates);
@@ -352,7 +352,7 @@ public final class ValidTimeIntervalIndex {
 
   /** Keep the sorted keys the index registered as members of this document's array, in place. */
   private static long[] members(final JsonDBItem document, final int indexId, final long[] sorted) {
-    final var reader = document.getTrx().getStorageEngineReader();
+    final var reader = document.getTrxUnpositioned().getStorageEngineReader();
     final HotOrderedStore members = document instanceof Array
         ? ValidTimeIntervalIndexFactory.createMembershipStore(reader, indexId)
         : null;
@@ -467,7 +467,7 @@ public final class ValidTimeIntervalIndex {
 
     /** With {@code verify} false every candidate is taken as exact and no verification mask is read. */
     private ChunkCandidates(final JsonDBItem document, final int indexId, final boolean verify) {
-      final var reader = document.getTrx().getStorageEngineReader();
+      final var reader = document.getTrxUnpositioned().getStorageEngineReader();
       final long documentKey = document.getNodeKey();
       if (document instanceof Array) {
         final HotOrderedStore members = ValidTimeIntervalIndexFactory.createMembershipStore(reader, indexId);
@@ -1024,7 +1024,7 @@ public final class ValidTimeIntervalIndex {
   }
 
   private static @Nullable IndexDef findValidTimeIndex(final JsonDBItem document) {
-    final var trx = document.getTrx();
+    final var trx = document.getTrxUnpositioned();
     final JsonIndexController controller = trx.getResourceSession().getRtxIndexController(trx.getRevisionNumber());
     if (controller != null) {
       for (final IndexDef indexDef : controller.getIndexes().getIndexDefs()) {

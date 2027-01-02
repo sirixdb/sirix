@@ -4,12 +4,14 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.cache.BufferManagerImpl;
 import io.sirix.cache.PageContainer;
+import io.sirix.cache.PoolReliefRestored;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.util.ArrayList;
@@ -25,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 @Isolated
 @Verifies("TXN-314")
+@ExtendWith(PoolReliefRestored.class)
 final class HeldRecordPagesAllocationBudgetTest {
 
   /** More pages than a flush may hold, so that both outcomes are measured. */

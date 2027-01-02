@@ -245,8 +245,10 @@ repairs are part of this branch.
   ([postmortem](postmortems/projection-ci-coverage.md)). For the change of the value page: 224 mutants on the
   changed lines, 222 detected, 2 [reviewed as equivalent](../.github/mutation-dispositions.toml), none failing.
 
-An XML resource writes a name page in every commit, because each write transaction counts the name of the
-type `xs:untyped`. The saving of a values-only commit is therefore one of JSON. That was so before.
+An XML resource wrote a name page in every commit, because each write transaction counted the name of the
+type `xs:untyped`. It enters the name once now, when the resource is created
+([FMT-505](../spec/FMT-disk-format.md#fmt-505--the-type-name-of-an-xml-resource)), so a commit that changes
+values only writes no name page in either model.
 
 ## Still to be measured
 

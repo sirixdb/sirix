@@ -6,6 +6,8 @@ import io.sirix.index.IndexType;
 import org.jspecify.annotations.Nullable;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.hot.page.HOTLeafPage.ParkedSlots;
+import io.sirix.io.Writer;
 import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.interfaces.Page;
@@ -22,6 +24,7 @@ import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 
 import java.util.AbstractList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -514,6 +517,24 @@ public final class TransactionIntentLog implements AutoCloseable {
    */
   private final Reference2IntMap<Page> pinnedSlotByPage = new Reference2IntOpenHashMap<>();
 
+  /** Takes the slots of changed index leaves out of memory (TXN-710), {@code null} if none does. */
+  private @Nullable Writer leafStore;
+
+  /** Per pinned slot: what its leaf left when it was written out, null if it never was. */
+  private @Nullable ParkedSlots[] parkedLeaves = NO_PARKED_LEAVES;
+  private static final @Nullable ParkedSlots[] NO_PARKED_LEAVES = new ParkedSlots[0];
+
+  /**
+   * The pinned slots whose leaf is out of memory now. Made with the first of them, as each commit
+   * makes a log.
+   */
+  private BitSet parkedSlots = NO_PARKED_SLOTS;
+  private static final BitSet NO_PARKED_SLOTS = new BitSet(0);
+  private int parkedCount;
+
+  /** Leaves the last {@link #parkHOTLeaves()} had to leave in memory. */
+  private int unparkableCount;
+
   {
     pinnedSlotByPage.defaultReturnValue(-1);
   }
@@ -754,7 +775,7 @@ public final class TransactionIntentLog implements AutoCloseable {
           // Terminal identity is a pinned slot — rebind so this copy never walks the chain again.
           ref.setLogKey(logKey);
           ref.setActiveTilGeneration(PINNED_GENERATION);
-          return resolvableContainer(pinnedEntries[logKey]);
+          return resolvableContainer(residentPinnedContainer(logKey));
         }
         if (generation == currentGeneration && logKey < size) {
           // Rebind the stale copy to its terminal identity so later lookups take the fast path.
@@ -1219,7 +1240,8 @@ public final class TransactionIntentLog implements AutoCloseable {
     }
     final PageContainer entry;
     if (generation == PINNED_GENERATION) {
-      entry = isLivePinnedSlot(logKey)
+      // A parked leaf is closed as well, but it comes back.
+      entry = isLivePinnedSlot(logKey) && !isParked(logKey)
           ? pinnedEntries[logKey]
           : null;
     } else if (generation == currentGeneration && logKey < size) {
@@ -1389,7 +1411,7 @@ public final class TransactionIntentLog implements AutoCloseable {
     }
     if (generation == PINNED_GENERATION) {
       return isLivePinnedSlot(logKey)
-          ? resolvableContainer(pinnedEntries[logKey])
+          ? resolvableContainer(residentPinnedContainer(logKey))
           : null;
     }
     if (generation == currentGeneration && logKey < size) {
@@ -1778,6 +1800,10 @@ public final class TransactionIntentLog implements AutoCloseable {
     }
     final PageContainer oldContainer = pinnedEntries[slot];
     if (oldContainer != value) {
+      if (isParked(slot)) {
+        parkedSlots.clear(slot);
+        parkedCount--;
+      }
       // Make all allocation in the exact owner index pre-publication. It also records reuse by the
       // incoming container while the old one is inspected, so a shared frame cannot be retired.
       noteHOTLeafOwners(value);
@@ -1862,6 +1888,93 @@ public final class TransactionIntentLog implements AutoCloseable {
     final int position = livePinnedPositionBySlot[slot];
     return position >= 0 && position < pinnedLiveCount && livePinnedSlots[position] == slot
         && pinnedEntries[slot] != null && pinnedRefs[slot] != null;
+  }
+
+  /** The writer whose spill file takes changed index leaves; {@code null} keeps them in memory. */
+  public void setLeafStore(final @Nullable Writer store) {
+    leafStore = store;
+  }
+
+  /**
+   * Index leaves in memory that {@link #parkHOTLeaves()} may be able to write out: every one the
+   * current and the pinned entries hold, the stored one under a changed one included, without those
+   * the last call had to leave.
+   */
+  public int parkableHOTLeafCount() {
+    return leafStore == null
+        ? 0
+        : hotLeafOwnerCounts.size() - parkedCount - unparkableCount;
+  }
+
+  /** Index leaves whose slots are in the spill file now. */
+  public int parkedHOTLeafCount() {
+    return parkedCount;
+  }
+
+  /**
+   * Write the slots of every changed index leaf out and give their memory back (TXN-710). An entry
+   * keeps its identity: {@link #get} reads the leaf back when somebody asks for it. The caller owns
+   * the append permit, runs no operation on an index, and ends the epoch right after this or has just
+   * done it: a leaf leaves the current entries, and a commit does not expect a gap there.
+   */
+  public void parkHOTLeaves() {
+    final Writer store = leafStore;
+    if (store == null || !PINNING_ENABLED) {
+      return;
+    }
+    pinUnflushableEntries();
+    if (parkedLeaves.length != pinnedEntries.length) {
+      parkedLeaves = Arrays.copyOf(parkedLeaves, pinnedEntries.length);
+    }
+    for (int position = 0; position < pinnedLiveCount; position++) {
+      final int slot = livePinnedSlots[position];
+      final PageContainer container = pinnedEntries[slot];
+      if (!(container.getModified() instanceof final HOTLeafPage leaf) || isHOTLeafInOtherEntry(leaf)
+          || !leaf.canBeParked()) {
+        continue;
+      }
+      if (container.getComplete() != leaf) {
+        // The stored leaf under it is not read again: the changed one has all of its entries.
+        replacePinnedContainer(slot, pinnedRefs[slot], PageContainer.getInstance(leaf, leaf));
+      }
+      ParkedSlots parked = parkedLeaves[slot];
+      if (parked == null) {
+        parked = new ParkedSlots();
+        parkedLeaves[slot] = parked;
+      }
+      leaf.park(store, parked);
+      if (parkedSlots == NO_PARKED_SLOTS) {
+        parkedSlots = new BitSet();
+      }
+      parkedSlots.set(slot);
+      parkedCount++;
+    }
+    unparkableCount = hotLeafOwnerCounts.size() - parkedCount;
+  }
+
+  private boolean isParked(final int slot) {
+    return parkedCount != 0 && parkedSlots.get(slot);
+  }
+
+  /** Whether {@code ref} names an index leaf that is out of memory; asking does not bring it back. */
+  public boolean isParkedHOTLeaf(final PageReference ref) {
+    if (parkedCount == 0) {
+      return false;
+    }
+    ref.refreshTransactionLogReference();
+    final int logKey = ref.getLogKey();
+    return logKey >= 0 && ref.getActiveTilGeneration() == PINNED_GENERATION && parkedSlots.get(logKey);
+  }
+
+  /** The container of a live pinned slot, with its leaf in memory. */
+  private PageContainer residentPinnedContainer(final int slot) {
+    if (isParked(slot)) {
+      final HOTLeafPage parked = (HOTLeafPage) pinnedEntries[slot].getModified();
+      final HOTLeafPage leaf =
+          parked.restoreParked(Objects.requireNonNull(leafStore), Objects.requireNonNull(parkedLeaves[slot]));
+      replacePinnedContainer(slot, pinnedRefs[slot], PageContainer.getInstance(leaf, leaf));
+    }
+    return pinnedEntries[slot];
   }
 
   /** Number of live pinned entries, for diagnostics and tests. */
@@ -2534,6 +2647,10 @@ public final class TransactionIntentLog implements AutoCloseable {
     pinnedLiveCount = 0;
     pinnedSpillScanCursor = 0;
     pinnedSlotByPage.clear();
+    parkedLeaves = NO_PARKED_LEAVES;
+    parkedSlots = NO_PARKED_SLOTS;
+    parkedCount = 0;
+    unparkableCount = 0;
     if (allSurvivingHandlesDurable && !pinnedSlotReusePermanentlyDisabled) {
       // Every tombstoned slot was retired only by publishPinnedSpillCandidate, which first completed
       // its handle. Together with the live pre-pass above this covers the whole [0, highWater) epoch.
@@ -2818,7 +2935,7 @@ public final class TransactionIntentLog implements AutoCloseable {
       final PageContainer container;
       if (ref.getActiveTilGeneration() == PINNED_GENERATION) {
         container = isLivePinnedSlot(logKey)
-            ? pinnedEntries[logKey]
+            ? residentPinnedContainer(logKey)
             : null;
       } else {
         container = ref.getActiveTilGeneration() == currentGeneration && logKey < size

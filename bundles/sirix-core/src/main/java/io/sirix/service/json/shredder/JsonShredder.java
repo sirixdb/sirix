@@ -5,6 +5,7 @@ import com.google.gson.stream.JsonToken;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
 import io.sirix.access.trx.node.json.objectvalue.NullValue;
@@ -18,15 +19,18 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.ShredderTarget;
 import io.sirix.service.json.JsonNumber;
+import io.sirix.service.json.JsonText;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
 import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongStack;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
 import javax.xml.stream.XMLStreamReader;
@@ -160,7 +164,27 @@ public final class JsonShredder implements Callable<Long> {
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    insertNewContent();
+    // One change, however many records follow; a close that waits goes first between two (TXN-506).
+    final InternalNodeTrx<?> writer = wtx instanceof final InternalNodeTrx<?> internal
+        ? internal
+        : null;
+    if (writer != null) {
+      if (reader instanceof final WaitingJsonReader waiting) {
+        waiting.loadInto(writer);
+      }
+      writer.beginChange();
+    }
+    final long mutationSequence = wtx.getMutationSequence();
+    try {
+      insertNewContent(writer);
+    } catch (final RuntimeException | Error failure) {
+      FailedLoad.forbidCommit(wtx, mutationSequence, failure);
+      throw failure;
+    } finally {
+      if (writer != null) {
+        writer.endChange();
+      }
+    }
     commit.commit(wtx);
     return revision;
   }
@@ -170,15 +194,21 @@ public final class JsonShredder implements Callable<Long> {
    *
    * @throws SirixException if something went wrong while inserting
    */
-  private void insertNewContent() {
+  private void insertNewContent(final @Nullable InternalNodeTrx<?> writer) {
     try {
       level = 0;
       boolean endReached = false;
       long insertedRootNodeKey = -1;
+      JsonText.strict(reader);
+      // A caller may have read into a larger document, of which this is one value.
+      final boolean isDocument = "$".equals(reader.getPath());
 
       // Iterate over all nodes.
       while (reader.peek() != JsonToken.END_DOCUMENT && !endReached) {
         final var nextToken = reader.peek();
+        if (writer != null) {
+          writer.letWaitingGoFirst();
+        }
 
         switch (nextToken) {
           case BEGIN_OBJECT -> insertedRootNodeKey = processBeginObject(insertedRootNodeKey);
@@ -186,16 +216,32 @@ public final class JsonShredder implements Callable<Long> {
           case END_OBJECT -> endReached = processEndObject();
           case BEGIN_ARRAY -> insertedRootNodeKey = processBeginArray(insertedRootNodeKey);
           case END_ARRAY -> endReached = processEndArray();
-          case STRING -> insertedRootNodeKey = processString(insertedRootNodeKey);
-          case BOOLEAN -> insertedRootNodeKey = processBoolean(insertedRootNodeKey);
-          case NULL -> insertedRootNodeKey = processNull(insertedRootNodeKey);
-          case NUMBER -> insertedRootNodeKey = processNumber(insertedRootNodeKey);
+          case STRING -> {
+            insertedRootNodeKey = processString(insertedRootNodeKey);
+            endReached = level == 0;
+          }
+          case BOOLEAN -> {
+            insertedRootNodeKey = processBoolean(insertedRootNodeKey);
+            endReached = level == 0;
+          }
+          case NULL -> {
+            insertedRootNodeKey = processNull(insertedRootNodeKey);
+            endReached = level == 0;
+          }
+          case NUMBER -> {
+            insertedRootNodeKey = processNumber(insertedRootNodeKey);
+            endReached = level == 0;
+          }
           default -> {
           }
           // Node kind not known.
         }
       }
 
+      // The reader itself refuses a second value, which would be lost without a word (TXN-922).
+      if (isDocument && reader.peek() != JsonToken.END_DOCUMENT) {
+        throw new SirixIOException("Text behind the document: " + reader);
+      }
       wtx.moveTo(insertedRootNodeKey);
     } catch (final IOException e) {
       throw new SirixIOException(e);
@@ -596,6 +642,11 @@ public final class JsonShredder implements Callable<Long> {
         throw new AssertionError();// Should not happen
     }
 
+    if (insert == InsertPosition.AS_LEFT_SIBLING || insert == InsertPosition.AS_RIGHT_SIBLING) {
+      // Only the first member stands beside the node of the call, the others follow it (TXN-923).
+      insert = InsertPosition.AS_FIRST_CHILD;
+    }
+
     final NodeKind cursorKind = wtx.getKind();
 
     // P2: object/array-valued fields emit a single fused OBJECT_NAMED_OBJECT/ARRAY record. The
@@ -615,19 +666,9 @@ public final class JsonShredder implements Callable<Long> {
       return;
     }
 
+    // The cursor stays on the member, which is the left neighbour of the next one.
     parents.popLong();
-    parents.push(wtx.getParentKey());
-    parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
-
-    if (cursorKind == NodeKind.OBJECT || cursorKind == NodeKind.ARRAY) {
-      parents.popLong();
-      parents.push(key);
-      parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
-    } else {
-      final boolean isNextTokenParentToken = reader.peek() == JsonToken.NAME || reader.peek() == JsonToken.END_OBJECT;
-
-      adaptTrxPosAndStack(isNextTokenParentToken, key);
-    }
+    parents.push(key);
   }
 
   /**
@@ -749,7 +790,7 @@ public final class JsonShredder implements Callable<Long> {
 
     try {
       final var fileReader = Utf8.reader(new FileInputStream(path.toFile()));
-      return new JsonReader(fileReader);
+      return JsonText.strict(new JsonReader(fileReader));
     } catch (final FileNotFoundException e) {
       throw new UncheckedIOException(e);
     }
@@ -765,6 +806,6 @@ public final class JsonShredder implements Callable<Long> {
     requireNonNull(json);
 
     final var stringReader = new StringReader(json);
-    return new JsonReader(stringReader);
+    return JsonText.strict(new JsonReader(stringReader));
   }
 }

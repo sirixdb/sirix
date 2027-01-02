@@ -82,14 +82,15 @@ final class HOTLeafLimitConsolidationTest {
   }
 
   private static Stream<Arguments> cases() {
+    // The limit of an aggregate leaf is five slots of 2,048 bytes with 16 bytes for key and lengths.
     return Arrays.stream(VersioningType.values())
-                 .flatMap(strategy -> Stream.of(Arguments.of(strategy, Layout.AGGREGATE, 2, false),
-                     Arguments.of(strategy, Layout.AGGREGATE, 1, true),
-                     Arguments.of(strategy, Layout.AGGREGATE_LONG_KEYS, 1, false),
-                     Arguments.of(strategy, Layout.ONE_SLAB, 9, false),
-                     Arguments.of(strategy, Layout.ONE_SLAB, 5, true),
-                     Arguments.of(strategy, Layout.SEVERAL_SLABS, 5, false),
-                     Arguments.of(strategy, Layout.SEVERAL_SLABS, 3, true)));
+                 .flatMap(strategy -> Stream.of(Arguments.of(strategy, Layout.AGGREGATE, 3, 3, false),
+                     Arguments.of(strategy, Layout.AGGREGATE, 3, 2, true),
+                     Arguments.of(strategy, Layout.AGGREGATE_LONG_KEYS, 3, 2, false),
+                     Arguments.of(strategy, Layout.ONE_SLAB, 9, 9, false),
+                     Arguments.of(strategy, Layout.ONE_SLAB, 5, 5, true),
+                     Arguments.of(strategy, Layout.SEVERAL_SLABS, 5, 5, false),
+                     Arguments.of(strategy, Layout.SEVERAL_SLABS, 3, 3, true)));
   }
 
   @ParameterizedTest
@@ -97,7 +98,7 @@ final class HOTLeafLimitConsolidationTest {
   @Verifies("FMT-237")
   @Verifies("FMT-604")
   void consolidationRespectsLeafBytesAcrossPublications(final VersioningType strategy, final Layout layout,
-      final int entriesPerPairMember, final boolean mergeable) {
+      final int entriesOfFirst, final int entriesOfSecond, final boolean mergeable) {
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(directory.resolve("database"))));
     AbstractHOTIndexWriter.setConsolidationIntervalForTesting(1);
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("database"))) {
@@ -109,7 +110,8 @@ final class HOTLeafLimitConsolidationTest {
         final Map<byte[], byte[]> model = new TreeMap<>(Arrays::compareUnsigned);
         try (JsonNodeTrx trx = session.beginNodeTrx()) {
           final StorageEngineWriter engine = trx.getStorageEngineWriter();
-          withWriter(engine, layout, writer -> install(engine, writer, layout, entriesPerPairMember, model));
+          withWriter(engine, layout,
+              writer -> install(engine, writer, layout, new int[] {entriesOfFirst, entriesOfSecond, 1}, model));
           trx.commit();
         }
         final int expectedChildren = mergeable
@@ -156,7 +158,7 @@ final class HOTLeafLimitConsolidationTest {
   }
 
   private static void install(final StorageEngineWriter engine, final AbstractHOTIndexWriter<?> writer,
-      final Layout layout, final int entriesPerPairMember, final Map<byte[], byte[]> model) {
+      final Layout layout, final int[] entries, final Map<byte[], byte[]> model) {
     final IndexType kind = layout.kind.indexType;
     final LongSupplier allocator;
     if (kind == IndexType.TEMPORAL_AGGREGATE) {
@@ -170,10 +172,7 @@ final class HOTLeafLimitConsolidationTest {
     final int[] groups = {0, 0x20, 0x80};
     for (int child = 0; child < children.length; child++) {
       final HOTLeafPage leaf = new HOTLeafPage(allocator.getAsLong(), engine.getRevisionNumber(), kind);
-      final int count = child == 2
-          ? 1
-          : entriesPerPairMember;
-      for (int entry = 0; entry < count; entry++) {
+      for (int entry = 0; entry < entries[child]; entry++) {
         final byte[] key = layout.key(groups[child], entry);
         final byte[] value = HOTRawTrie.value(child == 2
             ? 1

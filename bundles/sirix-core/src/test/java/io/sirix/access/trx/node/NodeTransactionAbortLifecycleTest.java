@@ -831,7 +831,7 @@ final class NodeTransactionAbortLifecycleTest {
       setValue(transaction, 1);
       transaction.commit();
       final TransactionExecutionLock execution =
-          (TransactionExecutionLock) field(AbstractNodeTrxImpl.class, "executionLock").get(transaction);
+          (TransactionExecutionLock) field(AbstractNodeTrxImpl.class, "lock").get(transaction);
       final AtomicInteger called = new AtomicInteger();
       final CompletableFuture<Void> observed = new CompletableFuture<>();
       final IntConsumer listener = revision -> {

@@ -3,7 +3,6 @@
  */
 package io.sirix.index.hot;
 
-import it.unimi.dsi.fastutil.ints.IntArrays;
 import it.unimi.dsi.fastutil.ints.IntComparator;
 
 import java.util.ArrayList;
@@ -45,7 +44,7 @@ import static java.util.Objects.requireNonNull;
  * <h2>Allocation</h2>
  * <p>
  * {@link #reserveKeySpace}/{@link #commitKey} allocate nothing per entry — only a fresh block every
- * {@value #BLOCK_BYTES} bytes and an amortized index-array growth. {@link #flush()} then allocates
+ * {@value #BLOCK_BYTES} bytes and an amortized index-array growth. {@link #flush} then allocates
  * exactly what {@link HOTBulkBuilder}'s input contract requires: one key array, one payload array
  * and one {@link HOTBulkBuilder.Entry} per <em>distinct</em> chunk slot, in an exactly pre-sized
  * list. The per-slot node-key run is gathered into a reusable buffer and serialized straight from
@@ -54,7 +53,7 @@ import static java.util.Objects.requireNonNull;
  *
  * <h2>Memory</h2>
  * <p>
- * A bulk load is not streaming: the whole entry set is resident until {@link #flush()} hands it to
+ * A bulk load is not streaming: the whole entry set is resident until {@link #flush} hands it to
  * the builder, which is the price of a single-pass canonical construction. That comes to roughly
  * {@code n × (key bytes + 20)}. The buffers are dropped as soon as the tree is spliced.
  * </p>
@@ -86,7 +85,7 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
   /** Initial entry capacity — grown by doubling. */
   private static final int INITIAL_ENTRIES = 1024;
 
-  /** The index whose root this loader replaces on {@link #flush()}. */
+  /** The index whose root this loader replaces on {@link #flush}. */
   private final AbstractHOTIndexWriter<?> writer;
 
   /**
@@ -122,7 +121,7 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
   /** Bytes {@link #reserveKeySpace} last promised the caller, and {@link #commitKey} holds it to. */
   private int reservedKeyBytes;
 
-  /** Set once {@link #flush()} has run, so a second flush cannot re-splice the tree. */
+  /** Set once {@link #flush} has run, so a second flush cannot re-splice the tree. */
   private boolean flushed;
 
   AbstractHOTBulkIndexLoader(final AbstractHOTIndexWriter<?> writer) {
@@ -211,6 +210,12 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
     return count;
   }
 
+  /** {@link #flush(Runnable)} for an index that stays in memory until the commit. */
+  public final void flush() {
+    flush(() -> {
+    });
+  }
+
   /**
    * Build the trie from everything accumulated and splice it in as the index's root.
    *
@@ -218,8 +223,12 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
    * A no-op when nothing was accumulated — the empty tree the index was initialized with stays in
    * place. After this call the loader is spent.
    * </p>
+   *
+   * @param flushIfDue asked after each complete node, whose leaves the intent log then has: it may
+   *        write them out (TXN-711)
    */
-  public final void flush() {
+  public final void flush(final Runnable flushIfDue) {
+    requireNonNull(flushIfDue, "flushIfDue");
     if (flushed) {
       throw new IllegalStateException("Bulk loader already flushed");
     }
@@ -236,15 +245,14 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
     // Composite key first, node key second. Grouping below relies on equal keys being adjacent and
     // on each group's node keys being ascending, which is also what the packed payload wants. The
     // node-key tiebreak makes this a total order, so the permutation is deterministic even though
-    // quicksort is not stable. The comparator only reads, so sorting in parallel is safe; fastutil
-    // runs small inputs sequentially anyway.
+    // quicksort is not stable. The comparator only reads, so sorting in parallel is safe.
     final IntComparator byKeyThenNodeKey = (a, b) -> {
       final int cmp = compareKeys(a, b);
       return cmp != 0
           ? cmp
           : Long.compare(nodeKeys[a], nodeKeys[b]);
     };
-    IntArrays.parallelQuickSort(order, byKeyThenNodeKey);
+    BoundedParallelSort.sort(order, byKeyThenNodeKey);
 
     // One counting pass so the entry list and the scratch are allocated at their exact size rather than doubled into
     // place — at index scale those copies move hundreds of megabytes of references.
@@ -273,7 +281,7 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
       groupStart = groupEnd;
     }
 
-    writer.spliceBulkBuiltRoot(entries);
+    writer.spliceBulkBuiltRoot(entries, flushIfDue);
     releaseBuffers();
   }
 

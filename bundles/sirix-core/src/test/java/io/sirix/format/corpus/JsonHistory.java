@@ -8,6 +8,7 @@ import com.google.gson.JsonPrimitive;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.access.trx.node.json.JsonIndexController;
@@ -164,6 +165,19 @@ final class JsonHistory extends CorpusHistory<JsonNodeReadOnlyTrx, JsonNodeTrx, 
       records.add(previous.get(i));
     }
     model = records;
+    return this;
+  }
+
+  /**
+   * Gives the record a second member of the name and takes it out again, which leaves the flag of the
+   * path class (TXN-915). The model is a Gson tree, which cannot hold a name twice.
+   */
+  JsonHistory repeatName(final int record, final String field) {
+    uses("insert");
+    uses("remove");
+    moveToField(record, field);
+    trx().insertObjectRecordAsRightSibling(field, new NumberValue(1));
+    trx().remove();
     return this;
   }
 

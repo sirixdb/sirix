@@ -522,8 +522,7 @@ public final class HOTMiniPageCache {
     if (pages == null) {
       return;
     }
-    fenceEveryStripe();
-    pages.clear();
+    invalidate(key -> true);
   }
 
   public void invalidate(final Predicate<PageReference> matches) {
@@ -536,7 +535,9 @@ public final class HOTMiniPageCache {
     for (final PageReference key : pages.asMap().keySet()) {
       try {
         if (matches.test(key)) {
-          retireRemoved(key);
+          synchronized (stripeFor(key)) {
+            retireRemoved(key);
+          }
         }
       } catch (final RuntimeException | Error e) {
         failure = ShardedPageCache.retainCleanupFailure(failure, e);
@@ -548,7 +549,9 @@ public final class HOTMiniPageCache {
   /**
    * A bulk removal cannot name the keys an in-flight admission is derived from, so it fences every
    * stripe first. An admission already inside its stripe publishes before the bump and is then
-   * removed below; one that has not entered yet observes the bump and declines.
+   * removed below; one that has not entered yet observes the bump and declines. An admission that
+   * begins after the bump may extend a page the sweep has not reached. So each page goes under the
+   * lock of its stripe: the admission publishes the longer page before that, or finds none.
    */
   private void fenceEveryStripe() {
     for (final AdmissionStripe stripe : Objects.requireNonNull(stripes)) {
@@ -558,6 +561,7 @@ public final class HOTMiniPageCache {
     }
   }
 
+  /** Call it with the lock of the key's stripe held. */
   private void retireRemoved(final PageReference key) {
     final HOTMiniPage removed = Objects.requireNonNull(pages).removeAndGet(key);
     if (removed != null) {

@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.when;
@@ -127,6 +128,42 @@ public final class NodeStorageEngineReaderTest {
         }
       }
     }
+  }
+
+  /**
+   * JAPI-103: a reader that is closed while it opens the reader of its derived indexes closes that
+   * one, too.
+   */
+  @Test
+  public void aReaderClosedWhileItOpensItsDerivedReaderKeepsNone() {
+    for (final StorageEngineReader derived : new StorageEngineReader[] {mock(StorageEngineReader.class), null}) {
+      final InternalResourceSession<?, ?> session = createResourceManagerMock();
+      final NodeStorageEngineReader reader = new NodeStorageEngineReader(1, session, new UberPage(), 0,
+          mock(Reader.class), mock(BufferManager.class), mock(RevisionRootPageReader.class), null);
+      when(session.openDerivedIndexReader(reader)).thenAnswer(invocation -> {
+        reader.close();
+        return derived;
+      });
+      assertThrows(IllegalStateException.class, reader::getDerivedIndexReader);
+      if (derived != null) {
+        verify(derived).close();
+      }
+    }
+  }
+
+  /** The reader of the derived indexes is opened once and closed with its owner. */
+  @Test
+  public void theDerivedReaderIsOpenedOnceAndClosedWithItsOwner() {
+    final InternalResourceSession<?, ?> session = createResourceManagerMock();
+    final StorageEngineReader derived = mock(StorageEngineReader.class);
+    try (final var reader = new NodeStorageEngineReader(1, session, new UberPage(), 0, mock(Reader.class),
+        mock(BufferManager.class), mock(RevisionRootPageReader.class), null)) {
+      when(session.openDerivedIndexReader(reader)).thenReturn(derived);
+      assertSame(derived, reader.getDerivedIndexReader());
+      assertSame(derived, reader.getDerivedIndexReader());
+      verify(session).openDerivedIndexReader(reader);
+    }
+    verify(derived).close();
   }
 
   @Test

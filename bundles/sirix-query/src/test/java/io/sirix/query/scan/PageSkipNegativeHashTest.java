@@ -6,6 +6,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.pageskip.PageSkipRegistry;
 import io.sirix.query.SirixCompileChain;
@@ -27,17 +28,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * Regression tests for the page-skip registry's negative-nameKey family:
- * nameKeys are {@code String#hashCode()} values and fields like
- * {@code amount}/{@code active} hash NEGATIVE. The scan scheduler's
- * historical {@code anchorNameKey < 0} guards treated every such field as
- * unpublishable (the missing sentinel is exactly {@code -1}), so scans
- * anchored on them never consulted the registry and swept every page on
- * every query.
+ * Regression tests for the page-skip registry's negative-nameKey family: nameKeys are
+ * {@code String#hashCode()} values and fields like {@code amount}/{@code active} hash NEGATIVE. The
+ * scan scheduler's historical {@code anchorNameKey < 0} guards treated every such field as
+ * unpublishable (the missing sentinel is exactly {@code -1}), so scans anchored on them never
+ * consulted the registry and swept every page on every query.
  *
- * <p>The resource here is built WITHOUT a path summary so the
- * PathSummary-persisted page bitmap (schedule source 1) cannot serve the
- * scan — the registry (sources 2+3) is the only skip index in play.
+ * <p>
+ * The resource here is built WITHOUT a path summary so the PathSummary-persisted page bitmap
+ * (schedule source 1) cannot serve the scan — the registry (sources 2+3) is the only skip index in
+ * play.
  */
 public final class PageSkipNegativeHashTest {
 
@@ -56,18 +56,16 @@ public final class PageSkipNegativeHashTest {
     final StringBuilder sb = new StringBuilder(N * 32);
     sb.append('[');
     for (int i = 0; i < N; i++) {
-      if (i > 0) sb.append(',');
+      if (i > 0)
+        sb.append(',');
       // "amount" and "active" both hash NEGATIVE.
-      sb.append("{\"amount\":").append(rng.nextInt(1000))
-        .append(",\"active\":").append(rng.nextBoolean())
-        .append('}');
+      sb.append("{\"amount\":").append(rng.nextInt(1000)).append(",\"active\":").append(rng.nextBoolean()).append('}');
     }
     sb.append(']');
     Databases.createJsonDatabase(new DatabaseConfiguration(dbDir.resolve(DB)));
     try (final var db = Databases.openJsonDatabase(dbDir.resolve(DB))) {
       db.createResource(ResourceConfiguration.newBuilder(RES).buildPathSummary(false).build());
-      try (final var session = db.beginResourceSession(RES);
-           final var wtx = session.beginNodeTrx()) {
+      try (final var session = db.beginResourceSession(RES); final var wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(sb.toString()));
         wtx.commit();
       }
@@ -92,7 +90,7 @@ public final class PageSkipNegativeHashTest {
     final String interpreted = run(query, false);
 
     try (final var db = Databases.openJsonDatabase(dbDir.resolve(DB));
-         final var session = db.beginResourceSession(RES)) {
+        final var session = db.beginResourceSession(RES)) {
       final String resourceKey = session.getResourceConfig().getResource().toString();
       assertNull(PageSkipRegistry.lookup(resourceKey), "registry must start empty");
 
@@ -102,7 +100,7 @@ public final class PageSkipNegativeHashTest {
       assertEquals(interpreted, first, "first vectorized run differs from interpreted");
       final PageSkipRegistry.Handle handle = PageSkipRegistry.lookup(resourceKey);
       assertNotNull(handle, "scan must create the per-resource page-skip handle");
-      assertNotNull(handle.pagesForOrNull(amountNameKey),
+      assertNotNull(pagesOf(handle, amountNameKey, session),
           "the negative-hash anchor's bitmap must be published after a complete scan");
 
       // Second run (fresh executor — per-executor caches are empty) consults
@@ -123,22 +121,29 @@ public final class PageSkipNegativeHashTest {
     assertEquals(interpreted, vectorized);
 
     try (final var db = Databases.openJsonDatabase(dbDir.resolve(DB));
-         final var session = db.beginResourceSession(RES)) {
+        final var session = db.beginResourceSession(RES)) {
       final String resourceKey = session.getResourceConfig().getResource().toString();
       final PageSkipRegistry.Handle handle = PageSkipRegistry.lookup(resourceKey);
       assertNotNull(handle);
-      assertNotNull(handle.pagesForOrNull(activeNameKey));
+      assertNotNull(pagesOf(handle, activeNameKey, session));
     }
+  }
+
+  /** What the scans of the newest revision have found for one name. */
+  private static int[] pagesOf(final PageSkipRegistry.Handle handle, final int nameKey,
+      final JsonResourceSession session) {
+    return handle.pagesOf(nameKey, session.getMostRecentRevisionNumber(),
+        session.getResourceConfig().getIncarnationId());
   }
 
   private String run(final String query, final boolean vectorized) throws Exception {
     try (var store = BasicJsonDBStore.newBuilder().location(dbDir).build();
-         var ctx = SirixQueryContext.createWithJsonStore(store);
-         // The interpreted arm is this test's ground truth, so it has to STAY interpreted: a chain
-         // that auto-wires an executor would compare the fast path against itself and prove nothing.
-         var chain = vectorized
-             ? SirixCompileChain.createWithJsonStore(store)
-             : SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+        var ctx = SirixQueryContext.createWithJsonStore(store);
+        // The interpreted arm is this test's ground truth, so it has to STAY interpreted: a chain
+        // that auto-wires an executor would compare the fast path against itself and prove nothing.
+        var chain = vectorized
+            ? SirixCompileChain.createWithJsonStore(store)
+            : SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
       SirixVectorizedExecutor exec = null;
       try {
         if (vectorized) {
@@ -155,7 +160,8 @@ public final class PageSkipNegativeHashTest {
         return out.toString();
       } finally {
         SequentialPipelineStrategy.setVectorizedExecutor(null);
-        if (exec != null) exec.close();
+        if (exec != null)
+          exec.close();
       }
     }
   }

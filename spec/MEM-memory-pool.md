@@ -113,10 +113,12 @@ from slot pressure anew.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** new transfer path in `FrameSlotAllocator`; [VirtualMemory.java](../bundles/sirix-core/src/main/java/io/sirix/cache/VirtualMemory.java)
-- **Verified by:** `FrameReleaseProtocolTest` (fake): call order per batch is claim → all versions odd → one OS call per contiguous granule-aligned run → versions even → refund; each version is strictly greater after the transfer; a run never covers an unclaimed slot. `GranuleAlignmentTest`: with *P* = 16 KiB and 64 KiB (fake), a 4 KiB slot is returned only when all slots of its page are claimed, otherwise it goes back to the recycled set charged. *Existing, rerun:* `HOTLeafUseAfterCloseTest`, the poison-on-release suites and `HOTStructuralPropertyTest` (eviction + poisoning) with a test-only switch that returns every slot to the OS on every release (the worst case); `OptimisticReaderReleaseStressTest`: readers spin `readStamp`/read/`validateStamp` on slots being released, re-charged and reissued on real memory; no fault, no validated read of bytes other than the owner's.
+- **Verified by:** `HOTLeafGuardRetireRaceTest`: a second guard and a retirement fall into the release of the first guard. `FrameReleaseProtocolTest` (fake): call order per batch is claim → all versions odd → one OS call per contiguous granule-aligned run → versions even → refund; each version is strictly greater after the transfer; a run never covers an unclaimed slot. `GranuleAlignmentTest`: with *P* = 16 KiB and 64 KiB (fake), a 4 KiB slot is returned only when all slots of its page are claimed, otherwise it goes back to the recycled set charged. *Existing, rerun:* `HOTLeafUseAfterCloseTest`, the poison-on-release suites and `HOTStructuralPropertyTest` (eviction + poisoning) with a test-only switch that returns every slot to the OS on every release (the worst case); `OptimisticReaderReleaseStressTest`: readers spin `readStamp`/read/`validateStamp` on slots being released, re-charged and reissued on real memory; no fault, no validated read of bytes other than the owner's.
 - **Evidence class:** doc-only
 - **Gap/note:** vmcache §3 is the precedent: a reader of a released page reads zeros and its version check fails.
 
+A frame MUST NOT be given back while a reader holds a guard on its page. For a retired page, "no guard"
+MUST be decided by a count read after the retirement mark, because only then can no new guard succeed.
 Only recycled slots (no owner, no guard) MAY be returned. For each claimed slot the version MUST go
 to odd before the OS call and to the next even value after it, and MUST never decrease. An optimistic
 read overlapping any part of that window MUST fail validation. An OS call MUST cover only whole OS
@@ -217,7 +219,7 @@ admitted bytes, preserving MEM-101.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [BufferManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/cache/BufferManagerImpl.java) shared-budget constructors, `refuseRemovedCaps` and `FrameCacheCaps`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) `initializeGlobalBufferManager`; [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictIfOverBudget`
-- **Verified by:** `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): each of the four frame caches alone can hold frames up to *L_f* and reports no maximum; MEM-109 verifies every class's address-space capacity for that promise; `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set to any value, fail initialization with a message that names the property and `sirix.allocator.maxSize`. `MemoryConfigurationTest`: the two properties are no configuration any more. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds; the test seam caps a cache as an explicit weight does; the verification manager keeps its caps and is no pressure listener; and a manager whose sweepers are started gets one for each capped cache and none for an uncapped one. `ShardedPageCacheClockEvictionTest`: where a cap remains it is a maximum after every put, also when a concurrent put finds an eviction running. `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest` and `CacheSizeMetricsIntegrationTest` cover the test seam's caps and the gauges of a cache without one.
+- **Verified by:** `ResourceSweepRacingLoadTest`: a page loaded while the caches of its resource or database are swept stays cached or is freed by its last reader. `UnifiedFrameBudgetTest` (via the `HeapCacheBudget` and explicit-policy constructor seams): each of the four frame caches alone can hold frames up to *L_f* and reports no maximum; MEM-109 verifies every class's address-space capacity for that promise; `sirix.cache.recordPage` and `sirix.cache.recordPageFragment`, when set to any value, fail initialization with a message that names the property and `sirix.allocator.maxSize`. `MemoryConfigurationTest`: the two properties are no configuration any more. `BufferManagerImplSharedBudgetTest`: the heap-only caches keep their bounds; the test seam caps a cache as an explicit weight does; the verification manager keeps its caps and is no pressure listener; and a manager whose sweepers are started gets one for each capped cache and none for an uncapped one. `ShardedPageCacheClockEvictionTest`: where a cap remains it is a maximum after every put, also when a concurrent put finds an eviction running. `ConfigurationStartupTest`, `HOTHeapCacheBudgetTest` and `CacheSizeMetricsIntegrationTest` cover the test seam's caps and the gauges of a cache without one.
 - **Evidence class:** doc-only
 - **Gap/note:** Until step 2: record pages 1/2, record fragments 3/16, HOT 1/8 of *B*, summing to 13/16. Between the first step-2 candidate and 2026-12-09 the two properties were optional caps; the maintainer removed them, following LeanStore and Umbra, which run one replacement policy over the whole pool. The heap-only HOT caches are still sized from the former record-page share, half of *B*. A cache without a cap reports a maximum of 0, also through its `_max_bytes` gauge. Open since 2026-12-09: removing the HOT cap left the heap that cached complete leaves retain with no bound of its own. `HOTLeafPage.estimatedRetainedHeapBytes` charges 4 KiB per leaf, 128 B more for a packed body and 144 B per side reference, so the 212,992 leaves a 13 GiB frame budget admits retain roughly 0.8 GiB of heap, and about 1.8 GiB at 32 side references each. Whether that heap gets a bound of its own, heap-derived as the heap-only caches have, is undecided; today the allocator allowance is the only setting over it.
 
@@ -367,6 +369,34 @@ three changes MUST complete without exhausting the heap. At checkpoints during t
 after collection and while the transaction and cache are still live, the heap in use MUST remain
 below half of the configured maximum heap. This is a workload bound, independent of the frame
 budget (MEM-201).
+
+### MEM-205 — A page that no cache admitted is not searched for
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `ShardedPageCache.containsPage`, `ShardedPageCache.membershipWalks`, `CacheablePage.neverCached`, `HOTLeafPage.setLastCacheKey`, `HOTLeafPage.neverCached`
+- **Verified by:** `ShardedPageCacheTest` (`aPageThatNoCacheAdmittedIsNotSearchedFor`, `aPageThatWasCachedOnceIsStillSearchedFor`), `HOTTraversalResolutionTest` (`aLeafMadeInTheTransactionIsReleasedWithoutAWalkOfTheCache`), `TemporalAggregateMaintenanceWorkBudgetTest`, `HOTLeafCodecAllocationTest` (the size of a leaf)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A write transaction asks the HOT leaf cache whether it still holds a leaf before it
+  releases the frame of that leaf. A leaf that a split made inside the transaction was never cached and
+  remembers no key, and the cache was walked from end to end to learn that it is not there. In the
+  publication of 200 changed records into temporal aggregates over 20,000 rows that were 16.1 walks of
+  37,834 entries each, 38 of the 475 million instructions of one publication; before the aggregate
+  parts were stored in leaves of at most 4,128 bytes, 7.0 walks of 21,394 entries, 10 of 447 million.
+  No walk ever found its page. 0.6 of the 16.1 walks are for a leaf that was cached once and taken
+  out; those remain. An index leaf keeps the record in the field of its remembered key, as the value
+  that field has before the first admission: a field of its own made every leaf eight bytes larger.
+
+The page cache MUST answer whether it holds a page instance without visiting the mappings of other
+pages when the page records its admissions and no cache has admitted the instance. The answer is
+then no. A page that records its admissions MUST record the first one before the mapping that
+publishes it becomes visible, and MUST keep that record for as long as the instance lives: removal,
+eviction and clearing do not erase it, and a copy of the page is another instance without it.
+
+Every other case MUST get the exact answer, by a walk where one is necessary: an instance that was
+admitted once and remembers no key, an instance whose remembered key no longer maps it, and a page
+type that records nothing. A wrong no frees a frame that readers still get from the cache
+([MEM-104](#mem-104--release-protocol-and-reader-safety)). The cache MUST count the walks that it
+makes for this question, so that a test can bound them.
 
 ## Requirements — step 3: compact-image pool as a reservation
 

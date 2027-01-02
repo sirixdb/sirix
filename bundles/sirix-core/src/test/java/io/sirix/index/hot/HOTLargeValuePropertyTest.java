@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 /**
  * FMT-309 over generated histories: an index of any kind holds what a sorted map holds and is a
@@ -32,18 +33,23 @@ import java.util.Set;
  * <p>
  * A key is made from a key which is there by turning one or two of a few chosen bits around. That
  * keeps the bits at which the keys differ few and spread out, so nodes at several levels compete
- * for them and leaves get keys on both sides of a bit.
+ * for them and leaves get keys on both sides of a bit. Half of the indexes split a leaf at a limit
+ * of their own, in front of the end of its page (FMT-237, FMT-604).
  * </p>
  */
 @Verifies("FMT-309")
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class HOTLargeValuePropertyTest {
 
   enum Action {
     PUT, DELETE, COMMIT, REOPEN
   }
 
-  /** @param bits the bits of a key in which two keys can differ */
-  record Store(IndexType kind, VersioningType versioning, int consolidationInterval, int keyLength,
+  /**
+   * @param leafLimit how many bytes the slots of a leaf may take, or 0 if the page is the limit
+   * @param bits the bits of a key in which two keys can differ
+   */
+  record Store(IndexType kind, VersioningType versioning, int consolidationInterval, int leafLimit, int keyLength,
       List<Integer> bits) {
   }
 
@@ -62,9 +68,11 @@ final class HOTLargeValuePropertyTest {
     return keyLengths.flatMap(length -> {
       final Arbitrary<Set<Integer>> bits =
           Arbitraries.integers().between(0, 8 * length - 1).set().ofMinSize(5).ofMaxSize(Math.min(8 * length, 20));
-      return Combinators.combine(kinds, Arbitraries.of(VersioningType.class), Arbitraries.of(0, 5), bits)
-                        .as((kind, versioning, interval, chosen) -> new Store(kind, versioning, interval, length,
-                            chosen.stream().sorted().toList()));
+      final Arbitrary<Integer> limits =
+          Arbitraries.oneOf(Arbitraries.just(0), Arbitraries.integers().between(1, 65_536));
+      return Combinators.combine(kinds, Arbitraries.of(VersioningType.class), Arbitraries.of(0, 5), limits, bits)
+                        .as((kind, versioning, interval, limit, chosen) -> new Store(kind, versioning, interval, limit,
+                            length, chosen.stream().sorted().toList()));
     });
   }
 
@@ -82,12 +90,15 @@ final class HOTLargeValuePropertyTest {
   }
 
   @Property(tries = 150)
+  @Verifies("FMT-237")
   @Verifies("FMT-306")
+  @Verifies("FMT-604")
   void theIndexHoldsWhatASortedMapHolds(@ForAll("stores") final Store store,
       @ForAll @Size(min = 20, max = 150) final List<@From("steps") Step> steps) throws IOException {
     final Path directory = Files.createTempDirectory("sirix-hot-large-values-");
     AbstractHOTIndexWriter.setConsolidationIntervalForTesting(store.consolidationInterval);
-    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), store.kind, store.versioning)) {
+    try (HOTRawTrie trie =
+        new HOTRawTrie(directory.resolve("database"), store.kind, store.versioning, store.leafLimit)) {
       final List<byte[]> keys = new ArrayList<>();
       keys.add(new byte[store.keyLength]);
       for (final Step step : steps) {

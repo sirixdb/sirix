@@ -60,6 +60,13 @@ public abstract class AbstractReader implements Reader {
 
   private @Nullable StoreFeatures storeFeatures;
 
+  /** What {@link #bindCacheIdentity} fixed; written before the first page is read. */
+  private long boundDatabaseId;
+
+  private long boundCacheIdentity;
+
+  private boolean identityBound;
+
   /** Only overflow decoders always finish with independently owned payload bytes. */
   private final boolean borrowOverflowInput;
 
@@ -80,6 +87,31 @@ public abstract class AbstractReader implements Reader {
     this.type = type;
     this.borrowOverflowInput = byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()
         && borrowedInputEnabled("sirix.io.borrowOverflowInput");
+  }
+
+  @Override
+  public final void bindCacheIdentity(final long databaseId, final long cacheIdentity) {
+    this.boundDatabaseId = databaseId;
+    this.boundCacheIdentity = cacheIdentity;
+    this.identityBound = true;
+  }
+
+  /** Completes the references of a decoded page with the ids their cache keys need. */
+  private void identifyReferences(final Page page, final ResourceConfiguration configuration) {
+    if (identityBound) {
+      fixupPageReferenceIds(page, boundDatabaseId, boundCacheIdentity);
+    } else {
+      fixupPageReferenceIds(page, configuration.getDatabaseId(), configuration.getCacheIdentity());
+    }
+  }
+
+  /** {@link #identifyReferences} for a single reference. */
+  protected final void identifyReference(final PageReference reference, final ResourceConfiguration configuration) {
+    if (identityBound) {
+      reference.setDatabaseId(boundDatabaseId).setResourceId(boundCacheIdentity);
+    } else {
+      reference.setDatabaseId(configuration.getDatabaseId()).setResourceId(configuration.getCacheIdentity());
+    }
   }
 
   /** Each input-borrowing option can independently override the runtime's default. */
@@ -152,8 +184,7 @@ public abstract class AbstractReader implements Reader {
         ? PageHasher.computeOverflowChecksum(compressedData)
         : PageHasher.computeLong(compressedData, hashAlgorithm);
     if (actualHash != expectedHash) {
-      throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
-          HashAlgorithm.longToBytes(actualHash));
+      throw SirixCorruptionException.checksumMismatch(reference.getKey(), resourceConfig, expectedHash, actualHash);
     }
 
     if (LOGGER.isTraceEnabled()) {
@@ -187,8 +218,7 @@ public abstract class AbstractReader implements Reader {
         ? PageHasher.computeOverflowChecksum(compressedSegment)
         : PageHasher.computeLong(compressedSegment, hashAlgorithm);
     if (actualHash != expectedHash) {
-      throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
-          HashAlgorithm.longToBytes(actualHash));
+      throw SirixCorruptionException.checksumMismatch(reference.getKey(), resourceConfig, expectedHash, actualHash);
     }
 
     if (LOGGER.isTraceEnabled()) {
@@ -207,8 +237,7 @@ public abstract class AbstractReader implements Reader {
         ? PageHasher.computeOverflowChecksum(compressedBuffer)
         : PageHasher.computeLong(compressedBuffer, resourceConfig.hashAlgorithm);
     if (actualHash != expectedHash) {
-      throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
-          HashAlgorithm.longToBytes(actualHash));
+      throw SirixCorruptionException.checksumMismatch(reference.getKey(), resourceConfig, expectedHash, actualHash);
     }
     if (LOGGER.isTraceEnabled()) {
       LOGGER.trace("Checksum verified for page at key {}", reference.getKey());
@@ -301,7 +330,7 @@ public abstract class AbstractReader implements Reader {
     // This follows PostgreSQL pattern where BufferTag context (tablespace, database, relation)
     // is combined with on-disk block numbers when pages are read.
     if (resourceConfiguration != null) {
-      fixupPageReferenceIds(deserializedPage, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+      identifyReferences(deserializedPage, resourceConfiguration);
     }
 
     return deserializedPage;
@@ -375,7 +404,7 @@ public abstract class AbstractReader implements Reader {
 
       // CRITICAL: Set database and resource IDs on all PageReferences in the deserialized page
       if (resourceConfiguration != null) {
-        fixupPageReferenceIds(deserializedPage, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+        identifyReferences(deserializedPage, resourceConfiguration);
       }
 
       return deserializedPage;
@@ -401,9 +430,9 @@ public abstract class AbstractReader implements Reader {
       }
     }
     if (result.indirect() != null) {
-      fixupPageReferenceIds(result.indirect(), configuration.getDatabaseId(), configuration.getID());
+      identifyReferences(result.indirect(), configuration);
     } else if (result.entry() != null && result.entry().sideReference() != null) {
-      result.entry().sideReference().setDatabaseId(configuration.getDatabaseId()).setResourceId(configuration.getID());
+      identifyReference(result.entry().sideReference(), configuration);
     }
     return result;
   }
@@ -414,13 +443,13 @@ public abstract class AbstractReader implements Reader {
     if (byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()) {
       final Page page = pagePersister.deserializeHOTLeafFragment(resourceConfiguration,
           new MemorySegmentBytesIn(compressedPage), type);
-      fixupPageReferenceIds(page, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+      identifyReferences(page, resourceConfiguration);
       return page;
     }
     try (final var decoded = byteHandler.decompressScoped(compressedPage)) {
       final Page page = pagePersister.deserializeHOTLeafFragment(resourceConfiguration,
           new MemorySegmentBytesIn(decoded.segment()), type);
-      fixupPageReferenceIds(page, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+      identifyReferences(page, resourceConfiguration);
       return page;
     }
   }
@@ -461,6 +490,13 @@ public abstract class AbstractReader implements Reader {
   private static final int REGION_PROBE_BYTES = 256;
 
   /**
+   * The same for a read that needs the kinds of the values too, which stand at the front of the body.
+   * Still one read, and less than one block of the storage; a page whose kinds do not fit into it has
+   * them unknown.
+   */
+  private static final int SLOT_KINDS_PROBE_BYTES = 2048;
+
+  /**
    * The slack of {@link #REGION_PROBE_BYTES} has room for a list of this many checksums (FMT-249).
    */
   private static final int CHECKSUMS_IN_PROBE_SLACK = 4;
@@ -469,13 +505,16 @@ public abstract class AbstractReader implements Reader {
    * Bytes fetched from the front of a page of this resource. A page of a chain has the checksums of
    * its older fragments in front of its header, and a chain is as long as the restore window allows.
    */
-  protected static int regionProbeBytes(final ResourceConfiguration configuration) {
+  protected static int regionProbeBytes(final ResourceConfiguration configuration, final boolean withSlotKinds) {
+    final int probeBytes = withSlotKinds
+        ? SLOT_KINDS_PROBE_BYTES
+        : REGION_PROBE_BYTES;
     if (configuration.versioningType != VersioningType.INCREMENTAL
         && configuration.versioningType != VersioningType.SLIDING_SNAPSHOT) {
-      return REGION_PROBE_BYTES;
+      return probeBytes;
     }
     final int older = Math.min(configuration.maxNumberOfRevisionsToRestore - 1, SerializationType.MAX_OLDER_FRAGMENTS);
-    return REGION_PROBE_BYTES + Math.max(0, older - CHECKSUMS_IN_PROBE_SLACK) * Long.BYTES;
+    return probeBytes + Math.max(0, older - CHECKSUMS_IN_PROBE_SLACK) * Long.BYTES;
   }
 
   /**
