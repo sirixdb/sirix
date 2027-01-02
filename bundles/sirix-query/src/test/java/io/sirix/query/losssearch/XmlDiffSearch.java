@@ -11,6 +11,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.node.NodeKind;
+import io.sirix.losssearch.XmlText;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.node.BasicXmlDBStore;
@@ -86,7 +87,7 @@ public final class XmlDiffSearch {
           ? Math.min(newest, from + 1)
           : 1 + random.nextInt(newest);
       final List<String> expected = nodes(session, to);
-      if (expected.isEmpty() || nodes(session, from).isEmpty()) {
+      if (expected.isEmpty() || nodes(session, from).isEmpty() || !bound(session, from) || !bound(session, to)) {
         continue;
       }
       // The script is applied to the newest revision, so that has to be the first one.
@@ -125,6 +126,13 @@ public final class XmlDiffSearch {
         throw new IllegalStateException("revision " + from + " to " + to + " of " + name + ", node " + at + "\n expected "
             + line(expected, at) + "\n found    " + line(found, at) + "\n" + shortened(String.valueOf(script)));
       }
+    }
+  }
+
+  /** A name that means nothing in its place can be in the store, but not in an updating query. */
+  private static boolean bound(final XmlResourceSession session, final int revision) {
+    try (XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+      return XmlText.bound(reader);
     }
   }
 

@@ -49,7 +49,7 @@ public final class XmlText {
         siblings(reader, expected);
         reader.moveToDocumentRoot();
         reader.moveToFirstChild();
-        text |= !bound(reader, Map.of("", ""));
+        text |= !bound(reader);
       }
       possible = roots == 1 && !text && expected.stream().allMatch(XmlText::expressible);
     }
@@ -96,6 +96,11 @@ public final class XmlText {
   }
 
   /** Whether each name means what the declarations around it say. The store keeps names that nobody has declared. */
+  public static boolean bound(final XmlNodeReadOnlyTrx reader) {
+    reader.moveToDocumentRoot();
+    return !reader.moveToFirstChild() || bound(reader, Map.of("", ""));
+  }
+
   private static boolean bound(final XmlNodeReadOnlyTrx reader, final Map<String, String> outer) {
     boolean all = true;
     do {
