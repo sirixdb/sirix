@@ -326,6 +326,21 @@ released. When the old name goes first, the new one gets its key, and neither ha
 - Cause: the part finishes between two reads of the call that waits for it. Repaired (TXN-707,
   [write-up](docs/postmortems/finished-part-taken-for-a-dead-thread.md)).
 
+### 17. A flushed bulk load with FSST text loses its long values
+
+- Wrong: on main the commit succeeds, and the long values of pages that were written before it cannot be reached any more:
+  4 of 30 in a load of 9,000 records. Here the commit fails, and the load is lost with an error.
+- History: seeds 62000051 and 62000099. Shortest: a resource with FSST text, a plain transaction, one
+  `ParallelBulkJsonImporter.assemble` with more pages than the log holds, every 300th value with 1,023 bytes or more.
+  The log of a plain transaction holds an eighth of the memory budget, so in practice this needs a large load.
+- Cause: before a flush, samples for the symbol table are taken. That put the long values back into their pages as records
+  not written yet. A page of a bulk load had been checked already, got new references without a place while it was encoded,
+  and was written like that. Other pages wrote their long values again at every flush.
+- Repaired (TXN-314, [write-up](docs/postmortems/sample-of-long-values-changes-the-page.md),
+  `SymbolTableSampleOfLongValuesTest`).
+- The search found it only after about six hours, because it needs FSST text, a large document of records, a bulk load and
+  a flush at once.
+
 ## Seen, and not a fault by the specification
 
 - An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
