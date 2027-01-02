@@ -4423,7 +4423,7 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "2cbf6b866c0fc03561ceb1f394676564b301e163"
 justification = """The boundary decides only for a kind whose name key is its first field. The first field of every kind is the
-parent key (NodeFieldLayout), so nameKeyFieldIndexForKind gives a positive index or -1, and never 0."""
+parent key, or the first child of a document (NodeFieldLayout), so nameKeyFieldIndexForKind gives a positive index or -1, and never 0."""
 
 [[mutant]]
 class = "io.sirix.node.DeltaVarIntCodec"
@@ -4437,3 +4437,27 @@ checked_at = "2cbf6b866c0fc03561ceb1f394676564b301e163"
 justification = """The boundary decides only for a key whose eight bytes end exactly with the segment. The mutant hands that one
 key to decodeDeltaFromSegment, which decodes the same format and gives the same key (DeltaVarIntCodecTest
 reads keys of every length at the very end of a segment). The result is the same, with one more constant step for one input."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "getSlotNameKey"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [44]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "86e2df6d4883b31276dd4000ad0e3bb7d98906c6"
+justification = """The boundary decides only for a kind whose name key is its first field. The first field of every kind is the
+parent key, or the first child of a document (NodeFieldLayout), so the table gives a positive index or -1 for the name key, and never 0."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "getSlotSiblingKey"
+descriptor = "(IZ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [56]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "86e2df6d4883b31276dd4000ad0e3bb7d98906c6"
+justification = """The boundary decides only for a kind whose sibling key is its first field. The first field of every kind is the
+parent key, or the first child of a document (NodeFieldLayout), so the table gives a positive index or -1 for the sibling key, and never 0."""
