@@ -5,6 +5,7 @@ package io.sirix.losssearch;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.trx.page.StorageEpochTestSupport;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -12,6 +13,7 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.io.StorageType;
 import io.sirix.losssearch.Model.In;
 import io.sirix.losssearch.Model.Revision;
@@ -94,9 +96,24 @@ public final class LossSearch {
     return failed.get();
   }
 
+  /**
+   * Whether memory of a page is overwritten once the page is given back. A record that is read after that
+   * is then wrong every time, and not only when another page took the memory. Every second seed runs so.
+   */
+  private static boolean overwriteReleased(final long seed) {
+    final String wanted = System.getProperty("loss.overwrite");
+    return wanted == null
+        ? (seed & 1) == 0
+        : Boolean.parseBoolean(wanted);
+  }
+
   /** Runs a command line as the class comment says. */
   public static void main(final String[] args) throws IOException {
     final Path directory = Path.of(args[1]);
+    if (Boolean.getBoolean("loss.flush")) {
+      // Plain transactions write out in the background as soon as an import does.
+      StorageEpochTestSupport.setPlainTransactionBound(StorageEpochTestSupport.IMPORT_BOUND);
+    }
     if (args[0].equals("beside")) {
       final List<Long> seeds = Arrays.stream(args).skip(2).map(Long::valueOf).toList();
       System.exit(beside(directory, seeds)
@@ -106,6 +123,7 @@ public final class LossSearch {
     boolean failed = false;
     for (int i = 2; i < args.length; i++) {
       final Scenario plan = new Scenario(Long.parseLong(args[i]));
+      FrameSlotAllocator.setPoisonOnReleaseForTesting(overwriteReleased(plan.seed));
       final Path store = directory.resolve("s" + plan.seed);
       if (args[0].equals("shrink")) {
         shrink(plan, store);

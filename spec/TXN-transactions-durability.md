@@ -2814,7 +2814,8 @@ in every revision in which an object has the name twice. Every write of a JSON n
    - a member of the same class was the last one taken out of the object, as in a replacement;
    - the caller has looked the name up in the revision that the transaction continues.
 5. **The bound of the walk.** Otherwise it reads the names of the members, and only on pages that the same change has
-   read. If a member lies on another page, it MUST set the flag without reading it. The first walk looks for the one name,
+   read. If a member lies on another page, it MUST set the flag without reading it. In no other case
+   does a write set a flag without a repetition; a member that left its object counts for no object. The first walk looks for the one name,
    a second one keeps the classes of all members. After that they are known until the commit, so n inserts into one object
    read its members twice at most.
 6. **Work.** No write reads a page for the flag. The memory for clauses 4 and 5 is bounded by the number of path classes,

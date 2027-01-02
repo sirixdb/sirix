@@ -18,7 +18,9 @@
 - Why tests missed it: the tests of case 3 ran small transactions, which never flush in the background before the commit.
   A record written by the same transaction lives on the heap, so the fault also needs records of an earlier commit.
   Without `FrameSlotAllocator.setPoisonOnReleaseForTesting` the old bytes are often still there and the answer is right.
-- Cost: less work than before, the wait is gone. Nothing in the path of a transaction without a build changed.
+- Cost: less work than before, the wait is gone, and two checks. Counted in millions of instructions, before and after:
+  build of a projection over 2,000 records and an edit in one transaction 724.9 and 724.5, the build alone 697.8 and
+  698.0, change of one record of an older index and commit 31.5 and 32.2; repeated, the same program differs as much.
 - Regression test: `ProjectionBuildThenEditTest.aRenameDuringABackgroundFlushKeepsItsRecord` (6 positions, all fail
   before) compares every node with those of the same steps without an index and a flush.
   `aBuildDuringABackgroundFlushReadsItsRecords` covers the neighbour: a build that starts flushes itself.
