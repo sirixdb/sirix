@@ -207,7 +207,7 @@ The same work on main and on this branch:
 | JSON: filter and sum | 1,341,926 | 1,343,968 | +0.15 % |
 | JSON: group by | 4,089,750 | 4,088,582 | -0.03 % |
 | JSON: fields of each record | 102,485,564 | 102,507,425 | +0.02 % |
-| JSON: sort with a limit | 4,139,730 | 4,142,334 | +0.06 % |
+| JSON: sort with a limit | 4,170,021 | 4,171,407 | +0.03 % |
 | JSON: load with an index | 146,523,313 | 146,199,467 | -0.22 % |
 | JSON: update and commit with an index | 67,424,286 | 67,509,928 | +0.13 % |
 | JSON: create an index | 459,635,060 | 460,599,968 | +0.21 % |
@@ -221,7 +221,9 @@ The same work on main and on this branch:
 | XML without an index: one record | 78,363,295 | 78,386,204 | +0.03 % |
 | XML without an index: average | 145,095,474 | 145,282,332 | +0.13 % |
 
-The same build gives counts up to 0.6 % apart for loads and up to 0.3 % for queries. The XML queries without an index ran
+The same build gives counts up to 0.6 % apart for loads and up to 0.3 % for queries, and two hours later 0.7 % more for
+the same query on main. So only counts taken side by side are compared. The JSON sort was counted again that way after
+the scans had learned to sort doubles. The XML queries without an index ran
 40 times (the filter 120, the query for one record 400), so the shorter ones hold some of the JVM's own compilation: over 40
 runs the query for one record was 0.54 % apart too. To look for an index when a query is compiled takes 50,000
 instructions.
