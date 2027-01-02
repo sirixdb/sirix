@@ -33,7 +33,7 @@ another process compares every revision with the model. Product code is not chan
 | 18 | A transaction that commits in the background refuses everything but its close, because a commit goes on or finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
 | 19 | An XML projection index keeps the value of a field after an element was put beside the text of that field, and does not get it back when the element goes. Only programs that read such an index themselves see it: no query reads the projection index of an XML resource | yes, repaired | yes |
 | 20 | A transaction that commits in the background cannot move a record, or rename a field in XML, while the commit before is hardened, if a projection index has a sorted view: the change fails, and everything since that commit has to be rolled back | yes, repaired | no such code |
-| 21 | With a projection index, the element around the records of an XML resource cannot be renamed: the change fails and the transaction has to be rolled back. An element that becomes a field by its new name keeps its old value in the index when its text is changed later in the same transaction | yes | yes |
+| 21 | With a projection index, the element around the records of an XML resource cannot be renamed: the change fails and the transaction has to be rolled back. An element that becomes a field by its new name keeps its old value in the index when its text is changed later in the same transaction | yes, repaired | yes |
 
 ## Which cases still fail
 
@@ -416,6 +416,9 @@ is one, and changes the text again. The row keeps the value of before the last c
 
 Why: a path class whose only node is renamed keeps its number and gets a new name. The index remembers by number which
 classes are records and fields. A rename in JSON makes it look them up again, one in XML did not.
+
+Repaired: a rename in XML makes the index look them up again. Test: `XmlRenameProjectionTest`;
+[write-up](docs/postmortems/xml-rename-with-projection.md).
 
 ## Seen, and not a fault by the specification
 
