@@ -112,6 +112,23 @@ final class ProjectionIndexXmlLoadTest {
       moveToLastRecord(trx);
       trx.insertElementAsFirstChild(new QNm("r"));
       trx.insertElementAsLeftSibling(new QNm("r"));
+    }), A_RECORD_IN_THE_FIRST_ONE(false, trx -> {
+      moveToRecord(trx, 0);
+      trx.insertElementAsFirstChild(new QNm("r"));
+    }), A_RECORD_IN_THE_LAST_BUT_TWO(false, trx -> {
+      // Complete, but its row is not built: with records inside records the new one needs its own.
+      moveToLastRecord(trx);
+      trx.moveToLeftSibling();
+      trx.moveToLeftSibling();
+      trx.insertElementAsFirstChild(new QNm("r"));
+      trx.insertAttribute(new QNm("id"), "9");
+    }), TEXT_OF_THE_LAST_BUT_TWO(false, trx -> {
+      moveToLastRecord(trx);
+      trx.moveToLeftSibling();
+      trx.moveToLeftSibling();
+      trx.moveToFirstChild();
+      trx.moveToFirstChild();
+      trx.setValue("changed");
     }), OUTSIDE_THE_RECORDS(true, trx -> {
       trx.moveToDocumentRoot();
       trx.moveToFirstChild();
