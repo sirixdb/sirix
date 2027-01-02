@@ -26,11 +26,17 @@ final class Values {
       ".example/", "invoice", "the", "of", "and", "number", "street", "reference-", "pending", "\u00fe", "0000"};
   private static final boolean SENTENCES = Boolean.getBoolean("loss.sentences");
 
+  /** How many names without a meaning there are; one of 12 names is one of them, or three of four when set. */
+  private static final int MORE_NAMES = Integer.getInteger("loss.names", 200);
+  private static final boolean MANY_NAMES = MORE_NAMES != 200;
+
   private Values() {}
 
   static String name(final Random random, final boolean xml) {
-    if (random.nextInt(12) == 0) {
-      return "v" + random.nextInt(200);
+    if (MANY_NAMES
+        ? random.nextInt(4) > 0
+        : random.nextInt(12) == 0) {
+      return "v" + random.nextInt(MORE_NAMES);
     }
     final String name = NAMES[random.nextInt(random.nextInt(3) == 0
         ? NAMES.length

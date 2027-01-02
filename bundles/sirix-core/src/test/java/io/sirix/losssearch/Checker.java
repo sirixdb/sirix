@@ -117,6 +117,9 @@ import java.util.function.Function;
 /** Compares one resource with its model: every revision, by every way to read it. */
 final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> {
 
+  /** The key of a part that a name does not have. */
+  private static final int NO_NAME_KEY = -1;
+
   /** The store holds something else than the model. */
   static final class Wrong extends RuntimeException {
     Wrong(final String message) {
@@ -269,6 +272,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       final Revision revision = model.revisions.get(number);
       final String where = "revision " + number;
       document(trx, revision.records(), where);
+      nameCounts(trx, revision, where);
       if (settings.withPathSummary && !SKIP.contains("paths")) {
         try (PathSummaryReader summary = session.openPathSummary(number)) {
           paths(summary, trx, revision, where);
@@ -701,6 +705,40 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     return cut <= 0
         ? null
         : path.substring(0, cut);
+  }
+
+  /** The dictionaries count each part of a name as often as a record has it (FMT-502). */
+  private void nameCounts(final R trx, final Revision revision, final String where) {
+    final Map<Long, Long> uses = new HashMap<>();
+    final Map<Long, String> names = new HashMap<>();
+    for (final Rec rec : revision.records()) {
+      if (rec.name() == null || !trx.moveTo(rec.key())) {
+        continue;
+      }
+      if (trx instanceof final XmlNodeReadOnlyTrx xml) {
+        final NodeKind kind = xml.getKind();
+        use(NodeKind.NAMESPACE, xml.getURIKey(), rec, uses, names);
+        use(kind, xml.getPrefixKey(), rec, uses, names);
+        use(kind, xml.getLocalNameKey(), rec, uses, names);
+      } else {
+        use(NodeKind.OBJECT_NAMED_OBJECT, ((JsonNodeReadOnlyTrx) trx).getNameKey(), rec, uses, names);
+      }
+    }
+    for (final Map.Entry<Long, Long> use : uses.entrySet()) {
+      final int key = (int) (long) use.getKey();
+      final NodeKind kind = NodeKind.getKind((byte) (use.getKey() >>> 32));
+      same(use.getValue(), (long) trx.getStorageEngineReader().getNameCount(key, kind),
+          where + ": count of " + kind + " name " + names.get(use.getKey()));
+    }
+  }
+
+  private static void use(final NodeKind kind, final int key, final Rec rec, final Map<Long, Long> uses,
+      final Map<Long, String> names) {
+    if (key != NO_NAME_KEY) {
+      final long entry = (long) kind.getId() << 32 | key & 0xFFFF_FFFFL;
+      uses.merge(entry, 1L, Long::sum);
+      names.put(entry, Model.brief((Object) rec.name()));
+    }
   }
 
   private void paths(final PathSummaryReader summary, final R trx, final Revision revision, final String where) {
