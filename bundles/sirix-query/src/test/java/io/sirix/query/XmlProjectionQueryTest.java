@@ -68,12 +68,20 @@ final class XmlProjectionQueryTest {
   private static final String ORDERED = """
       <rs><r id="1"><r id="2"><r id="4"><d>1</d></r><d>-10000000000000000</d></r><d>10000000000000000</d></r></rs>""";
 
+  /** Numbers that come in several records, and instants. */
+  private static final String INSTANTS = """
+      <rs><r id="1"><s>2</s><d>0.5</d><t>2027-01-02T00:00:00Z</t></r>\
+      <r id="2"><s>2</s><d>0.25</d><t>2027-01-01T00:00:00Z</t></r><r id="3"><s>3</s></r></rs>""";
+
   private static final String FIELDS = "'/rs/r/@id','/rs/r/@k','/rs/r/n','/rs/r/s','/rs/r/d','/rs/r/b','/rs/r/in/z'";
   private static final String TYPED = "xn:create-projection-index($doc,'/rs/r',(" + FIELDS
       + "),('long','string','string','long','double','boolean','long'))";
   private static final String TEXT = "xn:create-projection-index($doc,'/rs/r',(" + FIELDS + "))";
   private static final String BELOW = "xn:create-projection-index($doc,'//r',('//r/@id','//r//n','//r/s','//r/d'),"
       + "('long','string','long','double'))";
+  private static final String INSTANT =
+      "xn:create-projection-index($doc,'/rs/r',('/rs/r/@id','/rs/r/s','/rs/r/d','/rs/r/t'),"
+          + "('long','long','double','dateTime'))";
   private static final String NAMESPACE =
       "xn:create-projection-index($doc,'/rs/r',('/rs/r/@id','/rs/r/o:q')," + "('long','string'))";
 
@@ -385,6 +393,21 @@ final class XmlProjectionQueryTest {
           ? subsequence(DOC/rs/r/n, 2, 2)
           ? count(DOC/rs/r[?s > 1000000])
           ? DOC/rs/r[?s > 1000000]/n
+          ? count(DOC/rs/r[?t = "2027-01-01T00:00:00Z"])
+          ? count(DOC/rs/r[?t > "2027-01-01T00:00:00Z"])
+          ? for $r in DOC/rs/r where $r/t > "2027-01-01T00:00:00Z" return string($r/@id)
+          ? for $r in DOC/rs/r order by $r/t return string($r/t)
+          ? for $r in DOC/rs/r let $k := $r/t group by $k return <g k="{$k}">{count($r)}</g>
+          ? max(DOC/rs/r/t)
+          ? sum(for $r in DOC/rs/r where $r/@id > 1000 return $r/d)
+          ? avg(for $r in DOC/rs/r where $r/@id > 1000 return $r/d)
+          ? min(for $r in DOC/rs/r where $r/@id > 1000 return $r/d)
+          ? max(for $r in DOC/rs/r where $r/@id > 1000 return $r/d)
+          ? count(for $r in DOC/rs/r where $r/@id > 1000 return $r/d)
+          ? sum(for $r in DOC/rs/r where $r/@id > 1000 return $r/s)
+          ? min(for $r in DOC/rs/r where $r/@id > 1000 return $r/s)
+          ? count(for $r in DOC/rs/r where $r/@id > 1000 return $r/s)
+          ? for $r in DOC/rs/r let $k := $r/n group by $k return <g k="{$k}">{max($r/s), count($r), min($r/s)}</g>
           ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
           ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
           ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
@@ -412,8 +435,8 @@ final class XmlProjectionQueryTest {
           new Resource("odd", ODD, List.of(TYPED)), new Resource("odd-both", ODD, List.of(BELOW, TEXT, TYPED)),
           new Resource("padded", PADDED, List.of(TYPED)), new Resource("padded-text", PADDED, List.of(TEXT, BELOW)),
           new Resource("nested", NESTED, List.of(TYPED, BELOW)), new Resource("nested-below", NESTED, List.of(BELOW)),
-          new Resource("ordered", ORDERED, List.of(BELOW)), new Resource("clean-shared", CLEAN, List.of(TYPED)),
-          new Resource("odd-shared", ODD, List.of(TEXT, BELOW)));
+          new Resource("ordered", ORDERED, List.of(BELOW)), new Resource("instants", INSTANTS, List.of(INSTANT)),
+          new Resource("clean-shared", CLEAN, List.of(TYPED)), new Resource("odd-shared", ODD, List.of(TEXT, BELOW)));
 
   @BeforeAll
   void load() {

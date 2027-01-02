@@ -190,6 +190,14 @@ final class XmlProjectionReaderTest {
   }
 
   @Test
+  void aRevisionIsAnsweredAgainAndAgain() {
+    final XmlProjectionPlan count = plan("count(R)");
+    for (int time = 0; time < 3; time++) {
+      assertNotNull(reader.answer(ctx, document("plain"), count));
+    }
+  }
+
+  @Test
   void aClosedReaderLeavesEveryQueryToTheDocument() {
     final XmlProjectionReader closed = new XmlProjectionReader(new SirixVectorizedExecutor.ExecutionLifecycle());
     final XmlProjectionPlan count = plan("count(R)");

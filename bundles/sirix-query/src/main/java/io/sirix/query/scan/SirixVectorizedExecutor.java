@@ -384,7 +384,19 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     @Override
     public JsonNodeReadOnlyTrx cursor(final JsonResourceSession session, final int revision) {
-      return (JsonNodeReadOnlyTrx) nodeCursor(session, revision);
+      Objects.requireNonNull(session, "session must not be null");
+      if (isClosed() && !isEnteredByCurrentThread()) {
+        throw new IllegalStateException("Vectorized executor lifecycle is closed");
+      }
+      // Records ask here for every field: the bound cursor is kept with its type, because a cast to an
+      // interface costs more than all the rest of this method.
+      final RecordCursorSlot cached = threadState.get().recordCursorSlot;
+      final JsonNodeReadOnlyTrx bound = cached == null
+          ? null
+          : cached.boundJsonCursor(session, revision);
+      return bound != null
+          ? bound
+          : (JsonNodeReadOnlyTrx) nodeCursor(session, revision);
     }
 
     private NodeReadOnlyTrx nodeCursor(final ResourceSession<?, ?> session, final int revision) {
@@ -502,9 +514,18 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       private volatile ResourceSession<?, ?> cursorSession;
       private volatile int cursorRevision = Integer.MIN_VALUE;
       private volatile NodeReadOnlyTrx cursor;
+      /** {@link #cursor} when it reads a JSON resource. */
+      private volatile @Nullable JsonNodeReadOnlyTrx jsonCursor;
 
       private RecordCursorSlot(final Thread thread, final long threadId) {
         owner = new ConsumerThreadReference(thread, threadId, this, retiredConsumerThreads);
+      }
+
+      private @Nullable JsonNodeReadOnlyTrx boundJsonCursor(final JsonResourceSession session, final int revision) {
+        final JsonNodeReadOnlyTrx current = jsonCursor;
+        return current != null && cursorSession == session && cursorRevision == revision
+            ? current
+            : null;
       }
 
       private NodeReadOnlyTrx cursor(final ResourceSession<?, ?> session, final int revision) {
@@ -523,6 +544,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           closeCursor();
           // Later queries on this thread reuse the cursor, whatever becomes of the one that opened it.
           cursor = ReadTransactionScope.outside(() -> session.beginNodeReadOnlyTrx(revision));
+          jsonCursor = cursor instanceof JsonNodeReadOnlyTrx json
+              ? json
+              : null;
           cursorSession = session;
           cursorRevision = revision;
         }
@@ -540,6 +564,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       private void closeCursor() {
         final NodeReadOnlyTrx toClose = cursor;
         cursor = null;
+        jsonCursor = null;
         cursorSession = null;
         cursorRevision = Integer.MIN_VALUE;
         if (toClose != null && !toClose.isClosed()) {
