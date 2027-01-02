@@ -4186,7 +4186,7 @@ is the constant of the engine. *In memory only* means that no store holds the nu
 | 11 | `DEWEYIDPAGE` | free | `VALIDTIME` | `TEMPORAL_AGGREGATE` |
 | 12 | `HOT_LEAF_PAGE` | free | `TEMPORAL_AGGREGATE` | `CHANGE_LOG` |
 | 13 | `HOT_INDIRECT_PAGE` | `NAMESPACE` | `CHANGE_LOG` | reserved: erasure log |
-| 14 | retired | free | reserved: erasure log | taken: row form |
+| 14 | retired | free | reserved: erasure log | `SHAPE_TABLE` |
 | 15 | `VECTORPAGE` | `ATOMIC`, in memory only | `VALUE` | `VALUE` |
 | 16 | `PROJECTIONPAGE` | `PATH` | free | free |
 | 17 | `VALIDTIMEPAGE` | retired | free | free |
@@ -4194,8 +4194,8 @@ is the constant of the engine. *In memory only* means that no store holds the nu
 | 19 | `CHANGE_LOGPAGE` | retired | free | free |
 | 20 | reserved: redirect page | `DUMB`, in memory only | free | free |
 | 21 | `NODE_HISTORY_PAGE` | free | free | free |
-| 22 | taken: row form | `UNKNOWN`, in memory only | free | free |
-| 23 | taken: row form | `DEWEYIDMAPPING`, in memory only | free | free |
+| 22 | `ROW_PAGE` | `UNKNOWN`, in memory only | free | free |
+| 23 | `SHAPE_TABLE_PAGE` | `DEWEYIDMAPPING`, in memory only | free | free |
 | 24 | `VALUE_PAGE` | `OBJECT` | free | free |
 | 25 | free | `ARRAY` | free | free |
 | 26 | free | retired | free | free |
