@@ -205,11 +205,11 @@ final class RowSplitter {
       entries[entry + ShapeEntry.NAME] = ShapeEntry.name(records.name[recordIndex], parent, right);
       entries[entry + ShapeEntry.LINKS] = ShapeEntry.links(left, firstChild, lastChild, hashes);
       entries[entry + ShapeEntry.COUNTS] = ShapeEntry.counts(children, descendants);
-      if ((fields & ONLY_XML) != 0) {
-        next = describeXml(records, recordIndex, first, end, entry, next);
-      }
       if ((fields & HASH) != 0) {
         hashes++;
+      }
+      if ((fields & ONLY_XML) != 0) {
+        next = describeXml(records, recordIndex, first, end, entry, next);
       }
     }
     return ShapeExtension.size(end - first, next - behind);

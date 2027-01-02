@@ -2316,12 +2316,14 @@ record starts a row when one of these holds, and otherwise belongs to the row of
    divided into rows of 2^k markers: each takes the largest power of two that is at most 64 and at most
    what is left;
 8. it is an element (kind 1) with more than one child, or an element with the path node key of four elements
-   that the row in front has already.
+   that the row in front has already;
+9. it has a label (FMT-262) that is not the one that follows from the row in front.
 
 Rule 5 makes a row a piece of one subtree, or a run of siblings. Rule 6 keeps long arrays from giving
 each length a shape. Rule 8 does for XML what rules 2 and 6 do for JSON: an element with several children is a
 record, one with at most one child is a field of it, and a field that is repeated does not give each number of
-repetitions a shape ([counts](../docs/ROW_FORM_XML.md#3-how-an-xml-record-becomes-a-row)).
+repetitions a shape ([counts](../docs/ROW_FORM_XML.md#3-how-an-xml-record-becomes-a-row)). Rule 9 does nothing in a resource without DeweyIDs,
+and in a loaded document, where each label follows from the one in front.
 
 The *shape* of a row of n records says of each record:
 
@@ -2372,6 +2374,7 @@ fields in this order:
 | link lanes | 3 descriptors | parent, right sibling and left sibling of the root of each row |
 | revision lanes | 2 descriptors | previous and last-modified revision of each row |
 | listed values | see below | only with flag `0x04` |
+| labels | see below | only with flag `0x10` |
 | hashes | 8 each | only with flag `0x20`: the stored hash of each record whose kind stores one |
 | text width | 1 | only with flag `0x08`: the width H of a text start, bits(S) but at least 1, where S is the number of bytes of *own texts* |
 | columns | descriptor each | one per column, in the order of FMT-264 |
@@ -2380,8 +2383,8 @@ fields in this order:
 | dictionaries | see below | for each column with a page dictionary or with letters in bits, in column order |
 | own texts | S | the texts that rows keep themselves: row by row, within a row in the order of the shape |
 
-Flags: `0x01` gaps as a lane, `0x02` gaps as a list, `0x04` listed values, `0x08` own texts, `0x20` hashes. Flags
-`0x01` and `0x02` exclude each other. `0x10` is reserved for labels (FMT-269), `0x40` and `0x80` are free.
+Flags: `0x01` gaps as a lane, `0x02` gaps as a list, `0x04` listed values, `0x08` own texts, `0x10` labels, `0x20` hashes. Flags
+`0x01` and `0x02` exclude each other. `0x40` and `0x80` are free.
 
 *Gaps.* Without a gap each row starts at the slot behind the row in front. A *gap* is a row that does
 not. With G gaps, G > 0, the page has either a list, u16 G and a lane of G values of 20 bits, the
@@ -2418,6 +2421,31 @@ child, 4 last child, 5 child count, 6 descendant count, 7 the key of a namespace
 with code 7, which stand in the order of its shape; any other key stands once. Then the L values in 2^lg bytes each, lg being
 the smallest that holds all: a link as the distance from the record's own key, a count as it is. There
 is one entry for each *listed* of a shape and each of its rows, and no other.
+
+*Labels.* A label is the DeweyID of a record: a list of numbers, its *divisions*, each stored in 1 to 5 bytes as the slotted form has it. The implied first
+division of every DeweyID is no part of it. A document root has the label without a division and a removed marker has none. In a row only the root has a stored label.
+That of another record x *follows*, with s the step of the page:
+
+- when x and the root have the same parent: it is the label of the root with n·s added to the last division, where n is the number of records of the row that are in
+  front of x and have that parent;
+- when the parent P of x is a record of the row: it is the label of P, then the division 1 if x is an attribute and the division 0 if x is a namespace, then the
+  division n·s + s + 1, where n is the number of records of the row in front of x that are children of P, if x is one, or attributes of P, or namespaces of P.
+
+No label follows for an x that has the parent of the root and is an attribute where the root is none, a namespace where the root is none, or neither of them where the root is one;
+nor when a division would be 270,549,119 or more, from which on a division ends within a byte.
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| step | 4 | s, the distance of siblings that the resource has: even, 2 to 2^31 - 2 |
+| number of prefixes | 2 | D, 1 to R |
+| width of an offset | 1 | the width of the last offset, but at least 1 |
+| last divisions | descriptor | as that of a number column, *Columns* below, of the last division of the label of each row |
+| rows | lane, R values | the number of the prefix of the label of the row, width bits(D - 1), and above it the code of its last division |
+| offsets | lane, D + 1 values | as in a dictionary of texts, *Dictionaries* below |
+| prefixes | bytes | the different labels of the roots without their last division, in the order in which the rows first use them |
+
+A row whose root has no division, which is a document root or a removed marker, takes no part in the descriptor and the prefixes, and its value in the lane is 0. The writer MUST set the flag
+if a record of the page has a division and MUST NOT otherwise.
 
 *Hashes.* These kinds store a hash (TXN-909): `24`, `25`, `31`, `52` and `53` in JSON, `1`, `9` and `13` in XML. Every other
 kind derives its hash from its fields when it is asked for, and has none here. The section has the hashes as u64, for each of the T shapes in turn, for
@@ -2584,7 +2612,8 @@ the smallest one that was measured had 0.42 bytes for each.
 
 | Limit | At the limit |
 |---|---|
-| a resource with DeweyIDs; a page of another index | slotted form |
+| a page of another index | slotted form |
+| a label with a division of 270,549,119 or more, or one that is not the encoding of its divisions; a record without a label beside one with a label, document root and removed markers aside | slotted form |
 | more than 8,000 namespaces and attributes that the elements of the page name | slotted form |
 | a processing instruction with a child or a child count other than 0 | slotted form |
 | a page without a record in it. It may name overflow pages that have whole records | slotted form |
@@ -2851,7 +2880,9 @@ page when one does not hold:
 7. overflow references ascend and agree with the rows (FMT-260);
 8. the target of every link is a node key, that is not negative: of each link of a root, whether it is a code of
    its lane or an outlier, of each listed link, and of each link inside a shape at the place where the row has it;
-9. a page with flag `0x20` has a hash other than 0.
+9. a page with flag `0x20` has a hash other than 0;
+10. of the labels: the step is even and within its limits, each prefix is the encoding of divisions below 270,549,119 and no two are equal, the prefixes are numbered in the order of first use,
+   a last division is from 0 to 270,549,118, rows without a label have the value 0, and for each record of each row a label follows.
 
 *When a value is read.* A reader MUST check at the latest then that a code is within its dictionary,
 that a text lies within *own texts* and does not end before it starts,
@@ -2888,7 +2919,7 @@ exception, no access outside the image and no allocation beyond that of the unda
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java)
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`rowFormReservationsArePinned`; [RowPageDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageDamageConformanceTest.java); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Until 2026-12-29 bits 48–63 of the body header were reserved for the dictionary number. They are inside of what would be compressed, so a reader would have needed the dictionary to read its number. No writer had emitted a row page. The flag for labels was reserved by name on 2027-01-02. Until then they were refused as unknown, so no image changes.
+- **Gap/note:** Until 2026-12-29 bits 48–63 of the body header were reserved for the dictionary number. They are inside of what would be compressed, so a reader would have needed the dictionary to read its number. No writer had emitted a row page. The flags for labels and for hashes were reserved by name on 2027-01-02, until rows had both.
 
 A 1.0 writer MUST NOT emit any of these values, and a 1.0 reader MUST refuse each with an error that
 says what it is reserved for:
@@ -2900,7 +2931,6 @@ says what it is reserved for:
 | value class `14` | shapes | a time with microseconds, as two fields: day and microsecond of the day |
 | value class `15` | shapes | a time with a zone offset |
 | value class `16` | shapes | a field whose class is stated for each value |
-| flag `0x10` | header of a row page | labels: the DeweyIDs of the records |
 
 A reader MUST refuse flag `0x04` before it reads any byte behind the flags, an extension block
 included: it knows neither the codec nor the dictionary. Of flag `0x04` the layout is fixed, so that a later release

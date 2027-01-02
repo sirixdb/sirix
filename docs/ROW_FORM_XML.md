@@ -89,20 +89,8 @@ A record with the parent of the root has the label of the last such record in fr
 *One more rule for rows.* On a page with labels, a record whose label is not the derived one starts a row. So every label is either derived
 or that of a root, and no shape has to know a label.
 
-*Section*, directly behind the listed values (and in front of the text width):
-
-| Field | Bytes | Meaning |
-|---|---|---|
-| step | varint | s, even, 2 to 2^31 - 2 |
-| number of prefixes | u16 | D, 1 to R |
-| width of an offset | 1 | as in a dictionary of texts (FMT-262) |
-| offsets | lane, D + 1 values | the same |
-| prefixes | bytes | the encoded labels without their last division, in the order of first use |
-| last divisions | descriptor | as a number column (FMT-262): base, divisor, width |
-| words | lane, R values | for each row the number of its prefix, and above it the code of the last division |
-
-A document root has the empty label and a removed marker has none; the word of their row is 0. A label that is not the encoded form of its divisions, or whose
-prefix does not end at a whole byte (a division of 270,549,119 or more in front of the last), keeps the page in the slotted form.
+The section stands behind the listed values: the step, the different labels of the roots without their last division, and for each row the number of its prefix and the code of its last division.
+Its fields are in [FMT-262](../spec/FMT-disk-format.md#fmt-262--body-of-a-row-page), *Labels*. A label with a division of 270,549,119 or more, which ends within a byte, keeps the page in the slotted form.
 
 ### Hashes: flag `0x20`
 
