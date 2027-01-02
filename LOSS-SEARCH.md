@@ -42,6 +42,7 @@ another process compares every revision with the model. Product code is not chan
 | 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes, repaired | the same code, not run there |
 | 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 | 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
+| 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, open | the companion stays there too; storing as one step does not exist there |
 
 ## Which cases still fail
 
@@ -561,6 +562,33 @@ What is lost: nothing that was committed. The transaction must be rolled back, a
 Repaired: the check by which the writer chooses its way asks the stored children too. They are in memory there, so no page more is read
 ([write-up](docs/postmortems/stored-child-above-its-new-node.md)).
 
+### 30. A removal that is interrupted blocks the name, and then the database
+
+Found on 2 January by the search over whole resources (`ResourceLossSearch`, seed 3008, after some 25 histories with 40 power losses each). Seeds 2, 3 and 2002 had left the same
+companion behind without a later failure.
+
+Smallest example (`ResourceRemovalCrashTest`): a resource with `validTimePaths` and its companion `removed$derived`. Remove it, and let the power fail
+after the first barrier. Open the database and store a resource of the same name, with a companion, as one step.
+
+Specified is that no removal that was begun is left in `resources/` after the next opening (TXN-407, clause 11), and that the next opening
+carries out what the record of a store decides (TXN-407, clause 6).
+
+Found:
+
+- After the first power loss the next opening leaves `removed$derived` where it is. The store ends with `Could not move resource ... removed$derived`, each time.
+- If the power fails in that store after its record was written, no opening of the database succeeds any more, for any resource in it: the opening
+  has to move the new companion to a name that is taken.
+
+Why: `removeResource` takes the resource away first and its companion afterwards, in two renames. Each other removal in the same class takes
+the companion first. Nothing looks for a companion without its resource.
+
+What is lost: no stored byte. But nothing in the database can be reached until the directory is deleted by hand.
+
+Who can meet it: a program that stores a resource as one step and declares temporal aggregates before it is published. `jn:store` and
+the REST server declare them only later. They take the old companion over, and no answer becomes wrong: each revision in it is
+held against the time and the identity of the new one before it answers. So for them only space stays in use, and sums of removed records
+stay on the disk.
+
 ## Seen, and not a fault by the specification
 
 - An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
@@ -864,12 +892,6 @@ it loses or falsifies data. No. 7 needs another machine, No. 6 a larger one. Nos
 
 ### Smaller gaps
 
-- **A companion that is left alone**: a resource with temporal aggregates is removed in two steps, first the resource and then its hidden
-  companion `<name>$derived`. A power loss in between leaves the companion, and the next opening does not take it away. No answer becomes
-  wrong: a new resource of the same name takes the companion over, and each revision in it is held against the time and the identity of the
-  new one before it answers (tried with other records, with and without the index). Space stays in use, and sums of removed records
-  stay on the disk until the name is used again or the database goes. No rule asks for more than that today; removing companions without a
-  resource when a database opens would close it. No stored byte would change.
 - **Not compared**: seed 6300075, a history of 4,111 commits. The writer ended without a failure, the comparison ran out of memory and time.
 - **Encryption with LZ4** is accepted when a resource is created and refused by the first commit. Nothing is lost, but the refusal
   belongs to the creation.
