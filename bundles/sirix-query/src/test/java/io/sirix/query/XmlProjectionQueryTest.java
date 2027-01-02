@@ -19,9 +19,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -88,6 +90,13 @@ final class XmlProjectionQueryTest {
       + count(DOC/rs/r[?s < 3 or @id > 11])
       ? count(DOC/rs/r[?s < 3 or n = "B"])
       + count(DOC/rs/r[?not(s = 10)])
+      ? sum(for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 return $r/s)
+      ? max(for $r in DOC/rs/r where not($r/n = "a") return $r/s)
+      ? for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 return string($r/n)
+      ? DOC/rs/r[?s < 3 or @id > 11]/n
+      ? DOC/rs/r[?not(s = 10)]/@id/string()
+      ? for $r in DOC/rs/r where not($r/n = "a") and $r/@id > 1 order by $r/n return string($r/@id)
+      ? for $r in DOC/rs/r where $r/s < 3 or $r/@id > 11 let $k := $r/n group by $k return <g>{count($r)}</g>
       + count(DOC/rs/r[?n = ""])
       + count(DOC/rs/r[?n != "a"])
       + count(DOC/rs/r[?n < "b"])
@@ -319,8 +328,37 @@ final class XmlProjectionQueryTest {
     assertEquals(failed, XmlProjectionReader.failedCount(), "an index could not be read");
   }
 
-  /** The serialized answer, or the code of the error. */
+  /**
+   * A parallel chain leaves the order of groups and of equal sort keys open, with and without an index, so
+   * the contents are compared. A limit may cut equal keys differently and is left out.
+   */
+  @ParameterizedTest
+  @MethodSource("queriesWithoutALimit")
+  void aParallelChainGivesTheSameContents(final String query) {
+    try (final SirixCompileChain parallel = SirixCompileChain.createParallel(store, null)) {
+      for (final String resource : List.of("clean", "odd", "padded")) {
+        assertArrayEquals(sortedText(run(parallel, query, resource + "-plain")),
+            sortedText(run(parallel, query, resource)), resource);
+      }
+    }
+  }
+
+  private static Stream<String> queriesWithoutALimit() {
+    return queries().map(line -> line.substring(2)).filter(query -> !query.contains("subsequence"));
+  }
+
+  private static char[] sortedText(final String answer) {
+    final char[] text = answer.toCharArray();
+    Arrays.sort(text);
+    return text;
+  }
+
   private String run(final String query, final String database) {
+    return run(chain, query, database);
+  }
+
+  /** The serialized answer, or the code of the error. */
+  private String run(final SirixCompileChain chain, final String query, final String database) {
     final var out = new ByteArrayOutputStream();
     final String text = "declare namespace o = 'urn:o'; " + query.replace("DOC", "xn:doc('" + database + "','r')");
     try {

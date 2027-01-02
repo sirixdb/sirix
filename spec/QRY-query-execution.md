@@ -984,6 +984,8 @@ for a JSON document, with the same arguments in the same order:
 1. **Same answer.** With a projection index ([TXN-916](TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection))
    every query MUST give the same items in the same order, with the same types and the same serialized
    text, or fail with the same error code, as without the index. Whether an index was read shows only in the work.
+   Where the query and the compile chain leave an order open, as a parallel chain does for groups and for equal
+   sort keys, the order may differ.
 2. **Which queries.** The index SHOULD answer a path expression or a `for` loop over the records that the
    index declares, when it reads the records only through fields of the index: filters, `count`, `sum`,
    `avg`, `min` and `max`, grouping, ordering with and without a limit, and results built from the text
