@@ -402,7 +402,20 @@ None of the 540 cases is above main. What a change does to the form:
 - **The first read after the commit,** of all fields of one changed record with a new reader, takes 0.54 of main in sum and 0.88 in the median. 43 of the 266 counts are above main, up to 1.44.
   Three were repeated. Two of them, contracts with 200 records and the sliding snapshot, are a little above main: an inserted record by 0.5 to 15 % in seven pairs of runs, the middle one 4.6 %, and a changed number by -0.3 to 29 %, the middle one 3.2 %; the 29 % was the first read of its process. The code of SirixDB itself takes half of main there (12,800 and 25,600 instructions of 225,000 and 215,000).
   What is added is the JVM: a compiled method that runs for the first time since the last collection is checked once (9 methods, and 5 on main), and a call that runs for the first time is linked once, for about 16,000 instructions. Both are paid once and not for each read.
-  The highest one, orders with `FULL` and 5,000 records of another type, had 1.16 when it was repeated, for the same reason: 22,600 instructions of SirixDB and 32,600 on main, 157,800 and 97,900 of the JVM, with 15 and 7 methods checked. The other cases were not taken apart.
+  The highest one, orders with `FULL` and 5,000 records of another type, had 1.16 when it was repeated, for the same reason: 22,600 instructions of SirixDB and 32,600 on main, 157,800 and 97,900 of the JVM, with 15 and 7 methods checked.
+- **After warming up none of the worst five is above main.** `RowUpdateCounts READS` counts the same read after each of many commits to one store, without a collection in between, so that each method has been checked and each call linked. The values are the middle of the later half of
+  the commits, on the joined state `97aaf66fd`:
+
+  | Case | Commits | Ratio of the first count | Main, warm | Rows, warm | Ratio |
+  |---|---:|---:|---:|---:|---:|
+  | orders, `FULL`, 5,000 records of another type | 8 | 1.44 | 165,636 | 154,812 | 0.93 |
+  | contracts, sliding, 200 numbers | 12 | 1.29 | 285,696 | 253,517 | 0.89 |
+  | contracts, `INCREMENTAL`, 200 numbers | 12 | 1.29 | 288,740 | 250,944 | 0.87 |
+  | contracts, sliding, 5,000 records inserted | 24 | 1.29 | 233,618 | 230,096 | 0.98 |
+  | orders, sliding, one number | 60 | 1.28 | 111,104 | 97,029 | 0.87 |
+
+  So the excess is the first run of methods in the JVM. No cause in the code of SirixDB was found, and nothing was changed for it. The first count of these runs, after one commit only, is 0.66 to 1.31 of main; single counts of both arms still jump by up to a factor of four when the JVM does something
+  else in between, hence the middle.
 
 **One case is above main, in a store smaller than these:** all 600 records of a store get another field name in one commit, `FULL`. Four such commits store 94,240 bytes and main 94,152 (+88, 0.09 %). It is the page that holds the new shape, paid once for a name that no record had. FMT-280 names this
 price and bounds it by 96 bytes for a commit.
