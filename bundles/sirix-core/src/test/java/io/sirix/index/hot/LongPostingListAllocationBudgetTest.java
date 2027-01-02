@@ -138,6 +138,8 @@ final class LongPostingListAllocationBudgetTest {
       assertTrue(leaf.put(new byte[] {3}, NodeReferencesSerializer.serialize(NodeReferences.ofSortedArray(new long[] {0}))));
       final ChunkAccumulator lookup = ChunkAccumulator.forChunkLookup();
       final ChunkAccumulator other = ChunkAccumulator.forChunkLookup();
+      // Never reads in runs, which need more room. So 1,023 keys and a change fill its buffer to the last place.
+      final ChunkAccumulator whole = ChunkAccumulator.forChunkLookup();
       final long removal = Integer.toUnsignedLong(PostingDeltas.suffix(0, true));
 
       ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "lookup of " + count + " keys", OPERATIONS, 3,
@@ -152,10 +154,10 @@ final class LongPostingListAllocationBudgetTest {
                 other.reset();
                 other.addChunk(leaf, leaf.valueRef(1), 0);
                 found += lookup.size();
-                lookup.reset();
-                lookup.addChunk(leaf, leaf.valueRef(0), 0);
-                lookup.applyDelta(leaf, leaf.valueRef(2), 0, removal, null);
-                found += lookup.compactCount();
+                whole.reset();
+                whole.addChunk(leaf, leaf.valueRef(0), 0);
+                whole.applyDelta(leaf, leaf.valueRef(2), 0, removal, null);
+                found += whole.compactCount();
                 lookup.reset();
                 lookup.addChunk(leaf, leaf.valueRef(0), 0);
                 lookup.applyDelta(leaf, leaf.valueRef(2), 0, removal, null);
