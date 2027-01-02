@@ -70,6 +70,49 @@ final class RowPagePropertyTest {
     }
   }
 
+  /**
+   * FMT-261: the key of a prefix and of a URI is any int, also one whose bits stand for no link or for a listed one where a distance
+   * does. Here these names follow the keys of the element around them, of which the last one or none is listed.
+   */
+  @Example
+  void theKeysOfNamesAreNoDistances() {
+    for (int mark = Short.MIN_VALUE - 1; mark <= Short.MIN_VALUE + 4; mark++) {
+      for (int attributes = 1; attributes <= 9; attributes++) {
+        for (final boolean isListed : new boolean[] {false, true}) {
+          final int slot = attributes + 1;
+          final long[] keys = LongStream.rangeClosed(1, attributes).toArray();
+          if (isListed) {
+            keys[attributes - 1] = 1_000_000;
+          }
+          final List<RowRecordFixture> records = List.of(
+              new RowRecordFixture(0, 1, new long[] {5_000, -1, -1, slot, slot}, 1, 1, 7, 1, -1, 1, null,
+                  new RowRecordFixture.Xml(-1, -1, new long[0], keys), 0, null),
+              new RowRecordFixture(slot, 1, new long[] {0, -1, -1, -1, -1}, 0, 0, 8, 1, -1, 1, null,
+                  new RowRecordFixture.Xml(mark, mark, new long[0], new long[] {slot + 1}), 0, null),
+              new RowRecordFixture(slot + 1, 2, new long[] {slot, -1, -1, -1, -1}, 0, 0, 9, 1, -1, 1, RowRecordFixture.text("v"),
+                  new RowRecordFixture.Xml(mark, mark, new long[0], new long[0]), 0, null));
+          requireAsSpecified(0, records);
+          // The same with the two elements in one row.
+          final List<RowRecordFixture> together = new ArrayList<>();
+          together.add(new RowRecordFixture(0, 1, new long[] {5_000, -1, -1, 1, 1}, 1, 1, 7, 1, -1, 1, null,
+              new RowRecordFixture.Xml(-1, -1, new long[0], Arrays.stream(keys).map(key -> key + 1).toArray()), 0, null));
+          together.add(new RowRecordFixture(1, 1, new long[] {0, -1, -1, -1, -1}, 0, 0, 8, 1, -1, 1, null,
+              new RowRecordFixture.Xml(mark, mark, new long[0], new long[] {900}), 0, null));
+          assertEquals(1, requireAsSpecified(0, together).rows.size());
+        }
+      }
+    }
+  }
+
+  private static RowPageModel requireAsSpecified(final long pageKey, final List<RowRecordFixture> records) {
+    try (KeyValueLeafPage page = RowPageFixture.page(pageKey, 1, records)) {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = RowPageRoundTrip.encode(page, shapes);
+      new RowPageRoundTrip().requireSame(page, image, shapes.table());
+      return requireAsSpecified(image, shapes.table(), pageKey, records);
+    }
+  }
+
   private static void requireAsSpecified(final long seed, final boolean xml) {
     final Random random = new Random(seed);
     final long pageKey = PAGE_KEYS[random.nextInt(PAGE_KEYS.length)];

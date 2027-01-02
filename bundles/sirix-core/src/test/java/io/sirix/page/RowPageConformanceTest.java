@@ -559,6 +559,7 @@ final class RowPageConformanceTest {
               : "" + (char) (32 + slot % 32) + (char) (32 + slot / 32))));
     }
     assertEquals(1_024, model(3, shapes).rows.size());
+    assertEquals(1_024, model(3, shapes.stream().map(object -> object.withHash(object.slot())).toList()).rows.size());
     assertEquals(1_024, model(3, removedAndNot).rows.size());
     assertTrue(model(3, texts).sections.contains("dictionary"));
   }
