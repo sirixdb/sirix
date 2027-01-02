@@ -70,8 +70,6 @@ public final class Operations {
 
   private static final int CHANGED = 200;
 
-  private static final int FIRST_COMMITS = 100;
-
   private interface Operation {
     void run() throws Exception;
   }
@@ -98,7 +96,8 @@ public final class Operations {
         named(storage, database, HashType.NONE);
         named(storage, database, HashType.ROLLING);
         axes(storage, database);
-        firstCommits(storage, database);
+        firstCommits(storage, database, 100, 3, 4);
+        firstCommits(storage, database, 1_000, 1, 1);
       }
       for (final HashType hashes : HashType.values()) {
         xml(storage, hashes, Files.createTempDirectory(Path.of(arguments[0]), "cost").resolve("xml"));
@@ -259,18 +258,18 @@ public final class Operations {
   }
 
   /** The commits that a new resource begins with, one object in each. */
-  private static void firstCommits(final StorageType storage, final Database<JsonResourceSession> database)
-      throws Exception {
+  private static void firstCommits(final StorageType storage, final Database<JsonResourceSession> database,
+      final int commits, final int warmUps, final int runs) throws Exception {
     final int[] resource = {0};
     final JsonResourceSession[] open = {null};
-    count(storage + " first " + FIRST_COMMITS + " commits of a resource, one object each", 3, 4, () -> {
+    count(storage + " first " + commits + " commits of a resource, one object each", warmUps, runs, () -> {
       if (open[0] != null) {
         open[0].close();
       }
-      open[0] = smallArray(storage, database, "first" + resource[0]++, HashType.NONE);
+      open[0] = smallArray(storage, database, "first" + commits + "-" + resource[0]++, HashType.NONE);
     }, () -> {
       try (final JsonNodeTrx writer = open[0].beginNodeTrx()) {
-        for (int i = 0; i < FIRST_COMMITS; i++) {
+        for (int i = 0; i < commits; i++) {
           recordsWithMembers(writer, 1);
           writer.commit();
         }
