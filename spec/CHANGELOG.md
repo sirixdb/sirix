@@ -4,6 +4,8 @@
 
 - Amend [FMT-263](FMT-disk-format.md#fmt-263--value-classes): what a read of a stored time may cost, and that a comparison
   with one makes no array. No image changes.
+- Add [FMT-280](FMT-disk-format.md#fmt-280--what-a-change-costs): what a change of a stored document may cost in bytes, pages and
+  fragments. No image changes.
 - Amend [QRY-208](QRY-query-execution.md), rule 10: a column that its index marks because a record holds an array in it
   is refused for every selection, without reading the path summary.
 - Add [FMT-278](FMT-disk-format.md#fmt-278--packed-text-columns): a text column of a row page can have the numbers or the

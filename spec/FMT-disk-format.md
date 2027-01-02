@@ -3522,6 +3522,36 @@ and by a cursor before and after them, for pages of one and of several fragments
 and with several threads at once. Rule 6 and the table: fill every byte of the page that is not in the table with other values
 and require the same answer. Work: budgets for page reads, expansions and allocated bytes.
 
+### FMT-280 — What a change costs
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RowFormChoice.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowFormChoice.java); [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`copyRows`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
+- **Verified by:** [RowUpdateWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowUpdateWorkBudgetTest.java); [RowFormWriterWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowFormWriterWorkBudgetTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2027-01-01. The counts for five kinds of data are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md), under *What an update costs*. Instructions are counted there and not by a test; the test holds the work that they come from. Latency is measured on a quiet machine.
+
+A *change* is a new value of the same class or of another one, a record that is inserted at the end or in the middle, a
+record that is deleted, a field that gets another name, or one more field. The same history is compared in a store whose writer chooses the form (FMT-265) and
+in one where every page keeps the slotted form.
+
+1. *Stored bytes.* The document pages of a commit MUST NOT take more bytes than in the slotted form, for commits of one record, of many and of every
+   record, and in every versioning type. A new shape is stored once, in a page of the shape table. With that page the commit MUST NOT take more than 96 bytes more than with the
+   slotted form, except for the bytes of shapes that earlier pages have paid for (FMT-265) or that are written again (FMT-266).
+2. *Pages.* It MUST write as many document pages as with the slotted form, and as many other pages, and one more if it adds a shape: a page of the shape table. A
+   transaction reads as many pages as with the slotted form, and the shape table if it is the first of its writer. One that adds a shape
+   also reads the segments of the table that it writes again (FMT-266).
+3. *Chains.* When a page is written whole again, and how many fragments a reader has to lay together after any number of commits, follows from
+   the versioning type and never from the form.
+4. *The first change of a page* in a transaction MUST take the rows into the page that is changed without making the slotted form of a page that was read.
+5. *The first read after the commit* MUST NOT read more pages than with the slotted form, whether the pages are in memory or not.
+
+**Acceptance criteria.** For every versioning type, for flat records and for records with a list, for each kind of change and for commits of one record, of some and of all: compare bytes and the pages that the
+transaction and the first read after it write and read with those of the slotted form, and require that no slotted form is made beside a page that changes. Do the same after each of many
+commits in a row that change one record, and that change one record of a page after the other, and compare the number of fragments of each page that
+is written. For arbitrary documents and histories require the bytes of rule 1.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -5128,6 +5158,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-277 | See [FMT-277 evidence and remaining gaps](#fmt-277--cost-of-the-value-page). | partial |
 | FMT-278 | See [FMT-278 evidence and remaining gaps](#fmt-278--packed-text-columns). | partial |
 | FMT-279 | See [FMT-279 evidence and remaining gaps](#fmt-279--scans-read-rows). | partial |
+| FMT-280 | See [FMT-280 evidence and remaining gaps](#fmt-280--what-a-change-costs). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |
