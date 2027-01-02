@@ -54,6 +54,8 @@ After the first join was accepted:
 | `6a5f43a07` | `claude/sirixdb-1-0-faults-ssyveq`, `5d01b968fa` | More tests of the flag of a repeated name |
 | `441ca5bba` | `claude/crc32c-native-image-perf-exdtfh`, `d08fc1ea6e`, as signed-off copies of its 20 commits | CRC32C on the processor's instruction in the native programs, which need CLMUL now (decided by the project owner); memory layouts as constants of the image |
 | `8eb2ed646` | `claude/sirixdb-1-0-faults-ssyveq`, `e185211c74` | No file: it takes the numbers TXN-915 and FMT-506, which are in use here |
+| `63ca8386c`, `b0775ec52` | `claude/sirixdb-rest-rollback-zl4b3p`, `853dc5fbc3`, and `claude/sirixdb-1-0-faults-ssyveq`, `06d421f523` | No file |
+| the merge behind them | #1740, `ffafe62c60` | An insert into a HOT index is refused if a node misleads the first key of its first child or the last key of its last one (FMT-311), with the tests of each check |
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
 that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).

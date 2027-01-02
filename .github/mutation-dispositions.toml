@@ -2843,20 +2843,6 @@ class = "io.sirix.index.hot.page.HOTLeafBody"
 method = "writeKeyWords"
 descriptor = "([BI[B[C)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [122]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
-single input is left == 0, a key that ends where the word starts: the mask behind keeps all eight
-bytes of the destination, so the mutant writes back what it read. The array has a word behind the
-slot region, so the access is inside it."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafBody"
-method = "writeKeyWords"
-descriptor = "([BI[B[C)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
 indexes = [156]
 description = "changed conditional boundary"
 kind = "equivalent"
@@ -2911,23 +2897,6 @@ starts. With long lists it is the first byte of their ends, which encodeLanes as
 without them it lies at the end of the lanes and is not written out. The buffer has at least 16 KB
 and lanes without long lists stay below 6 KB (128 codes, 127 lists of nine gaps), so the byte always
 exists. The image is the same, and the cost is one constant-time step at the end of the loop."""
-
-[[mutant]]
-class = "io.sirix.page.NodeHistoryEncoder"
-method = "placeOf"
-descriptor = "(Ljava/lang/foreign/MemorySegment;JI)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [54]
-description = "Replaced long addition with subtraction"
-kind = "equivalent"
-checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
-justification = """A step of the hash becomes (hash - x) * factor instead of (hash + x) * factor.
-For a fixed remainder both are one-to-one in hash and in x, because the factor is odd, so they
-tell the same lists apart. The number is only where the search in the table starts: insertion and
-search share it, equalsList or equalsWaiting alone decides which list is found, and the page image
-is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
-that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
-one subtraction instead of one addition."""
 
 [[mutant]]
 class = "io.sirix.page.NodeHistoryEncoder"
@@ -3045,19 +3014,6 @@ justification = """Asked for a branch insert only, and that needs a bit at which
 leaf: K is not in the index. So K never equals the greatest key of the subtree and the comparison is never 0, the
 one value for which the two differ. With 0 the answer would be true both times, as the neighbour behind is
 in order with the keys the subtree has."""
-
-[[mutant]]
-class = "io.sirix.index.hot.AbstractHOTIndexWriter"
-method = "branchSplitFullNode"
-descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;Lio/sirix/index/hot/HOTIncrementalInsert$InsertInfo;Lio/sirix/index/hot/page/HOTIndirectPage;III[B[B)Z"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
-indexes = [182]
-description = "replaced boolean return with false for io/sirix/index/hot/AbstractHOTIndexWriter::branchSplitFullNode"
-kind = "equivalent"
-checked_at = "4d7c8b6b5d29a8922dc5592c40fdd333ef80ee0c"
-justification = """The source line is `return false`. It stands in a try block with resources, so the compiler
-keeps the constant in a local while it closes them, and PIT sees a variable. The mutant returns the same false
-after the same calls."""
 
 # REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
 [[mutant]]
@@ -3587,23 +3543,6 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
 justification = """RevisionListCodec.count returns at least 1 or -1, never 0, so "> 0" and ">= 0" decode the same lists."""
-
-[[mutant]]
-class = "io.sirix.page.NodeHistoryEncoder"
-method = "placeOf"
-descriptor = "(Ljava/lang/foreign/MemorySegment;JI)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [29]
-description = "Replaced long addition with subtraction"
-kind = "equivalent"
-checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
-justification = """A step of the hash becomes (hash - x) * factor instead of (hash + x) * factor.
-For a fixed remainder both are one-to-one in hash and in x, because the factor is odd, so they
-tell the same lists apart. The number is only where the search in the table starts: insertion and
-search share it, equalsList or equalsWaiting alone decides which list is found, and the page image
-is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
-that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
-one subtraction instead of one addition."""
 
 [[mutant]]
 class = "io.sirix.page.NodeHistoryEncoder"
@@ -5286,3 +5225,83 @@ kind = "equivalent"
 checked_at = "86e2df6d4883b31276dd4000ad0e3bb7d98906c6"
 justification = """The boundary decides only for a kind whose sibling key is its first field. The first field of every kind is the
 parent key, or the first child of a document (NodeFieldLayout), so the table gives a positive index or -1 for the sibling key, and never 0."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "branchSplitFullNode"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;Lio/sirix/index/hot/HOTIncrementalInsert$InsertInfo;Lio/sirix/index/hot/page/HOTIndirectPage;III[B[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [183]
+description = "replaced boolean return with false for io/sirix/index/hot/AbstractHOTIndexWriter::branchSplitFullNode"
+kind = "equivalent"
+checked_at = "9a5a1a7d03b3e6d187d7194952f412ddf05a15da"
+justification = """The source line is `return false`. It stands in a try block with resources, so the compiler
+keeps the constant in a local while it closes them, and PIT sees a variable. The mutant returns the same false
+after the same calls. The line is the second `return false` of that block, the one for a strand (line 6431 at
+the checked commit); this change moved it by one instruction."""
+
+# FMT-311: the checks of a HOT insert. Identities from the reports of run 53187761701 (parts 20 and 21) and of the
+# local run of the same lines on 109bc3025c, which holds the lines part 22 did not finish.
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "splitLeafAndDischargeOverflow"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;Lio/sirix/index/hot/page/HOTLeafPage;[BI[BI[B)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [93]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "9a5a1a7d03b3e6d187d7194952f412ddf05a15da"
+justification = """FMT-311 clause 3. The mutated value is the argument `deepest` of ensurePathChildrenLoaded:
+pathDepth + 1 instead of pathDepth - 1. That method starts at min(deepest, privateDepth - 1), and a route has
+at most pathDepth private nodes (LeafNavigationResult.privateDepth counts the first nodes of its pathDepth
+which are the writer's own copies; privatizeRoute never counts beyond them). So pathDepth - 1 and
+pathDepth + 1 are both at least privateDepth - 1, the minimum is privateDepth - 1 in both programs, and the
+same nodes are asked and the same children loaded. Results, errors, page loads and allocation are equal;
+one constant differs."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "keyReadable"
+descriptor = "(Lio/sirix/page/interfaces/Page;Lio/sirix/index/hot/page/HOTLeafPage;I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [86]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9a5a1a7d03b3e6d187d7194952f412ddf05a15da"
+justification = """FMT-311 clause 1.3. The comparison is slot >= numChildren, and the mutant asks slot > numChildren.
+They differ only for slot == numChildren. The slot comes from HOTIndirectPage.findChildIndex, which answers
+NOT_FOUND (-1) or the index of one of the node's children (findChildByPartialKey returns 0, 1, or an index
+taken from the match mask over the children), never their number. So the branch is taken for the same
+nodes and keys in both programs, with the same comparison executed once."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "keptChildDefect"
+descriptor = "(I)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [93]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "109bc3025c9e5e45b9b21d6a7e4b2dfab8b99a56"
+justification = """FMT-311 clause 1.4. The comparison is child.getMostSignificantBitIndex() >= 0, and the mutant asks
+> 0. They differ only for a child node whose most significant bit is the key bit 0. The line is reached for a
+child of the replaced part which stands in the new part under its old reference, a stored node below the old
+parent; FMT-309 (I11) puts the most significant bit of a child node below that of its parent, which is at
+least 0, so the child's is at least 1. No stored child has the value at which the two differ; the same
+comparisons are executed."""
+
+[[mutant]]
+class = "io.sirix.index.hot.HOTIncrementalInsert"
+method = "heightOfTallest"
+descriptor = "([Lio/sirix/page/PageReference;I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [61]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9a5a1a7d03b3e6d187d7194952f412ddf05a15da"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+condition is unread && sourceHeight > 1 && tallest < sourceHeight - 1, and the mutant asks sourceHeight >= 1.
+The single input is sourceHeight == 1 with a child whose page is not in memory: the mutant goes on to
+tallest < 0, which is false because tallest starts at 0 and only grows, so neither program refuses and both
+return tallest. HOTInsertCheckBoundsTest.theTallestChildIsKnownWithoutAPageWhereNoPageCanChangeIt asks
+that input."""

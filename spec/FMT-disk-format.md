@@ -1166,7 +1166,7 @@ the resolved reference is kept in the slot of the newer page.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java); [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
-- **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java)
+- **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java); [HOTInsertCheckBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertCheckBoundsTest.java):`aLeafOf512EntriesTakesNoFurtherKeyInPlace` (a leaf of 512 entries takes no further key in place)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** This is the interface between the shared leaf and the index kinds that store values in it. It is written before the layouts so that a value section for the change log can be built against it. Value form 2 is set aside for that section and is refused until its requirement exists.
 
@@ -2827,8 +2827,8 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`registerFreshSubtree`, `requireUntouchedChildrenKept`, `madeNodesMalformed`, `changedChildrenOutOfPlace`, `keptPartialKeysDefect`, `keptChildOutOfPlace`, `validatePublishedStructuralPath`, `validatePublishedStructuralScopeBounded`, `ensurePathChildrenLoaded`, `setExhaustiveStructuralChecks`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`heightOfTallest`
-- **Verified by:** [HOTInsertConservationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertConservationTest.java); [HOTInsertComparisonAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertComparisonAllocationBudgetTest.java) (clause 6, an exact-zero budget of CONV-306 in a JVM of its own); [HOTExhaustiveStructuralChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTExhaustiveStructuralChecksTest.java); [TemporalAggregatePublicationWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePublicationWorkBudgetTest.java); [HOTLoneHalfFoldPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLoneHalfFoldPublicationTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java)
+- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`registerFreshSubtree`, `requireUntouchedChildrenKept`, `madeNodesMalformed`, `changedChildrenOutOfPlace`, `keptPartialKeysDefect`, `keptChildOutOfPlace`, `outerKeyMisled`, `validatePublishedStructuralPath`, `validatePublishedStructuralScopeBounded`, `ensurePathChildrenLoaded`, `setExhaustiveStructuralChecks`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`heightOfTallest`
+- **Verified by:** [HOTInsertConservationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertConservationTest.java); [HOTKeptChildComparisonTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeptChildComparisonTest.java) (clause 1.4: which untouched child is read, by count, and what a refusal names); [HOTInsertDamagedPartTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertDamagedPartTest.java) (clauses 1, 2 and 4 as one table of damaged parts: the check which refuses each and its words); [HOTInsertCheckBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertCheckBoundsTest.java) (which stored pages an insert reads, how deep the checks follow a part, and what they leave behind); [HOTInsertComparisonAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertComparisonAllocationBudgetTest.java) (clause 6, an exact-zero budget of CONV-306 in a JVM of its own); [HOTExhaustiveStructuralChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTExhaustiveStructuralChecksTest.java); [TemporalAggregatePublicationWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePublicationWorkBudgetTest.java); [HOTLoneHalfFoldPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLoneHalfFoldPublicationTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java)
 - **Evidence class:** code+test (counted page reads)
 - **Gap/note:** Partial until a passing default-lane result is attributed to the tests (CONV-102). No stored byte changes its form. An untouched child is judged by its partial key as it was and by its place among the other children, and where those do not decide by the keys at its two edges; no check, the exhaustive one of clause 5 included, reads every key below a child. The height of the tree itself grows with a history of ascending keys (clause 3 bounds the pages by it, and does not bound it).
 
@@ -2846,8 +2846,11 @@ the more leaves the index had, although it changed one of them.
    2. every changed child of such a node lies, by its keys, behind the last key of the child in front
       of it and before the first key of the child behind it, and the node leads each of the keys read
       for that to the child which holds it. Of an untouched neighbour exactly the leaf at that edge
-      is read, by one descent; two untouched children side by side are not read;
-   3. every untouched child of the part which the insert replaced is in the new part exactly once,
+      is read, by one descent; two untouched children side by side are not read. A child without a
+      key says nothing by itself, and the child on its other side counts in its place. An edge between
+      two changed children is judged once;
+   3. the reference a handler publishes is one of the route and holds the page the handler made, and
+      every untouched child of the part which the insert replaced is in the new part exactly once,
       under the same reference (page key, log key with the generation of the log, and checksum), and in
       the same order. The keys of the log begin at zero again in each generation, so that a log key
       alone names no page; and a reference names the page it named before when that page has been
@@ -2857,7 +2860,8 @@ the more leaves the index had, although it changed one of them.
       old part which is not there MUST have been taken over: if it is a node, its children are judged
       in its place; if it is a leaf, its first and its last key MUST be readable in the new part on
       pages in memory. An insert which did not read a page cannot have taken it over; that page is
-      read once, for the refusal;
+      read once, for the refusal. A page the handler put into the old node itself is none it has to
+      keep, and a child which resolves to no page is refused;
    4. an untouched child stands where its keys lead. Two things show that on pages in memory. Each
       one of its partial key has its branch in the node (a child in front, equal at all more
       significant bits of the node, with a zero there), or was a one of that child before, at the same
@@ -2866,13 +2870,18 @@ the more leaves the index had, although it changed one of them.
       in one node again are told apart by the same key bit as before: which bit parts two ranges of
       keys is a matter of the keys alone. A child for which the two do not hold is read: the last key
       in front of it, its own first and last key and the first key behind it MUST be in order, and
-      the node MUST lead each of them to the child which holds it. No insert is refused for a partial
+      the node MUST lead each of them to the child which holds it. No child stands in front of the
+      first child of a node and none behind the last: the first key of the one and the last key of
+      the other are judged all the same. That key is in the leaf which the edge beside it read if the
+      child is a leaf, and one more descent away if it is a node. No insert is refused for a partial
       key alone. An untouched child node below a new parent whose most significant bit is less
       significant than that of its old parent is read, and its own most significant bit MUST be
       below the parent's.
 2. **After the pages entered the log.** The writer walks the route of the key once more: every node
    on it MUST satisfy clause 1.1, and after a put that made a node the leaf at its end MUST hold
-   the key. The walk and the check of the replaced part after it MUST NOT read a page from the store
+   the key. The part the insert made is then judged by the rules of a stored trie (FMT-309), one of
+   which no check before it asks: a node leads every key of a leaf, not its first and last alone, to
+   that leaf. The walk and the check of the replaced part after it MUST NOT read a page from the store
    which is neither on the route nor in memory.
 3. **Cost.** The pages which an insert reads from the store for these checks and for the heights of
    the nodes it makes MUST be bounded by the height of the tree and by the pages the insert made, and
@@ -2883,13 +2892,20 @@ the more leaves the index had, although it changed one of them.
    nodes reads those children, for their most significant bits and their heights; and the handlers
    which rebuild a part of the tree between two keys read the pages of that part.
 4. **A violation** of clause 1 or 2 MUST fail the put and mark the transaction for rollback. Nothing
-   is repaired and no check is skipped for it (FMT-309, clause 4).
+   is repaired and no check is skipped for it (FMT-309, clause 4). The refusal of a child which does
+   not stand where its keys lead (clause 1.4) MUST name the slot of that child, the partial keys, the
+   discriminative bits and the height of its node, and the same of the node it stood in before if
+   it stood in one. No check follows a part deeper than a route goes, which is 64 nodes: a part
+   made more than 65 nodes deep MUST be refused before the log, a route of more than 64 nodes by the
+   walk of clause 2, and a child of the replaced part is followed through 65 nodes and refused
+   below them.
 5. **The exhaustive check.** With the switch `hot.validate.structural.exhaustive` the writer
    additionally judges every child of every node on the route and every page of the replaced part, as
    it did before this requirement, reading what it needs. The property, stress and crash tests of the
    HOT index MUST run with it, and a test MUST prove that they do.
 6. **Allocation.** A put which makes no node MUST NOT allocate for these checks. A put which makes
-   one uses scratch space of the writer which does not grow with the index.
+   one uses scratch space of the writer which does not grow with the index, and which holds no page
+   and no reference once the put has ended, whether it was taken, refused or failed.
 
 ### FMT-401 — 1.0 format baseline
 
