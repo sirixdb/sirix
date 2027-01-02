@@ -311,7 +311,10 @@ final class OverflowRecordOwnershipTest {
     return ((JsonNodeTrx) writer).insertStringValueAsRightSibling(UNCHANGED).getNodeKey();
   }
 
-  /** An epoch leaves the two newest document pages open (TXN-701): insert two, so that it writes the first. */
+  /**
+   * An epoch leaves the two newest document pages open (TXN-701): insert two, so that it writes the
+   * first.
+   */
   private static void insertNewerDocumentPages(final NodeTrx writer) {
     for (int i = 0; i < 2 * Constants.NDP_NODE_COUNT; i++) {
       if (writer instanceof XmlNodeTrx xml) {

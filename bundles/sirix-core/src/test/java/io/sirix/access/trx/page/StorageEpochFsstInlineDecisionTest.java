@@ -240,7 +240,8 @@ final class StorageEpochFsstInlineDecisionTest {
   void anAsyncFlushEncodesPendingStringsBeforeJudgingTheirSize(final HashType hash) throws IOException {
     final long encodedBefore = BulkAdoptionDiagnostics.pendingStringsEncodedBeforeMaterialization();
     final Path path = directory.resolve("async");
-    // Records 600 to 635 are on the second document page. An epoch leaves the two newest document pages open
+    // Records 600 to 635 are on the second document page. An epoch leaves the two newest document pages
+    // open
     // (TXN-701): the last two edits open the first and the third page, so that it writes the second.
     final int[] edited = {600, 607, 614, 621, 628, 635, 10, 1_050};
     createResource(path, hash, StorageType.FILE_CHANNEL);

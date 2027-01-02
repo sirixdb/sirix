@@ -170,7 +170,8 @@ final class WriterRecordPageCacheTest {
         final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) trx.getStorageEngineWriter();
         put(writer, 1, "original");
         put(writer, 2, "neighbor");
-        // An epoch leaves the newest page of an index open (TXN-701): one more page, so that it writes the first.
+        // An epoch leaves the newest page of an index open (TXN-701): one more page, so that it writes the
+        // first.
         put(writer, 2 + Constants.NDP_NODE_COUNT, "newer");
         writer.asyncFlush();
         writer.awaitPendingAsyncFlush();

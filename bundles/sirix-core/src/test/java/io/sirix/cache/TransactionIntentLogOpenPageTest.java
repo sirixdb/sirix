@@ -35,7 +35,8 @@ final class TransactionIntentLogOpenPageTest {
 
   private static final int LOG_SLOTS = 64;
 
-  private final TransactionIntentLog log = new TransactionIntentLog(mock(BufferManager.class, RETURNS_DEEP_STUBS), LOG_SLOTS);
+  private final TransactionIntentLog log =
+      new TransactionIntentLog(mock(BufferManager.class, RETURNS_DEEP_STUBS), LOG_SLOTS);
 
   private long nextKey;
 

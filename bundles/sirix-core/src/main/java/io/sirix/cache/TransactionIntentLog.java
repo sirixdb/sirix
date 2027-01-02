@@ -1437,9 +1437,9 @@ public final class TransactionIntentLog implements AutoCloseable {
    * Choose the record pages that the next {@link #snapshot()} leaves in the live log, because the
    * transaction is going to change them again ({@code spec: TXN-701}): the page opened last in each
    * index, for the document also the one before it, where the record began that is being written; and
-   * every page that was changed again after an epoch had taken it, such as the page of the root, whose
-   * last child changes with every record. A page that this epoch has not changed is not among them, so
-   * that nothing stays in memory for an import that has gone on to other pages.
+   * every page that was changed again after an epoch had taken it, such as the page of the root,
+   * whose last child changes with every record. A page that this epoch has not changed is not among
+   * them, so that nothing stays in memory for an import that has gone on to other pages.
    *
    * @param most the most pages to leave open; none if it is not positive
    */

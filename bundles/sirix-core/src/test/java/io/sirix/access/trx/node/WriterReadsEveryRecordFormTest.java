@@ -118,12 +118,12 @@ final class WriterReadsEveryRecordFormTest {
    * Changes the shortest string twice, with a flush between: the page written ahead of the commit is
    * read back for the second change, so under every versioning type the writer holds its records.
    * Then removes a string that the page stores in the general form, which relinks its neighbours. An
-   * epoch leaves the two newest document pages open (TXN-701), so two are filled before the flush, next
-   * to the changed string, where no string in the general form is relinked.
+   * epoch leaves the two newest document pages open (TXN-701), so two are filled before the flush,
+   * next to the changed string, where no string in the general form is relinked.
    */
   private static <W extends NodeTrx & NodeCursor> void changeAndRead(final W writer, final long root,
-      final List<Child> children, final Consumer<String> setValue, final Supplier<String> value,
-      final Runnable remove, final Supplier<Child> insertBefore) {
+      final List<Child> children, final Consumer<String> setValue, final Supplier<String> value, final Runnable remove,
+      final Supplier<Child> insertBefore) {
     for (final String changed : List.of("changed", "changed again")) {
       assertTrue(writer.moveTo(children.getLast().key()));
       setValue.accept(changed);
