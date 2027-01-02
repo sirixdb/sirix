@@ -16,6 +16,7 @@ import net.jqwik.api.Label;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 
 import java.lang.management.ManagementFactory;
@@ -38,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A chunk with its deltas, counted, read and compared, against a bit set that knows nothing of its stored form. */
 @Verifies("FMT-290")
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class ChunkLookupPropertyTest {
 
   private static final int ORDINALS = 1 << 16;

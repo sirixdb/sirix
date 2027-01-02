@@ -9,6 +9,7 @@ import net.jqwik.api.Label;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -31,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-290 against a bit set that knows nothing of the stored form. */
 @Verifies("FMT-290")
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class PackedGapsPropertyTest {
 
   private static final int ORDINALS = 1 << 16;
