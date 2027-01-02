@@ -24,6 +24,8 @@
   pages in the cache, where the first load happens once.
 - Regression test: `RecordPageGuardOwnershipTest.aPathSummaryPageOfAWriterIsNoReadersPage` and `aWriterLeavesThePathSummaryPagesOfReadersAlone` decide it
   without a race; `aPathIsThereWhileAWriterLoadsItsPage` runs the race. All three failed before the change.
+  Each part of the repair was taken back alone: the first fails all three, the second fails `aWriterLeavesThePathSummaryPagesOfReadersAlone`, and the
+  third (the reference is emptied when the writer goes on) changes no answer, a reader only looks into the cache once more.
 - Repair: a combined page is named in the reference only by the caller that has it from the cache, and a write transaction neither names its own pages
   there nor takes those that are. No stored byte changes.
 - Lesson: [publish a page only when it has an owner and a guard](../lessons.d/path-summary-page-of-two-owners.md).

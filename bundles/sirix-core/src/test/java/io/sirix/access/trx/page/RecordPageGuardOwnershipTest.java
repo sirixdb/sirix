@@ -173,18 +173,27 @@ final class RecordPageGuardOwnershipTest {
     addMorePathsThanAPageHolds();
     Databases.clearGlobalCaches();
     try (JsonNodeTrx wtx = session.beginNodeTrx(); StorageEngineReader reader = session.beginStorageEngineReader()) {
-      assertNotNull(reader.getRecord(1, IndexType.PATH_SUMMARY, 0));
-      final KeyValueLeafPage ofReaders = ((NodeStorageEngineReader) reader).getCurrentPage();
+      final long[] keys = {1, PageLayout.SLOT_COUNT + 1};
+      final KeyValueLeafPage[] ofReaders = new KeyValueLeafPage[keys.length];
+      for (int i = 0; i < keys.length; i++) {
+        assertNotNull(reader.getRecord(keys[i], IndexType.PATH_SUMMARY, 0));
+        ofReaders[i] = ((NodeStorageEngineReader) reader).getCurrentPage();
+      }
       assertNotNull(reader.getRecord(ON_FIRST_PAGE, IndexType.DOCUMENT, 0));
-      assertEquals(0, ofReaders.getGuardCount(), "the reader has gone on to another page");
 
+      // There and back: wherever the writer stood before, it comes to each of the two pages from the other one.
       final NodeStorageEngineReader writers = readerOf(wtx.getStorageEngineWriter());
-      assertNotNull(writers.getRecord(1, IndexType.PATH_SUMMARY, 0));
-      assertEquals(1, writers.getCurrentPage().getGuardCount(), "what the writer reads is held");
-      assertNotNull(writers.getRecord(PageLayout.SLOT_COUNT + 1, IndexType.PATH_SUMMARY, 0));
-      assertFalse(ofReaders.isClosed(), "the page is the cache's");
-      assertNotNull(reader.getRecord(1, IndexType.PATH_SUMMARY, 0));
-      assertSame(ofReaders, ((NodeStorageEngineReader) reader).getCurrentPage());
+      for (int step = 0; step < 4; step++) {
+        assertNotNull(writers.getRecord(keys[step % 2], IndexType.PATH_SUMMARY, 0));
+        assertNotSame(ofReaders[step % 2], writers.getCurrentPage());
+        assertEquals(1, writers.getCurrentPage().getGuardCount(), "what the writer reads is held");
+        assertEquals(0, ofReaders[step % 2].getGuardCount(), "the reader has gone on to another page");
+      }
+      for (int i = 0; i < keys.length; i++) {
+        assertFalse(ofReaders[i].isClosed(), "the page is the cache's");
+        assertNotNull(reader.getRecord(keys[i], IndexType.PATH_SUMMARY, 0));
+        assertSame(ofReaders[i], ((NodeStorageEngineReader) reader).getCurrentPage());
+      }
     }
     assertEquals(0, guards());
   }
