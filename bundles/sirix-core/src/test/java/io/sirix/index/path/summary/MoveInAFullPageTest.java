@@ -26,8 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-911: a move and a rename give the element and its attributes the path classes of the new place, also when
- * the new number of the class is longer than the old one and the page has to grow for it.
+ * TXN-911: a move and a rename give the element and its attributes the path classes of the new
+ * place, also when the new number of the class is longer than the old one and the page has to grow
+ * for it.
  */
 @Verifies("TXN-924")
 final class MoveInAFullPageTest {
@@ -36,8 +37,8 @@ final class MoveInAFullPageTest {
   private static final int CHANGES = 400;
   private static final int FILLED = 36_000;
   /**
-   * Documents that differ in length, so that in some of them it is the class of the element that does not fit. A
-   * change writes some hundred bytes, and the record of the element is about 30 of them.
+   * Documents that differ in length, so that in some of them it is the class of the element that does
+   * not fit. A change writes some hundred bytes, and the record of the element is about 30 of them.
    */
   private static final int STEP = 8;
   private static final int DOCUMENTS = 40;
@@ -106,16 +107,24 @@ final class MoveInAFullPageTest {
     }
   }
 
-  /** 200 path classes, so that the number of a new one is a byte longer, and texts of a length that stays in the page. */
+  /**
+   * 200 path classes, so that the number of a new one is a byte longer, and texts of a length that
+   * stays in the page.
+   */
   private static String document(final int filled) {
     final StringBuilder names = new StringBuilder();
     for (int i = 0; i < 200; i++) {
-      names.append("<n").append(i).append('>').append("x".repeat(filled / 200 + (i < filled % 200
-          ? 1
-          : 0))).append("</n").append(i).append('>');
+      names.append("<n")
+           .append(i)
+           .append('>')
+           .append("x".repeat(filled / 200 + (i < filled % 200
+               ? 1
+               : 0)))
+           .append("</n")
+           .append(i)
+           .append('>');
     }
-    return "<r><a><e x='1' y='2'/><e x='3' y='4'/></a><m>" + names
-        + "</m><b><e x='5' y='6'/><z x='7' y='8'/></b></r>";
+    return "<r><a><e x='1' y='2'/><e x='3' y='4'/></a><m>" + names + "</m><b><e x='5' y='6'/><z x='7' y='8'/></b></r>";
   }
 
   private static void attributesBelowTheirElement(final XmlNodeTrx writer, final String where) {

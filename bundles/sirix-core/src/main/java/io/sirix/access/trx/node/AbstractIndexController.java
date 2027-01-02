@@ -437,7 +437,10 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     requireBuildable(indexDefs, nodeWriteTrx);
   }
 
-  /** Refuse what no build and no listener can do, before the catalogue knows of it. {@code spec: TXN-912} */
+  /**
+   * Refuse what no build and no listener can do, before the catalogue knows of it.
+   * {@code spec: TXN-912}
+   */
   private static void requireBuildable(final Set<IndexDef> indexDefs, final NodeTrx nodeWriteTrx) {
     for (final IndexDef indexDef : indexDefs) {
       if (!indexDef.isPathIndex() && !indexDef.isCasIndex()) {

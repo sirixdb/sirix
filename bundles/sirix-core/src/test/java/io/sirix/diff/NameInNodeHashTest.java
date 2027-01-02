@@ -49,8 +49,9 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-909 clauses 7 to 9: the hash of a record covers the text of its name, whatever key the name has.
- * "Aa", "BB" and "C#" have one Java string hash, so they get the same key or neighbouring keys.
+ * TXN-909 clauses 7 to 9: the hash of a record covers the text of its name, whatever key the name
+ * has. "Aa", "BB" and "C#" have one Java string hash, so they get the same key or neighbouring
+ * keys.
  */
 final class NameInNodeHashTest {
 
@@ -191,8 +192,8 @@ final class NameInNodeHashTest {
   static Stream<Arguments> xmlNames() {
     final QNm[][] pairs = {{new QNm("Aa"), new QNm("BB")}, {new QNm("urn:x", "Aa", "n"), new QNm("urn:x", "BB", "n")},
         {new QNm("urn:Aa", "p", "n"), new QNm("urn:BB", "p", "n")}};
-    return Stream.of(NodeKind.ELEMENT, NodeKind.ATTRIBUTE).flatMap(kind -> Stream.of(pairs)
-        .map(pair -> Arguments.of(kind, pair[0], pair[1])));
+    return Stream.of(NodeKind.ELEMENT, NodeKind.ATTRIBUTE)
+                 .flatMap(kind -> Stream.of(pairs).map(pair -> Arguments.of(kind, pair[0], pair[1])));
   }
 
   @ParameterizedTest
@@ -222,7 +223,10 @@ final class NameInNodeHashTest {
     });
   }
 
-  /** Elements, attributes and instructions have dictionaries of their own, in which one key is two names. */
+  /**
+   * Elements, attributes and instructions have dictionaries of their own, in which one key is two
+   * names.
+   */
   @Test
   void aKeyThatIsTheSameNameInOneDictionaryCanBeAnotherNameInTheNext() {
     xml(session -> {

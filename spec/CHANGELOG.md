@@ -10,6 +10,8 @@
 - Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log), clause 3. A
   leaf that a split leaves alone is known as a leaf in the node above, also when that one is split too. The stored form is
   unchanged.
+- Add [QRY-817](QRY-query-execution.md#qry-817--a-function-of-sirix-goes-before-one-of-brackit-with-the-same-name). A query calls Sirix's
+  function of a name that Brackit has too, whatever the process did before.
 - Amend [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused), clause 3. An index whose creation
   fails leaves no definition in the catalogue, and an index that can never be built is refused.
 - Amend [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A query and an update give the same in a
@@ -35,6 +37,7 @@
   the same whichever way the nodes were written, also after a bulk import with any number of names.
 - Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). One
   transaction may build a projection and edit the document; the size of a value does not decide whether it can commit.
+  An edit may replace a side page that the batch of the build still owns; what that leaves unused is stated.
   Index maintenance in the middle of an operation does not wait for the background flush.
 - Amend [TXN-915](TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name). Clause 5 names the only
   case in which a write sets a flag without a repetition.
@@ -155,6 +158,15 @@
   The native x64 binaries and the shared library require CLMUL beside x86-64-v3, run CRC32C on the
   processor's instruction, and are checked for it on the built file. arm64 is unchanged.
 
+- Add [TXN-916](TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection): which rows
+  an XML projection has, and what a field that is missing, empty, repeated, mixed, namespaced or not
+  of the declared type gives. Add
+  [FMT-312](FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection): what the column flags,
+  row keys and order labels mean on an XML projection. No stored byte changes its form.
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
+  The record path of a JSON projection must end in an array. Every way to define a projection refuses
+  another path before anything is written. XML projections are not affected. No stored byte changes
+  its form.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.

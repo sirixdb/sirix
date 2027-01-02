@@ -13,9 +13,11 @@
   neither. If the only node of a class is renamed, the class keeps its number. `JsonNodeTrxImpl` calls
   `pathSummaryImported(true)` after the path summary has changed, and the listener looks the numbers up again;
   `XmlNodeTrxImpl.setName` did not.
-- Repair: it does, for every kind of node that has a name, before the new name is put into the indexes.
+- Repair: it does, for every kind of node that has a name, before the new name is put into the indexes. In the
+  [joined repairs](../JOINED_REPAIRS.md) the branch with XML projections had made the same repair before (`6dbdbc2d8`), for moves as
+  well, so that only the tests were added there.
 - How it was found: a random history with XML projection indexes (seed 81000113).
-- Since when: main has the same code.
+- Since when: main at 622ca44054 has the fault.
 - Why tests missed it: the projection tests in XML move and insert records, and rename nothing.
 - Cost: a rename with a projection index looks the path classes up again, 0.8 % of what the rename cost before; none without.
 - Stored bytes: unchanged.

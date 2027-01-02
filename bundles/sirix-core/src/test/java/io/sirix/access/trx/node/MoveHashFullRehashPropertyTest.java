@@ -188,8 +188,7 @@ final class MoveHashFullRehashPropertyTest {
         writer.commit();
       }
       try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
-            name + ", committed");
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), name + ", committed");
       }
     }
   }
@@ -416,8 +415,7 @@ final class MoveHashFullRehashPropertyTest {
         writer.commit();
       }
       try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
-            name + ", committed");
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), name + ", committed");
       }
     }
   }

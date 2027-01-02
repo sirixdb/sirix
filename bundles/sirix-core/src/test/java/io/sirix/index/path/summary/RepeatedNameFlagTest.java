@@ -730,7 +730,8 @@ final class RepeatedNameFlagTest {
 
   /**
    * The objects stand one after the other in the file. One gets the name and loses it again; the ones
-   * beside it get it after that. Nobody has it twice, and a second member of the name is noticed still.
+   * beside it get it after that. Nobody has it twice, and a second member of the name is noticed
+   * still.
    */
   @ParameterizedTest
   @ValueSource(ints = {0, 1, 2, 3})

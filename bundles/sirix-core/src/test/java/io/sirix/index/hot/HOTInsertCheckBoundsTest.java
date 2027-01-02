@@ -350,6 +350,36 @@ final class HOTInsertCheckBoundsTest {
     }
   }
 
+  @Test
+  void aFullNodeOfHeightTwoWhichGetsALeafBesideItBelowItsParentReadsNoChildOfItButOnTheRouteAndAtTheEdge() {
+    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), IndexType.PROJECTION, VersioningType.FULL)) {
+      // The same full node, now the first child of a root on the key bit 0, with a leaf behind it.
+      final PageReference[] full = new PageReference[HOTIndirectPage.MAX_NODE_ENTRIES];
+      final int[] partials = new int[full.length];
+      full[0] = trie.node(new int[] {13}, new int[] {0, 1}, trie.leaf(16, "1001"), trie.leaf(16, "1004"));
+      for (int slot = 1; slot < full.length; slot++) {
+        partials[slot] = slot;
+        full[slot] = trie.leaf(16, "10" + String.format("%02x", slot << 3));
+      }
+      trie.install(trie.node(new int[] {0}, new int[] {0, 1}, trie.node(new int[] {8, 9, 10, 11, 12}, partials, full),
+          trie.leaf(16, "9010")));
+      trie.reopen();
+      // The key differs from every key of the full node at the key bit 4: below the bit of the root and
+      // above all of the full node's. The full node is not split; it stays whole beside the new leaf.
+      trie.put(HOTRawTrie.key("1800"), HOTRawTrie.value(16, 99));
+      final HOTIndirectPage root = (HOTIndirectPage) trie.page(trie.rootReference());
+      assertEquals(3, root.getNumChildren(), "the full node, the leaf of the key and the leaf behind them");
+      assertEquals(HOTIndirectPage.MAX_NODE_ENTRIES,
+          ((HOTIndirectPage) trie.page(root.getChildReference(0))).getNumChildren(), "the full node is whole");
+      // Only a node which may be split is asked for its children (clause 3), and the root is not full.
+      // Read: the first child of the full node, which the insert went to, and the last, for the edge to
+      // the new leaf.
+      assertEquals("in" + " --".repeat(30) + " in", pages((HOTIndirectPage) trie.page(root.getChildReference(0))));
+      trie.check();
+      trie.commit();
+    }
+  }
+
   /**
    * The children of {@code node}: one the transaction made or changed, a stored one whose page is on
    * its reference because it was read, or a stored one nobody has read.

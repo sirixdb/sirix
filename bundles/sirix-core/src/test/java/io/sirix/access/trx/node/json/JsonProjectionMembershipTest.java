@@ -7,7 +7,6 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
-import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -93,16 +92,16 @@ class JsonProjectionMembershipTest {
   }
 
   @Test
-  void exactObjectRootBuildAndMaintenance() throws Exception {
+  void namedArrayBuildAndMaintenance() throws Exception {
     for (final boolean nested : new boolean[] {false, true}) {
       for (final boolean streaming : new boolean[] {false, true}) {
         withSession(VersioningType.SLIDING_SNAPSHOT, false, session -> {
           final var definition = IndexDefs.createProjectionIdxDef(parse(nested
-              ? "/[]/record"
-              : "/record", PathParser.Type.JSON), List.of(
+              ? "/[]/record/[]"
+              : "/record/[]", PathParser.Type.JSON), List.of(
                   parse(nested
-                      ? "/[]/record/Aa"
-                      : "/record/Aa", PathParser.Type.JSON)),
+                      ? "/[]/record/[]/Aa"
+                      : "/record/[]/Aa", PathParser.Type.JSON)),
               List.of(Type.LON), 0, IndexDef.DbType.JSON);
           try (final var writer = session.beginNodeTrx()) {
             final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
@@ -110,8 +109,8 @@ class JsonProjectionMembershipTest {
               controller.createProjectionIndexAtLoadStart(definition, writer, -1);
             }
             writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(nested
-                ? "[{\"record\":{\"Aa\":1}}]"
-                : "{\"record\":{\"Aa\":1}}"), JsonNodeTrx.Commit.NO);
+                ? "[{\"record\":[{\"Aa\":1}]}]"
+                : "{\"record\":[{\"Aa\":1}]}"), JsonNodeTrx.Commit.NO);
             if (!streaming) {
               controller.createIndexes(Set.of(definition), writer);
             }
@@ -126,7 +125,7 @@ class JsonProjectionMembershipTest {
           }
           for (int revision = 1; revision <= 2; revision++) {
             final var page = singlePage(session, revision, definition);
-            assertEquals(1, page.getRowCount(), "the exact-path object remains one record");
+            assertEquals(1, page.getRowCount(), "the object in the named array remains one record");
             assertEquals(1L, page.presenceColumnBits(0)[0] & 1L);
             assertEquals(revision, page.numericColumn(0)[0]);
           }
@@ -136,10 +135,10 @@ class JsonProjectionMembershipTest {
   }
 
   @Test
-  void exactObjectRootEditHistory() throws Exception {
-    for (final String rootPath : List.of("/a", "/a/b", "/[]/a/b")) {
+  void namedArrayElementEditHistory() throws Exception {
+    for (final String rootPath : List.of("/a/[]", "/a/b/[]", "/[]/a/b/[]")) {
       for (final boolean streaming : new boolean[] {false, true}) {
-        final boolean nested = rootPath.endsWith("/b");
+        final boolean nested = rootPath.endsWith("/b/[]");
         final boolean topArray = rootPath.startsWith("/[]");
         final var definition = IndexDefs.createProjectionIdxDef(parse(rootPath, PathParser.Type.JSON),
             List.of(parse(rootPath + "/Aa", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
@@ -150,8 +149,8 @@ class JsonProjectionMembershipTest {
               controller.createProjectionIndexAtLoadStart(definition, writer, -1);
             }
             final String object = nested
-                ? "{\"a\":{\"b\":{\"Aa\":1}}}"
-                : "{\"a\":{\"Aa\":1}}";
+                ? "{\"a\":{\"b\":[{\"Aa\":1}]}}"
+                : "{\"a\":[{\"Aa\":1}]}";
             writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(topArray
                 ? "[" + object + "]"
                 : object), JsonNodeTrx.Commit.NO);
@@ -186,8 +185,9 @@ class JsonProjectionMembershipTest {
             checkExactRoot(session, 5, definition, topArray, nested);
 
             assertTrue(writer.moveTo(record));
-            writer.replaceObjectRecordValue(new ObjectValue());
-            writer.insertObjectRecordAsFirstChild("Aa", new NumberValue(5));
+            writer.moveToParent();
+            writer.replaceObjectRecordValue(new ArrayValue());
+            writer.insertObjectAsFirstChild().insertObjectRecordAsFirstChild("Aa", new NumberValue(5));
             writer.commit();
             checkExactRoot(session, 6, definition, topArray, nested);
 
@@ -196,11 +196,14 @@ class JsonProjectionMembershipTest {
             writer.commit();
             checkExactRoot(session, 7, definition, topArray, nested);
 
-            final long parent = writer.getNodeKey();
-            writer.insertObjectRecordAsFirstChild(nested
+            final String name = nested
                 ? "b"
-                : "a", new ObjectValue());
-            writer.insertObjectRecordAsFirstChild("Aa", new NumberValue(6));
+                : "a";
+            assertEquals(name, writer.getName().getLocalName());
+            writer.remove();
+            final long parent = writer.getNodeKey();
+            writer.insertObjectRecordAsFirstChild(name, new ArrayValue());
+            writer.insertObjectAsFirstChild().insertObjectRecordAsFirstChild("Aa", new NumberValue(6));
             writer.commit();
             checkExactRoot(session, 8, definition, topArray, nested);
 
@@ -232,7 +235,7 @@ class JsonProjectionMembershipTest {
   private static boolean moveToExactRoot(final JsonNodeReadOnlyTrx trx, final boolean topArray, final boolean nested) {
     trx.moveToDocumentRoot();
     return trx.moveToFirstChild() && (!topArray || trx.moveToFirstChild()) && moveToMember(trx, "a")
-        && (!nested || moveToMember(trx, "b"));
+        && (!nested || moveToMember(trx, "b")) && trx.moveToFirstChild();
   }
 
   private static void checkExactRoot(final JsonResourceSession session, final int revision, final IndexDef definition,

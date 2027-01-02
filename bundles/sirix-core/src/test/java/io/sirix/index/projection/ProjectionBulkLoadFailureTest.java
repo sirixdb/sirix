@@ -6,10 +6,12 @@ package io.sirix.index.projection;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.JsonTestHelper;
+import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
+import io.sirix.node.NodeKind;
 import io.sirix.index.IndexType;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -110,6 +112,43 @@ final class ProjectionBulkLoadFailureTest {
       assertTrue(failure.getMessage().contains("emitted 0 rows for 3 records"));
       assertTrue(load.isFinished());
       assertNull(ProjectionBulkLoad.active(resourceKey, INDEX_NUMBER, wtx));
+      wtx.rollback();
+    }
+  }
+
+  /** The refusal of a load that missed rows says what became of each notification. */
+  @Test
+  void theRefusalOfAShortLoadCountsTheNotificationsThatItSkipped() {
+    assertTrue(ProjectionBulkLoad.diagnosticsEnabled(), "the build sets sirix.projection.bulkDiag for the tests");
+    final var database = JsonTestHelper.getDatabaseWithDeweyIdsEnabled(JsonTestHelper.PATHS.PATH1.getFile());
+    try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final var wtx = session.beginNodeTrx()) {
+      final IndexDef indexDef = IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+          List.of(parse("/[]/value", PathParser.Type.JSON)), List.of(Type.LON), INDEX_NUMBER, IndexDef.DbType.JSON);
+      final ProjectionBulkLoad load =
+          ProjectionBulkLoad.begin(indexDef, session.getResourceConfig().getResource().toString(), wtx,
+              wtx.getPathSummary(), wtx.getStorageEngineWriter(), 2L);
+      final var listener =
+          new ProjectionIndexChangeListener(wtx.getStorageEngineWriter(), wtx.getPathSummary(), indexDef, wtx, load);
+      assertTrue(wtx.moveToDocumentRoot());
+      assertTrue(wtx.moveToFirstChild());
+      load.noteArrayRootInstance(wtx.getNodeKey(), wtx);
+      assertTrue(wtx.moveToFirstChild());
+      final long record = wtx.getNodeKey();
+      assertTrue(wtx.moveToFirstChild());
+      // Two fields, and a value that is announced with the path of a field: none of them is a row.
+      for (final NodeKind kind : List.of(NodeKind.OBJECT_NAMED_NUMBER, NodeKind.OBJECT_NAMED_NUMBER,
+          NodeKind.NUMBER_VALUE)) {
+        listener.listen(IndexController.ChangeType.INSERT, wtx.getNodeKey(), kind, record, wtx.getPathNodeKey(), null,
+            null);
+      }
+
+      final IllegalStateException failure = assertThrows(IllegalStateException.class,
+          () -> load.finish(wtx.getStorageEngineWriter(), wtx.getPathSummary(), wtx, wtx.getRevisionNumber()));
+      assertTrue(failure.getMessage()
+                        .contains("[notifications=3 skippedNamedKind=2 skippedPathClass=1 notUnderRecordSet=0 "
+                            + "unresolved=0 observed=0 "),
+          failure.getMessage());
       wtx.rollback();
     }
   }

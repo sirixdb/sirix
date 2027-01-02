@@ -1163,6 +1163,22 @@ nothing.
 The updates of the failed query MUST NOT be applied again when the same context applies updates later: what
 was committed would be changed twice.
 
+## Requirements — functions
+
+### QRY-817 — A function of Sirix goes before one of Brackit with the same name
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `putBrackitFunctionsLast` of [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java)
+- **Verified by:** [FunctionPrecedenceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FunctionPrecedenceTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2027-01-02. `jn:load` with three arguments is the only function that both have with the same number of arguments. Brackit's wants a boolean at the end, so a call of Sirix's was refused.
+
+Brackit keeps one table of functions for the process and calls the first one that has the name and the number
+of arguments of a call. Its JSON functions enter the table when a class of theirs is first used, by a plain
+Brackit query or an error in its JSON parser. A query that is compiled through `SirixCompileChain` MUST call the
+function of Sirix wherever Sirix and Brackit both have one for the call, whatever the process did before its
+first `SirixCompileChain`. The order of the other functions of a name does not change.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second

@@ -41,8 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * TXN-914: one transaction builds a projection, edits the document and commits. The expected
- * projection is that of a second resource with the same steps and a commit between the build and the
- * edits; both are read after the database was closed.
+ * projection is that of a second resource with the same steps and a commit between the build and
+ * the edits; both are read after the database was closed.
  */
 @Verifies("TXN-914")
 final class ProjectionBuildThenEditTest {
@@ -162,7 +162,9 @@ final class ProjectionBuildThenEditTest {
         Edit.INSERT_LAST);
   }
 
-  /** The build fills the append batch several times, so that pages are settled, in flight and waiting. */
+  /**
+   * The build fills the append batch several times, so that pages are settled, in flight and waiting.
+   */
   @Test
   void aBuildOfManyRowGroupsIsCommitted() {
     compare("many", settings(), 40 * GROUP, 12, 2, Edit.INSERT_FIRST, Edit.INSERT_LAST, Edit.LENGTHEN);
@@ -181,8 +183,8 @@ final class ProjectionBuildThenEditTest {
     final Path store = directory.resolve("rollback");
     create(store, settings());
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
-         JsonResourceSession session = database.beginResourceSession("resource");
-         JsonNodeTrx trx = session.beginNodeTrx()) {
+        JsonResourceSession session = database.beginResourceSession("resource");
+        JsonNodeTrx trx = session.beginNodeTrx()) {
       load(trx, 2, 600);
       trx.commit();
       build(session, trx, 1);
@@ -197,9 +199,10 @@ final class ProjectionBuildThenEditTest {
   }
 
   /**
-   * Record pages and pages of the build are written in the background while a field is renamed. The index
-   * brings its row groups up to date first, and replaces a page of the build that is not written yet. It
-   * must not end the flush for that: the writer stands on a record page that the end of it gives back.
+   * Record pages and pages of the build are written in the background while a field is renamed. The
+   * index brings its row groups up to date first, and replaces a page of the build that is not
+   * written yet. It must not end the flush for that: the writer stands on a record page that the end
+   * of it gives back.
    */
   @ParameterizedTest
   @ValueSource(ints = {0, 1, 100, 300, GROUP, 2 * GROUP - 1})
@@ -219,13 +222,16 @@ final class ProjectionBuildThenEditTest {
     }
   }
 
-  /** All nodes after a change of one record and a rename in another, with an index and a flush or without. */
+  /**
+   * All nodes after a change of one record and a rename in another, with an index and a flush or
+   * without.
+   */
   private String nodesAfterARename(final String name, final HashType hashes, final int changed, final int renamed,
       final boolean indexed) {
     final Path store = directory.resolve(name);
     create(store, settings().hashType(hashes));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
-         JsonResourceSession session = database.beginResourceSession("resource")) {
+        JsonResourceSession session = database.beginResourceSession("resource")) {
       try (JsonNodeTrx trx = session.beginNodeTrx()) {
         load(trx, 2 * GROUP, 20);
         // The writer reads a record of an earlier commit in place, one of its own from the heap.
@@ -251,10 +257,22 @@ final class ProjectionBuildThenEditTest {
       try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
         for (long key = 1; key <= reader.getMaxNodeKey(); key++) {
           reader.moveTo(key);
-          nodes.append(key).append(' ').append(reader.getKind()).append(' ').append(reader.getName()).append(' ')
-               .append(reader.getValue()).append(' ').append(reader.getParentKey()).append(' ')
-               .append(reader.getLeftSiblingKey()).append(' ').append(reader.getRightSiblingKey()).append(' ')
-               .append(reader.getHash()).append('\n');
+          nodes.append(key)
+               .append(' ')
+               .append(reader.getKind())
+               .append(' ')
+               .append(reader.getName())
+               .append(' ')
+               .append(reader.getValue())
+               .append(' ')
+               .append(reader.getParentKey())
+               .append(' ')
+               .append(reader.getLeftSiblingKey())
+               .append(' ')
+               .append(reader.getRightSiblingKey())
+               .append(' ')
+               .append(reader.getHash())
+               .append('\n');
         }
       }
       return nodes.toString();
@@ -262,8 +280,8 @@ final class ProjectionBuildThenEditTest {
   }
 
   /**
-   * A build that fills the append batch several times starts flushes itself, and each ends the one before.
-   * The record pages of that one are given back while the build still walks over the records.
+   * A build that fills the append batch several times starts flushes itself, and each ends the one
+   * before. The record pages of that one are given back while the build still walks over the records.
    */
   @Test
   void aBuildDuringABackgroundFlushReadsItsRecords() {
@@ -275,8 +293,8 @@ final class ProjectionBuildThenEditTest {
         final Path store = directory.resolve("build" + flushing);
         create(store, settings());
         try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
-             JsonResourceSession session = database.beginResourceSession("resource");
-             JsonNodeTrx trx = session.beginNodeTrx()) {
+            JsonResourceSession session = database.beginResourceSession("resource");
+            JsonNodeTrx trx = session.beginNodeTrx()) {
           load(trx, records, 200);
           trx.commit();
           array(trx);
@@ -333,16 +351,16 @@ final class ProjectionBuildThenEditTest {
       final int length, final int projections, final boolean commitBetween, final Edit... edits) {
     create(store, settings);
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
-         JsonResourceSession session = database.beginResourceSession("resource");
-         JsonNodeTrx trx = session.beginNodeTrx()) {
+        JsonResourceSession session = database.beginResourceSession("resource");
+        JsonNodeTrx trx = session.beginNodeTrx()) {
       load(trx, records, length);
       build(session, trx, projections);
       if (commitBetween) {
         trx.commit();
       }
       for (final Edit edit : edits) {
-        if (trx.moveToDocumentRoot() && trx.moveToFirstChild() && (trx.hasFirstChild()
-            || edit.name().startsWith("INSERT"))) {
+        if (trx.moveToDocumentRoot() && trx.moveToFirstChild()
+            && (trx.hasFirstChild() || edit.name().startsWith("INSERT"))) {
           edit.apply(trx);
         }
       }
@@ -367,7 +385,12 @@ final class ProjectionBuildThenEditTest {
     for (int i = 0; i < records; i++) {
       json.append(i == 0
           ? ""
-          : ",").append("{\"s\":\"").append(text(length, i)).append("\",\"n\":").append(i * 7_919L % 104_729).append('}');
+          : ",")
+          .append("{\"s\":\"")
+          .append(text(length, i))
+          .append("\",\"n\":")
+          .append(i * 7_919L % 104_729)
+          .append('}');
     }
     trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()), JsonNodeTrx.Commit.NO);
   }
@@ -409,8 +432,8 @@ final class ProjectionBuildThenEditTest {
   private static List<byte[]> rowGroups(final Path store, final int revision, final int projection) {
     final List<byte[]> groups = new ArrayList<>();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
-         JsonResourceSession session = database.beginResourceSession("resource");
-         JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+        JsonResourceSession session = database.beginResourceSession("resource");
+        JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
       final ProjectionIndexMetadata metadata = ProjectionIndexMetadata.parse(
           ProjectionIndexHOTStorage.readMetadataBlob(reader.getStorageEngineReader(), projection));
       assertNotNull(metadata);
@@ -438,10 +461,11 @@ final class ProjectionBuildThenEditTest {
   private static Set<Long> records(final Path store, final int revision) {
     final Set<Long> keys = new TreeSet<>();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
-         JsonResourceSession session = database.beginResourceSession("resource");
-         JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+        JsonResourceSession session = database.beginResourceSession("resource");
+        JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
       reader.moveToDocumentRoot();
-      if (reader.moveToFirstChild() && reader.moveToFirstChild()) {
+      reader.moveToFirstChild();
+      if (reader.moveToFirstChild()) {
         do {
           keys.add(reader.getNodeKey());
         } while (reader.moveToRightSibling());

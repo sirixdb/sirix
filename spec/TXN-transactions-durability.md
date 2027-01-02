@@ -2738,16 +2738,32 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`settlePendingSidePage`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
-- **Verified by:** [ProjectionBuildThenEditTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionBuildThenEditTest.java) (a build and edits in one transaction); [XmlFieldContentProjectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlFieldContentProjectionTest.java) (content of a projected XML element); [XmlRenameProjectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlRenameProjectionTest.java) (renames in XML); [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`; [RootArrayGateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateWorkBudgetTest.java); [RootArrayGateAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateAllocationBudgetTest.java); [LiveWriterArrayFieldRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldRegressionTest.java); [LiveWriterArrayFieldPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldPropertyTest.java); [PathSummaryArrayChildPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/PathSummaryArrayChildPropertyTest.java); [TimedCommitRootCheckTest.java](../bundles/sirix-query/src/test/java/io/sirix/access/trx/node/TimedCommitRootCheckTest.java)
+- **Code:** [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putSegmentPage`, `removeSegmentPage`; [IndexDefs.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexDefs.java):`requireArrayRecordPath`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
+- **Verified by:** [ProjectionBuildThenEditTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionBuildThenEditTest.java) (a build and edits in one transaction); [XmlFieldContentProjectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlFieldContentProjectionTest.java) (content of a projected XML element); [XmlRenameProjectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlRenameProjectionTest.java) (renames in XML); [ProjectionIndexDescriptorStorageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexDescriptorStorageTest.java):`aSidePageThatTheAppendBatchStillOwnsIsReplacedAndRemoved`, `aReplacedSegmentOfTheSameBuildIsCommittedWholeOrNotAtAll`, `aReplacedRowGroupOfTheSameBuildIsCommittedWholeOrNotAtAll`, `aPatchedColumnOfTheSameBuildIsCommittedWholeOrNotAtAll`, `aDeletedRowGroupOfTheSameBuildIsGoneOrTheCommitIsRefused`; [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java):`aProjectionEditedByItsBuildIsWholeAfterACrashAtAnyWrite`; [JsonProjectionRecordPathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionRecordPathTest.java); [ProjectionBuildWalkWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ProjectionBuildWalkWorkBudgetTest.java); [JsonProjectionRecordPathQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/JsonProjectionRecordPathQueryTest.java); [ProjectionRecordPathHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ProjectionRecordPathHttpTest.kt); [QueryTest.kt](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/commands/QueryTest.kt):`aProjectionRecordPathWithoutAnArrayIsRefused`; [ProjectionAccessPolicyTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/ProjectionAccessPolicyTest.java):`noToolDefinesAProjection`; [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`; [RootArrayGateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateWorkBudgetTest.java); [RootArrayGateAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateAllocationBudgetTest.java); [LiveWriterArrayFieldRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldRegressionTest.java); [LiveWriterArrayFieldPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldPropertyTest.java); [PathSummaryArrayChildPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/PathSummaryArrayChildPropertyTest.java); [TimedCommitRootCheckTest.java](../bundles/sirix-query/src/test/java/io/sirix/access/trx/node/TimedCommitRootCheckTest.java)
 - **Evidence class:** code+test (source inspection and focused execution)
 - **Gap/note:** The explicit abandonment route for an unsupported maintenance operation is not exercised by these histories.
 
-A JSON projection whose root path selects array elements MUST contain precisely one row for each
+The record path of a JSON projection MUST end in an array: its rows are the elements of the arrays
+that it selects. `/[]`, `/records/[]`, `/a/[]/b/[]`, `//records/[]` and `/.""/[]`
+([CONF-116](CONF-configuration.md#conf-116--an-empty-member-name-in-a-json-path)) are record paths. The empty text, `/a`,
+`/a/[]/b` and `/`, the member with the empty name, are not, whatever the documents hold there. Every way to define a projection over JSON MUST
+refuse such a path: the query functions and through them REST, which answers 400 in its ordinary error
+form, and the command line; the definitions of the Java API; and a definition given before the load.
+MCP offers no tool that defines an index. The refusal MUST come before anything is written. It leaves
+no revision, no definition, no write transaction and no changed byte, and an open write transaction
+keeps its uncommitted changes. Its message MUST be one sentence that names the refused path, the reason
+and an example of a right path. Reading a catalogue that holds such a definition is an error. An XML
+projection is not affected: each element that its record path selects is a row.
+
+A JSON projection MUST contain precisely one row for each
 direct element of each matching array, in document order. Scalar, null and nested array
 elements contribute rows with no declared fields present. Descendants of those elements and
-the matching array container itself do not contribute additional rows. A missing or differently
+the matching array container itself do not contribute additional rows. What is not an array at the
+place of the record path, an object, a scalar or `null` in some revision, contributes no row; it MUST
+neither be served as one nor make a commit fail, and a query reads it from the document. A missing or differently
 typed field of an object follows the existing column presence and representability rules. If no array matches, the projection is empty or unavailable.
+A build MUST find every matching array, also below objects that have no name of their own, and MUST
+read nothing of the document but the way to those arrays, their elements and the fields of these.
 
 Every committed revision MUST satisfy this rule independently of the mutation route or versioning
 type. In particular, replacing a matching array or its elements, moving a subtree and renaming an
@@ -2764,9 +2780,8 @@ of a live path class is inconsistent persistent state. An array path class uses 
 synthetic array name and is unique under its parent. Exact array-child lookup preserves the
 path-summary cursor.
 
-In a projection of an XML resource, the value of a field that names an element is the text of that element if its content is
-one text and nothing else. An element without content has the value that an empty text has. With any other content the field
-is present and its column says that it cannot hold the value. So every change directly inside the element MUST reach its
+In a projection of an XML resource, the cell of a field that names an element depends on what stands directly inside that element
+([TXN-916](#txn-916--rows-and-cells-of-an-xml-projection), clause 3). So every change directly inside the element MUST reach its
 row, and its place in a sorted view, whatever the path class of the changed node: an element, a comment or a processing
 instruction that comes or goes, a text, a move and an import. What lies further down, and the attributes of the element, do
 not take part. The index then holds what one that is built after the change holds. A rename gives every path at and below its node
@@ -2780,9 +2795,14 @@ Previously committed revisions retain their own projection state.
 
 One transaction may build a projection and edit the document before its commit, in any order and any
 number of times; the committed projection is the one that two transactions, one for the build and one
-for the edits, leave. A side page that the build already handed to the append batch is replaced or
-removed by its reference in the leaf alone, never edited in the batch. The batch still writes its bytes,
-which then stay in the file without a reference, as a commit between the two steps leaves them with one.
+for the edits, leave. An edit MAY replace or remove a side page that the append batch of the build still
+owns. It does so by the reference in the leaf alone, never in the batch, which still writes the old page.
+The space of that page is the price: with `KEEP_OPEN_ASYNC_FLUSH`, whose batch goes into the data file, the
+bytes stay there without a reference, at most once for each page of the build that an edit touches. In the
+other modes the batch goes to the spill file, the commit copies only pages with a reference, and nothing
+stays unused. If a write fails in the middle of such a replacement or removal, the transaction MUST become
+rollback-only: its commit is refused with that failure as the cause. After a power loss at any write, the
+revision before is whole, and the new one is there with its projection and its edits or not at all.
 Index maintenance in the middle of an operation MUST NOT wait for the background flush: the end of a flush
 gives back record pages, and the writer of the operation stands on one of them. The size of a value decides
 whether its page is such a side page; it MUST NOT decide whether the transaction can commit.
@@ -2844,36 +2864,65 @@ after the store was opened again and while older readers are open, a walk over a
 with the flag. Histories without a repeated name whose objects fit into a page have no flag at all. Count the members read:
 none for the cases of clause 4, each member twice at most for 10,000 inserts one after the other into one object.
 
-### TXN-924 — What the cursor of a writer reads
+### TXN-916 — Rows and cells of an XML projection
 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToSingletonWrite`, `frameReplaced`; [PageCursor.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageCursor.java); [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`growSlottedPage`, `setCursor`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`getModifiedPageForRead`
-- **Verified by:** [WriterCursorInAGrowingPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriterCursorInAGrowingPageTest.java); [MoveInAFullPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/MoveInAFullPageTest.java); [CursorOnAdoptedPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/CursorOnAdoptedPagesTest.java); [AdoptedPageRefusalTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AdoptedPageRefusalTest.java)
+- **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java)
+- **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java); [XmlNumberTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlNumberTextTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** A cursor that stands on the record that is changed may read the field from before the change until it is moved again. Code that needs the new value moves to the record once more.
+- **Gap/note:** No XML query reads such an index yet; see [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
 
-The cursor of a read-write transaction reads a record where it lies in the page, without a copy. It MUST NOT read memory that
-the page has given back, or that holds something else than records.
+An XML projection is declared by a record path, and by field paths that each begin with the record
+path and end at an element or an attribute. Two names are equal when their namespace URI and their
+local name are equal; the prefix does not count, and a name without a prefix in the declaration has
+no namespace unless the declaration was made where a default element namespace is in scope.
 
-1. **A page that grows.** A change can make a page too small, and the page moves to a larger block of memory. A cursor that
-   stands on a record of this page MUST read the same from every field as before, whichever record was changed, without another
-   move. This holds for every kind of node and for a record in its general form. The former block is given back after the
-   cursor has left it.
-2. **A page that the flush writes over.** A page that a bulk import has finished is encoded in place, over its records. From the
-   start of this flush until it has ended the cursor MUST NOT read the page. A move to one of its records waits
-   for the end of the flush and then reads what was written.
-3. **A finished page before its flush.** Between a bulk import and its commit a move of the cursor MUST reach every record of
-   the import, also one that is too long for a slot. To prepare a record of such a page for a change stays refused.
-4. **Work.** A move inside a page does nothing for clause 1, and a move to another page stores one reference. A growth
-   reads no record. Clause 2 waits only for a flush that holds the page.
+1. **Rows.** In every revision the projection MUST hold precisely one row for each element that the
+   record path selects, in document order. A record inside another record has its own row, after
+   the row of the outer one. No record gives an empty projection, not an error.
+2. **Fields.** The field of a record is what the rest of the field path, after the record path,
+   selects when it starts at that record. With the record path `//r`, the field `//r/n` is the child
+   `n` of that record and not one of a record inside it, and the field `//r//n` is every `n` below it.
+3. **Cells.** A cell is in one of three states.
 
-**Acceptance criteria.** For every kind of XML and JSON node: put the cursor on it, change another record of the page until the
-page has grown, and compare every field, with the memory of released blocks overwritten. Move and rename elements with attributes
-in pages that are almost full: the classes of the attributes are below the class of their element after every change. Import
-records on one page, on some and on many, with values that are short, too long for a slot and too long for a page; read them
-with the importing transaction before, during and after a flush, and with a new one after the commit.
+   | The field selects | Cell |
+   |---|---|
+   | nothing | absent |
+   | one attribute, or one element without element children | present, with its text; the text of an element is all its text nodes put together, and comments and processing instructions do not count |
+   | one empty attribute or element | present, with the empty text |
+   | one element with element children, also in mixed content | present, without a value |
+   | more than one node | present, without a value |
+
+4. **Values.** The declared type decides which texts a present cell can hold. Any other text MUST give
+   a cell that is present without a value. It MUST NOT give a wrong value, and MUST NOT fail the
+   edit, the build or the commit.
+
+   | Declared type | Texts with a value | Value |
+   |---|---|---|
+   | string | every text | the text, unchanged |
+   | long, integer, int | a number as below, integral, at most 2^53 in magnitude, and not negative zero | the integer |
+   | double, decimal, float | a number as below whose value is finite and not negative zero | the `xs:double` that the text casts to |
+   | boolean | `true`, `false` | the boolean |
+   | date, dateTime | the canonical text of FMT for the column kind | the instant |
+
+   A number is, after white space (space, tab, line feed, carriage return) is removed at both ends, an
+   optional sign, ASCII digits with at most one decimal point and at least one digit, and an optional
+   exponent. `INF`, `NaN`, hexadecimal forms, type suffixes and other digits are not numbers here.
+5. **The text of a number.** A numeric column MUST record whether the text of each of its cells is the
+   plain form of the number ([FMT-312](FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection)).
+   Where it is not, as in ` 3 `, `007`, `1e2` or `1.50`, the value answers numeric
+   questions only, and everything that depends on the text MUST read the document.
+6. **Maintenance.** Items 1 to 5 MUST hold in every committed revision, whatever edits led to it: new
+   and removed nodes, changed text and attribute values, moves and renames of records, fields and the
+   elements above or below them, replaced subtrees, and texts that merge. This is independent of the
+   versioning type, of whether the index was created before or after the load, and of other indexes.
+   An index MUST NOT make an edit or a commit fail. If correct maintenance cannot be
+   established, the projection becomes unavailable from that revision onward, as in TXN-914.
+7. **Queries.** A query answered from the projection MUST give the result, or the error, of the
+   document. A cell present without a value, a cell whose type does not fit the question, and
+   anything else the rows do not decide MUST be read from the document.
 
 ### TXN-921 — A value is stored exactly, or the call fails
 
@@ -2899,7 +2948,8 @@ with the importing transaction before, during and after a flush, and with a new 
    This applies also to invalid node kinds, insertion positions, move sources and replacement
    targets. A move to either sibling of the document root MUST be refused. A refusal must be determined before mutation accounting or a count-based commit, and
    any cursor movement used to validate the request must restore the original position. A structural move
-   or rename refused during an append-only projection load obeys the same admission rule. A rename or replacement
+   or rename that a JSON writer refuses during an append-only projection load obeys the same admission rule; an XML
+   writer makes the change and the load gives its index up (TXN-916, item 6). A rename or replacement
    of an XML attribute or namespace MUST refuse an expanded attribute name or namespace prefix already owned by
    another record of the same element before changing or removing the old record. An XML element or
    attribute rename MUST refuse a prefix that conflicts with another name or an explicit namespace
@@ -2969,6 +3019,37 @@ with the importing transaction before, during and after a flush, and with a new 
    object and every element of an array directly in front of or behind the node of the call, without a gap, as its siblings and
    in the order of the text, whatever the kinds of their values.
 2. The hashes, the counts and the differences of the revision MUST be those of the same inserts made one by one.
+
+### TXN-924 — What the cursor of a writer reads
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToSingletonWrite`, `frameReplaced`; [PageCursor.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageCursor.java); [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`growSlottedPage`, `setCursor`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`getModifiedPageForRead`
+- **Verified by:** [WriterCursorInAGrowingPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriterCursorInAGrowingPageTest.java); [MoveInAFullPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/MoveInAFullPageTest.java); [CursorOnAdoptedPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/CursorOnAdoptedPagesTest.java); [AdoptedPageRefusalTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AdoptedPageRefusalTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** A cursor that stands on the record that is changed may read the field from before the change until it is moved again. Code that needs the new value moves to the record once more.
+
+The cursor of a read-write transaction reads a record where it lies in the page, without a copy. It MUST NOT read memory that
+the page has given back, or that holds something else than records.
+
+1. **A page that grows.** A change can make a page too small, and the page moves to a larger block of memory. A cursor that
+   stands on a record of this page MUST read the same from every field as before, whichever record was changed, without another
+   move. This holds for every kind of node and for a record in its general form. The former block is given back after the
+   cursor has left it.
+2. **A page that the flush writes over.** A page that a bulk import has finished is encoded in place, over its records. From the
+   start of this flush until it has ended the cursor MUST NOT read the page. A move to one of its records waits
+   for the end of the flush and then reads what was written.
+3. **A finished page before its flush.** Between a bulk import and its commit a move of the cursor MUST reach every record of
+   the import, also one that is too long for a slot. To prepare a record of such a page for a change stays refused.
+4. **Work.** A move inside a page does nothing for clause 1, and a move to another page stores one reference. A growth
+   reads no record. Clause 2 waits only for a flush that holds the page.
+
+**Acceptance criteria.** For every kind of XML and JSON node: put the cursor on it, change another record of the page until the
+page has grown, and compare every field, with the memory of released blocks overwritten. Move and rename elements with attributes
+in pages that are almost full: the classes of the attributes are below the class of their element after every change. Import
+records on one page, on some and on many, with values that are short, too long for a slot and too long for a page; read them
+with the importing transaction before, during and after a flush, and with a new one after the commit.
 
 ## Conditional write preconditions (TXN-311)
 
@@ -3178,5 +3259,6 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
 | TXN-914 | See [TXN-914 verification](#txn-914--json-array-projection-membership-and-maintenance). | partial |
 | TXN-915 | See [TXN-915 verification](#txn-915--who-sets-the-flag-of-a-repeated-name). | partial |
+| TXN-916 | See [TXN-916](#txn-916--rows-and-cells-of-an-xml-projection) for tests and open cases. | partial |
 | TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |
 | TXN-924 | See [TXN-924 verification](#txn-924--what-the-cursor-of-a-writer-reads). | partial |

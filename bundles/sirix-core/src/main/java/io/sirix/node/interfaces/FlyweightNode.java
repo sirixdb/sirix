@@ -115,8 +115,8 @@ public interface FlyweightNode extends DataRecord {
   boolean isBoundTo(MemorySegment page);
 
   /**
-   * The page of this node has a larger frame, which holds the same bytes at the same offsets. Only valid when
-   * {@link #isBound()} is true. What was read already stays read.
+   * The page of this node has a larger frame, which holds the same bytes at the same offsets. Only
+   * valid when {@link #isBound()} is true. What was read already stays read.
    *
    * @param frame the new frame of the page
    */

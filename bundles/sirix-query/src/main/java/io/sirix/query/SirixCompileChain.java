@@ -1,5 +1,7 @@
 package io.sirix.query;
 
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.Objects;
 
@@ -32,6 +34,7 @@ import io.brackit.query.compiler.translator.BlockPipelineStrategy;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.compiler.translator.Translator;
 import io.brackit.query.function.json.JSONFun;
+import io.brackit.query.jdm.Function;
 import io.brackit.query.module.Functions;
 import io.brackit.query.module.Module;
 import io.brackit.query.util.Cfg;
@@ -71,10 +74,23 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     SDBFun.register();
     XMLFun.register();
     JNFun.register();
-    // Brackit registers these on first use of the class. Registered here, behind Sirix's functions of
-    // the same names, they are in the table before it is guarded.
+    // Brackit registers these on first use of the class, which may have been before this one. They
+    // have to be in the table before it is put in order and guarded.
     JSONFun.register();
-    ServerFileAccess.guard(new Functions().getPredefinedFunctions());
+    final Map<QNm, Function[]> functions = new Functions().getPredefinedFunctions();
+    putBrackitFunctionsLast(functions);
+    ServerFileAccess.guard(functions);
+  }
+
+  /**
+   * Brackit calls the first function in the table that has the name and the number of arguments of a
+   * call. So that this is Sirix's own, whatever the process used first, the functions of Brackit go
+   * behind the others of their name, which keep their order (QRY-817).
+   */
+  private static void putBrackitFunctionsLast(final Map<QNm, Function[]> functions) {
+    for (final Function[] overloads : functions.values()) {
+      Arrays.sort(overloads, Comparator.comparing(function -> function.getClass().getName().startsWith("io.brackit.")));
+    }
   }
 
   /** The XML node store. */

@@ -20,14 +20,19 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** TXN-924, clause 2: the cursor of a writer never reads a page while the flush writes over its records. */
+/**
+ * TXN-924, clause 2: the cursor of a writer never reads a page while the flush writes over its
+ * records.
+ */
 @Verifies("TXN-924")
 final class CursorOnAdoptedPagesTest {
 
   @TempDir
   Path directory;
 
-  /** One page is changed by the importer itself; 3,000 records are some ten pages that it hands over. */
+  /**
+   * One page is changed by the importer itself; 3,000 records are some ten pages that it hands over.
+   */
   @ParameterizedTest
   @ValueSource(ints = {100, 3_000, 60_000})
   @DisplayName("TXN-924: between a bulk import and its commit the importing transaction reads every record")
@@ -54,7 +59,9 @@ final class CursorOnAdoptedPagesTest {
     }
   }
 
-  /** A value of some hundred bytes is too long for a slot, one of some thousand has a page of its own. */
+  /**
+   * A value of some hundred bytes is too long for a slot, one of some thousand has a page of its own.
+   */
   private static String name(final int record) {
     return "name of " + record + switch (record % 500) {
       case 7 -> "x".repeat(700);

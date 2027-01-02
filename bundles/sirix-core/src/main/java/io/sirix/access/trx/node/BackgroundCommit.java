@@ -133,8 +133,8 @@ final class BackgroundCommit implements Runnable {
 
   /**
    * Whether the thread that started the part has ended without finishing it, so that nobody else goes
-   * on with it. That is no negation of {@link #isRunning()}: a part that has just finished does not run
-   * any more, and its thread is about to give the slot back. {@code spec: TXN-707} clause 3
+   * on with it. That is no negation of {@link #isRunning()}: a part that has just finished does not
+   * run any more, and its thread is about to give the slot back. {@code spec: TXN-707} clause 3
    */
   boolean isAbandoned() {
     final Thread thread = runner;

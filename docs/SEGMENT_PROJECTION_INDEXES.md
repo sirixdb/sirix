@@ -607,9 +607,9 @@ initializer, never a second update strategy".
 
 ### 5.2 Initial build
 
-1. Walk the document (pruned descent with a generic `DescendantAxis` fallback), selecting rows under
+1. Walk the document along the paths that lead to a record array, selecting rows under
    the [array membership rules](PROJECTION_INDEXES.md#array-record-membership)
-   (`proj/ProjectionIndexBuilder.java#build`, `#tryFastArrayIteration`, `#descendToRoots`, `#genericBuild`).
+   (`proj/ProjectionIndexBuilder.java#build`, `#prunedBuild`, `#descendToRoots`; `#genericBuild`, a walk over every node, is for comparison only).
 2. Cut a row group at 1024 rows or 2^18 label bytes, or at a segment boundary (`#prepareLeafForOrderLabel`, `#crossesSegmentBoundary`).
 3. Per row group, in order: set summaries → `ProjectionIndexColumnSegmentCodec.encode` →
    `putRowGroupAsColumnSegmentSlots` → numeric proofs → flag summary → fences → exception locators → Bloom chunks

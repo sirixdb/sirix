@@ -33,12 +33,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-914 for XML: a rename moves every path at and below the renamed node, so records and fields come and
- * go by it. Mostly the path class of the node stays and only its name changes.
+ * TXN-914 for XML: a rename moves every path at and below the renamed node, so records and fields
+ * come and go by it. Mostly the path class of the node stays and only its name changes.
  */
 final class XmlRenameProjectionTest {
 
-  /** Renames in {@code <r><e id="1"><s>a</s></e><e id="2"><s>b</s></e></r>}, and the rows after them. */
+  /**
+   * Renames in {@code <r><e id="1"><s>a</s></e><e id="2"><s>b</s></e></r>}, and the rows after them.
+   */
   enum Rename {
     /** The element around the records goes, and all of them with it. */
     ELEMENT_ABOVE_THE_RECORDS(List.of(), "", "v"),
@@ -138,7 +140,9 @@ final class XmlRenameProjectionTest {
 
   private static void toField(final XmlNodeTrx writer) {
     writer.moveToDocumentRoot();
-    assertTrue(writer.moveToFirstChild() && writer.moveToFirstChild() && writer.moveToFirstChild());
+    assertTrue(writer.moveToFirstChild());
+    assertTrue(writer.moveToFirstChild());
+    assertTrue(writer.moveToFirstChild());
   }
 
   private static void value(final XmlNodeTrx writer, final String value) {
@@ -155,8 +159,10 @@ final class XmlRenameProjectionTest {
   private static void index(final XmlResourceSession session, final XmlNodeTrx writer) {
     writer.moveToDocumentRoot();
     session.getWtxIndexController(writer.getRevisionNumber())
-           .createIndexes(Set.of(IndexDefs.createProjectionIdxDef(path("/r/e"), List.of(path("/r/e/s"), path("/r/e/@id")),
-               List.of(Type.STR, Type.LON), 0, IndexDef.DbType.XML, new ProjectionSortedSpec(List.of(0)))), writer);
+           .createIndexes(
+               Set.of(IndexDefs.createProjectionIdxDef(path("/r/e"), List.of(path("/r/e/s"), path("/r/e/@id")),
+                   List.of(Type.STR, Type.LON), 0, IndexDef.DbType.XML, new ProjectionSortedSpec(List.of(0)))),
+               writer);
   }
 
   private static void check(final Rename rename, final boolean commits, final java.nio.file.Path directory) {
@@ -200,7 +206,8 @@ final class XmlRenameProjectionTest {
       for (int row = 0; row < page.getRowCount(); row++) {
         rows.add((present(page, 0, row)
             ? new String(page.stringDictionary(0)[page.stringDictIdColumn(0)[row]], StandardCharsets.UTF_8)
-            : "-") + ' ' + (present(page, 1, row)
+            : "-") + ' '
+            + (present(page, 1, row)
                 ? String.valueOf(page.numericColumn(1)[row])
                 : "-"));
       }

@@ -90,6 +90,7 @@
     "io.sirix.index.name.NameIndexRecheckAllocationBudgetTest",
     "io.sirix.index.projection.BatchedSegmentReadWorkBudgetTest",
     "io.sirix.index.projection.BloomOpenChunkFetchWorkBudgetTest",
+    "io.sirix.budget.ProjectionBuildWalkWorkBudgetTest",
     "io.sirix.index.projection.ProjectionIdentityImportWorkBudgetTest",
     "io.sirix.index.projection.ProjectionIntegerFormsWorkBudgetTest",
     "io.sirix.index.projection.ProjectionOpenRowGroupTailTest",

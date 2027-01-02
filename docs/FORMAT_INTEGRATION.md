@@ -342,6 +342,9 @@ Whole commits are in the table above; `HOTCommitAllocationBudgetTest` holds thei
 
 ## What costs more than on main
 
+"Main" is here the code before this format (pull request 1740). What a user notices of it, and what else stays open, is in
+[the known limitations](KNOWN_LIMITATIONS.md#the-10-format).
+
 The lists of single operations are in the documents of the parts:
 [change log](CHANGE_LOG_ENCODING.md#what-costs-more-than-before),
 [projections](PROJECTION_INTEGER_FORMS.md#what-costs-more-than-before),
@@ -662,52 +665,35 @@ cleared every cache to get past it.
 The XML histories draw Dewey IDs and text compression by their seed; Dewey IDs must ascend in document order in every
 revision. The histories draw no half surrogate pairs, because the store refuses them.
 
-## Left for a pull request
+## Fail-before runs of parts 1 and 5
 
-* Pull request 1673 (history after a revert) is part of this branch: its last pushed state `7e63d3ada`, the three
-  repairs made after it (`dcbc62e10`: a history read ends at the revision that created the node, `jn:last-existing` asks
-  the newest revision first), and the repairs of the two findings its review had left open (`459a340d3`: the all-time
-  axis of the query functions starts at the creating revision; a prepared reader keeps the histories that need no pruned
-  revision). Two repairs of cost that its review had made later are here as well: a history read asks the session, not
-  the settings, whether the resource stores node histories, so that `sdb:item-history` of an XML resource created with
-  `storeNodeHistory(true)` opens no reader for each revert; and a walk over the reverts keeps those it knows when its
-  bound grows ([VER-208](../spec/VER-versioning-bitemporal.md)). VER-104, VER-207 and TXN-406 are still `proposed`.
-* `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
-  same process, on main too.
-* The fail-before evidence of parts 1 and 5 cannot be recorded by the script on this branch. The script puts every test
-  that the change touches on main, and the tests of the other parts do not compile there, so it reports `no-result`
-  ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). For such a change CONV-308 asks
-  for the failing runs in prose, which is the table below. The 4 entries of part 1 are on main in
-  `.github/evidence/hot-unchanged-pages.json`, and the check does not ask for them again. The manifest of part 5 (13
-  entries, recorded on `0eadfd1f5` of pull request 1673) is not part of this branch: the check of
-  [CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) would call each entry
-  stale, because 692 files differ from that commit.
-  The runs were made by hand instead, with the result of the parts' own entries in every class. "Main" is
-  `0f01d501e` with only these 11 classes and the test classes they use; for the HOT classes both are taken from the
-  last commit of part 1, because here their helpers name classes of part 2:
+The fail-before evidence of parts 1 and 5 cannot be recorded by the script on this branch. The script puts every test
+that the change touches on main, and the tests of the other parts do not compile there, so it reports `no-result`
+([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). For such a change CONV-308 asks
+for the failing runs in prose, which is the table below. The 4 entries of part 1 are on main in
+`.github/evidence/hot-unchanged-pages.json`, and the check does not ask for them again. The manifest of part 5 (13
+entries, recorded on `0eadfd1f5` of pull request 1673) is not part of this branch: the check of
+[CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) would call each entry
+stale, because 692 files differ from that commit.
+The runs were made by hand instead, with the result of the parts' own entries in every class. "Main" is
+`0f01d501e` with only these 11 classes and the test classes they use; for the HOT classes both are taken from the
+last commit of part 1, because here their helpers name classes of part 2:
 
-  | Test class | Failed here | Failed on main |
-  |---|---:|---:|
-  | `HOTUnchangedPageCommitTest` | 0 of 28 | 28 of 28 |
-  | `HOTUnchangedPageEdgeCaseTest` | 0 of 327 | 234 of 327 |
-  | `HOTUnchangedPagePropertyTest` | 0 of 1 | 1 of 1 |
-  | `HOTStoredNodeSpliceTest` | 0 of 88 | 42 of 88 |
-  | `NodeHistoryAfterRevertTest` | 0 of 2 | 2 of 2 |
-  | `NodeHistoryAcrossRevertsConformanceTest` | 0 of 31 | 30 of 31 |
-  | `TemporalAxesAcrossRevertsConformanceTest` | 0 of 10 | 9 of 10 |
-  | `HistoryCopyLastRevertConformanceTest` | 0 of 6 | 5 of 6 |
-  | `NodeHistoryAcrossRevertsPropertyTest` | 0 of 1 | 1 of 1 |
-  | `HistoryAfterRevertQueryTest` (1 skipped) | 0 of 8 | 5 of 8 |
-  | `TemporalNavigationTest` | 0 of 828 | 39 of 828 |
+| Test class | Failed here | Failed on main |
+|---|---:|---:|
+| `HOTUnchangedPageCommitTest` | 0 of 28 | 28 of 28 |
+| `HOTUnchangedPageEdgeCaseTest` | 0 of 327 | 234 of 327 |
+| `HOTUnchangedPagePropertyTest` | 0 of 1 | 1 of 1 |
+| `HOTStoredNodeSpliceTest` | 0 of 88 | 42 of 88 |
+| `NodeHistoryAfterRevertTest` | 0 of 2 | 2 of 2 |
+| `NodeHistoryAcrossRevertsConformanceTest` | 0 of 31 | 30 of 31 |
+| `TemporalAxesAcrossRevertsConformanceTest` | 0 of 10 | 9 of 10 |
+| `HistoryCopyLastRevertConformanceTest` | 0 of 6 | 5 of 6 |
+| `NodeHistoryAcrossRevertsPropertyTest` | 0 of 1 | 1 of 1 |
+| `HistoryAfterRevertQueryTest` (1 skipped) | 0 of 8 | 5 of 8 |
+| `TemporalNavigationTest` | 0 of 828 | 39 of 828 |
 
-  The tests that the repairs of 2026-12-29 added failed before their repairs too: `RevertLineageTest` (asked twice
-  instead of once), `NodeHistoryReadWorkBudgetTest` (opened the revisions 1 to 9 instead of 8 and 9),
-  `NodeHistoryAcrossRevertsConformanceTest` (0 bytes bound instead of 20) and `NamesReissuedRevisionTest` (expected
-  `second`, was empty). Parts that go to main one by one can prove their entries with the script.
-* An error of main, found by the write stage, which another branch repairs: **a commit fails when batches of records are
-  inserted again and again at the front of an array with a projection**, with `projection structural-order spread
-  exceeded 8 descents`. Each batch is spread evenly over the gap before the first label and leaves the next one only
-  the part of that gap before its own first label; the rebalancing moves at most 512 siblings on a side. On the kit's
-  store of 20,000 records 30 commits of 200 changes succeed and 35 do not, on main and here alike; with 10,000 records
-  the 65th commit failed. 2,500 commits of one record succeed. `ProjectionStructuralOrderDirectory` is the same file on both. The
-  kit therefore times commits of 200 records with 25 commits per process.
+The tests that the repairs of 2026-12-29 added failed before their repairs too: `RevertLineageTest` (asked twice
+instead of once), `NodeHistoryReadWorkBudgetTest` (opened the revisions 1 to 9 instead of 8 and 9),
+`NodeHistoryAcrossRevertsConformanceTest` (0 bytes bound instead of 20) and `NamesReissuedRevisionTest` (expected
+`second`, was empty). Parts that go to main one by one can prove their entries with the script.

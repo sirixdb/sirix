@@ -353,7 +353,9 @@ public final class JsonStructuralHashInvariantTest {
     }
   }
 
-  /** What a parent holds for a record: the stored hash, or of a record that stores none its own hash. */
+  /**
+   * What a parent holds for a record: the stored hash, or of a record that stores none its own hash.
+   */
   private static long contribution(final JsonNodeReadOnlyTrx reader, final StructNode node) {
     if (!AbstractNodeHashing.isValueNode(node.getKind())) {
       return node.getHash();

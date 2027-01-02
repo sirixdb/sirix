@@ -1296,7 +1296,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     currentPageKey = pageKey;
   }
 
-  /** A change of a record made its page grow: this cursor goes on reading the same bytes (TXN-924). */
+  /**
+   * A change of a record made its page grow: this cursor goes on reading the same bytes (TXN-924).
+   */
   @Override
   public void frameReplaced(final MemorySegment former, final MemorySegment frame) {
     if (!(currentSingleton instanceof FlyweightNode node)) {

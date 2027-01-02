@@ -25,8 +25,8 @@ public final class StorageEpochTestSupport {
   }
 
   /**
-   * Whether a flush writes long values ahead of the commit. If not, as with storage that cannot do so,
-   * their pages stay in the log up to the commit.
+   * Whether a flush writes long values ahead of the commit. If not, as with storage that cannot do
+   * so, their pages stay in the log up to the commit.
    */
   public static void setLongValuesAheadOfTheCommit(final boolean ahead) {
     NodeStorageEngineWriter.STAGE_ADOPTED_OVERFLOW_CARRIERS = ahead;
@@ -63,7 +63,9 @@ public final class StorageEpochTestSupport {
     writer.awaitPendingAsyncFlush();
   }
 
-  /** Start to write out the changed pages in the background, as a transaction does before a change. */
+  /**
+   * Start to write out the changed pages in the background, as a transaction does before a change.
+   */
   public static void startFlush(final NodeTrx trx) {
     ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).asyncFlushStorageEpoch();
   }

@@ -67,6 +67,26 @@ still serves its aggregates, filters and groups: `sum(for $r in D[] return $r.a)
 The default is a path summary. Leaving every such resource to the scan would take the fast path from documents that have no
 repeated name ([REPEATED_NAMES.md](REPEATED_NAMES.md#a-resource-without-a-path-summary)).
 
+### The 1.0 format
+
+Left open by the [joined format](FORMAT_INTEGRATION.md). Each costs work or space and gives no wrong answer. The numbers compare with the
+code before the format and were [counted there](FORMAT_INTEGRATION.md#what-costs-more-than-on-main), not again since.
+
+- **A half of a split index leaf is stored again although its bytes equal the stored leaf**, in every index: the file grows by that leaf; nothing is lost
+  ([TXN-313](../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change) compares no contents).
+- **Reading one value by its index takes more instructions:** up to 6.3 % for a text and 2.2 % for a number; such queries get a little slower.
+- **Reading a whole value index or grouping over a projection takes 1.7 % and 0.5 % more instructions in the first revision** of a resource; in the
+  last one they take fewer.
+- **The extrema of all groups read 12 % more bytes from the file with empty caches**, in 18 % fewer calls: the first such query after a start reads more.
+- **Index pages above the leaves are larger by 8 bytes for each child**, 9.8 % in the store that was measured, and each leaf of a path or name index by 3
+  bytes: the checksums need that space.
+- **A commit of thousands of records takes 0.5 % more instructions**, for the sections of its index leaves and the check of the pages it reads.
+- **Inserting and removing the flags of a record in the change log takes 40 to 60 % more instructions, changing them 8 to 18 %:** up to 13,000 in a
+  commit of 58 million. For a row outside the first part of its block it is five to ten times as much; none of the measured stores has one.
+- **A change-log slab with one value far from all others allocates 41,936 bytes, not 24,000:** a little more work for the garbage collector after such a commit.
+- **XML resources store no node history**, whatever `storeNodeHistory` says: `sdb:item-history` looks at the last change of the record instead and can name a
+  revision in which only a neighbour or a child changed ([VER-207](../spec/VER-versioning-bitemporal.md#ver-207--node-history-across-reverts)).
+
 ### Memory of a replacement
 
 - **Replacing a resource with 2 GB of JSON needs more than 512 MB of heap.** With that heap the process ends

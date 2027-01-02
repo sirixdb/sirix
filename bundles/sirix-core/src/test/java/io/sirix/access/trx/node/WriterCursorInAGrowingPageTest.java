@@ -39,7 +39,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 @Verifies("TXN-924")
 final class WriterCursorInAGrowingPageTest {
 
-  /** Each change writes a record of more than 20 bytes anew, so that a page of 64 KiB grows to 128 KiB. */
+  /**
+   * Each change writes a record of more than 20 bytes anew, so that a page of 64 KiB grows to 128
+   * KiB.
+   */
   private static final int CHANGES = 4_000;
 
   /** The first child of the root of both documents, which has no children. */
@@ -100,8 +103,8 @@ final class WriterCursorInAGrowingPageTest {
   @Test
   @DisplayName("TXN-924: the cursor on any node of a JSON document reads the same after the page has grown")
   void everyKindOfJsonNode() {
-    final String document = "[[],{\"s\":\"text\",\"n\":12.5,\"b\":true,\"z\":null,\"o\":{\"k\":1},\"a\":[1]},"
-        + "\"text\",7,false,null]";
+    final String document =
+        "[[],{\"s\":\"text\",\"n\":12.5,\"b\":true,\"z\":null,\"o\":{\"k\":1},\"a\":[1]}," + "\"text\",7,false,null]";
     final Path path = directory.resolve("json");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {

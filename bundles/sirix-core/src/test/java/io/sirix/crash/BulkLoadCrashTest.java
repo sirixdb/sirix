@@ -102,15 +102,9 @@ final class BulkLoadCrashTest {
     final long bytesLeft = bytesOf(store);
     try (final var database = Databases.openJsonDatabase(store);
         final var session = database.beginResourceSession(RESOURCE)) {
-      final int last = session.getMostRecentRevisionNumber();
-      if (!trigger.equals("time")) {
-        assertEquals(newest, last, "no part of the load is a revision");
-      }
-      // The timer may commit the empty document once more before the load begins.
-      for (int revision = newest; revision <= last; revision++) {
-        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
-          assertFalse(reader.hasFirstChild(), "nothing of the load is visible in revision " + revision);
-        }
+      assertEquals(newest, session.getMostRecentRevisionNumber(), "no part of the load is a revision");
+      try (final var reader = session.beginNodeReadOnlyTrx()) {
+        assertFalse(reader.hasFirstChild(), "nothing of the load is visible");
       }
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
         load(parallel, writer, new StringReader("[1,2,3]"));
@@ -224,7 +218,7 @@ final class BulkLoadCrashTest {
         told = true;
         System.out.println("ON DISK");
       }
-      return length;
+      return end - offset;
     }
 
     @Override

@@ -400,7 +400,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private DataRecord[] records;
 
-  /** The cursor that reads records where they lie in {@link #slottedPage}, if a writer has one here. */
+  /**
+   * The cursor that reads records where they lie in {@link #slottedPage}, if a writer has one here.
+   */
   private PageCursor cursor;
 
   private static final DataRecord[] EMPTY_RECORDS = new DataRecord[0];
@@ -8770,8 +8772,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *
    * @param samples the list to append to; not cleared first
    * @param cap the total size {@code samples} may reach, bounding the cost of a commit-wide sweep
-   * @param overflowRecords records of this page that the caller has read from overflow pages, by their
-   *        slots, or {@code null}; sampled like records the page holds, and not kept
+   * @param overflowRecords records of this page that the caller has read from overflow pages, by
+   *        their slots, or {@code null}; sampled like records the page holds, and not kept
    */
   public void collectFsstStringSamples(final List<byte[]> samples, final int cap,
       final DataRecord @Nullable [] overflowRecords) {

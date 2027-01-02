@@ -1070,6 +1070,7 @@ import org.jspecify.annotations.Nullable;
 [internal] @Nullable PageReference getLeafPageReference(long, int, IndexType);
 [internal] String getName(int, NodeKind);
 [internal] long getNameCount(int, NodeKind);
+[internal] long getNameHash(int, NodeKind);
 [internal] NamePage getNamePage(RevisionRootPage);
 [internal] PathPage getPathPage(RevisionRootPage);
 [internal] PathSummaryPage getPathSummaryPage(RevisionRootPage);

@@ -155,8 +155,8 @@ final class BackgroundCommitTest {
   }
 
   /**
-   * The part finishes while a call looks at it, and its slot comes back only after the call has looked
-   * once more. The commit is durable and its thread lives, so that the transaction goes on.
+   * The part finishes while a call looks at it, and its slot comes back only after the call has
+   * looked once more. The commit is durable and its thread lives, so that the transaction goes on.
    */
   @ParameterizedTest
   @EnumSource(Flavor.class)
@@ -203,8 +203,8 @@ final class BackgroundCommitTest {
   }
 
   /**
-   * Whatever ends the part gives its slot back: an error at its very end, after a part that went well and
-   * after one that failed. The next commit would wait for the slot for ever.
+   * Whatever ends the part gives its slot back: an error at its very end, after a part that went well
+   * and after one that failed. The next commit would wait for the slot for ever.
    */
   @ParameterizedTest
   @CsvSource({"JSON,false", "XML,false", "JSON,true", "XML,true"})

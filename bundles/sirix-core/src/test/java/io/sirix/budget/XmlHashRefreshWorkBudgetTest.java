@@ -488,8 +488,7 @@ final class XmlHashRefreshWorkBudgetTest {
         final var session = database.beginResourceSession("resource");
         final var reader = session.beginNodeReadOnlyTrx()) {
       assertArrayEquals(changed, hashes(reader, ancestors), "the changed hashes must be in the committed revision");
-      RollingHashOracle.assertStoredHashesEqualFullRehash(
-          reader.getStorageEngineReader(), operation);
+      RollingHashOracle.assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), operation);
     }
   }
 

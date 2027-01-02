@@ -5071,13 +5071,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /**
    * Add the strings of {@code page} to the samples of the symbol table. The page stays as it is: its
-   * long values keep the overflow pages they have (TXN-314), also if a flush has classified it before.
+   * long values keep the overflow pages they have (TXN-314), also if a flush has classified it
+   * before.
    */
   private void collectFsstSamples(final KeyValueLeafPage page, final List<byte[]> samples, final int cap) {
     page.collectFsstStringSamples(samples, cap, readRecordsToEncodeAgain(page));
   }
 
-  /** The records {@link #restoreOverflowRecords} would put back, by their slots; null if there are none. */
+  /**
+   * The records {@link #restoreOverflowRecords} would put back, by their slots; null if there are
+   * none.
+   */
   private DataRecord @Nullable [] readRecordsToEncodeAgain(final KeyValueLeafPage page) {
     DataRecord[] records = null;
     for (final Map.Entry<Long, PageReference> entry : page.referenceEntrySet()) {
@@ -5103,9 +5107,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
-   * The record of an overflow page that is not in the data file yet; null if it is there or if the page
-   * holds a newer state of the record. Stored overflow pages are raw and independent of the symbol
-   * table of the leaf.
+   * The record of an overflow page that is not in the data file yet; null if it is there or if the
+   * page holds a newer state of the record. Stored overflow pages are raw and independent of the
+   * symbol table of the leaf.
    */
   private @Nullable DataRecord readRecordToEncodeAgain(final KeyValueLeafPage page, final long key,
       final PageReference reference) {

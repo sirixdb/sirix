@@ -9,12 +9,14 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.Databases;
+import io.sirix.index.IndexType;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.scan.SirixVectorizedExecutor;
+import io.sirix.spec.Verifies;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
@@ -144,6 +146,27 @@ class ProjectionAccessPolicyTest {
       final Query bound = new Query(chain, "declare variable $doc external; sum(for $r in $doc[] return $r.n)");
       assertThat(answer(bound, ctx)).isEqualTo("6");
       assertThat(ResourceAccessScope.where(policy).call(() -> answer(bound, ctx))).isEqualTo("6");
+    }
+  }
+
+  /** TXN-914: no tool defines an index, neither with a right record path nor with a refused one. */
+  @Test
+  @Verifies("TXN-914")
+  void noToolDefinesAProjection() throws Exception {
+    for (final boolean readOnly : new boolean[] {false, true}) {
+      final var h = handlers(config(readOnly, Map.of()));
+      for (final String path : List.of("/[]", "/[]/n", "/a")) {
+        final var refused = h.query(null, request(
+            "jn:create-projection-index(jn:doc('db','data'), '" + path + "', ('" + path + "/v'), ('long'))", null));
+        assertThat(refused.isError()).as(text(refused)).isTrue();
+        assertThat(((Map<?, ?>) refused.structuredContent()).get("code")).isEqualTo("updating_query");
+      }
+    }
+    try (final var db = Databases.openJsonDatabase(directory.resolve("db"));
+        final var session = db.beginResourceSession("data")) {
+      assertThat(session.getMostRecentRevisionNumber()).isEqualTo(3);
+      assertThat(
+          session.getRtxIndexController(3).getIndexes().getNrOfIndexDefsWithType(IndexType.PROJECTION)).isEqualTo(1);
     }
   }
 

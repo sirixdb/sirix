@@ -425,6 +425,9 @@ is one, and changes the text again. The row keeps the value of before the last c
 Why: a path class whose only node is renamed keeps its number and gets a new name. The index remembers by number which
 classes are records and fields. A rename in JSON makes it look them up again, one in XML did not.
 
+Repaired: a rename in XML makes the index look them up again, as XML projections do here since `6dbdbc2d8`. Test: `XmlRenameProjectionTest`;
+[write-up](docs/postmortems/xml-rename-with-projection.md).
+
 ### 22. A cursor reads pages that the flush has overwritten
 
 Found on 2 January by the kind "forms with compressed texts" (seed 91000023, shortened from 601 steps to 2).

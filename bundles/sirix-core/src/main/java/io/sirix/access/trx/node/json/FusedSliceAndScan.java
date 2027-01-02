@@ -956,7 +956,10 @@ final class FusedSliceAndScan implements AutoCloseable {
     return existing.length == len && Arrays.equals(existing, 0, len, source, start, start + len);
   }
 
-  /** Put a new name into the free {@code slot}, which is its slot only until the table grows; return its id. */
+  /**
+   * Put a new name into the free {@code slot}, which is its slot only until the table grows; return
+   * its id.
+   */
   private int insertName(final int slot, final byte[] source, final int start, final int len) {
     final byte[] copy = Arrays.copyOfRange(source, start, start + len);
     final String decoded = decodeName(copy);

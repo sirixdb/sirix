@@ -1,6 +1,7 @@
 package cost;
 
 import com.sun.management.ThreadMXBean;
+import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
@@ -8,12 +9,27 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.api.Axis;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.axis.AncestorAxis;
+import io.sirix.axis.ChildAxis;
 import io.sirix.axis.DescendantAxis;
+import io.sirix.axis.FollowingAxis;
+import io.sirix.axis.FollowingSiblingAxis;
+import io.sirix.axis.LevelOrderAxis;
+import io.sirix.axis.PostOrderAxis;
+import io.sirix.axis.PrecedingAxis;
+import io.sirix.axis.PrecedingSiblingAxis;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -39,6 +55,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /** Runs the operations whose cost must not grow and prints the smallest counts of several runs. */
 public final class Operations {
@@ -76,6 +93,14 @@ public final class Operations {
           reads(storage, session);
         }
         derived(storage, database);
+        named(storage, database, HashType.NONE);
+        named(storage, database, HashType.ROLLING);
+        axes(storage, database);
+        firstCommits(storage, database, 100, 3, 4);
+        firstCommits(storage, database, 1_000, 1, 1);
+      }
+      for (final HashType hashes : HashType.values()) {
+        xml(storage, hashes, Files.createTempDirectory(Path.of(arguments[0]), "cost").resolve("xml"));
       }
     }
     places();
@@ -109,6 +134,194 @@ public final class Operations {
           }
           writer.commit();
         });
+      }
+    }
+  }
+
+  private static void recordsWithMembers(final JsonNodeTrx writer, final int records) {
+    for (int i = 0; i < records; i++) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertObjectAsFirstChild();
+      writer.insertObjectRecordAsFirstChild("id", new NumberValue(i));
+      writer.moveToParent();
+      writer.insertObjectRecordAsLastChild("n", new StringValue("v" + i % 97));
+    }
+  }
+
+  private static String with(final HashType hashes) {
+    return hashes == HashType.NONE
+        ? ""
+        : ", with hashes";
+  }
+
+  private static JsonResourceSession smallArray(final StorageType storage, final Database<JsonResourceSession> database,
+      final String name, final HashType hashes) {
+    database.createResource(ResourceConfiguration.newBuilder(name)
+                                                 .storageType(storage)
+                                                 .buildPathSummary(true)
+                                                 .hashType(hashes)
+                                                 .build());
+    final JsonResourceSession session = database.beginResourceSession(name);
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"id\":0,\"n\":\"v\",\"o\":{\"m\":1}}]"),
+          JsonNodeTrx.Commit.NO);
+      writer.commit();
+    }
+    return session;
+  }
+
+  /** Writes of members, whose names their hashes cover, and reads of these hashes. */
+  private static void named(final StorageType storage, final Database<JsonResourceSession> database,
+      final HashType hashes) throws Exception {
+    try (final JsonResourceSession session = smallArray(storage, database, "n" + hashes, hashes)) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        count(storage + " 1000 inserts of an object with two members" + with(hashes), 10, 8,
+            () -> recordsWithMembers(writer, STEPS));
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        final String[] names = {"ident", "id"};
+        count(storage + " 1000 renames of a member" + with(hashes), 10, 8, () -> {
+          for (int i = 0; i < STEPS; i++) {
+            writer.setObjectKeyName(names[i % 2]);
+          }
+        });
+        count(storage + " 1000 changes of a number" + with(hashes), 10, 8, () -> {
+          for (int i = 0; i < STEPS; i++) {
+            writer.setNumberValue(i);
+          }
+        });
+        writer.commit();
+        for (final int records : new int[] {1, 200}) {
+          count(storage + " commit of " + records + " objects with two members" + with(hashes), 12, 8, () -> {
+            recordsWithMembers(writer, records);
+            writer.commit();
+          });
+        }
+      }
+      try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        final long[] sum = {0};
+        count(storage + " scan that asks each node for its hash" + with(hashes), 10, 5, () -> {
+          reader.moveToDocumentRoot();
+          for (final DescendantAxis axis = new DescendantAxis(reader); axis.hasNext();) {
+            axis.nextLong();
+            sum[0] += reader.getHash();
+          }
+        });
+      }
+    }
+  }
+
+  /** Each axis over an array of 4,000 objects with two members, from a record in its middle. */
+  private static void axes(final StorageType storage, final Database<JsonResourceSession> database) throws Exception {
+    try (final JsonResourceSession session = smallArray(storage, database, "a", HashType.NONE)) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        recordsWithMembers(writer, RECORDS);
+        writer.commit();
+      }
+      try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        reader.moveToDocumentRoot();
+        reader.moveToFirstChild();
+        final long array = reader.getNodeKey();
+        reader.moveToFirstChild();
+        for (int i = 0; i < RECORDS / 2; i++) {
+          reader.moveToRightSibling();
+        }
+        final long middle = reader.getNodeKey();
+        reader.moveToFirstChild();
+        final long member = reader.getNodeKey();
+        axis(storage, "child", reader, array, 1, () -> new ChildAxis(reader));
+        axis(storage, "descendant", reader, array, 1, () -> new DescendantAxis(reader));
+        axis(storage, "post-order", reader, array, 1, () -> new PostOrderAxis(reader));
+        axis(storage, "level-order", reader, array, 1, () -> LevelOrderAxis.newBuilder(reader).build());
+        axis(storage, "following", reader, middle, 1, () -> new FollowingAxis(reader));
+        axis(storage, "preceding", reader, middle, 1, () -> new PrecedingAxis(reader));
+        axis(storage, "following-sibling", reader, middle, 1, () -> new FollowingSiblingAxis(reader));
+        axis(storage, "preceding-sibling", reader, middle, 1, () -> new PrecedingSiblingAxis(reader));
+        axis(storage, "ancestor, 1000 times,", reader, member, STEPS, () -> new AncestorAxis(reader));
+      }
+    }
+  }
+
+  private static void axis(final StorageType storage, final String name, final JsonNodeReadOnlyTrx reader,
+      final long start, final int times, final Supplier<Axis> axes) throws Exception {
+    count(storage + " axis " + name, 10, 5, () -> {
+      for (int i = 0; i < times; i++) {
+        reader.moveTo(start);
+        for (final Axis axis = axes.get(); axis.hasNext();) {
+          axis.nextLong();
+        }
+      }
+    });
+  }
+
+  /** The commits that a new resource begins with, one object in each. */
+  private static void firstCommits(final StorageType storage, final Database<JsonResourceSession> database,
+      final int commits, final int warmUps, final int runs) throws Exception {
+    final int[] resource = {0};
+    final JsonResourceSession[] open = {null};
+    count(storage + " first " + commits + " commits of a resource, one object each", warmUps, runs, () -> {
+      if (open[0] != null) {
+        open[0].close();
+      }
+      open[0] = smallArray(storage, database, "first" + commits + "-" + resource[0]++, HashType.NONE);
+    }, () -> {
+      try (final JsonNodeTrx writer = open[0].beginNodeTrx()) {
+        for (int i = 0; i < commits; i++) {
+          recordsWithMembers(writer, 1);
+          writer.commit();
+        }
+      }
+    });
+    open[0].close();
+  }
+
+  private static void elements(final XmlNodeTrx writer, final int elements) {
+    for (int i = 0; i < elements; i++) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertElementAsFirstChild(new QNm("r"));
+      writer.insertAttribute(new QNm("id"), "v" + i % 97);
+      writer.moveToParent();
+      writer.insertTextAsFirstChild("text");
+    }
+  }
+
+  private static void xml(final StorageType storage, final HashType hashes, final Path store) throws Exception {
+    Databases.createXmlDatabase(new DatabaseConfiguration(store));
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(store)) {
+      database.createResource(ResourceConfiguration.newBuilder("x")
+                                                   .storageType(storage)
+                                                   .buildPathSummary(true)
+                                                   .hashType(hashes)
+                                                   .build());
+      try (final XmlResourceSession session = database.beginResourceSession("x");
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertElementAsFirstChild(new QNm("rs"));
+        elements(writer, RECORDS);
+        writer.commit();
+        count(storage + " XML: 1000 inserts of an element with attribute and text" + with(hashes), 10, 8,
+            () -> elements(writer, STEPS));
+        final String[] names = {"s", "r"};
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        count(storage + " XML: 1000 renames of an element" + with(hashes), 10, 8, () -> {
+          for (int i = 0; i < STEPS; i++) {
+            writer.setName(new QNm(names[i % 2]));
+          }
+        });
+        writer.commit();
+        for (final int records : new int[] {1, 200}) {
+          final String name =
+              storage + " XML: commit of " + records + " elements with attribute and text" + with(hashes);
+          count(name, 12, 8, () -> {
+            elements(writer, records);
+            writer.commit();
+          });
+        }
       }
     }
   }
