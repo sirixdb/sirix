@@ -14,7 +14,11 @@
 - Since when: since the flag exists; main has none.
 - Why tests missed it: `RepeatedNameFlagPropertyTest` can find it and did, with a seed of its own after many runs. The
   tests with fixed steps looked at the object that lost the member and not at the ones beside it.
-- Cost: one shift for each member that comes or goes, no memory, no reading.
+- Cost: one shift for each member that comes or goes, no memory, no reading. Instructions in millions, before and after:
+  loading 181.5 to 184.9 and 185.2 to 185.4, inserts 187.4 and 187.5. Two runs of the same state differ by as much.
+- Mutants of the changed lines: eight of nine are killed. The ninth leaves out the shortcut for the object that is known
+  to have the name. Its answer is the same, from a look at the members of the object, and the class has its flag from
+  then on, so the look happens once. Reviewed, no test.
 - Regression test: `RepeatedNameFlagTest.aMemberThatLeftDoesNotCountForTheObjectsBeside` (4 positions, 1 fails before).
 - Lesson: a special value taken from the range of the ordinary ones needs a proof that no ordinary one has it
   ([lesson](../LESSONS.md), fragment `repeated-name-flag-of-the-neighbour`).

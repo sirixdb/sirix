@@ -24,6 +24,14 @@ public final class StorageEpochTestSupport {
     NodeStorageEngineWriter.setStorageEpochLogEntryCountForTesting(pages);
   }
 
+  /**
+   * Whether a flush writes long values ahead of the commit. If not, as with storage that cannot do so,
+   * their pages stay in the log up to the commit.
+   */
+  public static void setLongValuesAheadOfTheCommit(final boolean ahead) {
+    NodeStorageEngineWriter.STAGE_ADOPTED_OVERFLOW_CARRIERS = ahead;
+  }
+
   /** Live entries of the transaction's intent log. */
   public static int liveLogEntries(final NodeTrx trx) {
     return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().liveEntryCount();
