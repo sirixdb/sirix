@@ -2,14 +2,17 @@ package io.sirix.index;
 
 import io.brackit.query.atomic.QNm;
 import io.sirix.index.aggregate.TemporalAggregateSpec;
+import io.sirix.index.path.JsonPathText;
+import io.sirix.index.projection.ProjectionIndexBuilder;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
 import io.sirix.page.PageConstants;
 import io.sirix.settings.Constants;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * {@link IndexDef} factory.
@@ -77,7 +80,7 @@ public final class IndexDefs {
    * {@link io.sirix.page.NamePage} reference slot.
    */
   private static int physicalNameIndexId(final int indexDefNo, final IndexDef.DbType dbType) {
-    Objects.requireNonNull(dbType, "dbType must not be null");
+    requireNonNull(dbType, "dbType must not be null");
     if (indexDefNo < 0) {
       throw new IllegalArgumentException("NAME index definition number must be non-negative: " + indexDefNo);
     }
@@ -102,7 +105,7 @@ public final class IndexDefs {
    * @return logical NAME index definition number
    */
   public static int logicalNameIndexDefNoForPhysicalSlot(final int physicalIndexId, final IndexDef.DbType dbType) {
-    Objects.requireNonNull(dbType, "dbType must not be null");
+    requireNonNull(dbType, "dbType must not be null");
     final int base = switch (dbType) {
       case JSON -> PageConstants.JSON_NAME_INDEX_OFFSET;
       case XML -> PageConstants.XML_NAME_INDEX_OFFSET;
@@ -170,13 +173,15 @@ public final class IndexDefs {
    * order, enabling SIMD-friendly multi-field filter scans without the OBJECT_KEY indirection the
    * generic predicate path pays. See {@code rootPath} below for the row membership contract.
    *
-   * @param rootPath projection root (e.g. {@code /[]}); JSON array membership follows TXN-914 in
-   *        {@code spec/TXN-transactions-durability.md}
+   * @param rootPath projection root (e.g. {@code /[]}); for JSON it ends in an array, and membership
+   *        follows TXN-914 in {@code spec/TXN-transactions-durability.md}
    * @param fieldPaths ordered field paths absolute from the document root; order dictates column
    *        layout
    * @param fieldTypes per-field value type (index-aligned with {@code fieldPaths})
    * @param indexDefNo stable id slot in the resource's index catalogue
    * @param dbType XML / JSON
+   * @throws IllegalArgumentException if {@code dbType} is JSON and {@code rootPath} does not end in
+   *         an array
    */
   public static IndexDef createProjectionIdxDef(final Path<QNm> rootPath, final List<Path<QNm>> fieldPaths,
       final List<Type> fieldTypes, final int indexDefNo, final IndexDef.DbType dbType) {
@@ -190,6 +195,42 @@ public final class IndexDefs {
       final List<Type> fieldTypes, final int indexDefNo, final IndexDef.DbType dbType,
       final ProjectionSortedSpec sortedSpec) {
     return new IndexDef(rootPath, fieldPaths, fieldTypes, indexDefNo, dbType, sortedSpec);
+  }
+
+  /**
+   * Parse the record path of a JSON projection, and refuse it as {@link #requireArrayRecordPath}
+   * does.
+   *
+   * @param recordPath the record path as it was given
+   * @return the parsed path, which ends in an array
+   */
+  public static Path<QNm> parseArrayRecordPath(final String recordPath) {
+    if (requireNonNull(recordPath).isEmpty()) {
+      throw noArrayRecordPath(recordPath); // The document root, for which the parser has no answer.
+    }
+    final Path<QNm> parsed = JsonPathText.parse(recordPath);
+    requireArrayRecordPath(parsed);
+    return parsed;
+  }
+
+  /**
+   * Refuse a record path of a JSON projection that does not end in an array: the rows are the
+   * elements of an array (TXN-914 in {@code spec/TXN-transactions-durability.md}).
+   *
+   * @param rootPath the record path
+   * @throws IllegalArgumentException naming the path, the reason and an example of a right path
+   */
+  public static void requireArrayRecordPath(final Path<QNm> rootPath) {
+    requireNonNull(rootPath);
+    if (!ProjectionIndexBuilder.isArrayLayerPath(rootPath)) {
+      throw noArrayRecordPath(JsonPathText.print(rootPath));
+    }
+  }
+
+  private static IllegalArgumentException noArrayRecordPath(final String path) {
+    return new IllegalArgumentException(
+        "The record path '" + path + "' of a JSON projection index must end in an array, because the rows are the "
+            + "elements of an array, for example '/[]' or '/records/[]'.");
   }
 
   /**

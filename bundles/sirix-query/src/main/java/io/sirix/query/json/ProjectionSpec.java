@@ -26,7 +26,7 @@ import static java.util.Objects.requireNonNull;
  * query form of the same declaration cannot drift apart: the same root path, the same field paths,
  * and the same type names.
  *
- * @param rootPath the record set's root path, e.g. {@code /[]}
+ * @param rootPath the record set's root path, which ends in an array, e.g. {@code /[]}
  * @param fieldPaths the projected field paths, each written from the document root
  * @param fieldTypes one type name per field — {@code long}, {@code double}, {@code decimal},
  *        {@code boolean}, {@code string}, {@code timestamp} ({@code datetime}) or {@code date}. The
@@ -59,7 +59,7 @@ public record ProjectionSpec(String rootPath, List<String> fieldPaths, List<Stri
   }
 
   public ProjectionSpec {
-    requireNonNull(rootPath);
+    IndexDefs.parseArrayRecordPath(rootPath);
     fieldPaths = List.copyOf(fieldPaths);
     fieldTypes = List.copyOf(fieldTypes);
     if (fieldPaths.isEmpty()) {

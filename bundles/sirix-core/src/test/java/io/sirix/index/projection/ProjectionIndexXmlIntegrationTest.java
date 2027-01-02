@@ -11,6 +11,7 @@ import io.sirix.XmlTestHelper;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.xml.XmlIndexController;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Axis;
 import io.sirix.api.Database;
@@ -38,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class ProjectionIndexXmlIntegrationTest {
@@ -166,6 +168,29 @@ final class ProjectionIndexXmlIntegrationTest {
     assertFalse(page.columnPureDoubleSource(0));
     assertFalse(page.columnPureDoubleSource(1));
     assertTrue(page.columnPureDoubleSource(2));
+  }
+
+  /** A load extracts each record once: a text that arrives for an earlier one must not be lost. */
+  @Test
+  void aLoadRefusesATextForARecordThatItHasExtracted() {
+    final IndexDef definition = IndexDefs.createProjectionIdxDef(Path.parse("/records/record", PathParser.Type.XML),
+        List.of(Path.parse("/records/record/score", PathParser.Type.XML)), List.of(Type.INT), 0, IndexDef.DbType.XML);
+    final var database = XmlTestHelper.getDatabaseWithDeweyIDsEnabled(XmlTestHelper.PATHS.PATH1.getFile());
+    try (final var session = database.beginResourceSession(XmlTestHelper.RESOURCE);
+        final var wtx = session.beginNodeTrx()) {
+      final var controller = (XmlIndexController) session.getWtxIndexController(wtx.getRevisionNumber());
+      controller.createProjectionIndexAtLoadStart(definition, wtx, -1L);
+      wtx.insertElementAsFirstChild(new QNm("records"));
+      wtx.insertElementAsFirstChild(new QNm("record"));
+      final long first = wtx.getNodeKey();
+      wtx.insertElementAsRightSibling(new QNm("record"));
+      assertTrue(wtx.moveTo(first));
+      final IllegalStateException refused =
+          assertThrows(IllegalStateException.class, () -> wtx.insertTextAsFirstChild("late"));
+      assertTrue(refused.getMessage().contains("Record " + first + " was touched after record " + first),
+          refused.getMessage());
+      wtx.rollback();
+    }
   }
 
   @Test

@@ -13,6 +13,7 @@ import io.sirix.api.visitor.JsonNodeVisitor;
 import io.sirix.index.ChangeListener;
 import io.sirix.index.IndexBuilder;
 import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
 import io.sirix.index.aggregate.TemporalAggregateIndexes;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
@@ -347,7 +348,7 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
     for (final IndexDef definition : projections) {
       indexes.add(definition);
       ProjectionIndexBuilder.buildAndPersist(definition, requireProjectionPathSummary(transaction, definition),
-          transaction, transaction.getStorageEngineWriter(), true);
+          transaction, transaction.getStorageEngineWriter());
     }
     if (!projections.isEmpty()) {
       createIndexListeners(projections, transaction);
@@ -491,9 +492,7 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
   private void createProjectionIndex(final IndexDef indexDef, final JsonNodeTrx nodeWriteTrx) {
     final PathSummaryReader pathSummary = requireProjectionPathSummary(nodeWriteTrx, indexDef);
     nodeWriteTrx.awaitPendingAsyncCommit();
-    // Creation fails loudly on a root path with no instances (caller error).
-    ProjectionIndexBuilder.buildAndPersist(indexDef, pathSummary, nodeWriteTrx, nodeWriteTrx.getStorageEngineWriter(),
-        false);
+    ProjectionIndexBuilder.buildAndPersist(indexDef, pathSummary, nodeWriteTrx, nodeWriteTrx.getStorageEngineWriter());
   }
 
   @Override
@@ -509,6 +508,10 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
   @Override
   protected void validateSupportedIndexLifecycles(final Set<IndexDef> indexDefs, final JsonNodeTrx nodeWriteTrx) {
     for (final IndexDef indexDef : indexDefs) {
+      if (indexDef.isProjectionIndex()) {
+        // Also for a definition that was made for an XML resource: its own rule is another one.
+        IndexDefs.requireArrayRecordPath(indexDef.getProjectionRootPath());
+      }
       if (indexDef.isTemporalAggregateIndex() && !DerivedIndexMaintainer.isDerivedResourceName(
           nodeWriteTrx.getResourceSession().getResourcePath().getFileName().toString())) {
         final IndexDef source = requireNonNull(

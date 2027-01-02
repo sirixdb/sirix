@@ -177,7 +177,7 @@ public final class ProjectionPersistForceRebuildTest {
   /** Exercise the same canonical persistence boundary used by the benchmark and controllers. */
   private static void persist(final JsonResourceSession session, final IndexDef def) {
     try (JsonNodeTrx wtx = session.beginNodeTrx()) {
-      ProjectionIndexBuilder.buildAndPersist(def, wtx.getPathSummary(), wtx, wtx.getStorageEngineWriter(), false);
+      ProjectionIndexBuilder.buildAndPersist(def, wtx.getPathSummary(), wtx, wtx.getStorageEngineWriter());
       wtx.commit();
     }
   }

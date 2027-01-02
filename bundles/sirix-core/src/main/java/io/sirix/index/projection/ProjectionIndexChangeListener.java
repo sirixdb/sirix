@@ -216,15 +216,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    */
   private @Nullable ProjectionBulkLoad bulkLoad;
 
-  /**
-   * Bulk mode only: a fused {@code OBJECT_NAMED_*} node is an object FIELD and can never be an array
-   * element, so when the record set is the elements of an array those notifications need no ancestor
-   * read at all. The parent-aware primitive notification also makes the record-root classification a
-   * set lookup rather than a page-layer self-read in the usual one-array-root load.
-   */
-  private final boolean bulkSkipsNamedKinds;
-  private final boolean arrayElementRoot;
-
   /** Root PCRs of the record set; new matches are learned by {@link #classifyUnseenPcr(long)}. */
   private LongOpenHashSet rootPcrs;
   /** Warm cache: pathNodeKeys known to affect this projection. */
@@ -399,18 +390,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   }
 
   /**
-   * Constructor taking the armed load explicitly, so that {@link #bulkLoad} and the FINAL
-   * {@link #bulkSkipsNamedKinds} are always derived from the SAME source.
-   *
-   * <p>
-   * The public constructor resolves the load from the global registry and delegates here, so there is
-   * no extra work on any production path — the resolution happens exactly once, as before.
-   *
-   * <p>
-   * It exists because the two fields are correlated and only one of them is a reference: a test that
-   * replaced {@code bulkLoad} alone (reflectively, as one did) left {@code bulkSkipsNamedKinds}
-   * derived from whatever the registry happened to hold, which is a silent skew between two fields
-   * that must agree. Injecting the load removes the possibility rather than asserting against it.
+   * Constructor taking the armed load explicitly. The public constructor resolves the load from the
+   * global registry and delegates here.
    *
    * @param injectedBulkLoad the armed load to route notifications to, or {@code null} for ordinary
    *        maintenance
@@ -427,9 +408,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     this.indexDef = Objects.requireNonNull(indexDef, "indexDef");
     this.maintenanceTrx = Objects.requireNonNull(maintenanceTrx, "maintenanceTrx");
     this.bulkLoad = injectedBulkLoad;
-    this.bulkSkipsNamedKinds = injectedBulkLoad != null && injectedBulkLoad.isArrayElementRoot();
-    this.arrayElementRoot = maintenanceTrx instanceof JsonNodeReadOnlyTrx
-        && ProjectionIndexBuilder.isArrayLayerPath(indexDef.getProjectionRootPath());
   }
 
   /**
@@ -1265,8 +1243,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       // relevant later (an ancestor registered when a younger column class appears), so
       // relevance is consulted before irrelevance.
       // A nested array element has its own PCR and may not intersect any indexed field.
-      if ((irrelevantPcrs.contains(pathNodeKey) || !classifyUnseenPcr(pathNodeKey))
-          && (!arrayElementRoot || kind != NodeKind.ARRAY)) {
+      if ((irrelevantPcrs.contains(pathNodeKey) || !classifyUnseenPcr(pathNodeKey)) && kind != NodeKind.ARRAY) {
         return;
       }
     }
@@ -1346,12 +1323,11 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    * already safe.
    *
    * <h2>Cost</h2> The overwhelmingly common notification — a field of the record being written — is
-   * rejected before any read when the record set is array-rooted (a fused named node is never an
-   * array element). A new record under the known array root is likewise classified without a read
-   * because the JSON write transaction supplies its parent key. Legacy primitive callers that omit
-   * the parent retain the exact old fallback: one self-read recovers it before the same walk. No memo
-   * is kept: at load scale the maintenance path's node→record memo would grow to its million-entry
-   * cap and stay there.
+   * rejected before any read, because a fused named node is never an array element. A new record
+   * under the known array root is likewise classified without a read because the JSON write
+   * transaction supplies its parent key. Legacy primitive callers that omit the parent retain the
+   * exact old fallback: one self-read recovers it before the same walk. No memo is kept: at load
+   * scale the maintenance path's node→record memo would grow to its million-entry cap and stay there.
    */
   // Keep attribution and its primitive ancestor walk together on the notification hot path.
   @SuppressWarnings("java:S3776")
@@ -1360,9 +1336,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     if (!seeded) {
       seed();
     }
-    if (!couldBeRecordRootDuringBulkLoad(kind, pathNodeKey) && (!arrayElementRoot || kind != NodeKind.ARRAY)) {
+    if (!couldBeRecordRootDuringBulkLoad(kind, pathNodeKey) && kind != NodeKind.ARRAY) {
       if (ProjectionBulkLoad.diagnosticsEnabled()) {
-        load.countClassification(bulkSkipsNamedKinds && kind.playsObjectKeyRole()
+        load.countClassification(kind.playsObjectKeyRole()
             ? ProjectionBulkLoad.DIAG_SKIPPED_NAMED_KIND
             : ProjectionBulkLoad.DIAG_SKIPPED_PATH_CLASS);
       }
@@ -1388,44 +1364,25 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
 
   /**
    * Cheap path-class pre-filter for {@link #onChangeDuringBulkLoad}. The caller also admits ARRAY
-   * notifications for array-element roots: a nested array can be a row despite carrying its own path
-   * class. For other kinds, two facts do the work — a record root's notification carries the record
-   * set's own path class (the enclosing one, which for an array element IS the array's), and when the
-   * declared root path ends in an array step the record roots are array ELEMENTS, which the fused
-   * {@code OBJECT_NAMED_*} kinds never are.
+   * notifications: a nested array can be a row despite carrying its own path class. For other kinds,
+   * two facts do the work — a record root's notification carries the record set's own path class (the
+   * enclosing one, which for an array element IS the array's), and the record roots of JSON are array
+   * ELEMENTS, which the fused {@code OBJECT_NAMED_*} kinds never are.
    *
    * <p>
    * A pathNodeKey of zero or less carries no provenance (kinds without a path class) and is never
    * filtered out — the walk classifies it exactly.
    */
   private boolean couldBeRecordRootDuringBulkLoad(final NodeKind kind, final long pathNodeKey) {
-    if (bulkSkipsNamedKinds && kind.playsObjectKeyRole()) {
+    if (kind.playsObjectKeyRole()) {
       return false;
     }
     if (pathNodeKey <= 0) {
       return true;
     }
-    if (rootPcrs.contains(pathNodeKey)) {
-      return true;
-    }
-    if (irrelevantPcrs.contains(pathNodeKey)) {
-      return false;
-    }
-    if (relevantPcrs.contains(pathNodeKey)) {
-      // A field's own path class: relevant to maintenance, but it can never BE a record root.
-      return false;
-    }
-    // Unseen path class — it may be the record set's, appearing for the first time (on an empty
-    // resource EVERY class is unseen, the root's included). Classification must prove the FULL
-    // claim before caching: a class that roots no record may still carry a projection column
-    // (a field path first materializing mid-load), and caching it as irrelevant here would make
-    // the post-load maintenance path drop that field's changes for the rest of the transaction.
-    // classifyUnseenPcr registers matching columns, reseeds rootPcrs on a root match, and only
-    // caches irrelevance for classes that match neither.
-    if (classifyUnseenPcr(pathNodeKey)) {
-      return rootPcrs.contains(pathNodeKey);
-    }
-    return false;
+    // An unseen path class may be the record set's, appearing for the first time: on an empty resource
+    // EVERY class is unseen, the root's included.
+    return isRootPcrDuringBulkLoad(pathNodeKey);
   }
 
   /**
@@ -1441,7 +1398,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   private long resolveRecordKeyDuringBulkLoad(final ProjectionBulkLoad load, final long nodeKey, final NodeKind kind,
       long parentKey, final long pathNodeKey) {
     final boolean atRootPcr = pathNodeKey > 0 && rootPcrs.contains(pathNodeKey);
-    if (atRootPcr && isArrayLike(kind) && (!arrayElementRoot || isStoredArrayRoot(nodeKey))) {
+    if (atRootPcr && isArrayLike(kind) && isStoredArrayRoot(nodeKey)) {
       // The record SET's array instance itself — it has no row, but remembering it is what lets every
       // one of its elements be recognised as a record in one set lookup, and what makes the
       // end-of-load row count checkable.
@@ -1474,11 +1431,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         return UNRESOLVED;
       }
       if (parentKey <= 0) {
-        // Nothing encloses this node. It is the record itself only when it stands at the root path —
-        // a single-record root, whose parent lies outside the record set.
-        return atRootPcr && !arrayElementRoot
-            ? nodeKey
-            : NOT_UNDER_RECORD_SET;
+        return NOT_UNDER_RECORD_SET; // Nothing encloses this node.
       }
       if (parentKey == openRecordKey) {
         return openRecordKey; // the common case: a field of the record being shredded
@@ -1490,19 +1443,37 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       if (parent == null) {
         return UNRESOLVED;
       }
-      final long parentPcr = pathNodeKeyOf(parent);
-      if (parentPcr > 0 && rootPcrs.contains(parentPcr)) {
-        if (isArrayLike(parent.getKind())) {
+      final NodeKind parentKind = parent.getKind();
+      if (isArrayLike(parentKind)) {
+        // Its class can be unseen: a named array is skipped as a field, and when its first element is an
+        // array, that one is announced with a class of its own.
+        if (isRootPcrDuringBulkLoad(pathNodeKeyOf(parent))) {
           load.noteArrayRootInstance(parentKey, maintenanceTrx);
           return childKey;
         }
-        if (!arrayElementRoot) {
-          return parentKey; // An exact-path record set.
-        }
+      } else if (parentKind == NodeKind.ELEMENT && rootPcrs.contains(pathNodeKeyOf(parent))) {
+        return parentKey; // An XML record.
       }
       childKey = parentKey;
       parentKey = parent.getParentKey();
     }
+  }
+
+  /**
+   * Whether a path class roots a record set. An unseen class is classified, which proves the FULL
+   * claim before caching: a class that roots no record may still carry a projection column whose
+   * field appears only in the course of the load, and caching it as irrelevant here would make the
+   * post-load maintenance path drop that field's changes for the rest of the transaction.
+   * classifyUnseenPcr registers matching columns, reseeds rootPcrs on a root match, and only caches
+   * irrelevance for classes that match neither.
+   */
+  private boolean isRootPcrDuringBulkLoad(final long pathNodeKey) {
+    if (rootPcrs.contains(pathNodeKey)) {
+      return true;
+    }
+    // Relevant but no root is a field's own path class: it matters to maintenance, and roots nothing.
+    return !irrelevantPcrs.contains(pathNodeKey) && !relevantPcrs.contains(pathNodeKey)
+        && classifyUnseenPcr(pathNodeKey) && rootPcrs.contains(pathNodeKey);
   }
 
   @Override
@@ -1755,7 +1726,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   @SuppressWarnings("java:S3776")
   private long resolveRecordKey(final long nodeKey, final NodeKind kind, long parentKey, final long pathNodeKey) {
     final boolean atRootPcr = pathNodeKey > 0 && rootPcrs.contains(pathNodeKey);
-    if (atRootPcr && isArrayLike(kind) && (!arrayElementRoot || isStoredArrayRoot(nodeKey))) {
+    if (atRootPcr && isArrayLike(kind) && isStoredArrayRoot(nodeKey)) {
       // The record SET's array instance itself appeared or disappeared —
       // no row of its own. Its records are attributed individually: an
       // insert notifies the array BEFORE its records (pre-order), a
@@ -1786,8 +1757,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     // then built an ALL-MISSING row for it — one surplus row per field, indistinguishable downstream
     // from a record whose indexed fields are genuinely absent, and so a phantom null group in every
     // group-by. The ancestor walk is authoritative because it reads the stored parent chain rather
-    // than a notification-supplied pcr; the shortcut survives only for the case the walk cannot
-    // express — a single-record root, whose parent lies OUTSIDE the record set.
+    // than a notification-supplied pcr.
     if (resolvedRecordMemo == null) {
       resolvedRecordMemo = new Long2LongOpenHashMap();
       resolvedRecordMemo.defaultReturnValue(MEMO_MISS);
@@ -1812,17 +1782,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         return UNRESOLVED;
       }
       if (parentKey <= 0) {
-        if (atRootPcr && !arrayElementRoot) {
-          // Nothing encloses this node and it stands at the root path itself: a single-record root
-          // (a fused object at the root path) IS the record. This is the ONLY reading of the
-          // notified pcr the walk cannot reach on its own, and it is safe precisely because the walk
-          // already proved there is no enclosing record — a field misreported at the root pcr always
-          // resolves above instead.
-          if (resolvedRecordMemo.size() < MEMO_CAP) {
-            resolvedRecordMemo.put(nodeKey, nodeKey);
-          }
-          return nodeKey;
-        }
         // Reached the document root without crossing a record-set root:
         // the change cannot affect any indexed row. (Deleting a container
         // ABOVE the record set is covered by the post-order notifications
@@ -1847,10 +1806,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         return UNRESOLVED;
       }
       final long parentPcr = pathNodeKeyOf(parent);
-      if (parentPcr > 0 && rootPcrs.contains(parentPcr) && (!arrayElementRoot || isArrayLike(parent.getKind()))) {
-        // Crossed the root: under an array-like root the record is the
-        // element we came from; a non-array root IS the record.
-        final boolean arrayRoot = isArrayLike(parent.getKind());
+      final boolean arrayRoot = isArrayLike(parent.getKind());
+      if (parentPcr > 0 && rootPcrs.contains(parentPcr) && (arrayRoot || parent.getKind() == NodeKind.ELEMENT)) {
+        // Crossed the root: under an array the record is the element we came from; an XML element at
+        // the root path IS the record.
         final long recordKey = arrayRoot
             ? childKey
             : parentKey;

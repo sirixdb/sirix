@@ -311,8 +311,8 @@ public final class IndexDef implements Materializable {
    * and declares each column's value type (numeric/boolean/string) so the HOT leaf layout can pick
    * the right primitive column shape.
    *
-   * @param rootPath projection root (e.g. {@code /[]}); JSON array membership follows TXN-914 in
-   *        {@code spec/TXN-transactions-durability.md}.
+   * @param rootPath projection root (e.g. {@code /[]}); for JSON it ends in an array, and membership
+   *        follows TXN-914 in {@code spec/TXN-transactions-durability.md}.
    * @param fieldPaths ordered field paths absolute from the document root; duplicates rejected by
    *        caller. Order matters — it's the leaf-page column order at scan time.
    * @param fieldTypes one type per {@code fieldPaths} entry.
@@ -329,6 +329,9 @@ public final class IndexDef implements Materializable {
     if (fieldPaths.size() != fieldTypes.size()) {
       throw new IllegalArgumentException("projection field-path count (" + fieldPaths.size()
           + ") must match field-type count (" + fieldTypes.size() + ")");
+    }
+    if (dbType == DbType.JSON) {
+      IndexDefs.requireArrayRecordPath(rootPath);
     }
     type = IndexType.PROJECTION;
     this.paths.addAll(checkedPaths(List.of(rootPath)));
@@ -737,6 +740,16 @@ public final class IndexDef implements Materializable {
         && ((temporalAggregateSpec == null && temporalAggregateDeclaration == null) || paths.size() != 1)) {
       throw new DocumentException("Incomplete temporal aggregate declaration");
     }
+    if (type == IndexType.PROJECTION && dbType == DbType.JSON) {
+      if (paths.size() != 1) {
+        throw new DocumentException("Incomplete projection declaration");
+      }
+      try {
+        IndexDefs.requireArrayRecordPath(getProjectionRootPath());
+      } catch (final IllegalArgumentException refused) {
+        throw new DocumentException(refused, "Invalid projection declaration: %s", refused.getMessage());
+      }
+    }
     if (projectionSortedSpec != null) {
       if (type != IndexType.PROJECTION) {
         throw new DocumentException("Sorted view belongs only to a projection index");
@@ -875,9 +888,9 @@ public final class IndexDef implements Materializable {
   }
 
   /**
-   * For a projection index, the declared root path (e.g. {@code /[]}). JSON array membership follows
-   * TXN-914 in {@code spec/TXN-transactions-durability.md}. Returns {@code null} when the index isn't
-   * a projection or its root hasn't been declared.
+   * For a projection index, the declared root path (e.g. {@code /[]}). Its JSON form follows TXN-914
+   * in {@code spec/TXN-transactions-durability.md}. Returns {@code null} when the index isn't a
+   * projection or its root hasn't been declared.
    */
   public Path<QNm> getProjectionRootPath() {
     if (type != IndexType.PROJECTION || paths.isEmpty())

@@ -144,14 +144,6 @@ public final class ProjectionBulkLoad {
 
   private final boolean hasSetColumn;
 
-  /**
-   * Whether the declared root path selects ARRAY ELEMENTS. Then a record root is by construction an
-   * array element, and a fused {@code OBJECT_NAMED_*} node — which is an object FIELD and nothing
-   * else — can never be one. That is what lets the listener skip the ancestor read for every field
-   * notification instead of paying one per node.
-   */
-  private final boolean arrayElementRoot;
-
   /** Only a single child-array step guarantees the record set is the document root's sole child. */
   private final boolean directArrayElementRoot;
 
@@ -263,7 +255,6 @@ public final class ProjectionBulkLoad {
     final RowGroupPublisher checkedPublisher =
         Objects.requireNonNull(rowGroupPublisher, "rowGroupPublisher must not be null");
     this.hasSetColumn = ProjectionIndexBuilder.hasValueSummaryCandidate(indexDef);
-    this.arrayElementRoot = ProjectionIndexBuilder.isArrayLayerPath(indexDef.getProjectionRootPath());
     final var rootSteps = indexDef.getProjectionRootPath().steps();
     this.directArrayElementRoot = rootSteps.size() == 1 && rootSteps.get(0).getAxis() == Path.Axis.CHILD_ARRAY;
     this.builder = ProjectionIndexBuilder.streamingBorrowed(indexDef, pathSummary, leaf -> {
@@ -532,11 +523,6 @@ public final class ProjectionBulkLoad {
         }
       }
     }
-  }
-
-  /** Whether the declared root path selects array elements — see {@link #arrayElementRoot}. */
-  public boolean isArrayElementRoot() {
-    return arrayElementRoot;
   }
 
   /**
@@ -996,9 +982,8 @@ public final class ProjectionBulkLoad {
    * links appended since the previous tail. The check turns that class of bug from silent into loud.
    *
    * <p>
-   * Only the array-rooted shape is checkable this way, which is also the only shape whose attribution
-   * takes the kind-filtered fast path; a non-array record root is resolved by the full ancestor walk
-   * for every notification and has no comparable counter to check against.
+   * Without an array there is nothing to check against: a JSON load that met none has no rows, and
+   * the records of an XML load are elements, which no counter covers.
    */
   private void assertEveryRecordEmitted() {
     if (arrayRootInstanceCount == 0) {

@@ -114,6 +114,10 @@
   The native x64 binaries and the shared library require CLMUL beside x86-64-v3, run CRC32C on the
   processor's instruction, and are checked for it on the built file. arm64 is unchanged.
 
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
+  The record path of a JSON projection must end in an array. Every way to define a projection refuses
+  another path before anything is written. XML projections are not affected. No stored byte changes
+  its form.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.
