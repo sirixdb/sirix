@@ -37,6 +37,7 @@ another process compares every revision with the model. Product code is not chan
 | 22 | A bulk import into a resource without child counts, with a projection index that is built while the document is loaded, reads pages that the flush in the background has overwritten: the import fails. A program that reads in the importing transaction before its commit gets wrong nodes | yes | yes |
 | 23 | An XML element that is moved or renamed, when its page grows at that moment: its attributes keep the path class of the old place, which is then removed. Path and CAS indexes miss them, without an error | yes | yes |
 | 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes | yes |
+| 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes | no |
 
 ## Which cases still fail
 
@@ -456,6 +457,22 @@ Smallest example: a store with `buildPathSummary(false)`, the document `{"a":[1,
 Why: the optimizer asks the path summary whether a name occurs in the document at all, also in a resource that has none.
 Nothing is lost. A resource has a path summary unless the store is made without one. Repaired by QRY-940
 ([write-up](docs/postmortems/query-without-path-summary.md)).
+
+### 25. An index that could not be created closes the resource for every later change
+
+Found on 2 January by the search with updating queries (seeds 1006, 1007, 1046 and 1052).
+
+Smallest example, with the default settings: store `{"a":[{"s":"x"}]}`, run `jn:create-cas-index($d,'xs:QName','/a/[]/s')`. It fails,
+as an index of this type cannot be built. Run `append json {"s":"z"} into $d.a`: done. Run it again: a
+`NullPointerException`, now and after every new start. In a resource without a path summary the same follows each
+attempt to create a CAS or a path index.
+
+Specified is (TXN-912) that a change takes effect or is refused. Found: the creation is refused, and its definition remains in the
+list of the indexes. The next commit writes the list. Whoever opens a transaction that writes sets up the
+indexes of the list, and fails at this one.
+
+What is lost: no stored value, all of them can be read. The resource takes no change any more, and no function removes the definition,
+since that is a change as well.
 
 ## Seen, and not a fault by the specification
 
