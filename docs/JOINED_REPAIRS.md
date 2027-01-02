@@ -434,8 +434,10 @@ One failure is `CommittedManifestTest#frozenReleasesAreKept`: the shards ran out
 
 The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native images of the command line program and the server, and `durabilityTest`.
 
-Models on the joined code: 53 executions of the [commit](model-checking/harness/trace-coverage.md) models, recorded again on `44af37302`, and the stored traces of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
-their models. All configurations of the flush end as [listed](model-checking/README.md), with the same number of states.
+Models on the code of the last head: the 54 stored executions of the [commit](model-checking/harness/trace-coverage.md) models and the 16 files of [reader page safety](model-checking/reader-page-safety/README.md), 100 executions each, are
+behaviours of their models. All were recorded again, the 1,600 of reader page safety with another seed, and explained but for one of the 53 of the commit models. That is a thread whose death in the recording came after the
+writer had written the window itself, while the test suites used every core; the other five recordings of this case are explained ([which machine it needs](model-checking/harness/trace-coverage.md)).
+All configurations of the flush ended as [listed](model-checking/README.md), with the same number of states, on `44af37302`; no model of the flush changed since.
 
 Mutants of the lines written for the join, in five rounds of 152, 129, 41, 61 and 24. Those that survived or had no test led to tests, to less code, and to one repair, a wait that read its clock wrong. One is
 equivalent and has its entry. One is left: a single row of a table that `SirixStringSerializer` prints through the general path has the same text and takes more work, and no test counts that; `main` has
