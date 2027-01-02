@@ -1691,9 +1691,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * </p>
    */
   private boolean documentPagesUseTheTrieLane() {
-    final Boolean cached = documentPagesMayCarryDictionaryIds;
-    if (cached != null) {
-      return cached;
+    final byte known = dictionaryIdsOfDocumentPages;
+    if (known != NOT_KNOWN) {
+      return known == MAY_BE_THERE;
     }
     // While a write transaction is open, YES unconditionally. The dictionary sub-trie of a load in
     // progress lives in the revision being BUILT, which this reader — the writer's own — does not see
@@ -1705,12 +1705,21 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     final boolean mayCarry = ValuePage.hasProjectionValues(getValuePage(getActualRevisionRootPage()));
     // Cached only here, where the revision is finished and the answer cannot change.
-    documentPagesMayCarryDictionaryIds = mayCarry;
+    dictionaryIdsOfDocumentPages = mayCarry
+        ? MAY_BE_THERE
+        : ARE_NOT_THERE;
     return mayCarry;
   }
 
-  /** Memo for {@link #documentPagesUseTheTrieLane}; one value-page reference check per reader. */
-  private @Nullable Boolean documentPagesMayCarryDictionaryIds;
+  private static final byte NOT_KNOWN = 0;
+  private static final byte MAY_BE_THERE = 1;
+  private static final byte ARE_NOT_THERE = 2;
+
+  /**
+   * Memo for {@link #documentPagesUseTheTrieLane}; one value-page reference check per reader. A byte
+   * lies beside the booleans, where a reference made each reader eight bytes larger.
+   */
+  private byte dictionaryIdsOfDocumentPages;
 
   /**
    * A LIVE resolver installed by a lane that is still filling its dictionaries, or {@code null}.
@@ -1728,7 +1737,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     this.liveLaneDictionaries = live;
     // Whatever was memoised described a resource without this lane's dictionaries.
     this.trieLaneDictionaries = null;
-    this.documentPagesMayCarryDictionaryIds = null;
+    this.dictionaryIdsOfDocumentPages = NOT_KNOWN;
   }
 
   private GlobalStringDictionaries trieLaneDictionaries() {
