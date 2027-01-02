@@ -36,6 +36,8 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -258,11 +260,30 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     pending();
     final int number = w.getRevisionNumber();
     Checker.same(model.head() + 1, number, "revision being written");
+    if (plan.givenTimes) {
+      w.awaitPendingAsyncCommit();
+    }
+    final Instant newest = plan.givenTimes && model.head() > 0
+        ? committedAt(model.head())
+        : null;
+    // VER-201, TXN-310: a time of the past, the same again and one after it.
+    final Instant given = newest == null
+        ? null
+        : newest.plusNanos(switch (random.nextInt(4)) {
+          case 0 -> -random.nextLong(1_000_000_000_000L);
+          case 1 -> 0;
+          case 2 -> random.nextInt(3_000);
+          default -> random.nextInt(1_000_000);
+        });
     final Revision revision = model.commit(message, reverted);
     try {
       out.announce(revision);
       trace("commit " + number + " " + message);
-      w.commit(message);
+      if (given == null) {
+        w.commit(message);
+      } else {
+        w.commit(message, given);
+      }
       out.acknowledge(number);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
@@ -272,6 +293,19 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     commits++;
     w.awaitPendingAsyncCommit();
     Checker.same(number, session.getMostRecentRevisionNumber(), "newest revision after the commit");
+    if (given != null) {
+      final Instant wanted = given.truncatedTo(ChronoUnit.MICROS);
+      final Instant least = newest.plus(1, ChronoUnit.MICROS);
+      Checker.same(wanted.isBefore(least)
+          ? least
+          : wanted, committedAt(number), "time of revision " + number);
+    }
+  }
+
+  private Instant committedAt(final int revision) {
+    try (var reader = session.beginNodeReadOnlyTrx(revision)) {
+      return reader.getRevisionTimestamp();
+    }
   }
 
   private void rollback() {

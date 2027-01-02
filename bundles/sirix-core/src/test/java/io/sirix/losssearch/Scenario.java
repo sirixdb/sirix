@@ -3,13 +3,20 @@
  */
 package io.sirix.losssearch;
 
+import io.sirix.access.DatabaseConfiguration.DatabasePaths;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.io.StorageType;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.bytepipe.DeflateCompressor;
+import io.sirix.io.bytepipe.Encryptor;
+import io.sirix.io.bytepipe.FFILz4Compressor;
+import io.sirix.settings.RegionCompressionType;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 
+import java.nio.file.Path;
 import java.util.Random;
 
 /** What a seed chooses before the first step of a history. A system property can fix each choice. */
@@ -46,6 +53,15 @@ final class Scenario {
   /** One of so many steps goes back to an older revision. */
   static final int REVERTING = Integer.getInteger("loss.reverting", 0);
 
+  /**
+   * The settings that few resources have: codecs, encryption, regions that are not compressed, pages without salt, DeweyIDs close to
+   * each other, and commits with a given time.
+   */
+  static final boolean RARE = Boolean.getBoolean("loss.rare");
+
+  private static final String[] PIPELINES = {"default", "none", "lz4", "deflate", "encrypted", "deflate+encrypted"};
+  private static final int[] DISTANCES = {2, 4, 16, 128};
+
   final long seed;
   final boolean json;
   final VersioningType versioning;
@@ -71,6 +87,13 @@ final class Scenario {
   final AfterCommitState after;
   /** One of so many steps declares or drops an index. */
   final int indexRate;
+  /** How pages are stored, with {@link #RARE}. */
+  final String pipeline;
+  final int deweyDistance;
+  final boolean regions;
+  final boolean salt;
+  /** Commits get a time from the program, also one in the past or the same again. */
+  final boolean givenTimes;
 
   Scenario(final long seed) {
     this.seed = seed;
@@ -138,6 +161,15 @@ final class Scenario {
         : 0)));
     indexRate = Integer.parseInt(text("indexRate", String.valueOf(new int[] {10, 25, 60, 1_000_000}[random.nextInt(4)])));
     aggregates = flag("aggregates", random.nextInt(3) == 0) && records && summary;
+    pipeline = text("pipeline", RARE
+        ? PIPELINES[random.nextInt(PIPELINES.length)]
+        : "default");
+    deweyDistance = RARE
+        ? DISTANCES[random.nextInt(DISTANCES.length)]
+        : 16;
+    regions = !RARE || random.nextBoolean();
+    salt = !RARE || random.nextInt(3) != 0;
+    givenTimes = RARE && random.nextBoolean();
   }
 
   private static String text(final String name, final String chosen) {
@@ -148,7 +180,7 @@ final class Scenario {
     return Boolean.parseBoolean(text(name, String.valueOf(chosen)));
   }
 
-  ResourceConfiguration settings(final String resource) {
+  ResourceConfiguration settings(final String resource, final Path database) {
     final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(resource)
                                                                        .storageType(storage)
                                                                        .versioningApproach(versioning)
@@ -170,6 +202,25 @@ final class Scenario {
     if (records) {
       builder.validTimePaths("from", "to");
     }
+    if (RARE) {
+      final Path directory = database.resolve(DatabasePaths.DATA.getFile()).resolve(resource);
+      switch (pipeline) {
+        case "none" -> builder.byteHandlerPipeline(new ByteHandlerPipeline());
+        case "lz4" -> builder.byteHandlerPipeline(new ByteHandlerPipeline(new FFILz4Compressor()));
+        case "deflate" -> builder.byteHandlerPipeline(new ByteHandlerPipeline(new DeflateCompressor()));
+        case "encrypted" -> builder.byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(directory)));
+        case "deflate+encrypted" -> builder.byteHandlerPipeline(
+            new ByteHandlerPipeline(new DeflateCompressor(), new Encryptor(directory)));
+        default -> {
+        }
+      }
+      builder.deweyIdSiblingDistance(deweyDistance)
+             .regionCompressionType(regions
+                 ? RegionCompressionType.LZ77
+                 : RegionCompressionType.NONE)
+             .saltRecordPages(salt)
+             .customCommitTimestamps(givenTimes);
+    }
     return builder.build();
   }
 
@@ -182,6 +233,9 @@ final class Scenario {
             : "") + " resources " + resources + " steps " + steps + " hashes " + hashes + " counts " + childCount + '/'
         + counts + " dewey " + dewey + " textCompression " + textCompression + " fsst " + fsst + " summary " + summary
         + " statistics " + statistics + " nodeHistory " + nodeHistory + " diffs " + diffs + ' ' + after + '/'
-        + autoCommit + " indexRate " + indexRate + " aggregates " + aggregates;
+        + autoCommit + " indexRate " + indexRate + " aggregates " + aggregates + (RARE
+            ? " pipeline " + pipeline + " distance " + deweyDistance + " regions " + regions + " salt " + salt + " givenTimes "
+                + givenTimes
+            : "");
   }
 }

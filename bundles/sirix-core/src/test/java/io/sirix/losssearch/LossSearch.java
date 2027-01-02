@@ -279,7 +279,7 @@ public final class LossSearch {
     try {
       for (int i = 0; i < plan.resources; i++) {
         final String name = "r" + i;
-        database.createResource(plan.settings(name));
+        database.createResource(plan.settings(name, store.resolve("db")));
         stories.add(story(plan, store, name, new Model()));
         stories.getLast().open(database);
       }
@@ -527,7 +527,7 @@ public final class LossSearch {
       for (int i = 0; i < plan.resources; i++) {
         final String name = "r" + i;
         if (fresh) {
-          database.createResource(plan.settings(name));
+          database.createResource(plan.settings(name, store.resolve("db")));
           models.add(new Model());
         }
         final Path next = store.resolve(name + ".next");
