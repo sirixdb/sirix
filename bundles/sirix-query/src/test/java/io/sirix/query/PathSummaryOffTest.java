@@ -6,9 +6,12 @@ import io.sirix.query.json.BasicJsonDBStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintWriter;
+import java.io.StringWriter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -46,6 +49,56 @@ public final class PathSummaryOffTest {
         assertEquals("30", out.toString());
       }
     }
+  }
+
+  /** QRY-940: the optimizer may ask the path summary whether a name exists, and there may be none. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+      "$d.a[1].b                                 | [2]",
+      "$d.a[1].b[0]                              | 2",
+      "$d.a[].b                                  | [2]",
+      "$d.a[1].unknown                           | ``",
+      "$d.unknown                                | ``",
+      "count(for $i in $d.a[] where $i.c eq 3 return $i) | 1"})
+  public void aPathThroughAnArrayGivesTheSameWithAndWithoutAPathSummary(final String path, final String expected) {
+    for (final boolean summary : new boolean[] {true, false}) {
+      JsonTestHelper.deleteEverything();
+      try (final BasicJsonDBStore store = store(summary);
+           final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+           final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        new Query(chain, "jn:store('json-path1','a.jn','{\"a\":[1,{\"b\":[2],\"c\":3}]}')").evaluate(ctx);
+        assertEquals(expected, answer(chain, ctx, "let $d := jn:doc('json-path1','a.jn') return " + path),
+            "path summary " + summary);
+      }
+    }
+  }
+
+  @Test
+  public void anUpdateBelowAnArrayIsDoneWithoutAPathSummary() {
+    try (final BasicJsonDBStore store = store(false);
+         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      new Query(chain, "jn:store('json-path1','a.jn','[{\"b\":[2]},{\"c\":1}]')").evaluate(ctx);
+      final String document = "let $d := jn:doc('json-path1','a.jn') return ";
+      answer(chain, ctx, document + "append json 3 into $d[0].b");
+      answer(chain, ctx, document + "replace json value of $d[1].c with \"x\"");
+      assertEquals("[{\"b\":[2,3]},{\"c\":\"x\"}]", answer(chain, ctx, document + "$d"));
+    }
+  }
+
+  private static BasicJsonDBStore store(final boolean summary) {
+    return BasicJsonDBStore.newBuilder()
+                           .location(JsonTestHelper.PATHS.PATH1.getFile().getParent())
+                           .buildPathSummary(summary)
+                           .build();
+  }
+
+  private static String answer(final SirixCompileChain chain, final SirixQueryContext ctx, final String query) {
+    final StringWriter text = new StringWriter();
+    try (final PrintWriter out = new PrintWriter(text)) {
+      new Query(chain, query).serialize(ctx, out);
+    }
+    return text.toString();
   }
 
   @Test
