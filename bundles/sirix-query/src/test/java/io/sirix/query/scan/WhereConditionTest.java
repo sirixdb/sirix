@@ -24,6 +24,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * The table of QRY-208, one cell at a time, and the ways of answering in which a value that is not
@@ -340,7 +341,8 @@ final class WhereConditionTest {
         assertNull(executor.executePredicateCount(ctx, source, atLeastFive));
 
         append(wtx, "{\"v\":[9],\"n\":20}");
-        assertNull(executor.executeAggregate(ctx, source, "sum", "v"), "the interpreter raises an error for the array");
+        assertThrows(VectorizedRouteRefusedException.class, () -> executor.executeAggregate(ctx, source, "sum", "v"),
+            "the interpreter raises an error for the array");
       } finally {
         executor.close();
         wtx.rollback();
