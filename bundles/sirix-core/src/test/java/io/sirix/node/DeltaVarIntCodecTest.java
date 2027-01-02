@@ -104,6 +104,51 @@ class DeltaVarIntCodecTest {
     }
   }
 
+  @Test
+  void theBytesOfASignedValueAreThoseThatAreWritten() {
+    final int[] values = {0, 1, -1, 63, -64, 64, -65, 8_191, -8_192, 8_192, 1_048_575, 1_048_576, -1_048_577,
+        134_217_727, 134_217_728, Integer.MAX_VALUE, Integer.MIN_VALUE};
+    try (Arena arena = Arena.ofConfined()) {
+      for (final int value : values) {
+        final MemorySegment written = arena.allocate(Long.BYTES);
+        final int width = DeltaVarIntCodec.writeSignedToSegment(written, 0, value);
+        final long bytes = DeltaVarIntCodec.encodedSigned(value);
+        assertEquals(written.get(LE.LONG, 0), bytes, () -> "value " + value);
+        assertEquals(width, Math.max(1, (71 - Long.numberOfLeadingZeros(bytes)) / 8), () -> "value " + value);
+      }
+    }
+  }
+
+  /**
+   * A near key is read as written: any distance, whatever follows it, up to the end of the memory.
+   */
+  @Test
+  void aNearKeyIsReadAsWritten() {
+    final long base = 1L << 40;
+    final long[] distances = {0, 1, -1, 62, 63, -63, 64, -64, 65, 8_190, 8_191, -8_191, 8_192, -8_192, 1_048_574,
+        1_048_575, -1_048_575, 1_048_576, -1_048_576, 1L << 30, -(1L << 30), 1L << 39};
+    try (Arena arena = Arena.ofConfined()) {
+      for (final byte behind : new byte[] {0, 1, 0x7F, (byte) 0x80, (byte) 0xFF}) {
+        for (int room = 0; room <= 9; room++) {
+          for (final long distance : distances) {
+            assertNearKey(arena, base + distance, base, behind, room);
+          }
+          assertNearKey(arena, Fixed.NULL_NODE_KEY.getStandardProperty(), base, behind, room);
+        }
+      }
+    }
+  }
+
+  private static void assertNearKey(final Arena arena, final long key, final long base, final byte behind,
+      final int room) {
+    final MemorySegment written = arena.allocate(16);
+    final int width = DeltaVarIntCodec.writeDeltaToSegment(written, 0, key, base);
+    final MemorySegment exact = arena.allocate(3 + width + room).fill(behind);
+    MemorySegment.copy(written, 0, exact, 3, width);
+    assertEquals(key, DeltaVarIntCodec.decodeNearKeyFromSegment(exact, 3, base),
+        () -> "distance " + (key - base) + ", " + width + " bytes, then " + room + " of " + behind);
+  }
+
   /**
    * Test NULL key decoding from MemorySegment.
    */

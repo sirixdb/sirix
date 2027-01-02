@@ -6,10 +6,13 @@ import io.sirix.crash.PowerLossRecorder.OpKind;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
 import io.sirix.durability.ModelledHistory;
 import io.sirix.durability.Phrases;
+import io.sirix.durability.RepeatedNamesHistory;
 import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
 import io.sirix.durability.StoredXmlHistory;
+import io.sirix.durability.XmlTypeNameHistory;
 import io.sirix.index.hot.ExhaustiveStructuralChecks;
+import io.sirix.index.name.CollidingNamesStore;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
@@ -150,6 +154,79 @@ final class StoredHistoryPowerLossTest {
     });
   }
 
+  /**
+   * The first commit, later ones, a return to the empty revision by a revert and by a truncation:
+   * each of them stopped at every write, because each could lose the type name or enter it twice.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-505")
+  void theTypeNameIsEnteredOnceAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-type-name");
+    record(recorded);
+    crash(versioning + ", type name", new XmlTypeNameHistory(versioning, 3, recorded), recorded,
+        XmlTypeNameHistory.STEPS, true);
+  }
+
+  /**
+   * The creation of the resource writes the type name. Stopped at any write it leaves no resource,
+   * one that is refused, or a whole one: never one that opens without the name.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-505")
+  void aResourceThatOpensAfterACrashOfItsCreationHasTheTypeName(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-creation");
+    record(recorded);
+    final XmlTypeNameHistory history = new XmlTypeNameHistory(versioning, 3, recorded);
+    history.create();
+    Databases.clearGlobalCaches();
+    final Map<Path, List<Op>> operations = new HashMap<>();
+    recorders.forEach((resource, recorder) -> operations.put(resource, recorder.snapshotOps()));
+    final Map<String, Integer> outcomes = new TreeMap<>();
+    for (final long instant : smallFiles.keySet()) {
+      for (final InFlight inFlight : InFlight.values()) {
+        final Path crashed = directory.resolve("crashed-" + states++);
+        materialize(operations, instant, 0, inFlight, crashed);
+        String outcome;
+        try {
+          outcome = "revision " + history.recoveredRevision(crashed);
+          history.continuedAt(crashed, 0).typeNameOfTheEmptyRevision(crashed);
+        } catch (final RuntimeException refused) {
+          outcome = "refused";
+        }
+        outcomes.merge(outcome, 1, Integer::sum);
+        Databases.clearGlobalCaches();
+        Databases.removeDatabase(crashed);
+      }
+    }
+    assertTrue(outcomes.containsKey("revision 0"), () -> "the whole resource opens: " + outcomes);
+    assertTrue(Set.of("refused", "revision 0").containsAll(outcomes.keySet()), outcomes::toString);
+  }
+
+  /** A path class has the names of its nodes in each revision, whichever write was the last one. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-504")
+  void collidingNamesAreWholeAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-names");
+    record(recorded);
+    crash(versioning + ", colliding names", new CollidingNamesStore(versioning, recorded), recorded,
+        CollidingNamesStore.STEPS, true);
+  }
+
+  /** A path class has the flag of a repeated name in the revisions that it was committed with. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-506")
+  @Verifies("TXN-915")
+  void theFlagOfARepeatedNameIsWholeAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-repeated-names");
+    record(recorded);
+    crash(versioning + ", repeated names", new RepeatedNamesHistory(versioning, recorded), recorded,
+        RepeatedNamesHistory.STEPS, true);
+  }
+
   private void histories(final VersioningType versioning, final int window, final boolean valuePage, final boolean xml)
       throws IOException {
     for (int i = 0; i < Math.max(1, COUNT); i++) {
@@ -166,30 +243,41 @@ final class StoredHistoryPowerLossTest {
         versioning, window, valuePage, Math.max(1, COUNT), SEED, STEPS, states);
   }
 
-  private void crash(final Plan plan, final boolean xml, final Path recorded) throws IOException {
+  /** Keeps every write and every force of the stores below {@code recorded} from now on. */
+  private void record(final Path recorded) {
     PowerLossRecordingStorage.install(recorded, resource -> recorders.computeIfAbsent(
         recorded.toAbsolutePath().normalize().relativize(resource.toAbsolutePath().normalize()), ignored -> {
           final PowerLossRecorder recorder = new PowerLossRecorder(sequence);
           recorder.setOpListener(op -> remember(recorded, op.seq));
           return recorder;
         }));
+  }
+
+  private void crash(final Plan plan, final boolean xml, final Path recorded) throws IOException {
+    record(recorded);
     final ModelledHistory history = xml
         ? new StoredXmlHistory(plan, plan.symbolTables(), recorded)
         : new StoredHistory(plan, recorded);
-    history.create();
-    for (int step = 1; step <= STEPS; step++) {
-      Databases.clearGlobalCaches();
-      final ModelledHistory before = history.continuedAt(recorded, history.newestRevision());
-      final long start = sequence.get();
-      final String what = history.step();
-      if (COUNT > 0 || step == STEPS) {
-        crashDuring(plan + ", step " + step + ": " + what, start, before, history);
-      }
-    }
+    crash(plan.toString(), history, recorded, STEPS, COUNT > 0);
     if (plan.symbolTables()) {
       final Phrases.Use use = history.valuePageUse();
       assertTrue((xml || use.symbolTables() > 0) && use.valueKeys() > 0,
           plan + ": the store uses its value page, " + use);
+    }
+  }
+
+  /** Writes a history of {@code steps} steps and crashes the last of them, or every one. */
+  private void crash(final String plan, final ModelledHistory history, final Path recorded, final int steps,
+      final boolean every) throws IOException {
+    history.create();
+    for (int step = 1; step <= steps; step++) {
+      Databases.clearGlobalCaches();
+      final ModelledHistory before = history.continuedAt(recorded, history.newestRevision());
+      final long start = sequence.get();
+      final String what = history.step();
+      if (every || step == steps) {
+        crashDuring(plan + ", step " + step + ": " + what, start, before, history);
+      }
     }
   }
 

@@ -352,6 +352,31 @@ public interface StorageEngineWriter extends StorageEngineReader {
   int createNameKey(String name, NodeKind kind);
 
   /**
+   * Enter a name that belongs to the resource as the first one of a dictionary, with one occurrence
+   * (FMT-505). A dictionary that has held a name before is left alone, and nothing is written then.
+   *
+   * @param name the name
+   * @param kind kind of node, selecting the dictionary
+   * @throws SirixIOException if the new entry cannot be stored
+   * @throws NullPointerException if {@code name} or {@code kind} is {@code null}
+   */
+  void enterFirstName(String name, NodeKind kind);
+
+  /**
+   * The key of a name, for a record that carries it without being an occurrence of it: a path class
+   * (FMT-504). A name that is not in the dictionary enters it with the count 0. Its key is taken from
+   * then on, and the first node with the name counts it. The caller creates that node before the
+   * transaction commits.
+   *
+   * @param name the name
+   * @param kind kind of node, selecting the dictionary
+   * @return the key of the name
+   * @throws SirixIOException if the new entry cannot be stored
+   * @throws NullPointerException if {@code name} or {@code kind} is {@code null}
+   */
+  int reserveNameKey(String name, NodeKind kind);
+
+  /**
    * Resolve the name key {@code name} owns in the dictionary for {@code kind}, WITHOUT storing it or
    * counting an occurrence.
    *
@@ -361,8 +386,8 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * that lost a hash collision resolves to its own slot rather than to the colliding name's.
    *
    * <p>
-   * Exists for the path summary, whose nodes carry a name key but are not records and must not
-   * inflate the per-name occurrence count that {@code getNameCount} reports.
+   * For the path class of a JSON field, which has one name and no record between this call and the
+   * one that counts the name; a path class with several names needs {@link #reserveNameKey}.
    *
    * @param name the name to resolve
    * @param kind kind of node, selecting the dictionary
@@ -765,6 +790,17 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * @return the current writer page, or {@code null} when the committed reader can resolve it
    */
   default @Nullable KeyValueLeafPage getModifiedPageForRead(long recordPageKey, IndexType indexType, int index) {
+    return null;
+  }
+
+  /**
+   * The document record page if this transaction has changed it and holds it in memory. Never reads a
+   * record page from disk, and the caller gives nothing back.
+   *
+   * @param recordPageKey the record page key
+   * @return both halves of the page, or {@code null}
+   */
+  default @Nullable PageContainer getChangedDocumentPage(long recordPageKey) {
     return null;
   }
 

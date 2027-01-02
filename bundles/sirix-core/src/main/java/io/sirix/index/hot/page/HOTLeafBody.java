@@ -3,6 +3,7 @@ package io.sirix.index.hot.page;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.BytesIn;
+import io.sirix.node.LE;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.SegmentAccess;
 import io.sirix.page.pax.BitUnpackSimd;
@@ -81,8 +82,6 @@ public final class HOTLeafBody {
       MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
   private static final VarHandle ARRAY_SHORT_LE =
       MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-  private static final ValueLayout.OfLong SEGMENT_LONG_BE =
-      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
 
   /** Begins the message about an ordinal that no leaf may store. */
   private static final String ORDINAL = "ordinal ";
@@ -1121,7 +1120,7 @@ public final class HOTLeafBody {
       if (ordinal > MAX_ORDINAL) {
         throw malformed(ORDINAL + ordinal);
       }
-      destination.set(SEGMENT_LONG_BE, at + POSTING_HEADER_BYTES + (long) i * Long.BYTES, ordinal);
+      destination.set(LE.LONG, at + POSTING_HEADER_BYTES + (long) i * Long.BYTES, Long.reverseBytes(ordinal));
       word >>>= width;
       left--;
     }

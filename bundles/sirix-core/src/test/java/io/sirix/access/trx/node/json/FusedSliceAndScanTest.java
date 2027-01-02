@@ -202,6 +202,34 @@ final class FusedSliceAndScanTest {
     assertEquals(before.totalLentBuffers(), after.totalLentBuffers());
   }
 
+  /**
+   * TXN-915: a step is given on as repeated with the chunk of the first object that has its name
+   * twice, and only then. A name is the same one however its text writes it.
+   */
+  @Test
+  void aRepeatedStepBelongsToOneChunk() throws IOException {
+    final StringBuilder many = new StringBuilder("{\"n0\":0");
+    for (int i = 1; i < 100; i++) {
+      many.append(",\"n").append(i).append("\":").append(i);
+    }
+    final String json = String.join(",", "[{\"a\":1}", "{\"a\":1,\"\\u0061\":2}", "{\"a\":1,\"a\":2}",
+        "{\"b\":{\"c\":1,\"a\":1}}", "{\"b\":{\"\\u0063\":1,\"c\":1}}", "{\"d\":1,\"d\":[1],\"b\":{\"c\":1}}",
+        "{\"d\":1}", many + "}", many + ",\"n\\u0039\\u0039\":1,\"n\\u0039\":2}]");
+    final List<List<String>> repeated = new ArrayList<>();
+    try (FusedSliceAndScan fused =
+        new FusedSliceAndScan(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)), 1 << 20, true, 1)) {
+      fused.consumeArrayOpen();
+      FusedSliceAndScan.Chunk chunk;
+      while ((chunk = fused.nextChunk()) != null) {
+        repeated.add(chunk.repeatedSteps().stream().map(FusedSliceAndScanTest::path).toList());
+        chunk.bytes().release();
+      }
+    }
+    final String root = "/[]";
+    assertEquals(List.of(List.of(), List.of(root + "/a"), List.of(), List.of(), List.of(root + "/b/c"),
+        List.of(root + "/d"), List.of(), List.of(), List.of(root + "/n99", root + "/n9")), repeated);
+  }
+
   @Test
   void aScannerStoppedInsideAChunkReturnsTheSlabsOfTheChunkItWasFilling() throws IOException {
     // 600 KiB of members and then the input ends, inside a member and far from the chunk budget.

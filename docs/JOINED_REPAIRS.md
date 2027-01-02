@@ -2,8 +2,8 @@
 
 Eight finished branches on the [storage base](STORAGE_BASE.md) at `0e82d80411` are one line of commits now. This page says how they were joined,
 which way stayed where two of them solved one problem, what was found while they met, what the result costs, and which commits belong to which
-older pull request. Nothing changes on disk; two repairs of the XML branch that would change stored bytes [wait for a decision](#two-changes-of-stored-bytes).
-Everything is counted; no time was measured.
+older pull request. The repairs themselves change nothing on disk, but for three decided ones; the joined page format (#1740) is in as well, and
+[one list](#what-changes-a-stored-byte-against-main) names everything that changes a stored byte against `main`. Everything is counted; no time was measured.
 
 ## Branches
 
@@ -35,6 +35,30 @@ Two of the branches went on after their merge. These heads are in:
 | `0a05230bf` | `claude/sirixdb-rest-rollback-zl4b3p`, `7597f4e7a3` | An update never drops a revision that it has not seen: it is refused, and the server tries it again (QRY-814, REST-231). An updating query is evaluated once (QRY-813). The automatic commit saves every resource that a query changed (QRY-812). A failed request saves nothing that it has not committed (REST-230), and says so when it has committed something (REST-232) |
 | `b3bbee1cb` | `claude/sirixdb-1-0-faults-ssyveq`, `651d7c183e` (the message of the merge has a wrong last digit) | A failed parallel import and a repeated commit return their page frames (TXN-709, TXN-305) |
 | the merge behind it | the same branch, `5d9ef52337` | Thirteen test classes give back the pages that they make |
+
+After the first join was accepted:
+
+| Merge | Branch and head | What it adds |
+|---|---|---|
+| `51b992dd2` | #1740, `9a5a1a7d03` | The joined page format. It is not in `main` yet |
+| `4aabae713` | `claude/sirixdb-rest-rollback-zl4b3p`, `8f472a48de` | A store or load that fails leaves nothing behind (TXN-407); the writers of several resources are taken in one order (QRY-815); a failed automatic commit leaves no writer (QRY-816) |
+| `1ad85a60b` | `claude/sirixdb-1-0-faults-ssyveq`, `a7d0957ff6` | The flag of a repeated member name (FMT-506, TXN-915), which lets the vectorized routes answer from the first member or step aside |
+| `6ea91ce19` | `claude/sirixdb-rest-rollback-zl4b3p`, `12246fbebe` | Two tests |
+| `1b350f548` | `claude/sirixdb-1-0-faults-ssyveq`, `c8a29d7f26` | A shorter look at the members of an object, a slot copied into a page without two volatile writes, and tests |
+| `430776691` | `main`, `622ca44054` | The rows of a projection index and queries that leave a live writer to the document (#1746). It changes no stored byte's form; a projection over an array has one row for each element |
+| `47d04ed78` | `claude/sirixdb-1-0-faults-ssyveq`, `e5d0b4195d` | A single value is a JSON document on every import route (TXN-922) |
+| `f67ba023f` | `claude/sirixdb-rest-rollback-zl4b3p`, `741059e632` | One sentence of TXN-407, about a replacement with a large document |
+| `95059d14c` | the same branch, `e9aa5f6978` | The test that counts the record pages an import writes (TXN-701), and the memory of a replacement as a known limit |
+| `5be5e492f` | `claude/sirixdb-1-0-faults-ssyveq`, `c6a9a75638` | Tests and budgets of the flag of a repeated name in full pages, in copied histories and out of reach |
+| `bb935679e` | `claude/sirixdb-rest-rollback-zl4b3p`, `c105e61d04` | No file: its three tests are here in the form that TXN-314 asks for |
+| `6a5f43a07` | `claude/sirixdb-1-0-faults-ssyveq`, `5d01b968fa` | More tests of the flag of a repeated name |
+| `441ca5bba` | `claude/crc32c-native-image-perf-exdtfh`, `d08fc1ea6e`, as signed-off copies of its 20 commits | CRC32C on the processor's instruction in the native programs, which need CLMUL now (decided by the project owner); memory layouts as constants of the image |
+| `8eb2ed646` | `claude/sirixdb-1-0-faults-ssyveq`, `e185211c74` | No file: it takes the numbers TXN-915 and FMT-506, which are in use here |
+| `63ca8386c`, `b0775ec52` | `claude/sirixdb-rest-rollback-zl4b3p`, `853dc5fbc3`, and `claude/sirixdb-1-0-faults-ssyveq`, `06d421f523` | No file |
+| `12a1beebe` | #1740, `ffafe62c60` | An insert into a HOT index is refused if a node misleads the first key of its first child or the last key of its last one (FMT-311), with the tests of each check |
+
+Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
+that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).
 
 One more is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
@@ -97,6 +121,12 @@ With them the branch is in up to its end, `5e0e2af072`, but for the [two changes
 | A reader that only names its revision (QRY-930, QRY-814) | `getTrxUnpositioned`, of the query branch, in the places that the other branch added, too | A move of the cursor for each of them |
 | A load that fails (TXN-315) while another writer commits (QRY-814, REST-231) | Both rules. The failure is the answer; nothing is saved, the change of the other writer stays and the writer is free (`FailedLoadDuringOverlapTest`, `HeldWriterUpdateTest`) | Nothing |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
+| Identity of a resource (`ResourceId`, QRY-815) | Database number, resource number, then the incarnation: the first two are the order in which writers are taken, the third tells a restored backup from its original | The incarnation alone, which has another order, and the two numbers alone, which a backup shares with its original |
+| A resource that needs recovery while a store still makes it (TXN-705, TXN-407) | The refusal says where the resource is | Its internal name, which the caller never gave |
+| Export and the flag of a repeated name (FMT-701, FMT-506) | A `path` line has `nameRepeated` where the class has the flag | A copy without the flag: the vectorized routes would have read one member of two, without an error. Nothing in the content of a revision says that a removed member once repeated a name |
+| Pages that an import wrote before it was done with them, repaired on both sides (TXN-314, TXN-701) | TXN-314 of the page format: up to 16 pages are held, a page that rests is written, and a held page does not count for the next flush. The test of the other side passes on it: at most 8 record pages more than the content makes, for 10,000 and 40,000 objects | The rule of the branch for overtaken changes: half of the log for open pages, which count there. Its reuse of the two arrays of an epoch went with it; the states of the entries (TXN-314) would have to follow the change of arrays |
+| Memory layouts that a native image does not see as constants (1538acc89 and 54621d8f2 of the native branch) | Their rule for all classes: an access names the layout of `LE`. `HOTLeafBody` and `TemporalAggregatePacking` of the joined format derived layouts of their own, and follow it now. The checks of the joined leaves and pages are as before | `HOTPostingFrame`, which the joined format does not have |
+| What a query asks before its first answer (TXN-914, TXN-915, QRY-940) | The one read of `main` for the scopes of all fields and the kind of the root. It reads the repeated names, too, and takes the key of a field from the name dictionary | The older scopes of this line, and a second read for the repeated names. The key from the hash, as `main` has it: of two names with one hash the later one has another key (FMT-503), and a count over it was wrong |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
 (#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used three
@@ -143,6 +173,9 @@ just before is gone from the newest revision, by JAPI-118, and stays in the hist
 - **The lists of tests had come apart.** A merge by lines had mixed eleven entries of the mutation associations, and one wrong entry voids the whole file. Seven work
   budgets of three branches were missing from the inventory, and the change scope of the CI did not know the module of the API manifest. The branches, too, lacked the budgets; the tests of the
   scripts find all of it now.
+- **Two tests broke the rules that another branch had made stricter.** `BulkLoadCrashTest` reads from an endless `Reader` that returned 0 when it was asked for one character, which a `Reader` must not do. The
+  check for a byte order mark asks for exactly one, and nine loads ended with "unexpected character". `RestPathSummaryHistoryProperty` wrote a line break into a name of a JSON text without escaping it, and every
+  import refuses that now (TXN-922). Both tests are corrected; the product was right.
 
 ## The locks
 
@@ -167,26 +200,27 @@ Bytes of the calling thread for one operation, the least of several, through `FI
 | Operation | Base | Joined |
 |---|---:|---:|
 | 1,000 ordinary inserts | 95,440 | 95,440 |
-| Commit of 1 record | 387,040 to 387,104 | 386,504 to 386,752 |
-| Commit of 200 records | 1,289,104 to 1,289,112 | 1,288,176 to 1,288,336 |
-| Commit of 20,000 records | 98,352,176 to 98,353,056 | 98,350,416 to 98,351,240 |
-| Commit of 1,000 records with flushes in the background | 5,079,240 to 5,079,584 | 5,078,760 to 5,078,824 |
-| The same five times | 24,942,688 to 24,943,072 | 24,941,880 to 24,942,000 |
+| Commit of 1 record | 387,176 to 387,184 | 386,720 to 386,808 |
+| Commit of 200 records | 1,288,592 to 1,288,824 | 1,288,680 |
+| Commit of 20,000 records | 98,354,656 to 98,358,888 | 98,350,920 to 98,352,328 |
+| Commit of 1,000 records with flushes in the background | 5,079,296 to 5,079,616 | 5,078,792 to 5,078,824 |
+| The same five times | 24,942,048 to 24,942,328 | 24,941,680 to 24,942,264 |
 | Open and close a storage reader | 2,016 | 2,016 |
 | Open and close a node reader | 2,816 | 2,816 |
 | Open a node reader, empty caches | 106,744 | 106,672 |
 | 1,000 point reads | 182,712 | 182,712 |
 | Scan of all nodes | 53,904 | 53,904 |
 | 1,000 steps to the right sibling | 552 | 552 |
-| Scan of all nodes, empty caches | 1,219,120 to 1,219,504 | 1,217,024 to 1,217,504 |
-| Commit of 200 changes with a derived index whose maintainer waits | 1,251,184 to 1,252,128 | **1,286,616 to 1,286,744** |
-| The maintenance of that commit | 554,344 to 555,040 | 556,152 to 556,440 |
-| The same commit and its maintenance together | 1,334,000 to 1,334,992 | 1,333,400 to 1,333,432 |
-| Read through the aggregate | 93,528 | 93,520 |
-| Read through the aggregate, empty caches | 133,856 | 133,848 |
+| Scan of all nodes, empty caches | 1,218,928 to 1,219,088 | 1,217,056 to 1,217,472 |
+| Commit of 200 changes with a derived index whose maintainer waits | 1,251,136 to 1,251,464 | **1,291,808 to 1,294,568** |
+| The maintenance of that commit | 554,536 to 555,240 | 508,688 to 508,784 |
+| The same commit and its maintenance together | 1,334,168 to 1,334,832 | 1,338,856 to 1,338,944 |
+| Read through the aggregate | 93,528 | **96,192** |
+| Read through the aggregate, empty caches | 133,856 | 123,344 |
 
-One row takes more: a commit whose maintainer waits allocates 36 KB more on the thread of the writer. The writer loads two pages there that the reader of the notification loaded before, and that reader
-is no longer opened ([count](model-checking/cost/README.md)). With the maintenance the sum is the same within 0.2 %. In the count with the optimizing compiler a commit of 20,000
+Two rows take more. A commit whose maintainer waits allocates 40 to 43 KB more on the thread of the writer: the writer loads two pages there that the reader of the notification loaded before, and that reader
+is no longer opened ([count](model-checking/cost/README.md)); with the maintenance the sum is 0.3 % above the base. A warm read through the aggregate allocates 2.7 KB more, 2.8 %, and a cold one 10.5 KB less; that
+comes with the narrow columns of #1740 and was the same on the merge of #1740 alone. In the count with the optimizing compiler a commit of 20,000
 records differs by up to 3 % from one process to the next, because the compiler removes more or fewer objects; the simple compiler shows no difference.
 
 The first count found 488 bytes more in each commit. Every commit makes a new writer, and since TXN-709 and TXN-710 it came with a buffer for the
@@ -203,30 +237,40 @@ kinds of the values, which only a condition on a text asks for (QRY-208). They h
 
 ### Instructions
 
-Counted with callgrind on the calling thread, the least of the runs, on `b4bd36001`; the tables of allocation and work are from `5960eb5bc`. One commit differs from the next by up to 80 %, and the same code from one process to
-the next by up to 1.5 %, because the compiler is ready at other times; so the rows of the commits are the least of three processes with 14 commits each.
-The commits of 200 records in the same place of the history differ from the base by +1.2, +1.0 and −0.3 % in the middle of the three pairs of processes. The
-[bytecodes](#work), which do not depend on the compiler, are 0.01 % more for one record and 0.2 % less for 200.
+Counted with callgrind on the calling thread, the least of the runs, base and joined code of `44af37302` side by side. One commit differs from the next by up to 80 %, because the compiler is ready at other times, so the rows of the commits, the least of three each, say only that nothing large was added. The
+[bytecodes](#work), which do not depend on the compiler, are 0.01 % more for a commit of one record and 0.35 % less for 200. The rows for opening a reader and for empty caches need a long warm-up: with a short
+one the same code gave +4 % and +8 % in one process and −4 % in another.
 
 | Operation | Compiler | Base | Joined | Difference |
 |---|---|---:|---:|---:|
-| 1,000 ordinary inserts | Simple | 31,686,093 | 31,824,766 | +0.44 % |
-| Commit of 1 record | Simple | 39,606,186 | 39,310,289 | −0.75 % |
-| Commit of 200 records | Simple | 67,300,398 | 67,430,628 | +0.19 % |
-| Open and close a storage reader | Simple | 154,147 | 150,349 | −2.46 % |
-| Open and close a node reader | Simple | 215,262 | 212,165 | −1.44 % |
-| Open a node reader, empty caches | Simple | 29,616,627 | 29,428,411 | −0.64 % |
-| 1,000 point reads | Optimizing | 1,470,598 | 1,470,769 | +0.01 % |
-| 1,000 point reads | Simple | 6,177,925 | 6,266,560 | **+1.43 %** |
-| Scan of all nodes | Optimizing | 10,248,410 | 10,152,428 | −0.94 % |
-| 1,000 steps to the right sibling | Optimizing | 528,753 | 526,751 | −0.38 % |
-| Scan of all nodes, empty caches | Simple | 282,992,338 | 282,884,588 | −0.04 % |
+| 1,000 ordinary inserts | Simple | 31,668,384 | 31,539,471 | −0.41 % |
+| Commit of 1 record | Simple | 45,600,307 | 44,058,350 | −3.38 % |
+| Commit of 200 records | Simple | 73,059,752 | 71,975,343 | −1.48 % |
+| Open and close a storage reader | Simple | 24,856 | 24,305 | −2.22 % |
+| Open and close a node reader | Simple | 32,211 | 31,613 | −1.86 % |
+| Open a node reader, empty caches | Simple | 24,666,984 | 23,630,571 | −4.20 % |
+| 1,000 point reads | Optimizing | 1,470,598 | 1,459,796 | −0.73 % |
+| 1,000 point reads | Simple | 6,177,925 | 6,102,567 | −1.22 % |
+| Scan of all nodes | Optimizing | 10,248,410 | 9,105,265 | −11.15 % |
+| 1,000 steps to the right sibling | Optimizing | 528,753 | 483,739 | −8.51 % |
+| Scan of all nodes, empty caches | Simple | 223,555,505 | 211,487,405 | −5.40 % |
 
-**A point read is above one percent in code of the simple compiler only.** A read of another page puts the guard of that page in place with one atomic
-exchange, once in the cursor and once in the storage reader. That is the repair of a session that closes beside a reader
-([write-up](postmortems/session-close-lost-page-guards.md)); the model finds the fault again without the exchange (`MC_hunt_close_steal`). The simple compiler
-turns the exchange into some 40 instructions, the optimizing one into a single instruction. A thread runs the simple code only until
-the method is hot.
+**The point read was 1.43 % above the base in code of the simple compiler** on `b4bd36001`, 0.36 % after the later merges, and is below it now. Each suspected line was
+taken out alone and counted in 40 runs of 1,000 reads:
+
+| Variant, simple compiler | Instructions | Against the base |
+|---|---:|---:|
+| Base | 6,176,567 | |
+| Joined, before the change | 6,198,522 | +0.36 % |
+| without the exchange in `NodeStorageEngineReader.holdPageGuard` | 6,160,051 | −0.27 % |
+| without the exchange in `AbstractNodeReadOnlyTrx.replaceCurrentPageGuard` | 6,159,127 | −0.28 % |
+| with both exchanges, the state of the page read as a field | 6,084,947 | **−1.48 %** |
+
+The two lines are `CURRENT_PAGE_GUARD_VH.getAndSet(this, guard)`, 39 instructions each for a read of another page. They are the repair of a session that
+closes beside a reader ([write-up](postmortems/session-close-lost-page-guards.md)); the model finds the fault again without them (`MC_hunt_close_steal`), so
+they stay. What went instead is on the same path and no part of the repair: `KeyValueLeafPage` read its volatile field `stateFlags` through a handle each time
+it took or gave back a guard or asked whether the page is closed. A read of the field is the same volatile read and takes 114 instructions less for each point
+read. In code of the optimizing compiler the same change goes from −0.55 % to −0.86 % in 20 runs.
 
 The JVM ends in a crash under Valgrind with optimized code, because it takes a read of null from the fault that the processor reports and Valgrind reports
 it late. With `--vex-iropt-register-updates=allregs-at-mem-access` it runs. The switches of these counts were `-Xbatch -XX:-TieredCompilation` for the
@@ -238,29 +282,30 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 | operation | bytecodes | volatile accesses | atomic calls | monitor enters | allocations | channel forces | channel writes | channel reads | bytes written |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1000 ordinary inserts | 8,851,494 → 8,936,537 | 35,092 → 36,092 | 15,106 → 19,106 | 0 | 3,029 | 0 | 0 | 0 | 0 |
-| commit of 1 records | 6,543,728 → 6,544,252 | 20,871 → 20,923 | 3,988 → 4,100 | 27 | 1,006 → 1,007 | 4 | 12 | 38 | 21,968 |
-| commit of 200 records | 12,476,962 → 12,451,163 | 37,723 → 41,954 | 42,302 → 47,194 | 27 | 12,176 → 12,177 | 4 | 12 | 38 | 22,128 |
-| commit of 20000 records | 796,213,241 → 794,737,200 | 2,487,659 → 2,945,766 | 4,190,902 → 4,709,174 | 66 | 1,217,476 → 1,217,477 | 4 | 12 | 63 | 40,528 |
-| commit of 1000 records with background flushes, times 1 | 45,191,817 → 45,078,191 | 137,748 → 159,737 | 206,961 → 231,911 | 29 | 60,022 → 60,023 | 4 | 12 | 45 | 30,528 |
-| commit of 1000 records with background flushes, times 5 | 203,368,018 → 203,124,586 | 628,351 → 741,364 | 1,042,565 → 1,170,485 | 36 | 302,147 → 302,160 | 4 | 20 | 49 | 36,576 |
+| 1000 ordinary inserts | 8,851,646 → 8,921,654 | 35,092 → 51,082 | 15,102 → 4,112 | 0 | 3,029 | 0 | 0 | 0 | 0 |
+| commit of 1 records | 6,543,633 → 6,544,030 | 20,871 → 21,213 | 3,984 → 3,810 | 27 | 1,006 → 1,007 | 4 | 12 | 38 | 21,968 |
+| commit of 200 records | 12,476,876 → 12,433,552 | 37,723 → 59,549 | 42,298 → 29,595 | 27 | 12,176 → 12,177 | 4 | 12 | 38 | 22,128 |
+| commit of 20000 records | 796,213,727 → 792,882,110 | 2,487,659 → 4,800,395 | 4,190,926 → 2,854,584 | 66 | 1,217,476 → 1,217,477 | 4 | 12 | 63 | 40,528 |
+| commit of 1000 records with background flushes, times 1 | 45,191,850 → 44,987,162 | 137,748 → 249,810 | 206,965 → 142,139 | 29 | 60,022 → 60,023 | 4 | 12 | 45 | 30,528 |
+| commit of 1000 records with background flushes, times 5 | 203,368,321 → 202,664,441 | 628,351 → 1,200,520 | 1,042,577 → 712,095 | 36 | 302,147 → 302,160 | 4 | 20 | 49 | 36,576 |
 | open and close a storage reader | 3,258 → 3,213 | 67 → 70 | 11 | 4 | 31 → 30 | 0 | 0 | 0 | 0 |
-| open and close a node reader | 5,445 → 5,312 | 88 → 89 | 26 → 27 | 5 | 40 → 39 | 0 | 0 | 0 | 0 |
-| open a node reader, cold caches | 6,050,529 → 6,050,415 | 6,262 → 6,263 | 24,179 → 24,180 | 7 | 591 → 590 | 0 | 0 | 10 | 0 |
-| 1000 point reads | 1,989,734 → 1,981,146 | 3,979 → 5,965 | 16,888 → 18,874 | 0 | 4,965 | 0 | 0 | 0 | 0 |
-| scan of all nodes | 227,897,086 → 206,454,231 | 1,184,970 → 1,185,554 | 300,749 → 301,331 | 0 | 1,461 | 0 | 0 | 0 | 0 |
-| 1000 steps to the right sibling | 558,386 → 490,362 | 4,019 → 4,025 | 1,051 → 1,057 | 0 | 15 | 0 | 0 | 0 | 0 |
-| scan of all nodes, cold caches | 675,742,673 → 654,305,796 | 1,279,162 → 1,279,748 | 636,549 → 637,135 | 111 | 8,383 → 8,382 | 0 | 0 | 366 | 0 |
-| commit of 200 changes, maintainer paused | 19,809,966 → 19,831,243 | 32,670 → 32,792 | 26,986 → 27,799 | 16 → 15 | 8,905 → 8,880 | 4 | 12 | 69 → 70 | 44,794 |
-| maintenance of that commit | 2,110,381 → 2,119,347 | 6,619 → 6,661 | 10,058 → 10,061 | 18 | 5,593 → 5,637 | 4 | 12 | 81 → 83 | 24,614 |
-| commit of 200 changes and its maintenance | 23,190,630 → 23,213,933 | 40,683 → 40,772 | 39,673 → 40,447 | 44 → 34 | 15,271 → 15,244 | 8 | 24 | 161 → 160 | 72,256 → 72,704 |
-| read through the aggregate | 211,230 → 211,165 | 888 → 898 | 1,751 | 8 | 694 → 692 | 0 | 0 | 5 | 0 |
-| read through the aggregate, cold caches | 387,338 → 387,144 | 1,493 → 1,503 | 3,784 → 3,751 | 12 | 1,105 → 1,103 | 0 | 0 | 36 | 0 |
+| open and close a node reader | 5,445 → 5,308 | 88 → 93 | 26 → 23 | 5 | 40 → 39 | 0 | 0 | 0 | 0 |
+| open a node reader, cold caches | 6,050,529 → 6,049,408 | 6,262 → 6,295 | 24,179 → 24,148 | 7 | 591 → 590 | 0 | 0 | 10 | 0 |
+| 1000 point reads | 1,989,734 → 1,974,188 | 3,979 → 12,923 | 16,888 → 11,916 | 0 | 4,965 | 0 | 0 | 0 | 0 |
+| scan of all nodes | 227,897,430 → 206,156,669 | 1,184,970 → 1,483,331 | 300,765 → 3,564 | 0 | 1,461 | 0 | 0 | 0 | 0 |
+| 1000 steps to the right sibling | 558,386 → 489,341 | 4,019 → 5,046 | 1,051 → 36 | 0 | 15 | 0 | 0 | 0 | 0 |
+| scan of all nodes, cold caches | 675,743,629 → 653,987,347 | 1,279,162 → 1,579,152 | 636,594 → 337,764 | 111 | 8,383 → 8,382 | 0 | 0 | 366 | 0 |
+| commit of 200 changes, maintainer paused | 19,811,048 → 19,828,854 | 32,645 → 36,261 | 26,991 → 24,342 | 17 → 16 | 8,911 → 8,904 | 4 | 12 | 69 → 70 | 44,794 |
+| maintenance of that commit | 2,116,035 → 1,637,089 | 6,715 → 3,584 | 10,078 → 5,942 | 20 → 18 | 5,635 → 5,184 | 4 | 12 | 81 → 53 | 24,614 → 24,624 |
+| commit of 200 changes and its maintenance | 23,190,525 → 22,534,675 | 40,685 → 40,543 | 39,669 → 31,543 | 44 → 34 | 15,278 → 14,648 | 8 | 24 | 161 → 129 | 72,256 → 72,656 |
+| read through the aggregate | 211,230 → 211,822 | 888 → 789 | 1,751 → 1,918 | 8 | 694 → 727 | 0 | 0 | 5 | 0 |
+| read through the aggregate, cold caches | 387,338 → 384,469 | 1,493 → 1,146 | 3,784 → 3,516 | 12 → 11 | 1,105 → 989 | 0 | 0 | 36 → 25 | 0 |
 
-- An ordinary insert takes the lock of the transaction: one volatile access, four atomic calls and 85 bytecodes more (+0.96 %).
+- An ordinary insert takes the lock of the transaction and asks whether its name repeats one: 70 bytecodes more (+0.79 %).
 - A scan executes 9 % fewer bytecodes and a step to the right sibling 12 % fewer: a move looks up the slot of a record once, not twice.
-- The atomic calls of a commit of 200 records are the exchanges of the page guard and the lock for each of its changes.
-- Forces, channel calls and written bytes are the same.
+- The state of a page is read as a field. Before, each read went through a handle and counted as an atomic call. So the atomic calls fall, from 300,765 to 3,564 in a scan, and the volatile accesses rise; on x64
+  a volatile read is a plain load either way.
+- Forces, channel calls and written bytes of every commit are the same. In the row with the maintenance the base writes 72,256 or 72,704 bytes from one process to the next, and the joined code 72,656 or 72,960.
 
 ## Tests
 
@@ -268,23 +313,24 @@ After each merge the tests of both sides, the allocation and work budgets and th
 
 | What | On | Tests | Failed | Skipped |
 |---|---|---:|---:|---:|
-| All suites but those below | `5960eb5bc` | 41,275 | 1 | 309 |
-| REST server without Keycloak | `5960eb5bc` | 1,757 | 0 | 2 |
-| REST server against Keycloak | `d3023ea1a` | 1,922 | 0 | 2 |
-| Crash suites with `sirix.crash.run=true` | `d3023ea1a` | 100 | 0 | 2 |
+| All suites but those below | `44af37302` | 42,380 | 2 | 308 |
+| REST server without Keycloak | `44af37302` | 1,775 | 0 | 2 |
+| REST server against Keycloak | `44af37302` | 1,940 | 0 | 2 |
+| Crash suites with `sirix.crash.run=true` | `44af37302` | 163 | 0 | 9 |
+| The shared library as a native image, `:sirix-native:verifyNativeLibrary` with GraalVM 25.6.5.1 | `44af37302` | 11 checks | 0 | 0 |
 
-`5960eb5bc` is the last commit with code. Between the two are the size of a reader (`cc0543ea8`), the search for the node of a scan, and tests.
+After `44af37302` only documents changed.
 
-The failure is `CommittedManifestTest#frozenReleasesAreKept`: the shards ran outside Gradle, which sets a property it needs. `:sirix-api-manifest:test` passes. A run before, on `b3bbee1cb`, had a
-second one, `RevertRevisionsTest#aWalkFollowsTheRevertsCommittedWhileItRuns`. The answer was right; the test let the history grow with the second question for the newest revision, and a walk asks once
-more now. It grows when the walk opens its first revision since `5fb4721ae`.
+One failure is `CommittedManifestTest#frozenReleasesAreKept`: the shards ran outside Gradle, which sets a property it needs. `:sirix-api-manifest:test` passes. The other is
+`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratchWithoutAllocatingPerRecord` with 5,320 bytes, which depends on the tests before it in the same process and fails so on the base, too
+([open](#open)); alone it passes, and it passed in the whole run on `12a1beebe` before, which had the same code but for two tests and only the first failure.
 
-The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native image and `durabilityTest`.
+The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native images of the command line program and the server, and `durabilityTest`.
 
-Models on the joined code: the traces of the [commit](model-checking/harness/trace-coverage.md) models, 53 executions, and of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
+Models on the joined code: 53 executions of the [commit](model-checking/harness/trace-coverage.md) models, recorded again on `44af37302`, and the stored traces of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
 their models. All configurations of the flush end as [listed](model-checking/README.md), with the same number of states.
 
-Mutants of the lines written for the join, in three rounds of 152, 129 and 41. Those that survived or had no test led to tests, to less code, and to one repair, a wait that read its clock wrong. One is
+Mutants of the lines written for the join, in five rounds of 152, 129, 41, 61 and 24. Those that survived or had no test led to tests, to less code, and to one repair, a wait that read its clock wrong. One is
 equivalent and has its entry. One is left: a single row of a table that `SirixStringSerializer` prints through the general path has the same text and takes more work, and no test counts that; `main` has
 the condition since #1283. PIT cannot change `SirixVectorizedExecutor` (too many operations); its five mutants were made by hand, and behaviour tests kill each.
 
@@ -323,22 +369,71 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | An update that was overtaken is evaluated up to three times by the server; before the third attempt it takes the writers (REST-231) | One attempt and a 409: simpler, but each client has to repeat |
 | A query over REST that only calls an index function saves nothing without `sdb:commit`, as the function says, and the answer does not mention it (REST-230) | A commit at the end of each successful request: a new default |
 | A request that fails behind its own commit has the status of the error and the member `commitOutcome` (REST-232) | A 500 for each: clients and proxies that repeat after a 5xx would repeat the change |
+| A flush holds up to 16 pages that are still changing, and a held page does not count for the next flush (TXN-314) | Half of the log for open pages, which count there, as the branch for overtaken changes had it: one array pair less for each epoch, but an epoch has less room for new pages |
+| The 20 commits of the native branch came in as copies with a sign-off | The commits as they are: the DCO check of a pull request fails for each |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
+
+## What changes a stored byte against main
+
+Against `main` at `622ca44054`. 1.0 has one format: no reader for earlier bytes, no migration. Sizes of the joined format are in [its own document](FORMAT_INTEGRATION.md#bytes).
+
+**From the joined page format (#1740)**
+
+| What | Requirement | Bytes |
+|---|---|---|
+| Leaves of HOT indexes: key and value sections instead of a slot directory | FMT-210, FMT-211, FMT-233 to FMT-236 | fewer |
+| Change log: columns, flag blocks, integer lanes; slab format 5 | FMT-237 to FMT-239 | fewer |
+| Projection columns: integer forms | FMT-240 | fewer |
+| Temporal aggregates: narrow columns, slot keys, part chunks; format 6 | FMT-601 to FMT-605 | fewer |
+| Node history: a page kind of its own, with joined lists | FMT-241 to FMT-244 | fewer |
+| Child references: a compact block instead of fixed width | FMT-228 to FMT-230 | fewer |
+| Checksums for the children of HOT nodes, older fragments and overflow pages | FMT-249 | more: 8 per HOT child and, once for each stored page, 8 per older fragment |
+| Routable key bound: positions count from the leading bit; keys for the empty name and for names with U+0000 | FMT-305 | 0 per node, fewer nodes for long keys |
+| Counts of paths and names: variable length instead of four bytes | FMT-502 | 0 to 3 fewer each |
+| The entry of a removed name stays while the next key is in use | FMT-503 | 4 and the name, only for colliding names |
+| Revision root and name page without retired slots and counters | FMT-224 | 27 and 4 fewer, and one record page per store |
+| Settings name formats, not Java classes or places | CONF-113 | fewer |
+| A checksum at the end of settings files and index catalogues; a version in a catalogue | CONF-114, CONF-115 | 30 per file, 12 per catalogue |
+
+**From the storage base**
+
+| What | Requirement | Bytes |
+|---|---|---|
+| The value page in slot 15 of the revision root: symbol tables and whole values of projections leave the name page; the first NAME index gets a lower number | FMT-274 to FMT-277 | [its counts](VALUE_PAGE.md) |
+| A reference to an overflow page: CRC32C in four bytes and frame numbers of a shared width, hash form 4 | FMT-249 | fewer than in #1740 alone |
+| A value that has no exact form is refused. JSON stored `?` for half a surrogate pair | TXN-921 | 0 |
+
+**From the branches joined here**
+
+| What | Requirement | Bytes |
+|---|---|---|
+| The names of a path class in an XML resource: −1 for a part that is not there, and the key from the dictionary | [FMT-504](#two-changes-of-stored-bytes) | 0: other numbers in the same fields |
+| `xs:untyped` is entered once, when the resource is made | [FMT-505](#two-changes-of-stored-bytes) | fewer: five pages less for each commit of an XML resource that changes no name |
+| Bit 7 in the kind byte of a path class whose name an object has twice | [FMT-506](FORMAT_INTEGRATION.md#the-flag-of-a-repeated-member-name) | 0: `b4` instead of `34` |
+
+**The same format, but other pages or records for the same call.** They need no reader of their own, yet a comparison of two stores byte for byte finds them: a commit stores no index page that did
+not change (TXN-313, already in `main`) and a flush writes fewer pages twice (TXN-314); the links of a vector index keep every vector reachable (VER-501); the path statistics of an XML resource follow moves and renames (JAPI-321); a moved
+text leaves the indexes at its old place (JAPI-316); an XML import stores what the document type says (JAPI-310 and its neighbours, #1744 in `main` has the first part).
+
+**Files that are not part of a committed revision.** While a store or load runs, its resources lie under `$create-…`, and the first of them holds `.sirix-create-publish` while several are published
+(TXN-407). Both are gone afterwards, and the next opening of the database resolves what a crash leaves. The exported form of a history (FMT-701) is new, and `nameRepeated` is a member of its `path` lines; an export is a file and no store.
 
 ## Two changes of stored bytes
 
-The XML branch holds two repairs that change what is stored. The task of this join was "nothing changes on disk", so they are not in it. Both belong into the format before 1.0 or never,
-because there is one format and no reader for an older one.
+The XML branch holds two repairs that change what is stored. They were kept out of the join at first ("nothing changes on disk"); the project owner decided on 2027-01-01 that both go in before 1.0. There is one
+format and no older data, so there is no reader for the earlier bytes, no migration and no warning.
 
-| Repair | What it changes | Price of leaving it out |
+| Repair | What is stored | What was wrong |
 |---|---|---|
-| Names of a path class (requirement 504 of its format chapter; `5bab23e2a`, `aa0a669c5`) | The record of a path class stores −1 for a part that its name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Wrong answers stay where names collide. After a reopen `<p:a xmlns:p="f5a5a608" y="1"><b/></p:a>` has the path `{f5a5a608}b`: `count(//b)`, the path index and the value index find nothing. The same for `<Aa:BB xmlns:Aa="u"/>`, whose two parts have one hash. Of 35 tests of that branch 15 fail here with such answers, three of them queries |
-| The name `xs:untyped` (requirement 505 there; `5c9e1093f`) | It is entered once when a resource is made, not counted again by each commit | Each commit of an XML resource writes five or six pages for nothing: 9 instead of 4 pages and 2,211 instead of 826 bytes for the change of one text (counted there, sliding snapshot, 5 names) |
+| [FMT-504](../spec/FMT-disk-format.md#fmt-504--the-names-of-a-path-class), the names of a path class | −1 for a part that the name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Queries and indexes missed nodes where the hashes of names collide |
+| [FMT-505](../spec/FMT-disk-format.md#fmt-505--the-type-name-of-an-xml-resource), the name `xs:untyped` | It is entered once, when the resource is made | Each commit of an XML resource wrote five pages for nothing: 9.0 instead of 4.0 pages and 2,960 instead of 1,574 bytes for the change of one text (sliding snapshot, ordinary store) |
 
-Recommended: take both before 1.0. A trial merge of them with this line, kept apart and not pushed, compiles; where both sides let a
-renamed name go after its path class had changed, one of the two calls stays. On it these ran without a failure: the loss proof
-(68 histories, each step stopped at every write, opened again and compared in each revision, over reverts, truncations and all four versioning types), and 169 tests of colliding names,
-renames, copied histories, imports and the value page.
+Neither adds a byte: the first stores other numbers in the same fields of four bytes, the second leaves pages out. Each has its own proof:
+
+- **Crash states.** `StoredHistoryPowerLossTest` stops a store with colliding names, one that returns to the empty revision, and the creation of a resource at every write and every force, each write lost, whole or
+  torn, for all four versioning types. Each store opens with one of the two revisions around the crash, all its revisions are right, and it goes on.
+- **Damage.** `DamagedXmlNamesTest` changes one bit in each byte of every page that holds names. Every revision answers as before or names the page.
+- **Older revisions.** All of these, and the random histories of `CollidingNamesPropertyTest`, compare every revision of the store with a plain tree, after renames, reverts and truncations too.
 
 ## Open
 
@@ -350,10 +445,7 @@ renames, copied histories, imports and the value page.
 - **`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratch…`** counts 5,320 bytes in some runs after other tests in the same JVM: 5 of 8 on the base, 1 of 8 here. The bound stays.
 - **A compiled query that runs for the first time after its session has closed** still fails with "session is already closed", with and without the last merge. Only what it has asked before is kept.
 - **`jn:load` with three arguments depends on which class is loaded first.** Brackit has a function of the same name and number of arguments, whose last one is a boolean, and the first that is
-  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest` and
-  `JsonDBCollectionAutomaticNamesTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function. The mutation lane stops when its order of classes meets it.
+  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest`,
+  `JsonDBCollectionAutomaticNamesTest` and `FailedStoreTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function. The mutation lane stops when its order of classes meets it.
 - **The result of a descendant step (`=>>`) can be read once.** An embedded caller that reads it a second time finds it empty, and `Query.evaluate` has read it once already. Printed
   answers and bound variables are right. The base does the same.
-- **Two branches went on behind the heads that are joined here**: `claude/sirixdb-rest-rollback-zl4b3p` behind `7597f4e7a3` (a store or load that fails leaves nothing behind; the writers of several resources
-  are taken in one order), and `claude/sirixdb-1-0-faults-ssyveq` behind `5d9ef52337`, where a flag in the record of a path class changes stored bytes. Its requirement has the number 504 of the format chapter, as
-  the one of the [XML branch](#two-changes-of-stored-bytes) has.

@@ -29,6 +29,7 @@ import io.sirix.io.IOStorage;
 import io.sirix.io.RevisionFileData;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.filechannel.SpillChannelHolder;
+import io.sirix.node.LE;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -67,13 +68,6 @@ public final class MMFileReader extends AbstractReader {
   void setSpillChannelHolder(final SpillChannelHolder holder) {
     spillChannelHolder = holder;
   }
-
-  static final ValueLayout.OfByte LAYOUT_BYTE = ValueLayout.JAVA_BYTE;
-  /** Record length prefixes are pinned little-endian like every other on-disk scalar. */
-  static final ValueLayout.OfInt LAYOUT_INT = ValueLayout.JAVA_INT.withOrder(java.nio.ByteOrder.LITTLE_ENDIAN);
-  /** The revisions records and beacon trailers are pinned little-endian. */
-  static final ValueLayout.OfLong LAYOUT_LONG_LE =
-      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(java.nio.ByteOrder.LITTLE_ENDIAN);
 
   private final MemorySegment dataFileSegment;
 
@@ -234,7 +228,7 @@ public final class MMFileReader extends AbstractReader {
     for (int i = 0; i < count; i++) {
       final PageReference ref = references[i];
       if (ref != null && ref.getKey() >= 0) {
-        adviseWillNeed(ref.getKey(), LAYOUT_INT.byteSize());
+        adviseWillNeed(ref.getKey(), LE.INT_ALIGNED.byteSize());
       }
     }
     for (int i = 0; i < count; i++) {
@@ -243,12 +237,12 @@ public final class MMFileReader extends AbstractReader {
         continue;
       }
       final long key = ref.getKey();
-      if (key + LAYOUT_INT.byteSize() > dataFileSegment.byteSize()) {
+      if (key + LE.INT_ALIGNED.byteSize() > dataFileSegment.byteSize()) {
         continue; // the read below reports the corruption attributably
       }
-      final int dataLength = dataFileSegment.get(LAYOUT_INT, key);
+      final int dataLength = dataFileSegment.get(LE.INT_ALIGNED, key);
       if (dataLength > 0 && dataLength <= dataFileSegment.byteSize()) {
-        adviseWillNeed(key + LAYOUT_INT.byteSize(), dataLength);
+        adviseWillNeed(key + LE.INT_ALIGNED.byteSize(), dataLength);
       }
     }
   }
@@ -326,8 +320,8 @@ public final class MMFileReader extends AbstractReader {
       if (IOStorage.isSpillKey(reference.getKey())) {
         return readSpilled(reference, resourceConfiguration, lazyRecordPage);
       }
-      final long offset = reference.getKey() + LAYOUT_INT.byteSize();
-      final int dataLength = dataFileSegment.get(LAYOUT_INT, reference.getKey());
+      final long offset = reference.getKey() + LE.INT_ALIGNED.byteSize();
+      final int dataLength = dataFileSegment.get(LE.INT_ALIGNED, reference.getKey());
       checkDataLength(dataLength);
 
       // Check if we can use zero-copy MemorySegment path (Umbra-style)
@@ -342,7 +336,7 @@ public final class MMFileReader extends AbstractReader {
       } else {
         // Fallback: copy to byte[] for stream-based decompression
         final byte[] page = new byte[dataLength];
-        MemorySegment.copy(dataFileSegment, LAYOUT_BYTE, offset, page, 0, dataLength);
+        MemorySegment.copy(dataFileSegment, ValueLayout.JAVA_BYTE, offset, page, 0, dataLength);
         // The parent-reference hash covers the COMPRESSED payload — verify here, before decode.
         verifyChecksumIfNeeded(page, reference, resourceConfiguration);
         return deserialize(resourceConfiguration, page, reference, lazyRecordPage);
@@ -402,8 +396,8 @@ public final class MMFileReader extends AbstractReader {
       if (IOStorage.isSpillKey(reference.getKey()) || !byteHandler.supportsMemorySegments()) {
         return null; // caller falls back to the full read path
       }
-      final long offset = reference.getKey() + LAYOUT_INT.byteSize();
-      final int dataLength = dataFileSegment.get(LAYOUT_INT, reference.getKey());
+      final long offset = reference.getKey() + LE.INT_ALIGNED.byteSize();
+      final int dataLength = dataFileSegment.get(LE.INT_ALIGNED, reference.getKey());
       checkDataLength(dataLength);
       final MemorySegment pageSlice = dataFileSegment.asSlice(offset, dataLength);
       verifyChecksumIfNeeded(pageSlice, reference, resourceConfiguration);
@@ -424,9 +418,9 @@ public final class MMFileReader extends AbstractReader {
       revisionFileData.requireReadable(revision);
       final long dataFileOffset = revisionFileData.offset();
 
-      final int dataLength = dataFileSegment.get(LAYOUT_INT, dataFileOffset);
+      final int dataLength = dataFileSegment.get(LE.INT_ALIGNED, dataFileOffset);
       checkDataLength(dataLength);
-      final long offset = dataFileOffset + LAYOUT_INT.byteSize();
+      final long offset = dataFileOffset + LE.INT_ALIGNED.byteSize();
 
       // The RevisionRootPage read path carries no parent PageReference, so unlike every other page
       // its body was historically NOT integrity-checked here. The hash recorded alongside the
@@ -444,7 +438,7 @@ public final class MMFileReader extends AbstractReader {
       } else {
         // Fallback: copy to byte[] for stream-based decompression
         final byte[] page = new byte[dataLength];
-        MemorySegment.copy(dataFileSegment, LAYOUT_BYTE, offset, page, 0, dataLength);
+        MemorySegment.copy(dataFileSegment, ValueLayout.JAVA_BYTE, offset, page, 0, dataLength);
         verifyChecksumIfNeeded(page, reference, resourceConfiguration);
         return (RevisionRootPage) deserialize(resourceConfiguration, page, reference);
       }
@@ -467,10 +461,10 @@ public final class MMFileReader extends AbstractReader {
     if (fileOffset + 4L * Long.BYTES > revisionsOffsetFileSegment.byteSize()) {
       throw new SirixIOException("Truncated revisions record for revision " + revision);
     }
-    final long revisionOffset = revisionsOffsetFileSegment.get(LAYOUT_LONG_LE, fileOffset);
-    final long timestampMicros = revisionsOffsetFileSegment.get(LAYOUT_LONG_LE, fileOffset + 8);
-    final long storedChecksum = revisionsOffsetFileSegment.get(LAYOUT_LONG_LE, fileOffset + 16);
-    final long pageHash = revisionsOffsetFileSegment.get(LAYOUT_LONG_LE, fileOffset + 24);
+    final long revisionOffset = revisionsOffsetFileSegment.get(LE.LONG, fileOffset);
+    final long timestampMicros = revisionsOffsetFileSegment.get(LE.LONG, fileOffset + 8);
+    final long storedChecksum = revisionsOffsetFileSegment.get(LE.LONG, fileOffset + 16);
+    final long pageHash = revisionsOffsetFileSegment.get(LE.LONG, fileOffset + 24);
     return IOStorage.decodeRevisionRecord(revision, revisionOffset, timestampMicros, storedChecksum, pageHash);
   }
 
@@ -493,10 +487,10 @@ public final class MMFileReader extends AbstractReader {
     final RevisionFileData[] result = new RevisionFileData[count];
     for (int i = 0; i < count; i++) {
       final long base = IOStorage.revisionsFileOffset(fromRevision + i);
-      final long revisionOffset = revisionsOffsetFileSegment.get(LAYOUT_LONG_LE, base);
-      final long timestampMicros = revisionsOffsetFileSegment.get(LAYOUT_LONG_LE, base + 8);
-      final long storedChecksum = revisionsOffsetFileSegment.get(LAYOUT_LONG_LE, base + 16);
-      final long pageHash = revisionsOffsetFileSegment.get(LAYOUT_LONG_LE, base + 24);
+      final long revisionOffset = revisionsOffsetFileSegment.get(LE.LONG, base);
+      final long timestampMicros = revisionsOffsetFileSegment.get(LE.LONG, base + 8);
+      final long storedChecksum = revisionsOffsetFileSegment.get(LE.LONG, base + 16);
+      final long pageHash = revisionsOffsetFileSegment.get(LE.LONG, base + 24);
       result[i] =
           IOStorage.decodeRevisionRecord(fromRevision + i, revisionOffset, timestampMicros, storedChecksum, pageHash);
     }
@@ -511,7 +505,7 @@ public final class MMFileReader extends AbstractReader {
     }
     final long slotBytes = Math.min(IOStorage.BEACON_SLOT_BYTES, available);
     final byte[] slot = new byte[(int) slotBytes];
-    MemorySegment.copy(dataFileSegment, LAYOUT_BYTE, offset, slot, 0, (int) slotBytes);
+    MemorySegment.copy(dataFileSegment, ValueLayout.JAVA_BYTE, offset, slot, 0, (int) slotBytes);
     return java.nio.ByteBuffer.wrap(slot);
   }
 

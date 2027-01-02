@@ -224,7 +224,7 @@ class RestPathSummaryHistoryProperty {
             Op.INSERT -> {
                 if (objects.isEmpty()) return false
                 writer.moveTo(objects[step.anchor % objects.size])
-                val source = JsonShredder.createStringReader("{\"$name\":${VALUES[step.target % VALUES.size]}}")
+                val source = JsonShredder.createStringReader("{${Json.encode(name)}:${VALUES[step.target % VALUES.size]}}")
                 writer.insertSubtreeAsFirstChild(source, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES,
                     JsonNodeTrx.SkipRootToken.YES)
             }

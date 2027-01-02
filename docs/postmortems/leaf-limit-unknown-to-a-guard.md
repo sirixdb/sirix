@@ -1,11 +1,11 @@
 # Bug: an insert into an index with a leaf limit failed with "structural path is malformed"
 
 - Fix / issue: the commit that adds this file. The fault came with the leaf limit of the temporal aggregates and is in
-  pull request 1740 (`4284b979b`) as well. It was never on main.
+  pull request 1740 (`4284b979b`). It was never on main.
 - Symptom: `IllegalStateException: HOT published structural path is malformed at page N` from a put into the tree of the
   temporal aggregates. The transaction can only be rolled back, so the load or the commit is lost. Nothing wrong is stored.
 - Trigger: 14 keys with values of 2,040 bytes and a limit of 4,128 bytes, `22b2 517c 53e6 533e 2575 25c4 2325 23df 238a 2095
-  25fe 25b0 24da 206f`; 22 keys with the limit of 8,256. In random streams of up to 4,000 keys one in 40 and one in
+  25fe 25b0 24da 206f`; 22 keys with a limit of 8,256. In random streams of up to 4,000 keys one in 40 and one in
   about 130 failed.
 - Root cause: a leaf can hold keys on both sides of a bit in front of its node's first one. Such a leaf must not be split
   below that node (I11), so the writer asks first whether the leaf takes the key in place (`leafTakesKeyInPlace`). That

@@ -14,8 +14,10 @@ import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
+import io.sirix.access.ReplacementNames;
 import io.sirix.api.Database;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.ResourceAdditions;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -33,6 +35,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import java.util.function.LongConsumer;
 
 import static java.util.Objects.requireNonNull;
 
@@ -287,7 +291,9 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   public XmlDBNode add(final String resourceName, final NodeSubtreeParser parser, final String commitMessage,
       final Instant commitTimestamp) {
     try {
-      return createResource(parser, resourceName, resourceOptions, commitMessage, commitTimestamp, false);
+      final long last = createResource(parser, resourceName, resourceOptions,
+          XmlStoreOptions.ofCommit(commitMessage, commitTimestamp), XmlResourceSession::beginNodeTrx);
+      return written(resourceName, last);
     } catch (final SirixException e) {
       LOG_WRAPPER.error(e.getMessage(), e);
       return null;
@@ -303,13 +309,16 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   @Override
   public void importResource(final String resourceName, final NodeSubtreeParser parser, final XmlStoreOptions options) {
     createResource(XmlDocumentParser.of(requireNonNull(parser), options.loadOptions()), resourceName,
-        resourceOptions.with(options), options.commitMessage(), options.commitTimestamp(), true).getTrx().close();
+        resourceOptions.with(options), options, resourceOptions::beginImportTrx);
   }
 
   @Override
   public XmlDBNode add(NodeSubtreeParser parser) throws DocumentException {
     try {
-      return writeUnderFreeName(new int[] {database.listResources().size() + 1}, parser, resourceOptions, false);
+      final long[] last = new long[1];
+      final List<String> names = addUnderFreeNames(List.of(parser), resourceOptions, XmlStoreOptions.none(),
+          XmlResourceSession::beginNodeTrx, nodeKey -> last[0] = nodeKey);
+      return written(names.getFirst(), last[0]);
     } catch (final SirixException e) {
       LOG_WRAPPER.error(e.getMessage(), e);
       return null;
@@ -328,75 +337,75 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     for (final NodeSubtreeParser parser : parsers) {
       requireNonNull(parser);
     }
-    final XmlResourceOptions created = resourceOptions.with(options);
-    final int[] next = {database.listResources().size() + 1};
+    final List<NodeSubtreeParser> documents = new ArrayList<>(parsers.size());
     for (final NodeSubtreeParser parser : parsers) {
-      writeUnderFreeName(next, XmlDocumentParser.of(parser, options.loadOptions()), created, true).getTrx().close();
+      documents.add(XmlDocumentParser.of(parser, options.loadOptions()));
     }
+    addUnderFreeNames(documents, resourceOptions.with(options), options, resourceOptions::beginImportTrx, _ -> {
+    });
   }
 
   /**
-   * Store {@code parser}'s document as a new resource named {@code resource<n>} for the first free
-   * {@code n >= next[0]}, advancing {@code next[0]} past it (#1478). A name is claimed by creating
-   * it, which fails for a name that already exists - even one another caller created a moment ago -
-   * so an automatic name never writes into an existing resource.
+   * Store each document as a new resource under the next free automatic name (#1478), all or none.
+   *
+   * @param written takes what {@link #writeResource} returns for each of them
    */
-  private XmlDBNode writeUnderFreeName(final int[] next, final NodeSubtreeParser parser,
-      final XmlResourceOptions created, final boolean bulkImport) {
-    while (true) {
-      final String candidate = "resource" + next[0]++;
-      try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), candidate)) {
-        MutationAuthorization.requireStore(getName(), candidate, false);
-        if (database.createResource(created.create(candidate, null))) {
-          return writeResource(parser, candidate, null, null, bulkImport);
-        }
-        if (!database.existsResource(candidate)) {
-          throw new DocumentException("Could not create resource '%s'", candidate);
-        }
+  private List<String> addUnderFreeNames(final List<NodeSubtreeParser> parsers, final XmlResourceOptions created,
+      final XmlStoreOptions options, final Function<XmlResourceSession, XmlNodeTrx> writer,
+      final LongConsumer written) {
+    return ResourceAdditions.publish(database, creation -> {
+      int next = database.listResources().size() + 1;
+      for (final NodeSubtreeParser parser : parsers) {
+        next = ResourceAdditions.addUnderFreeName(creation, getName(), next,
+            resource -> created.create(resource, options.commitTimestamp()),
+            resource -> written.accept(writeResource(parser, resource, options, writer)));
       }
-    }
+    });
   }
 
-  private void prepareResource(final String resourceName, final XmlResourceOptions created,
-      final Instant commitTimestamp) {
-    MutationAuthorization.requireStore(getName(), resourceName, database.existsResource(resourceName));
-    if (!database.createResource(created.create(resourceName, commitTimestamp))) {
-      MutationAuthorization.requireStore(getName(), resourceName, true);
-    }
-  }
-
-  private XmlDBNode createResource(final NodeSubtreeParser parser, final String resourceName,
-      final XmlResourceOptions created, final String commitMessage, final Instant commitTimestamp,
-      final boolean bulkImport) {
+  /**
+   * Write into the resource {@code resourceName}, which is added if there is none (TXN-407).
+   *
+   * @return what {@link #writeResource} returns
+   */
+  private long createResource(final NodeSubtreeParser parser, final String resourceName,
+      final XmlResourceOptions created, final XmlStoreOptions options,
+      final Function<XmlResourceSession, XmlNodeTrx> writer) {
     try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resourceName)) {
-      prepareResource(resourceName, created, commitTimestamp);
-      return writeResource(parser, resourceName, commitMessage, commitTimestamp, bulkImport);
+      final boolean exists = database.existsResource(resourceName);
+      MutationAuthorization.requireStore(getName(), resourceName, exists);
+      if (exists) {
+        // One transaction: a failure leaves no part of the document in somebody's resource.
+        return writeResource(parser, resourceName, options,
+            session -> ResourceAdditions.beginUpdate(session, created.numberOfNodesBeforeAutoCommit()));
+      }
+      if (ReplacementNames.isReplacementName(resourceName)) {
+        // The replacement that reserved the name publishes or discards it (TXN-405).
+        database.createResource(created.create(resourceName, options.commitTimestamp()));
+        return writeResource(parser, resourceName, options, writer);
+      }
+      final long[] last = new long[1];
+      ResourceAdditions.publish(database, creation -> last[0] = writeResource(parser, ResourceAdditions.stage(creation,
+          resourceName, resource -> created.create(resource, options.commitTimestamp())), options, writer));
+      return last[0];
     }
   }
 
-  private XmlDBNode writeResource(final NodeSubtreeParser parser, final String resourceName, final String commitMessage,
-      final Instant commitTimestamp, final boolean bulkImport) {
+  /** @return the key of the last top-level node that was written */
+  private long writeResource(final NodeSubtreeParser parser, final String resourceName, final XmlStoreOptions options,
+      final Function<XmlResourceSession, XmlNodeTrx> writer) {
     final XmlResourceSession resource = database.beginResourceSession(resourceName);
     final XmlNodeTrx wtx;
     try {
-      wtx = bulkImport
-          ? resourceOptions.beginImportTrx(resource)
-          : resource.beginNodeTrx();
+      wtx = writer.apply(resource);
     } catch (final Exception e) {
       closeResourceSession(resource);
       throw e;
     }
 
     try {
-      final SubtreeBuilder handler =
-          new SubtreeBuilder(this, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
-
-      handler.build(parser);
-
-      wtx.commit(commitMessage, commitTimestamp);
-
-      // Historical caches must use revision-specific readers, never the mutable writer.
-      return new XmlDBNode(wtx, this);
+      new SubtreeBuilder(this, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()).build(parser);
+      wtx.commit(options.commitMessage(), options.commitTimestamp());
     } catch (final Exception e) {
       // A writer with pending changes refuses to close: that would hide this failure and keep it open.
       try {
@@ -411,6 +420,19 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       }
       throw e;
     }
+    final long last = wtx.getNodeKey();
+    wtx.close();
+    return last;
+  }
+
+  /**
+   * The last top-level node this call has written, on a writer. Historical caches must use
+   * revision-specific readers, never the mutable writer.
+   */
+  private XmlDBNode written(final String resourceName, final long nodeKey) {
+    final XmlNodeTrx writer = database.beginResourceSession(resourceName).beginNodeTrx();
+    writer.moveTo(nodeKey);
+    return new XmlDBNode(writer, this);
   }
 
   @Override

@@ -14,6 +14,7 @@ import io.sirix.io.filechannel.FileChannelWriter;
 import io.sirix.index.hot.HOTIndexWriter;
 import io.sirix.index.interval.HotOrderedStore;
 import io.sirix.index.name.NameIndexRecheck;
+import io.sirix.index.path.summary.RepeatedNames;
 import io.sirix.index.interval.ValidTimeReadCache;
 import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.changelog.ChangeLogStorage;
@@ -330,6 +331,15 @@ public final class EngineWorkCounters {
   public static final WorkCounter NAME_RECHECK_RECORD_READS = WorkCounter.alwaysOn("name.recheckRecordReads",
       "one record read by the NAME index's exact re-check of a truncated key's candidates",
       NameIndexRecheck::recheckRecordReads);
+
+  /** Members of an object read to find out whether a new one repeats a name (TXN-915). */
+  public static final WorkCounter REPEATED_NAME_MEMBER_READS = WorkCounter.alwaysOn("json.repeatedNameMemberReads",
+      "one member of an object read to look for a repeated name", RepeatedNames::membersRead);
+
+  /** What the short loop over members of one kind does not do for these reads. */
+  public static final WorkCounter REPEATED_NAME_LONG_STEPS = WorkCounter.alwaysOn("json.repeatedNameLongSteps",
+      "a change to other 64 records, a member that the short loop did not read, or a record next to its page",
+      RepeatedNames::stepsInLongWay);
 
   public static final List<WorkCounter> HOT_POSTINGS = List.of(POSTING_DELTA_WRITES, POSTING_DELTA_FOLDS);
 

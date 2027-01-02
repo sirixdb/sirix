@@ -175,6 +175,9 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
         path.key(), path.parent(), path.previousRevision(), path.lastModifiedRevision(), (SirixDeweyID) null,
         path.firstChild(), path.lastChild(), path.right(), path.left(), path.childCount(), path.descendantCount(), -1,
         -1, path.nameKey(), 0L);
+    if (path.nameRepeated()) {
+      node.setNameRepeated();
+    }
     if (old != null && old.getStats() != null) {
       // The statistics describe the values below the class, which its own record does not change. The
       // record of the revision before keeps its own copy.

@@ -275,6 +275,7 @@ final class SameAnswers {
         assertEquals(expected.getName(), actual.getName());
         assertEquals(expected.getPathKind(), actual.getPathKind());
         assertEquals(expected.getPathNode().getReferences(), actual.getPathNode().getReferences());
+        assertEquals(expected.getPathNode().isNameRepeated(), actual.getPathNode().isNameRepeated());
       }
       assertFalse(actualAxis.hasNext());
     }

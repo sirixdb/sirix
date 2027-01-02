@@ -191,6 +191,9 @@ public final class IndexDef implements Materializable {
    */
   private final ArrayList<Path<QNm>> projectionFields = new ArrayList<>();
 
+  /** {@link #projectionFields} as a set, made when it is first asked for. */
+  private volatile @Nullable Set<Path<QNm>> projectionFieldSet;
+
   /**
    * Per-field declared value type, index-aligned with {@link #projectionFields}. Determines the
    * leaf-page column kind: numeric → packed {@code long[]}, boolean → bit array, string → dict-id
@@ -846,6 +849,16 @@ public final class IndexDef implements Materializable {
    */
   public List<Path<QNm>> getProjectionFields() {
     return Collections.unmodifiableList(projectionFields);
+  }
+
+  /** {@link #getProjectionFields()} without an order, the same object at every call. */
+  public Set<Path<QNm>> getProjectionFieldSet() {
+    Set<Path<QNm>> fields = projectionFieldSet;
+    if (fields == null) {
+      fields = Set.copyOf(projectionFields);
+      projectionFieldSet = fields;
+    }
+    return fields;
   }
 
   /**

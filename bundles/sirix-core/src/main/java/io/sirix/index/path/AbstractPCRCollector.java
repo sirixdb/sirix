@@ -10,6 +10,10 @@ public abstract class AbstractPCRCollector implements PCRCollector {
   public PCRValue getPcrValue(Set<Path<QNm>> paths, PathSummaryReader reader) {
     var maxPCR = reader.getMaxNodeKey();
     var pathClassRecords = reader.getPCRsForPaths(paths);
-    return PCRValue.getInstance(maxPCR, pathClassRecords);
+    boolean nameRepeated = false;
+    for (final var keys = pathClassRecords.iterator(); keys.hasNext() && !nameRepeated;) {
+      nameRepeated = reader.isNameRepeatedAlong(keys.nextLong());
+    }
+    return PCRValue.getInstance(maxPCR, pathClassRecords, nameRepeated);
   }
 }

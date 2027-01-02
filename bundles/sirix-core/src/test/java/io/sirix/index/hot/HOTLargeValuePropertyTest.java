@@ -97,8 +97,8 @@ final class HOTLargeValuePropertyTest {
       @ForAll @Size(min = 20, max = 150) final List<@From("steps") Step> steps) throws IOException {
     final Path directory = Files.createTempDirectory("sirix-hot-large-values-");
     AbstractHOTIndexWriter.setConsolidationIntervalForTesting(store.consolidationInterval);
-    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), store.kind, store.versioning,
-        store.leafLimit)) {
+    try (HOTRawTrie trie =
+        new HOTRawTrie(directory.resolve("database"), store.kind, store.versioning, store.leafLimit)) {
       final List<byte[]> keys = new ArrayList<>();
       keys.add(new byte[store.keyLength]);
       for (final Step step : steps) {

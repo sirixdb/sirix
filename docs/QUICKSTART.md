@@ -40,6 +40,9 @@ sirix-rest-api-<version>-linux-x64/sirix-rest-api \
   io.sirix.rest.SirixVerticle -conf sirix-dev-conf.json
 ```
 
+In a virtual machine the native server needs the CPU type `host` or `Haswell`
+([why, and what it says otherwise](NATIVE_IMAGE.md#processor-and-virtual-machine)).
+
 ---
 
 ## Option A — Dev mode, no Keycloak (fastest)

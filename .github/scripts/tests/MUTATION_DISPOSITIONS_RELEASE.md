@@ -40,6 +40,12 @@ Blobs: `package-native.sh` `dab625cc103ec2a3f0ec99cb3bee8269bc85bb3e`, `train-pr
 `47b6c601b9dbfe3951bb25c3f8d7e3a38067aad4`, `tests/test_release_smoke.py`
 `46c7773960178faff49d164a0f8eeca3f5fa481a`, whose working command-line tool the break test uses.
 
+The check of the processor's CRC32C instruction (OPS-101) came later. It was neutralised in two ways,
+skipped and with its status ignored, against `package-native.sh`
+`f207b1ff243c548f4c65023305c95d6d663566ab` and `tests/test_release_scripts.py`
+`9e0d66f3f6d0e8a2697547e0682ece71637965e7`: **2 changes, 2 killed**. The other 45 were not
+run again on these blobs.
+
 The first round left 19 of 45, and tests derived from OPS-101, OPS-102, OPS-103 and OPS-106 killed
 11 of them: the glibc bound was asked of one answer for the whole archive instead of each file on
 its own, so neither the program nor a bundled library was checked alone; no case compared a

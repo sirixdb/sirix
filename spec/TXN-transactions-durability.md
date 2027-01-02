@@ -754,6 +754,85 @@ The copy needs this for three readers that otherwise answer differently in the c
 
 The name dictionary of a copied revision MUST have the entries of its source revision, with the kept ones of [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name).
 
+### TXN-407 — A store adds its resources complete or not at all
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ResourceCreation.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceCreation.java); [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`beginResourceCreation`, `publishCreation`, `completeCreation`, `recoverInterruptedReplacements`; [ReplacementNames.java](../bundles/sirix-core/src/main/java/io/sirix/access/ReplacementNames.java):`creationName`, `writeCreationRecord`; [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java):`addAll`, `importResource`; [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java):`addAll`, `importResource`
+- **Verified by:** [ResourceCreationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceCreationTest.java) (publication, refusal, and a cold open after a power loss at every directory barrier and after the end of the process at every step); [FailedStoreTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedStoreTest.java) (every store and load function and every collection call); [FailedQueryRequestHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/FailedQueryRequestHttpTest.kt) (over the REST server); [ImportMemoryBoundTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImportMemoryBoundTest.java) (clauses 3 and 10: the changed pages an import holds, its failure and its end in the middle)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2027-01-01. Until then the resource was created under its name first and filled afterwards, and a failure left it behind empty: the store could not be repeated, because the name was taken. `Database.createResource` still makes an empty resource under its name, which is what it is asked for; a caller that fills it afterwards in a transaction of its own, as REST `PUT`, the command line and the MCP server do, removes it on a failure but leaves it empty when the process ends in between. Clause 10 covers the store calls only: a caller with a plain transaction has the bound of the storage epochs, a number of pages that does not regard the heap, and so has a replacement (TXN-405). A replacement with 2 GB of JSON ended a process with a heap of 512 MB before this clause was written, and still does (measured through the JSON store, on both versions). REST `PUT`, the command line and the MCP server fill a resource in a plain transaction too; that is read in the code, their memory was not measured.
+
+`store`, `load` and every call that adds content to an existing database as a new resource MUST add all
+resources of the call, each complete with the indexes the call asks for, or none. This holds for
+malformed content, for a failure of the storage, and for a process that ends at any point of the call.
+
+1. While the call runs, and after it failed, no listing, lookup, query or document count MUST show a
+   resource of it. An `IN_MEMORY` resource is the exception while the call runs: its state belongs to its
+   path, so it is filled in place, and it MUST be gone when the call has failed.
+2. After a failure a resource name of the call MUST be as free as before it. This includes a name that
+   belonged to a resource removed earlier. The next store under it MUST succeed, and its history MUST hold
+   nothing of the failed call.
+3. A resource whose name is taken MUST stay as it was: content, revisions and settings. A call that writes
+   into an existing resource MUST do so in one transaction and roll it back on a failure. It commits no
+   intermediate revision, however large the input is.
+4. The content MUST be written under an internal name of the form `$create-<sha256-target>-<random>`, built
+   as the names of TXN-405 are, and hidden like them. Only a name of exactly this form is internal.
+5. One resource without a derived companion is published by one durable rename. When more has to move, a
+   record in the first resource of the call MUST name every internal name with its target, and MUST be
+   durable before the first rename: it is the decision for all of them. That resource is renamed last and
+   the record is removed after it. Opening a database MUST NOT look into any resource for a record but one
+   with an internal name, and a record that stayed in a published resource MUST have no effect.
+6. An interrupted call MUST be resolved when the database is next opened, before anything is served. With a
+   record the remaining renames are carried out. Without one every internal resource of the call is removed.
+7. A publication that fails while the database is open MUST move everything back and remove the record
+   before the failure is reported. If that fails too, the database MUST refuse further access until it is
+   opened again, which then decides by clause 6.
+8. The names a running call will publish MUST NOT be given to anybody else. A store under such a name waits
+   for the call; an automatic name passes over it.
+9. Removing what a failed call wrote needs no right to delete: the caller made it, and nobody saw it. A
+   request that fails so has saved nothing ([REST-232](REST-api.md#rest-232--a-failed-request-that-has-saved-something-says-so)).
+10. The memory a call needs MUST be bounded by the configuration, not by the size of its input. On the
+   `FILE_CHANNEL` and `MEMORY_MAPPED` backends a call that writes into an existing resource MUST write its
+   pages to the data file while it reads, in the epochs of
+   [TXN-701](#txn-701--async-flush-semantics): they publish no revision, so clause 3 holds as well. An
+   epoch ends after as many nodes as the store's automatic commit allows, and at the latest at the limits
+   of that mode. What a failure or a crash leaves behind the last revision is unreachable and is
+   cut off or used again by [TXN-702](#txn-702--abandoned-prewrites). The content of a new resource has an internal name until it is
+   complete, so its import MAY commit intermediate revisions instead. A backend without such epochs keeps
+   the changes of a call into an existing resource in memory until its commit: there clause 3 goes first.
+11. A process that ends during a call, or during the open that resolves one, MUST leave one of the states
+   below. The next open MUST resolve each as the table says, and MUST come to the same result when it is
+   itself interrupted and repeated. Afterwards no internal name, no companion under one and no removal
+   that was begun is left in `resources/`.
+
+| Step | On disk | What the next open does |
+|---|---|---|
+| a. the resources are created and filled | directories `$create-…`, each perhaps incomplete, perhaps with its companion `$create-…$derived` or intermediate revisions; no record | removes them: nothing was decided |
+| b. the record is written | as a., and in the first resource `.sirix-create-publish.tmp` | removes them: an unfinished record is none |
+| c. the record is there | every resource under its internal name, `.sirix-create-publish` in the first one | gives every resource its name, the first one last, and removes the record |
+| d. a companion has moved | as c., one companion under its public name and its resource under the internal one | moves the resource after it, then the rest |
+| e. some resources have their names | as c. or d. for the first resource and perhaps others | as c., for what is left |
+| f. every resource has its name | the record in the first resource, no internal name | nothing: the record is not looked at, and removing that resource or storing again is not affected |
+| g. the call is done; or the one rename of a single resource without a companion, which has no record | the resources, no record | nothing |
+| h. a failed publication moves back | as e., and while a resource moves back its companion MAY be the only one of the two under an internal name | as c.: the failure was not reported yet, and the record still decides. A companion that is alone follows its resource |
+| i. a failed publication has moved back and removed the record | as a. | as a. |
+| j. a failed or undecided call is removed | `$retired-…`, perhaps half deleted ([TXN-616](#txn-616--directory-entry-durability)) | deletes it |
+| k. a call writes into an existing resource | pages behind the last revision in `data/sirix.data` | serves the last revision; the next writer uses that space again ([TXN-702](#txn-702--abandoned-prewrites)) |
+| l. that call commits | as for any commit | [TXN-604](#txn-604--recover-from-durable-disk-frontier) |
+
+The steps a. to j. are covered by [ResourceCreationTest](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceCreationTest.java): `aProcessThatEndsAtAnyStepLeavesAStateTheNextOpenDecides` stops the
+process before and after every durable step of a store, of its withdrawal and of the open that resolves it,
+and asserts that it met each of these states; `aCrashAtAnyBarrierLeavesAllOrNothing` does the same for a
+power loss, which keeps only what a barrier made durable. f. is also covered by
+`aRecordThatStaysDoesNotUndoTheStore`, h. by `aStoreThatCannotBeWithdrawnIsDecidedByTheNextOpen`, and a. with
+content and intermediate revisions by [FailedStoreTest](../bundles/sirix-query/src/test/java/io/sirix/query/FailedStoreTest.java):`aProcessThatEndsInTheMiddleLeavesNothingBehind` and
+`aProcessThatEndsInTheMiddleOfAnXmlStoreLeavesNothingBehind`. k. is covered by
+[ImportMemoryBoundTest](../bundles/sirix-query/src/test/java/io/sirix/query/ImportMemoryBoundTest.java):`aProcessThatEndsInTheMiddleOfAnImportLeavesTheRevision`
+and l. by its `aPowerLossAtAnyBarrierOfAnImportLeavesAllOrNothing`. A record that names anything else than the
+resources of a store is no state a call leaves: the open refuses it (`aRecordOfSomethingElseRefusesTheDatabase`).
+
 ### TXN-501 — Dirty transaction close
 
 - **Level:** MUST
@@ -1342,6 +1421,10 @@ Failed resource creation MUST retire its partial directory through the durable t
 | Resource creation, including `$derived` resources | the resource directory, its subdirectories, settings, encryption keyset | `createResource` returns | on the resource directory before bootstrap and on `resources/` after bootstrap; settings contents forced first, plus the settings and storage barriers in this table; an encryption keyset also requires a content force and a barrier on `encryption/` |
 | Storage files `data/sirix.data`, `data/sirix.revisions` | create, including missing-file rebuild | first use, including the bootstrap commit point of revision 0 | 1 on `data/` per newly created file; none for an existing file |
 | Persistent resource removal | rename to a reserved tombstone name, then delete | `removeResource` returns: the resource MUST NOT reappear after a crash; a crash during removal leaves either the intact resource or a tombstone that is never listed and is deleted at the next open | 1 on `resources/` after the rename |
+| Resources of a store under `$create-…` (TXN-407) | as resource creation; removal as persistent resource removal | the record, or the one rename that publishes | as for those rows |
+| Record of a store `.sirix-create-publish` in its first resource (TXN-407) | temporary file, rename | the first rename to a public name: it decides for all resources | 1 rename barrier on that resource's directory, after the content force |
+| Names of a store's resources and companions (TXN-407) | rename from the internal name, and back when the publication fails | the next rename; the last one before the store returns, or before the record is removed when it goes back | 1 on `resources/` per rename |
+| Removal of that record | delete | after a publication not required: in a resource with its name the record has no effect; after a withdrawal before the failure is reported | 1 on that resource's directory |
 | Deferred reserved tombstone cleanup | publish reserved names before deleting their contents | cleanup deletes any content; a rejected barrier keeps all tombstones in that pass pending | 1 on `resources/` per cleanup pass |
 | Database removal | delete `dbsetting.obj` first, then the rest | `removeDatabase` returns: the database MUST NOT open again after a crash | 1 on the database directory after deleting `dbsetting.obj` |
 | Backup target and restore (TXN-613, TXN-614) | copied files and directories | backup or restore returns | content force per copied file, barriers on copied directories and the target parent, including an existing target; settings reconciliation and resource-directory publication can add barriers |
@@ -1457,13 +1540,18 @@ way.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`awaitPendingAsyncFlush`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`bindWritePageSlot`
-- **Verified by:** [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java); [WriteCursorOnFullPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriteCursorOnFullPageTest.java)
+- **Verified by:** [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java); [WriteCursorOnFullPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriteCursorOnFullPageTest.java); [ImportPageRewriteWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ImportPageRewriteWorkBudgetTest.java) (pages written against pages made)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
+- **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established. The bound on the pages an import writes was added on 2027-01-02. An embedded caller that begins the transaction without a limit for the automatic commit stores the counts in a pass after the import, and that pass changes, and writes, every page with a container once more; no store does this.
 
 KEEP_OPEN_ASYNC_FLUSH intermediate thresholds MUST write pages without publishing a revision. Final explicit commit MUST publish content equivalent to the synchronous operation stream. A crash before that commit may lose the unacknowledged work.
 
 Inside the transaction, before and after each threshold, every read through its cursor MUST return what the transaction wrote last, and every edit MUST work on that state. This holds for every kind of node and for whatever form its record has on the page: a page that is full stores a record in the generic form, without the table of field offsets that the usual form begins with.
+
+Which record pages an epoch holds back, because the transaction is going to change them again, is a rule of
+[TXN-314](#txn-314--what-a-flush-writes-before-the-commit). With it the record pages an import writes MUST exceed
+the record pages it makes by a fixed number at most, however long the import is. This holds for an import with a
+limit for its automatic commit, as the stores set it; it keeps its counts and hashes with every insert.
 
 ### TXN-702 — Abandoned prewrites
 
@@ -2662,6 +2750,47 @@ the transaction's lock, and returns before the lock is released. The kind is kep
 mutation sequence is the same before and after it was read, so that a timed commit on another thread
 neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
 
+### TXN-915 — Who sets the flag of a repeated name
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RepeatedNames.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/RepeatedNames.java); [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`memberAdded`, `memberRemoved`, `remapMovedPath`; [BulkJsonTreeAssembler.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonTreeAssembler.java); [FusedSliceAndScan.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/FusedSliceAndScan.java); [JsonReplayPaths.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayPaths.java)
+- **Verified by:** [RepeatedNameFlagPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagPropertyTest.java); [RepeatedNameFlagTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagTest.java); [MemberInsertWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/MemberInsertWorkBudgetTest.java); [MemberInsertByQueryWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/MemberInsertByQueryWorkBudgetTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Clause 5 sets the flag without need when an object that was stored before this transaction has members on other pages. Reading those pages instead is open; [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md#what-an-insert-costs) has both prices.
+
+A path class of an object member has the flag of [FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name)
+in every revision in which an object has the name twice. Every write of a JSON node transaction keeps it so.
+
+1. **Set.** When a member comes into an object that has a member of the same path class, the transaction MUST set
+   the flag of that class. A member comes into an object by an insert, by every kind of import, by a copy, by a rename,
+   and by a move of its subtree to another object.
+2. **Kept.** No removal, rename, move or commit clears a flag. It goes with its path class when the last member of the
+   class is gone, and a class that is made later starts without it. A class that is renamed in place keeps it. When a rename
+   or a move gives the members of a subtree other classes, each new class MUST get the flag if the old one has it.
+3. **History.** A flag belongs to its revision. A rollback and a revert bring back the flags of the revision they
+   return to, and a truncation leaves the flags of the revisions that stay as they are. A copy of a history copies them.
+4. **No walk where the answer is known.** The transaction MUST NOT read a member of the object to answer clause 1 if
+   - the class has no other member, or has the flag;
+   - the object or the class was made in this transaction, since its last commit, and the objects got their
+     members of the class in the order of their node keys, as they do in every import;
+   - the object got its last members in this transaction too, one after the other;
+   - a member of the same class was the last one taken out of the object, as in a replacement;
+   - the caller has looked the name up in the revision that the transaction continues.
+5. **The bound of the walk.** Otherwise it reads the names of the members, and only on pages that the same change has
+   read. If a member lies on another page, it MUST set the flag without reading it. The first walk looks for the one name,
+   a second one keeps the classes of all members. After that they are known until the commit, so n inserts into one object
+   read its members twice at most.
+6. **Work.** No write reads a page for the flag. The memory for clauses 4 and 5 is bounded by the number of path classes,
+   and is not by the number of members.
+
+**Acceptance criteria.** Random histories of inserts at each place, imports, renames, moves, copies, replacements,
+removals, commits, rollbacks and reverts, over names from a small alphabet and for every versioning type: in each revision, also
+after the store was opened again and while older readers are open, a walk over all objects finds a name twice only in classes
+with the flag. Histories without a repeated name whose objects fit into a page have no flag at all. Count the members read:
+none for the cases of clause 4, each member twice at most for 10,000 inserts one after the other into one object.
+
 ### TXN-921 — A value is stored exactly, or the call fails
 
 - **Level:** MUST
@@ -2670,7 +2799,7 @@ neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
 - **Code:** [Utf8.java](../bundles/sirix-core/src/main/java/io/sirix/utils/Utf8.java):`encode`, `check`; [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`setName`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`preparePrimitiveText`, `setObjectKeyName`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`TEXT`, `COMMENT`, `PROCESSING_INSTRUCTION`; [XmlDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlDeweyIDManager.java):`computeNewDeweyIDs`; [JsonNumber.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonNumber.java):`of`, `requireStorable`; [AtomicValues.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AtomicValues.java); [NumberText.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/NumberText.java); [ImportInput.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ImportInput.java):`json`; [JsonBodyParser.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/JsonBodyParser.kt); [JsonUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonUpdate.kt):`insert`; [ToolHandlers.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ToolHandlers.java):`update`; [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java):`createStringReader`, `createFileReader`; [JsonPartitioner.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonPartitioner.java):`reader`; [JacksonJsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JacksonJsonShredder.java):`createStringParser`; [Compression.java](../bundles/sirix-core/src/main/java/io/sirix/utils/Compression.java):`decompress`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`, `setValue`, `validateOwnedName`, `insertSubtree`, `replaceNode`; [AbstractIndexController.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractIndexController.java):`validateStructuralChange`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`validateStructuralChange`; [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java):`setName`, `replaceWith`; [IndexDef.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexDef.java):`checkedNames`, `checkedPaths`
 - **Verified by:** [HalfSurrogatePairTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/HalfSurrogatePairTest.java); [IndexDefinitionTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/IndexDefinitionTextTest.java); [Utf8PropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/utils/Utf8PropertyTest.java); [HalfSurrogatePairQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HalfSurrogatePairQueryTest.java); [CollidingFieldNamesQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/CollidingFieldNamesQueryTest.java); [CompressedTextRoundTripTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/CompressedTextRoundTripTest.java); [XmlMovedSubtreeDeweyIDsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlMovedSubtreeDeweyIDsTest.java); [XmlImportExactnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlImportExactnessTest.java); [ExactTextRouteTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ExactTextRouteTest.kt); [JsonInputExactnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonInputExactnessTest.java); [ProjectedValuesQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectedValuesQueryTest.java); [UnstorableNumberTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/UnstorableNumberTest.java); [RefusedMutationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/RefusedMutationTest.java); [XmlNameConflictTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNameConflictTest.java); [ExactValueQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ExactValueQueryTest.java); [JsonBodyParserTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/JsonBodyParserTest.kt); [ExactValueToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/ExactValueToolTest.java); [CollidingXmlNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingXmlNamesTest.java); [JsonFidelityPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/fidelity/JsonFidelityPropertyTest.java); [XmlFidelityPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/fidelity/XmlFidelityPropertyTest.java); [XmlStartTagNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlStartTagNamesTest.java); [XmlImportPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlImportPositionTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The maintainer decided on 2026-12-29 that JSON refuses half a surrogate pair, as XML does. That a load ends rollback-only, instead of being checked before its first record, is a choice of the implementation: a check in advance would read the input twice. `jn:store` and `jn:load` leave the resource they created, empty, when their load is refused, as they do for malformed JSON; REST removes it. A read of a member by a name with half a surrogate pair (`$o."a\uD800"`) still answers with the member `a?`; updates by such a name find nothing. The refusal of NaN and the infinities is a choice of the implementation; storing them would keep what the node API was given, but the printed document would not be JSON. A double or float that a query *computes* is still printed by Brackit, which drops the zeros at the end of an exponent (`3.5e50 * 1` prints `3.5E5`) and rounds a fraction; it is stored exactly. `cast` of such a double to a string has the same fault, so a string index scan for `1e10` looks for `1.0E1`. The repair is one in Brackit (`AbstractNumeric.killTrailingZeros` must stop at the exponent). A load reads JSON with Gson, which refuses a number of 1,024 chars and more and one with about 65 zeros after its first digits, although both are JSON. Refusing them is a choice; storing them needs another tokenizer for loads. The JSON text `-0.0` is stored as a number equal to it, without its sign ([JAPI-307](JAPI-java-api.md#japi-307--equal-json-numbers)); keeping the sign costs a branch for each number of a load. An empty comment that an XML import leaves out follows JAPI-303; keeping it changes that rule and the node keys of every such import. The node API stores such numbers, but a load of the printed document refuses them. A refusal inside a query with several updates leaves the updates before it applied, as any failing update does.
+- **Gap/note:** The maintainer decided on 2026-12-29 that JSON refuses half a surrogate pair, as XML does. That a load ends rollback-only, instead of being checked before its first record, is a choice of the implementation: a check in advance would read the input twice. When their load is refused, `jn:store` and `jn:load` leave no resource behind ([TXN-407](#txn-407--a-store-adds-its-resources-complete-or-not-at-all)), and REST removes the one it made. A read of a member by a name with half a surrogate pair (`$o."a\uD800"`) still answers with the member `a?`; updates by such a name find nothing. The refusal of NaN and the infinities is a choice of the implementation; storing them would keep what the node API was given, but the printed document would not be JSON. A double or float that a query *computes* is still printed by Brackit, which drops the zeros at the end of an exponent (`3.5e50 * 1` prints `3.5E5`) and rounds a fraction; it is stored exactly. `cast` of such a double to a string has the same fault, so a string index scan for `1e10` looks for `1.0E1`. The repair is one in Brackit (`AbstractNumeric.killTrailingZeros` must stop at the exponent). A load reads JSON with Gson, which refuses a number of 1,024 chars and more and one with about 65 zeros after its first digits, although both are JSON. Refusing them is a choice; storing them needs another tokenizer for loads. The JSON text `-0.0` is stored as a number equal to it, without its sign ([JAPI-307](JAPI-java-api.md#japi-307--equal-json-numbers)); keeping the sign costs a branch for each number of a load. An empty comment that an XML import leaves out follows JAPI-303; keeping it changes that rule and the node keys of every such import. The node API stores such numbers, but a load of the printed document refuses them. A refusal inside a query with several updates leaves the updates before it applied, as any failing update does.
 
 1. After a commit that returned normally, every reader of the revision, in the same process or after a
    reopen, MUST read each value and each name exactly as it was given to the call that stored it: the
@@ -2711,6 +2840,51 @@ neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
 7. Where a resource stores DeweyIDs, every insert and move MUST leave each node with an ID of its own that
    is below its parent's and in document order, also after a commit, a rollback or a revert with the same
    transaction.
+
+### TXN-922 — Every import of JSON takes the same texts
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonText.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonText.java); [BulkJsonScanner.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonScanner.java); [FusedSliceAndScan.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/FusedSliceAndScan.java); [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [JacksonJsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JacksonJsonShredder.java); [JsonPartitioner.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonPartitioner.java); [JsonBodyParser.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/JsonBodyParser.kt)
+- **Verified by:** [SingleValueDocumentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/SingleValueDocumentTest.java); [JsonImportRoutesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonImportRoutesPropertyTest.java); [JsonPartitionerTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonPartitionerTest.java); [NdjsonAsArrayInputStreamTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/NdjsonAsArrayInputStreamTest.java); [JsonImportTextsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonImportTextsTest.java); [JsonBodyParserTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/JsonBodyParserTest.kt)
+- **Evidence class:** code+test
+- **Gap/note:** The two limits of clause 2 are those that the parser of the ordinary load always had; they are a choice, not a need of the store.
+
+1. An import of one JSON document MUST accept a text if it is one value under RFC 8259 (an object, an array, or a single string,
+   number, boolean or null) and keeps the limits of clause 2, and MUST refuse every other text: a value, a separator or any other text behind the document, a missing or
+   surplus comma or colon, a member without a value, a bracket closed by the other kind, a leading zero, a fraction or an
+   exponent without digits, a literal in another spelling, a control character or an unknown escape sequence in a string, a comment.
+2. A text with more than 255 open arrays and objects, with a number of more than 1,023 characters, or with an exponent that no
+   number of a store has (FMT-305), MUST be refused. A
+   string or a name MUST be taken at any length that the store can hold.
+3. One byte order mark (U+FEFF) in front of the document MUST be ignored.
+4. Every import of a document MUST decide the same for the same text, and MUST store the same document if it accepts: the load of a
+   `JsonReader` or a Jackson `JsonParser` made by Sirix, `JsonNewVersion`, the bulk assembler, the parallel importer and the body of a REST request, from a
+   string, a reader, a file or a stream, however the text falls into reads, buffers and chunks. A `JsonReader` is read strictly
+   whatever strictness it was given.
+5. A refused import MUST leave nothing that a commit could keep (TXN-921, clause 3).
+6. Of an array that is split into partitions, each record MUST be read by these rules; an import of all partitions MUST refuse what
+   stands between, in front of or behind them, if the array as one document would be refused.
+7. In a text of several documents, such as line-delimited JSON, each document MUST be read by these rules, save that the next one
+   may follow it.
+8. Below a node of a stored document an import adds a fragment, which MUST be an array or an object. A single value is a whole
+   document, and is taken below the document root only; inside a document the methods for one value insert it.
+
+### TXN-923 — Where the members of a fragment without its root stand
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [JacksonJsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JacksonJsonShredder.java); [JsonItemShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonItemShredder.java)
+- **Verified by:** [SiblingFragmentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/SiblingFragmentTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Partial until a passing default-lane result is attributed to the test (CONV-102).
+
+1. An import as left or right sibling that leaves out the root of its text (`SkipRootToken.YES`) MUST put every member of an
+   object and every element of an array directly in front of or behind the node of the call, without a gap, as its siblings and
+   in the order of the text, whatever the kinds of their values.
+2. The hashes, the counts and the differences of the revision MUST be those of the same inserts made one by one.
 
 ## Conditional write preconditions (TXN-311)
 
@@ -2861,6 +3035,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-404 | [ReissuedRevisionCacheTest.java](../bundles/sirix-core/src/test/java/io/sirix/cache/ReissuedRevisionCacheTest.java); [ExplicitRollbackCrashSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ExplicitRollbackCrashSimulationTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java); [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [JsonDiffSidecarIdentityTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarIdentityTest.java); [TruncateReaderFenceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncateReaderFenceConformanceTest.java); [TruncateReaderFencePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/TruncateReaderFencePropertyTest.java); [ReaderOpenWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReaderOpenWorkBudgetTest.java) | partial |
 | TXN-405 | See [requirement mapping](#txn-405--atomic-resource-replacement). | partial |
 | TXN-406 | See [requirement mapping](#txn-406--a-history-copy-carries-the-last-revert-revision). | proposed |
+| TXN-407 | [ResourceCreationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceCreationTest.java); [FailedStoreTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedStoreTest.java) | partial |
 | TXN-501 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose` | partial |
 | TXN-502 | See [requirement mapping](#txn-502--close-preserves-the-classified-async-outcome). | designed |
 | TXN-503 | See [requirement mapping](#txn-503--independent-cleanup). | partial |
@@ -2918,4 +3093,5 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
 | TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
 | TXN-914 | See [TXN-914 verification](#txn-914--json-array-projection-membership-and-maintenance). | partial |
+| TXN-915 | See [TXN-915 verification](#txn-915--who-sets-the-flag-of-a-repeated-name). | partial |
 | TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |

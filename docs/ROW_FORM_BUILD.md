@@ -1846,8 +1846,9 @@ With that repair, at `ea76f864a`, a part ran again with new seeds from 992101 on
 **With the repair of the reads of a time, pull request 1746 and the reserved values**, on the code of `468fa46f4`, the last change of product code, with new seeds from 992201 on: all 37 processes of the table above, with two seeds and three power losses each for `StoredHistoryPowerLossTest`.
 2,970 tests, none failed and none skipped. The long run with both forms in one chain ran on the same code ([numbers](#proof-that-nothing-is-lost)).
 
-**With FMT-504 and FMT-505**, which are not in the joined repairs but wait for a decision ([JOINED_REPAIRS.md](JOINED_REPAIRS.md)): both were put on top of this branch in a copy that was not pushed. The histories of names, stores, XML,
-power losses and forms ran there with seeds from 970001 on, 543 tests, none failed. Three small conflicts had to be solved, all in the release of names.
+**With FMT-504, FMT-505 and FMT-506.** The maintainer has decided that the two XML repairs go into 1.0. They and the flag of a repeated member name came with the joined repairs at `38159d7d4f`. The look
+for a repeated name reads the records of a transaction's pages in their slots. That is right here, too, because a transaction takes the rows of a page into slots before it changes it; an assertion says so, and the tests of
+the flag, of its work budget and of the queries over repeated names run with both forms.
 
 ### Forms that a test chooses
 

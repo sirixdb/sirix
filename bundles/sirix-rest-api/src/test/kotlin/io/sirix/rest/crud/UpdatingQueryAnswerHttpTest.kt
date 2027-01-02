@@ -181,7 +181,8 @@ class UpdatingQueryAnswerHttpTest {
             for ((query, undone) in listOf(
                 "jn:store('n','new','[1')" to true, "jn:store('n',('one','two'),('[1]','[2'))" to true,
                 "xn:store('n','new','<a>')" to true, "xn:store('x','new','<a>')" to true,
-                "jn:store('j','new','[1')" to false, "jn:drop-resource('k','absent')" to true
+                "jn:store('j','new','[1')" to true, "jn:store('j',(),('[1]','[2'))" to true,
+                "(jn:store('j','new','[1]'),jn:store('j','newer','[1'))" to false, "jn:drop-resource('k','absent')" to true
             )) {
                 restore()
                 val before = databases()

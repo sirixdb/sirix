@@ -14,6 +14,8 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.access.trx.node.InternalResourceSession;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -54,6 +56,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class RootArrayGateWorkBudgetTest {
 
   private static final String[] SOURCE = {"[]"};
+  /** What the sessions of this test are. The catalogue of the projections asks for the second. */
+  private static final Class<?>[] SESSION = {JsonResourceSession.class, InternalResourceSession.class};
   /** To the document root, to its child and back. */
   private static final int ROOT_CHECK_MOVES = 3;
   private static final PredicateNode NUMBER = new PredicateNode.NumCmp("age", "eq", 30L);
@@ -282,8 +286,8 @@ final class RootArrayGateWorkBudgetTest {
   }
 
   private JsonResourceSession countingRootMoves(final AtomicInteger moves) {
-    return (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(),
-        new Class<?>[] {JsonResourceSession.class, InternalResourceSession.class}, (_, method, arguments) -> {
+    return (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(), SESSION,
+        (_, method, arguments) -> {
           try {
             final Object result = method.invoke(session, arguments);
             if (!(result instanceof JsonNodeReadOnlyTrx reader)) {
@@ -405,8 +409,8 @@ final class RootArrayGateWorkBudgetTest {
 
   /** The session, with the transactions and path summaries counted that the executor opens itself. */
   private JsonResourceSession countingTransactions(final AtomicInteger opened) {
-    return (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(),
-        new Class<?>[] {JsonResourceSession.class, InternalResourceSession.class}, (_, method, arguments) -> {
+    return (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(), SESSION,
+        (_, method, arguments) -> {
           if (method.getName().equals("beginNodeReadOnlyTrx") || method.getName().equals("openPathSummary")) {
             opened.incrementAndGet();
           }
@@ -421,8 +425,8 @@ final class RootArrayGateWorkBudgetTest {
   /** Count the names looked up during a shape read, besides the transaction itself. */
   private JsonResourceSession countingTransactions(final AtomicInteger opened, final List<String> names) {
     final JsonResourceSession counted = countingTransactions(opened);
-    return (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(),
-        new Class<?>[] {JsonResourceSession.class, InternalResourceSession.class}, (_, method, arguments) -> {
+    return (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(), SESSION,
+        (_, method, arguments) -> {
           try {
             final Object result = method.invoke(counted, arguments);
             if (!(result instanceof JsonNodeReadOnlyTrx reader)) {
@@ -430,15 +434,30 @@ final class RootArrayGateWorkBudgetTest {
             }
             return Proxy.newProxyInstance(JsonNodeReadOnlyTrx.class.getClassLoader(),
                 new Class<?>[] {JsonNodeReadOnlyTrx.class}, (_, readMethod, readArguments) -> {
-                  if (readMethod.getName().equals("keyForName")) {
-                    names.add((String) readArguments[0]);
-                  }
                   try {
-                    return readMethod.invoke(reader, readArguments);
+                    final Object read = readMethod.invoke(reader, readArguments);
+                    return read instanceof StorageEngineReader pages
+                        ? recordingNames(pages, names)
+                        : read;
                   } catch (final InvocationTargetException failure) {
                     throw failure.getCause();
                   }
                 });
+          } catch (final InvocationTargetException failure) {
+            throw failure.getCause();
+          }
+        });
+  }
+
+  /** The pages of a revision, with the names recorded whose keys are looked up in its dictionary. */
+  private static StorageEngineReader recordingNames(final StorageEngineReader pages, final List<String> names) {
+    return (StorageEngineReader) Proxy.newProxyInstance(StorageEngineReader.class.getClassLoader(),
+        new Class<?>[] {StorageEngineReader.class}, (_, method, arguments) -> {
+          if (method.getName().equals("keyForName")) {
+            names.add((String) arguments[0]);
+          }
+          try {
+            return method.invoke(pages, arguments);
           } catch (final InvocationTargetException failure) {
             throw failure.getCause();
           }

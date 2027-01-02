@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A path class stored the keys that its names would get, asked one by one before any of them had one. Two new names with the same hash got the same answer. And "no namespace" was stored as 0, which is the key of a namespace whose hash is 0. And a rename released the old key before it asked the path class for its old name, so the class answered with the new name. | A question "which key would this get" is valid for one name and until the next one is stored. Reserve the key instead of predicting it. Release a key only when nobody will ask for it any more. Give "none" a number that no value can have, and use it at every place that writes. Compare what a store answers after it has been opened again, not in the process that wrote it, and let names collide inside one name, not only between two. | [A path class had the name of another path](postmortems/path-class-names.md), `CollidingNamesPropertyTest`, `PathClassNamesTest`, `RenamedPathClassTest` |

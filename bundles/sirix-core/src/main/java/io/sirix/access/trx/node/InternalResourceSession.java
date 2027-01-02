@@ -2,6 +2,7 @@ package io.sirix.access.trx.node;
 
 import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.access.DatabaseNotifications;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
@@ -219,6 +220,9 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
    * executor keeps stays usable when its session is closed.
    */
   long getIncarnationId();
+
+  /** The configuration that this session was opened with, also of a closed session. */
+  ResourceConfiguration getRetainedConfig();
 
   void assertAccess(int revision);
 

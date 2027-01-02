@@ -16,9 +16,9 @@
 - Work: no further move of the cursor, page read or allocation. The instructions for the parent are more than paid
   for by work that was done twice: the cursor read the slot and its kind again to recognize an overflow record, and
   an item read its value through the proxy for other threads. The table is in
-  [REPEATED_NAMES.md](../REPEATED_NAMES.md#what-the-repair-costs).
-- Not repaired: a repeated name in front of the last one, and scans of columns
-  ([proposal](../REPEATED_NAMES.md)).
+  [REPEATED_NAMES.md](../REPEATED_NAMES.md#why-each-lookup-must-not-find-out-by-itself).
+- Repaired since then by a flag in the path summary: a repeated name in front of the last one, and scans of columns
+  ([REPEATED_NAMES.md](../REPEATED_NAMES.md#the-flag-in-the-path-summary)).
 - Regression test: `RepeatedNamesPropertyTest` (its model keeps members in a list) fails on its first document without
   the repair, `RepeatedNamesTest` in 20 of 25 cases.
 - Lesson: a test model must hold every document that the store accepts

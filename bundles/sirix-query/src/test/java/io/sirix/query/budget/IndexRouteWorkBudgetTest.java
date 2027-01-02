@@ -175,7 +175,7 @@ final class IndexRouteWorkBudgetTest {
     try (var database = Databases.openJsonDatabase(directory.resolve("d"));
         var session = database.beginResourceSession("r");
         var writer = session.beginNodeTrx()) {
-      // The older node has the younger parent, which looks like a repeated name at first.
+      // The older node has the younger parent.
       for (int record = 2; record > 0; record--) {
         writer.moveToDocumentRoot();
         writer.moveToFirstChild();
@@ -194,8 +194,8 @@ final class IndexRouteWorkBudgetTest {
 
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"PATH", "NAME"})
-  @DisplayName("one object with a repeated name does not send the others to a scan")
-  void aRepeatedNameIsNoReasonToScan(final String index) {
+  @DisplayName("a repeated name sends the queries over it to the scan, before the index is read, and no other query")
+  void aRepeatedNameIsLeftToTheScan(final String index) {
     create(index, false);
     try (var database = Databases.openJsonDatabase(directory.resolve("d"));
         var session = database.beginResourceSession("r");
@@ -205,10 +205,13 @@ final class IndexRouteWorkBudgetTest {
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"id\":1,\"id\":2}"), JsonNodeTrx.Commit.NO);
       writer.commit();
     }
-    final Work work = work("count(D[].id)");
-    assertEquals(Integer.toString(RECORDS + 1), work.answer);
-    assertEquals(1, work.cursors.size(), "cursors");
-    assertFalse(work.isFirstClosed, "the items of the answer read with the cursor of the lookup");
+    final Work repeated = work("count(D[].id)");
+    assertEquals(Integer.toString(RECORDS + 1), repeated.answer);
+    assertTrue(repeated.isFirstClosed, "the cursor of the lookup");
+    final Work other = work("count(D[].a.b)");
+    assertEquals(Integer.toString(RECORDS), other.answer);
+    assertEquals(1, other.cursors.size(), "cursors");
+    assertFalse(other.isFirstClosed, "the items of the answer read with the cursor of the lookup");
   }
 
   @Test
