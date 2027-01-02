@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-817](QRY-query-execution.md#qry-817--a-function-of-sirix-goes-before-one-of-brackit-with-the-same-name). A query calls Sirix's
+  function of a name that Brackit has too, whatever the process did before.
 - Amend [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit). Samples for the symbol
   table leave a page and its references as they are. The stored form is unchanged.
 - Amend [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time), clause 3.
