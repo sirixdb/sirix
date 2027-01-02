@@ -12,6 +12,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.api.Axis;
+import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -293,6 +294,12 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     commits++;
     w.awaitPendingAsyncCommit();
     Checker.same(number, session.getMostRecentRevisionNumber(), "newest revision after the commit");
+    if (Scenario.CALLS) {
+      final Instant time = committedAt(number);
+      Checker.same(CommitOutcome.COMMITTED, session.resolveCommitOutcome(number, time), "what became of revision " + number);
+      Checker.same(CommitOutcome.NOT_COMMITTED, session.resolveCommitOutcome(number, time.plusSeconds(1)),
+          "what became of revision " + number + " with another time");
+    }
     if (given != null) {
       final Instant wanted = given.truncatedTo(ChronoUnit.MICROS);
       final Instant least = newest.plus(1, ChronoUnit.MICROS);

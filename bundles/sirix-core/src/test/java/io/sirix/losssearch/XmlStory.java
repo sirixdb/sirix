@@ -246,6 +246,68 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
         return;
       }
     }
+    if (Scenario.CALLS) {
+      switch (random.nextInt(10)) {
+        case 0, 1 -> {
+          replace(random);
+          return;
+        }
+        case 2 -> {
+          trace("as one change:");
+          w.beginAtomicOperation();
+          for (int i = 1 + random.nextInt(4); i > 0; i--) {
+            single(random);
+          }
+          w.endAtomicOperation();
+          return;
+        }
+        default -> {
+          // an edit as in the other histories
+        }
+      }
+    }
+    single(random);
+  }
+
+  /** An element in the place of another one, out of a text or out of an older revision. */
+  private void replace(final Random random) {
+    pending();
+    w.awaitPendingAsyncCommit();
+    final Node old = pick(random, at -> at.kind == Model.ELEMENT && at.parent != model.document && at.children.size() < 40);
+    if (old == null) {
+      return;
+    }
+    final int from = model.head() == 0
+        ? 0
+        : random.nextInt(2 * model.head()) + 1 - model.head();
+    final Rec[] records = model.revisions.get(Math.max(0, from)).records();
+    final Rec chosen = records.length == 0
+        ? null
+        : records[random.nextInt(records.length)];
+    final Node fresh;
+    final boolean parsed = chosen == null || chosen.kind() != Model.ELEMENT || chosen.descendants() > 300;
+    if (parsed) {
+      fresh = tree(random, 1 + random.nextInt(20), 1);
+      final StringBuilder text = new StringBuilder();
+      write(fresh, text);
+      trace("replace " + old.key + " by " + Model.brief(text.toString()));
+      w.moveTo(old.key);
+      w.replaceNode(XmlShredder.createStringReader(text.toString()));
+    } else {
+      fresh = subtree(records, chosen);
+      trace("replace " + old.key + " by " + chosen.key() + " of revision " + from);
+      w.moveTo(old.key);
+      try (XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(from)) {
+        reader.moveTo(chosen.key());
+        w.replaceNode(reader);
+      }
+    }
+    final int revision = pending();
+    final Node parent = old.parent;
+    arrived(fresh, parent, detach(old, revision), parsed);
+  }
+
+  private void single(final Random random) {
     switch (random.nextInt(16)) {
       case 0, 1, 2 -> insert(random);
       case 3, 4 -> {
@@ -537,6 +599,9 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     if (how == FIRST) {
       w.moveTo(parent.key);
       w.moveSubtreeToFirstChild(node.key);
+    } else if (Scenario.CALLS && at < parent.children.size() && random.nextBoolean()) {
+      w.moveTo(parent.children.get(at).key);
+      w.moveSubtreeToLeftSibling(node.key);
     } else {
       w.moveTo(before.key);
       w.moveSubtreeToRightSibling(node.key);

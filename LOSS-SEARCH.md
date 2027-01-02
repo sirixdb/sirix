@@ -39,6 +39,7 @@ another process compares every revision with the model. Product code is not chan
 | 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
 | 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes, repaired | the same code, not run there |
 | 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
+| 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes | the same code, not run there |
 
 ## Which cases still fail
 
@@ -494,6 +495,20 @@ What is lost: nothing. A query or an update that names such a place fails as lon
 
 Repaired: the rule is the one of case 24 (QRY-940, "No path summary"). Without a path summary the query is left to the scan. Test:
 `PathSummaryOffTest`, four more cases that failed. [Write-up](docs/postmortems/query-without-path-summary.md).
+
+### 27. A node that comes back with its old key has lost its history
+
+Found on 2 January by the calls that no history had made (`-Dloss.calls=true`, seed 4).
+
+Smallest example: store `[1,2]` (revision 1; `2` has the key 3), remove it (revision 2), and let it come back with
+`copyNodeWithKey` from revision 1 (revision 3). `getRecordChangeRevisions(3)` gives `[3]`. Read in revision 2, the history is
+`[1, 2]`. The axis over all times gives revision 3 alone, the axis over the past gives revision 1 as well.
+
+Specified is (VER-207) that the history has every revision in which the node exists and did not exist in the one before, and every
+one in which it is gone. That is `[1, 2, 3]`.
+
+What is lost: the history of this node in the new and every later revision. The older revisions themselves are intact. No query and
+no function of the store uses this call; a program that uses the Java interface can.
 
 ## Seen, and not a fault by the specification
 

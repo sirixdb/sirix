@@ -52,6 +52,11 @@ final class Scenario {
   static final boolean FORMS = Boolean.getBoolean("loss.forms");
   /** Documents and fragments come in through each of the loaders. */
   static final boolean WAYS = Boolean.getBoolean("loss.ways");
+  /**
+   * The calls that the other histories do not make: nodes that come back with their old key, members written in one call, subtrees
+   * that are replaced, moves to the left, several changes as one, and the question what became of a commit.
+   */
+  static final boolean CALLS = Boolean.getBoolean("loss.calls");
   /** One of so many steps goes back to an older revision. */
   static final int REVERTING = Integer.getInteger("loss.reverting", 0);
 
@@ -200,6 +205,9 @@ final class Scenario {
                                                                        .storeDiffs(diffs);
     if (hashes == HashType.NONE) {
       builder.descendantCounts(counts);
+    }
+    if (CALLS) {
+      builder.repairBulkInsertHashes((seed & 1) == 0);
     }
     if (records) {
       builder.validTimePaths("from", "to");

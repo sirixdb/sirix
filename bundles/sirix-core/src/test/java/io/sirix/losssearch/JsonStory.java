@@ -40,6 +40,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.losssearch.Model.Node;
 import io.sirix.losssearch.Model.Rec;
+import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JacksonJsonShredder;
 import io.sirix.service.json.shredder.JsonShredder;
 
@@ -51,6 +52,7 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -345,6 +347,10 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
         return;
       }
     }
+    if (Scenario.CALLS && random.nextInt(6) == 0) {
+      comeBack(random);
+      return;
+    }
     switch (random.nextInt(14)) {
       case 0, 1, 2 -> insert(random);
       case 3, 4 -> subtree(random);
@@ -484,7 +490,14 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     final int how = how(random, parent, at);
     trace("insert kind " + node.kind + ' ' + Model.brief(node.name) + '=' + Model.brief(node.value) + " at " + at
         + " of " + parent.key + " as " + how);
-    if (node.name != null) {
+    if (Scenario.CALLS && node.name != null && !node.container() && (how == FIRST || how == RIGHT)) {
+      trace("in one call");
+      if (how == FIRST) {
+        w.insertObjectRecordWithPrimitiveAsFirstChild(node.name, value(node));
+      } else {
+        w.insertObjectRecordWithPrimitiveAsRightSibling(node.name, value(node));
+      }
+    } else if (node.name != null) {
       switch (how) {
         case FIRST -> w.insertObjectRecordAsFirstChild(node.name, value(node));
         case LAST -> w.insertObjectRecordAsLastChild(node.name, value(node));
@@ -864,6 +877,48 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
   }
 
   /** Copies a subtree of a committed revision. */
+  /** A node of an older revision comes back with the key it had then, if no node has that key now. */
+  private void comeBack(final Random random) {
+    pending();
+    w.awaitPendingAsyncCommit();
+    final int from = model.head() == 0
+        ? 0
+        : 1 + random.nextInt(model.head());
+    final Rec[] records = model.revisions.get(from).records();
+    final Set<Long> taken = new HashSet<>();
+    final List<Node> living = new ArrayList<>();
+    model.document.collect(living, true);
+    living.forEach(node -> taken.add(node.key));
+    final List<Rec> gone = Arrays.stream(records).filter(rec -> !taken.contains(rec.key())).toList();
+    if (gone.isEmpty()) {
+      return;
+    }
+    final Rec chosen = gone.get(random.nextInt(gone.size()));
+    final Node parent = pick(random, at -> at.container() && (at.kind == Model.OBJECT) == (chosen.name() != null)
+        && (chosen.name() == null || !holds(at, chosen.name())));
+    final Node node = new Node(chosen.kind(), chosen.name(), chosen.value());
+    if (parent == null || barred(node, parent)) {
+      return;
+    }
+    final int at = random.nextInt(parent.children.size() + 1);
+    trace("node " + chosen.key() + " of revision " + from + " comes back at " + at + " of " + parent.key);
+    try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(from)) {
+      reader.moveTo(chosen.key());
+      if (at == 0) {
+        w.moveTo(parent.key);
+        w.copyNodeWithKey(reader, InsertPosition.AS_FIRST_CHILD);
+      } else if (at < parent.children.size() && random.nextBoolean()) {
+        w.moveTo(parent.children.get(at).key);
+        w.copyNodeWithKey(reader, InsertPosition.AS_LEFT_SIBLING);
+      } else {
+        w.moveTo(parent.children.get(at - 1).key);
+        w.copyNodeWithKey(reader, InsertPosition.AS_RIGHT_SIBLING);
+      }
+    }
+    arrived(node, parent, at, false);
+    Checker.same(chosen.key(), node.key, "key of the node that came back");
+  }
+
   private void copy(final Random random) {
     pending();
     w.awaitPendingAsyncCommit();
