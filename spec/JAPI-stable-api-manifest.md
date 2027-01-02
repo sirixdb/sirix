@@ -64,9 +64,6 @@ required for 1.0**; module visibility is not the compatibility classification.
 - `io.sirix.query.node.XmlStoreOptions#ofLoad(Object, String)`
 - `io.sirix.query.node.XmlStoreOptions#ofLoad(XmlLoadOptions)`
 - `io.sirix.query.node.XmlStoreOptions#ofReplacement(Object, String)`
-- `io.sirix.settings.VersioningType#copySlotsNotTaken(KeyValueLeafPage, KeyValueLeafPage, long[], long[])`
-- `io.sirix.settings.VersioningType#requireCompleteChain(List, int)`
-- `io.sirix.settings.VersioningType#requireWithinRestoreWindow(List, int)`
 
 ## Explicit type inventory (JAPI-101, JAPI-109)
 
@@ -3021,7 +3018,7 @@ import org.jspecify.annotations.Nullable;
 [internal] public static long completeDumpShortCircuits();
 [internal] public static long completeDumpsWalkedPast();
 [internal] protected static void copySlotPreservingMetadata(KeyValueLeafPage, KeyValueLeafPage, int, @Nullable FsstAwareSlotCopier);
-[undecided] public static void copySlotsNotTaken(KeyValueLeafPage, KeyValueLeafPage, long[], long[]);
+[internal] public static void copySlotsNotTaken(KeyValueLeafPage, KeyValueLeafPage, long[], long[]);
 [internal] public static long fragmentsWalked();
 [internal] public static VersioningType fromString(String);
 [internal] public abstract int[] getRevisionRoots(int, int);
@@ -3033,8 +3030,8 @@ import org.jspecify.annotations.Nullable;
 [internal] public static long pointLeafReads();
 [internal] protected static <V extends DataRecord, T extends KeyValuePage<V>> void propagateFsstSymbolTable(T, T);
 [internal] public static void recordHOTPointRead(int);
-[undecided] public void requireCompleteChain(List<? extends KeyValuePage<?>>, int);
-[undecided] public static void requireWithinRestoreWindow(List<? extends KeyValuePage<?>>, int);
+[internal] public void requireCompleteChain(List<? extends KeyValuePage<?>>, int);
+[internal] public static void requireWithinRestoreWindow(List<? extends KeyValuePage<?>>, int);
 [internal] public static void resetCombineDiag();
 [internal] public static void resetFragmentMergeCounters();
 [internal] public static long singleFragmentReads();
@@ -3138,8 +3135,6 @@ import java.util.List;
 | `io.sirix.node.json.ObjectNamedNumberNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedNumberNode)` |
 | `io.sirix.node.json.ObjectNamedObjectNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedObjectNode)` |
 | `io.sirix.node.json.ObjectNamedStringNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedStringNode)` |
-| `io.sirix.page.KeyValueLeafPage` | none | undecided | `io.sirix.settings.VersioningType#copySlotsNotTaken(KeyValueLeafPage, KeyValueLeafPage, long[], long[])` |
-| `io.sirix.page.interfaces.KeyValuePage` | none | undecided | `io.sirix.settings.VersioningType#requireCompleteChain(List, int)`, `io.sirix.settings.VersioningType#requireWithinRestoreWindow(List, int)` |
 | `io.sirix.query.json.JsonItemPaths` | none | undecided | `io.sirix.query.SirixQueryContext#jsonItemPaths()` |
 | `io.sirix.service.xml.shredder.XmlLoadOptions` | none | undecided | `io.sirix.query.node.XmlStoreOptions#loadOptions()`, `io.sirix.query.node.XmlStoreOptions#ofLoad(XmlLoadOptions)` |
 
