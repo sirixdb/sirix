@@ -31,6 +31,7 @@ package io.sirix.node.xml;
 import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.ShapeEntry;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.brackit.query.atomic.QNm;
@@ -237,9 +238,7 @@ public final class PINode extends AbstractFlyweightNode
    */
   public void unbind() {
     if (page == null) {
-      if (lazyValueSource instanceof RowPage) {
-        parseLazyValue();
-      }
+      leaveRow();
       return;
     }
     // Materialize all fields from page to Java primitives
@@ -298,9 +297,47 @@ public final class PINode extends AbstractFlyweightNode
 
   @Override
   public void referToRow(final RowRecord rowRecord) {
-    bindRow(rowRecord);
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    firstChildKey = Fixed.NULL_NODE_KEY.getStandardProperty();
+    lastChildKey = Fixed.NULL_NODE_KEY.getStandardProperty();
+    childCount = 0;
+    isCompressed = false;
+    valueParsed = false;
     lazyValueSource = rowRecord.page();
     lazyValueOffset = rowRecord.run();
+  }
+
+  /** Read all that a copy of a record of a row page has left there. It does not refer to the page after that. */
+  private void leaveRow() {
+    if (lazyValueSource instanceof RowPage rows) {
+      readRestOfRow(rows);
+    }
+  }
+
+  private void readRestOfRow(final RowPage rows) {
+    final long run = lazyValueOffset;
+    final long key = nodeKey;
+    try {
+      final int entry = rows.entryAt(run, key);
+      final long names = rows.namesAt(entry);
+      parentKey = rows.parentKey(names, run, key);
+      rightSiblingKey = rows.rightSiblingKey(names, run, key);
+      leftSiblingKey = rows.leftSiblingKey(rows.linksAt(entry), run, key);
+      pathNodeKey = ShapeEntry.pathNodeKey(rows.headAt(entry));
+      localNameKey = ShapeEntry.nameKey(names);
+      prefixKey = rows.prefixKeyAt(entry);
+      uriKey = rows.uriKeyAt(entry);
+      final long revisions = rows.revisions(run, rows.lanesAt(run));
+      previousRevision = (int) revisions;
+      lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+      rows.requireOpenAfterCopy();
+    } catch (final RuntimeException thrown) {
+      throw rows.failureOfCopy(thrown);
+    }
+    parseLazyValue();
+    lazyValueSource = null;
   }
 
   @Override
@@ -519,6 +556,7 @@ public final class PINode extends AbstractFlyweightNode
    * Serialize this node from Java fields. Delegates to static writeNewRecord.
    */
   public int serializeToHeap(final MemorySegment target, final long offset) {
+    leaveRow();
     if (!valueParsed)
       parseLazyValue();
     return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, parentKey, rightSiblingKey, leftSiblingKey,
@@ -552,6 +590,7 @@ public final class PINode extends AbstractFlyweightNode
 
   @Override
   public void setNodeKey(long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 
@@ -559,6 +598,9 @@ public final class PINode extends AbstractFlyweightNode
   public long getParentKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.PI_PARENT_KEY, nodeKey);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.parentKeyOfCopy(lazyValueOffset, nodeKey);
     }
     return parentKey;
   }
@@ -576,6 +618,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeParentKey(parentKey);
       return;
     }
+    leaveRow();
     this.parentKey = parentKey;
   }
 
@@ -594,6 +637,9 @@ public final class PINode extends AbstractFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.PI_RIGHT_SIB_KEY, nodeKey);
     }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.rightSiblingKeyOfCopy(lazyValueOffset, nodeKey);
+    }
     return rightSiblingKey;
   }
 
@@ -610,6 +656,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeRightSiblingKey(key);
       return;
     }
+    leaveRow();
     this.rightSiblingKey = key;
   }
 
@@ -628,6 +675,9 @@ public final class PINode extends AbstractFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.PI_LEFT_SIB_KEY, nodeKey);
     }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.leftSiblingKeyOfCopy(lazyValueOffset, nodeKey);
+    }
     return leftSiblingKey;
   }
 
@@ -644,6 +694,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeLeftSiblingKey(key);
       return;
     }
+    leaveRow();
     this.leftSiblingKey = key;
   }
 
@@ -678,6 +729,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeFirstChildKey(key);
       return;
     }
+    leaveRow();
     this.firstChildKey = key;
   }
 
@@ -712,6 +764,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeLastChildKey(key);
       return;
     }
+    leaveRow();
     this.lastChildKey = key;
   }
 
@@ -746,6 +799,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeChildCount(childCount);
       return;
     }
+    leaveRow();
     this.childCount = childCount;
   }
 
@@ -791,6 +845,9 @@ public final class PINode extends AbstractFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.PI_PATH_NODE_KEY, nodeKey);
     }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.pathNodeKeyOfCopy(lazyValueOffset, nodeKey);
+    }
     return pathNodeKey;
   }
 
@@ -808,6 +865,7 @@ public final class PINode extends AbstractFlyweightNode
       resizePathNodeKey(pathNodeKey);
       return;
     }
+    leaveRow();
     this.pathNodeKey = pathNodeKey;
   }
 
@@ -820,6 +878,9 @@ public final class PINode extends AbstractFlyweightNode
   public int getPrefixKey() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.PI_PREFIX_KEY);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.prefixKeyOfCopy(lazyValueOffset, nodeKey);
     }
     return prefixKey;
   }
@@ -838,6 +899,7 @@ public final class PINode extends AbstractFlyweightNode
       resizePrefixKey(prefixKey);
       return;
     }
+    leaveRow();
     this.prefixKey = prefixKey;
   }
 
@@ -850,6 +912,9 @@ public final class PINode extends AbstractFlyweightNode
   public int getLocalNameKey() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.PI_LOCAL_NAME_KEY);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.nameKeyOfCopy(lazyValueOffset, nodeKey);
     }
     return localNameKey;
   }
@@ -868,6 +933,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeLocalNameKey(localNameKey);
       return;
     }
+    leaveRow();
     this.localNameKey = localNameKey;
   }
 
@@ -880,6 +946,9 @@ public final class PINode extends AbstractFlyweightNode
   public int getURIKey() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.PI_URI_KEY);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.uriKeyOfCopy(lazyValueOffset, nodeKey);
     }
     return uriKey;
   }
@@ -898,6 +967,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeURIKey(uriKey);
       return;
     }
+    leaveRow();
     this.uriKey = uriKey;
   }
 
@@ -910,6 +980,9 @@ public final class PINode extends AbstractFlyweightNode
   public int getPreviousRevisionNumber() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.PI_PREV_REVISION);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.previousRevisionOfCopy(lazyValueOffset);
     }
     return previousRevision;
   }
@@ -928,6 +1001,7 @@ public final class PINode extends AbstractFlyweightNode
       resizePreviousRevision(revision);
       return;
     }
+    leaveRow();
     this.previousRevision = revision;
   }
 
@@ -939,6 +1013,9 @@ public final class PINode extends AbstractFlyweightNode
   public int getLastModifiedRevisionNumber() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.PI_LAST_MOD_REVISION);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.lastModifiedRevisionOfCopy(lazyValueOffset);
     }
     return lastModifiedRevision;
   }
@@ -958,6 +1035,7 @@ public final class PINode extends AbstractFlyweightNode
       resizeLastModifiedRevision(revision);
       return;
     }
+    leaveRow();
     this.lastModifiedRevision = revision;
   }
 
@@ -1008,8 +1086,7 @@ public final class PINode extends AbstractFlyweightNode
       owner.resizeRecord(this, nk, slot);
       return;
     }
-    if (page != null)
-      unbind();
+    unbind();
     this.value = value;
     this.valueParsed = true;
     this.lazyValueSource = null;
@@ -1172,7 +1249,6 @@ public final class PINode extends AbstractFlyweightNode
     if (lazyValueSource instanceof RowPage rows) {
       value = rows.textOfCopy(lazyValueOffset, nodeKey);
       valueParsed = true;
-      lazyValueSource = null;
       return;
     }
     if (lazyValueSource instanceof RowRecord rowRecord) {
@@ -1255,6 +1331,7 @@ public final class PINode extends AbstractFlyweightNode
       }
       return snapshot;
     }
+    leaveRow();
     if (!valueParsed) {
       parseLazyValue();
     }
@@ -1280,22 +1357,22 @@ public final class PINode extends AbstractFlyweightNode
 
   @Override
   public int hashCode() {
-    return Objects.hash(nodeKey, parentKey, prefixKey, localNameKey, uriKey);
+    return Objects.hash(nodeKey, getParentKey(), getPrefixKey(), getLocalNameKey(), getURIKey());
   }
 
   @Override
   public boolean equals(Object obj) {
     if (!(obj instanceof PINode other))
       return false;
-    return nodeKey == other.nodeKey && parentKey == other.parentKey && prefixKey == other.prefixKey
-        && localNameKey == other.localNameKey && uriKey == other.uriKey;
+    return nodeKey == other.nodeKey && getParentKey() == other.getParentKey() && getPrefixKey() == other.getPrefixKey()
+        && getLocalNameKey() == other.getLocalNameKey() && getURIKey() == other.getURIKey();
   }
 
   @Override
   public String toString() {
     return ToStringHelper.of(this)
                          .add("nodeKey", nodeKey)
-                         .add("parentKey", parentKey)
+                         .add("parentKey", getParentKey())
                          .add("qNm", qNm)
                          .add("value", getValue())
                          .toString();

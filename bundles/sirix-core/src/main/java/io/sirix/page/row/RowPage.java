@@ -1032,6 +1032,38 @@ public final class RowPage {
     }
   }
 
+  /** The key of the prefix of the name of the record of a copy, a kind of XML with a name; -1 if it has none. */
+  public int prefixKeyOfCopy(final long run, final long key) {
+    try {
+      final int found = prefixKeyAt(entryAt(run, key));
+      requireOpen();
+      return found;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #prefixKeyOfCopy} out of the shape entry from {@link #entryAt}. */
+  public int prefixKeyAt(final int entry) {
+    return ShapeExtension.prefixKey(entries, entry);
+  }
+
+  /** The key of the URI of the name of the record of a copy, a kind of XML with a name; -1 if it has none. */
+  public int uriKeyOfCopy(final long run, final long key) {
+    try {
+      final int found = uriKeyAt(entryAt(run, key));
+      requireOpen();
+      return found;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** {@link #uriKeyOfCopy} out of the shape entry from {@link #entryAt}. */
+  public int uriKeyAt(final int entry) {
+    return ShapeExtension.uriKey(entries, entry);
+  }
+
   /** The path node key of the record of a copy. */
   public int pathNodeKeyOfCopy(final long run, final long key) {
     try {

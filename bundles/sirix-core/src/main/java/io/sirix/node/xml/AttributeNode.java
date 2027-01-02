@@ -31,6 +31,7 @@ package io.sirix.node.xml;
 import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.ShapeEntry;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.brackit.query.atomic.QNm;
@@ -174,6 +175,7 @@ public final class AttributeNode extends AbstractFlyweightNode
 
   @Override
   public void setNodeKey(long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 
@@ -181,6 +183,9 @@ public final class AttributeNode extends AbstractFlyweightNode
   public long getParentKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.ATTR_PARENT_KEY, nodeKey);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.parentKeyOfCopy(lazyValueOffset, nodeKey);
     }
     return parentKey;
   }
@@ -198,6 +203,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       resizeParentKey(parentKey);
       return;
     }
+    leaveRow();
     this.parentKey = parentKey;
   }
 
@@ -217,6 +223,9 @@ public final class AttributeNode extends AbstractFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.ATTR_PATH_NODE_KEY, nodeKey);
     }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.pathNodeKeyOfCopy(lazyValueOffset, nodeKey);
+    }
     return pathNodeKey;
   }
 
@@ -234,6 +243,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       resizePathNodeKey(pathNodeKey);
       return;
     }
+    leaveRow();
     this.pathNodeKey = pathNodeKey;
   }
 
@@ -247,6 +257,9 @@ public final class AttributeNode extends AbstractFlyweightNode
   public int getPrefixKey() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.ATTR_PREFIX_KEY);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.prefixKeyOfCopy(lazyValueOffset, nodeKey);
     }
     return prefixKey;
   }
@@ -265,6 +278,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       resizePrefixKey(prefixKey);
       return;
     }
+    leaveRow();
     this.prefixKey = prefixKey;
   }
 
@@ -278,6 +292,9 @@ public final class AttributeNode extends AbstractFlyweightNode
   public int getLocalNameKey() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.ATTR_LOCAL_NAME_KEY);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.nameKeyOfCopy(lazyValueOffset, nodeKey);
     }
     return localNameKey;
   }
@@ -296,6 +313,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       resizeLocalNameKey(localNameKey);
       return;
     }
+    leaveRow();
     this.localNameKey = localNameKey;
   }
 
@@ -309,6 +327,9 @@ public final class AttributeNode extends AbstractFlyweightNode
   public int getURIKey() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.ATTR_URI_KEY);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.uriKeyOfCopy(lazyValueOffset, nodeKey);
     }
     return uriKey;
   }
@@ -327,6 +348,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       resizeURIKey(uriKey);
       return;
     }
+    leaveRow();
     this.uriKey = uriKey;
   }
 
@@ -340,6 +362,9 @@ public final class AttributeNode extends AbstractFlyweightNode
   public int getPreviousRevisionNumber() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.ATTR_PREV_REVISION);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.previousRevisionOfCopy(lazyValueOffset);
     }
     return previousRevision;
   }
@@ -358,6 +383,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       resizePreviousRevision(revision);
       return;
     }
+    leaveRow();
     this.previousRevision = revision;
   }
 
@@ -369,6 +395,9 @@ public final class AttributeNode extends AbstractFlyweightNode
   public int getLastModifiedRevisionNumber() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.ATTR_LAST_MOD_REVISION);
+    }
+    if (lazyValueSource instanceof RowPage rows) {
+      return rows.lastModifiedRevisionOfCopy(lazyValueOffset);
     }
     return lastModifiedRevision;
   }
@@ -388,6 +417,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       resizeLastModifiedRevision(revision);
       return;
     }
+    leaveRow();
     this.lastModifiedRevision = revision;
   }
 
@@ -432,8 +462,7 @@ public final class AttributeNode extends AbstractFlyweightNode
       owner.resizeRecord(this, nk, slot);
       return;
     }
-    if (page != null)
-      unbind();
+    unbind();
     this.value = value;
     this.valueParsed = true;
     this.lazyValueSource = null;
@@ -550,9 +579,7 @@ public final class AttributeNode extends AbstractFlyweightNode
   @Override
   public void unbind() {
     if (page == null) {
-      if (lazyValueSource instanceof RowPage) {
-        parseLazyValue();
-      }
+      leaveRow();
       return;
     }
     final long nk = this.nodeKey;
@@ -598,9 +625,41 @@ public final class AttributeNode extends AbstractFlyweightNode
 
   @Override
   public void referToRow(final RowRecord rowRecord) {
-    bindRow(rowRecord);
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    valueParsed = false;
     lazyValueSource = rowRecord.page();
     lazyValueOffset = rowRecord.run();
+  }
+
+  /** Read all that a copy of a record of a row page has left there. It does not refer to the page after that. */
+  private void leaveRow() {
+    if (lazyValueSource instanceof RowPage rows) {
+      readRestOfRow(rows);
+    }
+  }
+
+  private void readRestOfRow(final RowPage rows) {
+    final long run = lazyValueOffset;
+    final long key = nodeKey;
+    try {
+      final int entry = rows.entryAt(run, key);
+      final long names = rows.namesAt(entry);
+      parentKey = rows.parentKey(names, run, key);
+      pathNodeKey = ShapeEntry.pathNodeKey(rows.headAt(entry));
+      localNameKey = ShapeEntry.nameKey(names);
+      prefixKey = rows.prefixKeyAt(entry);
+      uriKey = rows.uriKeyAt(entry);
+      final long revisions = rows.revisions(run, rows.lanesAt(run));
+      previousRevision = (int) revisions;
+      lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+      rows.requireOpenAfterCopy();
+    } catch (final RuntimeException thrown) {
+      throw rows.failureOfCopy(thrown);
+    }
+    parseLazyValue();
+    lazyValueSource = null;
   }
 
   @Override
@@ -782,6 +841,7 @@ public final class AttributeNode extends AbstractFlyweightNode
    */
   @Override
   public int serializeToHeap(final MemorySegment target, final long offset) {
+    leaveRow();
     if (!valueParsed) {
       if (page != null) {
         readPayloadFromPage();
@@ -831,6 +891,7 @@ public final class AttributeNode extends AbstractFlyweightNode
               : null,
           qNm);
     }
+    leaveRow();
     // Unbound mode: force parse all lazy fields for snapshot (must be complete and independent)
     if (!valueParsed) {
       parseLazyValue();
@@ -888,7 +949,6 @@ public final class AttributeNode extends AbstractFlyweightNode
     if (lazyValueSource instanceof RowPage rows) {
       value = rows.textOfCopy(lazyValueOffset, nodeKey);
       valueParsed = true;
-      lazyValueSource = null;
       return;
     }
     if (lazyValueSource instanceof RowRecord rowRecord) {
