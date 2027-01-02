@@ -11,6 +11,8 @@ this document says what was compared, what was measured and what was rejected.
 - [Reads](#reads)
 - [The writer](#the-writer)
 - [Time](#time)
+- [The measurement that decides](#the-measurement-that-decides)
+- [Proof that nothing is lost](#proof-that-nothing-is-lost)
 - [How it is checked](#how-it-is-checked)
 - [Choices and their price](#choices-and-their-price)
 
@@ -163,8 +165,8 @@ were written out first, two lists of 1,000 with gaps to 1,000 took 12,177.
 ## The writer
 
 A writer appends each change of a long list as a delta, as before, and packs the list again at the sixteenth.
-It then decodes only the block that a change falls into; the bytes of the others are copied. Where the new gap fits into the width of the block, the block is
-not decoded either: the numbers behind the change are shifted. This is done for up to 64 changed keys at once; to unite two long lists, both are read and written anew.
+It then decodes only the block that a change falls into; the bytes of the others are copied. Where the new gap fits into the width of the block, and the block still has a gap that needs that width and one that is
+its least, the block is not decoded either: the numbers behind the change are shifted. Either way the block has the bytes that packing it anew would give. This is done for up to 64 changed keys at once; to unite two long lists, both are read and written anew.
 
 | One key, mean over whole cycles of 16 | Instructions | Allocated | Cache misses |
 |---|---:|---:|---:|
@@ -229,6 +231,67 @@ to be measured on a quiet machine of one's own.
 Single runs of the commits scatter by a fifth and more, because each one writes to the disk. Over only 288 commits after 240 others the middle of three runs was 7.06 ms today and 7.61 ms with
 packed gaps for adding, and 7.06 and 8.19 ms for removing.
 
+## The measurement that decides
+
+One command, on the quiet laptop:
+
+```
+bundles/sirix-benchmarks/scripts/packed-gaps-timing.sh <directory outside the checkout, on the disk of interest>
+```
+
+[The script](../bundles/sirix-benchmarks/scripts/packed-gaps-timing.sh) builds both sides, runs the same cases on both, compares their answers and ends with one table. "Before" is commit
+`18cd2f2eac`, the joined format without packed gaps; "after" is the checked-out commit. Both take the cases
+([PackedGapsKitMain](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/PackedGapsKitMain.java)) from the checkout. It goes through three stages; each can be named to run it alone, and what is
+there is kept:
+
+| Stage | What it does |
+|---|---|
+| `build` | a benchmark jar of each side |
+| `count` | two processes a side. One has fixed work and never collects garbage, for the allocated bytes as the code writes them (without escape analysis). The other one is for page reads, bytes written and the answers, which have to be the same. The machine need not be quiet |
+| `time` | pairs of fresh processes, before and after in turn. A pair that finds more than 5 % of the processors busy is replaced. It ends after 10 to 20 pairs, when CONV-302 allows a verdict |
+
+The store has 200,000 records, each with one value and a period of validity, and four indexes: path, CAS, name and valid time. Half of the values have a list of about 100 node keys, three tenths one of about
+1,000, and one value a fifth of all. The cases: a lookup of each of the three kinds, a range, the whole CAS and path index, one name, the records valid at an instant, a lookup and a range behind an open with
+empty caches, a commit that changes one value and one that changes 100, a load with the four indexes and the four indexes built afterwards.
+
+The table names for each case the time before and after, the mean change, the noise, the verdict, and the three counts. The conditions hold when
+
+- no verdict is `regression`: more than 4 % slower, and more than the noise;
+- no case allocates more or reads more pages;
+- no case is `unstable`: its times scattered too much to see 4 %, so it was not judged. The table says so, and that is no pass.
+
+Then it ends with "Every condition holds." and with status 0. `SMALL=1` tries all of it in a few minutes, without verdicts. The other settings are in the head of the script.
+
+## Proof that nothing is lost
+
+| What could lose a key | What was run | Result |
+|---|---|---|
+| changes of a list: node keys inserted, removed and inserted again; growing from a few to more than 64 and over a second chunk, and back | `LongListStoreTest`: random histories for the four versioning types with 1, 2, 3 and 8 revisions to restore. A model outside the store knows the keys. After *every* commit the store is opened with empty caches, and *every* revision is read through the path, CAS (equal, range, whole), name and valid-time index | 16 histories in the default suite, one for each type and window; 192 of them with 14 steps each (`-Dsirix.lists.histories=12 -Dsirix.lists.steps=14 -Dsirix.lists.seed=5000`): 3,083 revisions, 545 million keys compared, 342,473 keys inserted again, 5,847 lists grown long and 4,474 short again, 430 splits. All equal |
+| revert, truncation, rollback | steps of the same histories | 608 reverts, 282 truncations, 295 rollbacks: all equal |
+| two commits running into each other | the same: the second one is begun and filled while the first one waits in front of its last write | 583 pairs: all equal |
+| lists that split pages and join them again | `LongListPagesTest`: 40 lists an index that grow, shrink and grow again, for 16 combinations of index, versioning and window. The leaves of the path and name index are counted: fewer than half are left after the joins. Leaves of the CAS and valid-time index refer to side pages and are never joined, before this form and with it | 16 pass |
+| a power loss at every write and every sync | `StoredHistoryPowerLossTest.longPostingListsAreWholeAfterACrashAtAnyWrite`: the write in flight lost, applied and torn; after recovery every revision through every index, one more step, and all of it again | 4 histories in the default suite; 48, three for each type and window, with 8,594 stores after a crash: all whole |
+| a changed bit in the file | `LongListStoreTest.aChangedBitInTheFileNeverGivesOtherKeys`: one bit at a random place, then every revision through every index | 120 bits a type in the default suite, 3,000 a type on demand (`-Dsirix.lists.damages=3000`): 2,317 to 2,326 refused, the others in bytes that no read uses. Never other keys |
+| damaged bytes of a list whose checksum is right | `PackedGapsConformanceTest`, `LiveNameKeysConformanceTest`: see [below](#how-it-is-checked) | refused by name, or another well-formed list |
+
+**Planted faults.** 60 faults were built into the code one at a time. Each one was run against the tests of the form (`PackedGapsConformanceTest`, `PackedGapsPropertyTest`, `ChunkLookupPropertyTest`,
+`LiveNameKeysConformanceTest`, `GoldenFormatTest`) and against the stores (`LongListStoreTest`, `LongListPagesTest`, `LongPostingListHistoryTest`):
+
+| Faults in | Planted | Found by the tests of the form | Found by the stores as well |
+|---|---:|---:|---:|
+| the encoder: widths, carried bits, the least gap, the directory, the bitmap | 14 | 14 | 12 |
+| the decoder: blocks, bounds, search for one key | 14 | 14 | 13 |
+| the checks for damaged bytes | 10 | 10 | 0 |
+| a change in place | 16 | 16 | 9 |
+| the keys of live names | 6 | 6 | 1 |
+
+None was missed. Why the stores do not see 25 of them:
+
+- The ten checks refuse bytes that no writer of this project stores. The checksum of the page refuses a damaged file before them, so only a test that hands over the bytes reaches them.
+- Two in the encoder and seven in the changes give other bytes for the same keys: packed gaps where a bitmap is shorter or the other way round, a block that is not joined or stays too wide, a key put
+  into the block before, a bitmap with empty bytes at its end. No key is lost by them. The comparison byte for byte finds them.
+- One in the decoder needs a list of equal gaps and the test of one key, and five in the live names need keys far apart, a union of two lists or damaged bytes. No random store comes there.
+
 ## How it is checked
 
 - **Against a model.** Random chunks of every kind, whole, key by key, in runs, counted and intersected; random histories of additions, removals and returns to an
@@ -263,7 +326,7 @@ packed gaps for adding, and 7.06 and 8.19 ms for removing.
 | A form of our own | portable 32 bit (b2) | about 80,000 bytes more for the long lists of the corpus: 54 to 59 % more than packed gaps for gaps up to 1,000, and 1.8 to 3.6 times as many for gaps up to 15. The test of one key would take 35 to 86 % of the instructions, and other tools could read a list once they know the page around it. Each change would rewrite the chunk, as today |
 | Blocks of 128, and a directory | blocks of 64 | 4 bytes of directory for 64 keys instead of 128, for half the work in the last step of a test. Readers take any size up to 256, so it can be changed later without a new format |
 | Where bytes decide, on a side page, in which leaf, or whether changes are deltas, a long list counts two for each key and 59 more: as many as today | its own length, or twice that | the trees would have more lists in a page or more deltas than today. Measured with twice the length: up to four times the entries after many removals and a fifth more instructions per commit. Now the trees are those of today, entry for entry. It can be changed later; readers do not depend on it |
-| A changed block keeps its width and its least gap while they fit | pack it anew each time | a few bytes less after removals, and more instructions than today for a removal |
+| A changed block has the width and the least gap that its gaps need | keep both while the gaps fit | a look at each number of the block is saved, two or three instructions for each word. In return the lists of a field that every record has grew up to eight times as long by updates that do not change them, because a key that goes and comes back left a wide block ([write-up](postmortems/packed-gaps-wider-for-good.md)). This was the rule until 2 January 2027 |
 | A bitmap where packed gaps are longer | packed gaps only | half of the keys of a chunk at random would take about 10,000 bytes instead of 8,195 |
 | A bitmap ends with its last key | always 8,192 bytes, as today | in the last chunk of a store, a dense list of 10,000 keys at random among 20,000 would take 8,195 bytes instead of 2,503. In return the end has to be looked at |
 | No form for runs | a third form with the two ends of each run | 15 bytes instead of 558 for 10,000 keys without any gap, as an array of equal values gives them; one more form to specify, to change in place and to test |
