@@ -972,6 +972,49 @@ final class ProjectionColumnScanParityTest {
     }
   }
 
+  /** The cells of a double are ordered like its values, so a sort reads them as they are. */
+  @Test
+  void aDoubleKeyIsSortedByItsValue() {
+    for (final long seed : new long[] {3, 58, 7001}) {
+      final Fixture fx = buildFixture(seed, 6, false, true);
+      final int[] sortCols = {1};
+      final LongArrayList cells = new LongArrayList();
+      ProjectionIndexByteScan.collectMatchingSortTuples(fx.rawLeaves(), new ColumnPredicate[0], sortCols, cells,
+          new LongArrayList(), new LongArrayList());
+      final long least = cells.longStream().min().orElseThrow();
+      final long greatest = cells.longStream().max().orElseThrow();
+      final ColumnPredicate[][] shapes = {new ColumnPredicate[0],
+          new ColumnPredicate[] {ColumnPredicate.numeric(1, Op.GT, ProjectionDoubleEncoding.encode(-0.5))},
+          new ColumnPredicate[] {ColumnPredicate.numeric(1, Op.NE, least)}, new ColumnPredicate[] {
+              ColumnPredicate.numeric(1, Op.NE, least), ColumnPredicate.numeric(1, Op.NE, greatest)}};
+      for (final ColumnPredicate[] preds : shapes) {
+        final LongArrayList bv = new LongArrayList();
+        final LongArrayList bk = new LongArrayList();
+        final LongArrayList bm = new LongArrayList();
+        ProjectionIndexByteScan.collectMatchingSortTuples(fx.rawLeaves(), preds, sortCols, bv, bk, bm);
+        assertTrue(bm.isEmpty(), "an all-present fixture has no missing order cells");
+        for (int row = 1; row < bv.size(); row++) {
+          assertEquals(
+              Double.compare(ProjectionDoubleEncoding.decode(bv.getLong(row - 1)),
+                  ProjectionDoubleEncoding.decode(bv.getLong(row))),
+              Long.compare(bv.getLong(row - 1), bv.getLong(row)), "a cell is ordered like its value");
+        }
+        final LongArrayList sv = new LongArrayList();
+        final LongArrayList sk = new LongArrayList();
+        ProjectionColumnScan.collectMatchingSortTuples(fx.store(), preds, sortCols, sv, sk, bm, fx.fetcher());
+        assertEquals(bv, sv, "sort-tuple parity seed=" + seed);
+        assertEquals(bk, sk, "sort-key parity seed=" + seed);
+        for (final boolean desc : new boolean[] {false, true}) {
+          for (final int k : new int[] {1, 2, 10, 64, 100_000}) {
+            assertArrayEquals(topKOracle(bv, bk, desc, k),
+                ProjectionColumnScan.topKRecordKeys(fx.store(), preds, sortCols, new boolean[] {desc}, k, fx.fetcher()),
+                "top-K parity seed=" + seed + " desc=" + desc + " k=" + k);
+          }
+        }
+      }
+    }
+  }
+
   @Test
   void topKAbandonsTheBestFirstPlanWhenEveryLeafOffersTheSameKey() {
     // The Q25 shape: a low-cardinality string column whose smallest value occurs in every leaf. No

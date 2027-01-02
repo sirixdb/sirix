@@ -485,6 +485,10 @@ final class XmlProjectionQueryTest {
           ? for $r in DOC/rs/r let $q := $r/n * 2 where $r/s > 100 return $q
           ? for $r in DOC/rs/r let $q := $r/n * 2 where $r/s > 100 return <x>{$q, string($r/@id)}</x>
           ? for $r in DOC/rs/r order by $r/n * 1 where $r/s > 100 return string($r/@id)
+          ? subsequence(for $r in DOC/rs/r where $r/d != 0.1 order by xs:double($r/d) return $r, 1, 2)
+          ? subsequence(for $r in DOC/rs/r where $r/d != 1.5 order by xs:double($r/d) descending return string($r/@id), 1, 2)
+          ? subsequence(for $r in DOC/rs/r where $r/d > 0 order by xs:double($r/d) descending, xs:double($r/@id) return $r/n, 1, 3)
+          ? subsequence(for $r in DOC//r where $r/d > 0 order by xs:double($r/d) return string($r/@id), 1, 1)
           ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
           ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
           ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
@@ -512,9 +516,9 @@ final class XmlProjectionQueryTest {
           new Resource("odd", ODD, List.of(TYPED)), new Resource("odd-both", ODD, List.of(BELOW, TEXT, TYPED)),
           new Resource("padded", PADDED, List.of(TYPED)), new Resource("padded-text", PADDED, List.of(TEXT, BELOW)),
           new Resource("nested", NESTED, List.of(TYPED, BELOW)), new Resource("nested-below", NESTED, List.of(BELOW)),
-          new Resource("inner-only", INNER_ONLY, List.of(BELOW)),
-          new Resource("ordered", ORDERED, List.of(BELOW)), new Resource("instants", INSTANTS, List.of(INSTANT)),
-          new Resource("clean-shared", CLEAN, List.of(TYPED)), new Resource("odd-shared", ODD, List.of(TEXT, BELOW)));
+          new Resource("inner-only", INNER_ONLY, List.of(BELOW)), new Resource("ordered", ORDERED, List.of(BELOW)),
+          new Resource("instants", INSTANTS, List.of(INSTANT)), new Resource("clean-shared", CLEAN, List.of(TYPED)),
+          new Resource("odd-shared", ODD, List.of(TEXT, BELOW)));
 
   @BeforeAll
   void load() {
@@ -599,9 +603,8 @@ final class XmlProjectionQueryTest {
 
   private static Stream<String> queriesWithoutALimit() {
     return queries().map(line -> line.substring(2))
-                    .filter(
-                        query -> !query.contains("subsequence") && !query.contains("order by xs:double($r/n) where")
-                            && !query.contains("order by $r/n * 1 where"));
+                    .filter(query -> !query.contains("subsequence") && !query.contains("order by xs:double($r/n) where")
+                        && !query.contains("order by $r/n * 1 where"));
   }
 
   private static char[] sortedText(final String answer) {

@@ -1998,12 +1998,12 @@ public final class ProjectionColumnScan {
       // cells whose integer order is arrival order, so the heap's KEY_STRING_SEGMENT arm asks the
       // dictionaries instead. Admitted here for the same reason STRING_GLOBAL is — the heap has an
       // arm for it — and refused everywhere the heap does not.
-      if (!ProjectionIndexRowGroupPage.isOrderedLongKind(kind)
+      if (!ProjectionIndexRowGroupPage.isSortableLongKind(kind)
           && kind != ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_DICT
           && kind != ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL
           && !ProjectionIndexRowGroupPage.isSegmentScopedIdKind(kind)) {
         throw new IllegalStateException("sortColumn " + sortColumns[k]
-            + " is not NUMERIC_LONG, a temporal kind, STRING_DICT, STRING_GLOBAL, or segment-scoped");
+            + " is not numeric, a temporal kind, STRING_DICT, STRING_GLOBAL, or segment-scoped");
       }
     }
   }

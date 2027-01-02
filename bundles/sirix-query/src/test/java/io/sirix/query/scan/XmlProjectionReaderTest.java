@@ -124,6 +124,8 @@ final class XmlProjectionReaderTest {
       // Records; a record without the sort key has a place that the index does not know.
       "plain | subsequence(for $r in R where $r/@id < 4 order by xs:double($r/s) return $r, 1, 2) | 0",
       "plain | subsequence(for $r in R where $r/@id > 1 order by xs:double($r/s) return $r, 1, 2) | 1",
+      "plain | subsequence(for $r in R order by xs:double($r/d) return $r, 1, 2) | 0",
+      "plain | subsequence(for $r in R order by xs:double($r/d) descending return $r, 1, 2) | 0",
       "plain | R[?@id = 2] | 0", "plain | for $r in R where $r/n = 'a' return $r/d | 0",
       // The number is known, the text is not. Such a column is neither filtered nor added as a column.
       "padded | sum(R/d) | 1", "padded | count(R[?d > 1]) | -1", "padded | sum(R/@id) | 0",
@@ -143,6 +145,24 @@ final class XmlProjectionReaderTest {
     assertEquals(way, answer == null
         ? -1
         : answer.route());
+  }
+
+  @Test
+  void aFaultInTheIndexLeavesTheQueryToTheNextWayOrTheDocument() {
+    final XmlProjectionPlan plan = plan("count(R/s)");
+    final XmlProjectionPlan.Route whole = plan.routes().get(1);
+    // No plan has a route without the path of its records: to look for its index throws.
+    final XmlProjectionPlan.Route faulty = new XmlProjectionPlan.Aggregate(null, whole.fields(), null, "count", "s");
+    final long failed = XmlProjectionReader.failedCount();
+
+    assertNull(reader.answer(ctx, document("plain"), new XmlProjectionPlan(plan.document(), List.of(faulty))));
+    assertEquals(failed + 1, XmlProjectionReader.failedCount());
+
+    final XmlProjectionReader.Answer answer =
+        reader.answer(ctx, document("plain"), new XmlProjectionPlan(plan.document(), List.of(faulty, whole)));
+    assertNotNull(answer);
+    assertEquals(1, answer.route());
+    assertEquals(failed + 2, XmlProjectionReader.failedCount());
   }
 
   @Test

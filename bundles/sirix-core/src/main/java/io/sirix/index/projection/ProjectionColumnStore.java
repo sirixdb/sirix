@@ -1289,7 +1289,7 @@ public final class ProjectionColumnStore {
 
   /**
    * Per-leaf extrema of a column's LONG lane — the two smallest and the two largest DISTINCT present
-   * values of every leaf ({@link LongValueExtrema}) — for the ordered-long kinds and for
+   * values of every leaf ({@link LongValueExtrema}) — for the sortable long kinds and for
    * {@link ProjectionIndexRowGroupPage#COLUMN_KIND_STRING_GLOBAL}, whose lane holds dictionary ids.
    * The numeric twin of {@link #stringValueExtrema}: the descriptor zone already gives a leaf's first
    * extremum for free, but the SECOND one is what a same-column {@code <>} predicate needs to bound
@@ -1307,7 +1307,8 @@ public final class ProjectionColumnStore {
    * @throws IllegalStateException if {@code col}'s long lane is not an order
    */
   public LongValueExtrema longValueExtrema(final int col, final ColumnSegmentFetcher fetcher) {
-    if (col < 0 || col >= columnKinds.length || !ProjectionColumnScan.zonePrunableKind(columnKinds[col])) {
+    if (col < 0 || col >= columnKinds.length || !ProjectionColumnScan.zonePrunableKind(columnKinds[col])
+        && !ProjectionIndexRowGroupPage.isSortableLongKind(columnKinds[col])) {
       throw new IllegalStateException("Column " + col + " has no ordered long lane");
     }
     if (fetcher == null) {

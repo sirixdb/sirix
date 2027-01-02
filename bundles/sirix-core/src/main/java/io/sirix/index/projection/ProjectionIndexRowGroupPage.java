@@ -330,6 +330,16 @@ public final class ProjectionIndexRowGroupPage {
   }
 
   /**
+   * The kinds whose cells are ordered like their values when they are compared with each other: the
+   * {@link #isOrderedLongKind ordered-long} ones, and {@link #COLUMN_KIND_NUMERIC_DOUBLE}, whose
+   * transform keeps the order. For sort keys and extrema of one column; a literal has to be
+   * transformed before it meets a cell of a double.
+   */
+  public static boolean isSortableLongKind(final byte kind) {
+    return isOrderedLongKind(kind) || kind == COLUMN_KIND_NUMERIC_DOUBLE;
+  }
+
+  /**
    * {@code true} for every kind stored as one signed long per row — the two numeric kinds and
    * {@link #COLUMN_KIND_STRING_GLOBAL}.
    *

@@ -5508,9 +5508,9 @@ public final class ProjectionIndexByteScan {
           throw new IllegalStateException("sortColumn " + sortColumn + " out of range [0, " + columnCount + ")");
         }
         final byte sortKind = payload[24 + sortColumn];
-        if (!ProjectionIndexRowGroupPage.isOrderedLongKind(sortKind)) {
+        if (!ProjectionIndexRowGroupPage.isSortableLongKind(sortKind)) {
           throw new IllegalStateException(
-              "sortColumn " + sortColumn + " is not NUMERIC_LONG or temporal (kind=" + sortKind + ")");
+              "sortColumn " + sortColumn + " is not numeric or temporal (kind=" + sortKind + ")");
         }
       }
       final int rowCount = evaluateRowGroupMask(payload, predicates, s);
