@@ -26,3 +26,9 @@ bug with a repair of its own; the rule is
 - Symptom: renaming an attribute to a field name left the cell absent; renaming the only record or an element above the records failed the edit.
 - Root cause: the listener sorts path classes once into records, fields and others. An XML rename or move can keep the key of a class and change its name or place. The JSON writer announces this; the XML writer did not.
 - Regression test: `RENAME_ATTRIBUTE`, `RENAME_ONLY_RECORD`, `RENAME_ANCESTOR`.
+
+## No record yet
+
+- Symptom: creating the index failed when the document had no record.
+- Root cause: the builder took an unknown record path for a wrong declaration, as it is for JSON.
+- Regression test: `NO_RECORD_YET`.
