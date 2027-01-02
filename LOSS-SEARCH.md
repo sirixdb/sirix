@@ -281,6 +281,28 @@ released. When the old name goes first, the new one gets its key, and neither ha
 - Repaired: the caller goes on with the id of the name, which stays (FMT-502). The form of the bytes does not change;
   an import now stores the counts that the ordinary load stores.
 
+### 13. A rename during a background flush goes on with a record whose page was given back
+
+- Wrong: a rename reads the name, the path class and the neighbours of the field from memory that is given back and
+  may hold another page. It ended with `Name dictionary 0 has no name with the key 42` or `The member's path class does
+  not exist: -1`, and the transaction can only be rolled back. No wrong data was seen in a file.
+- History: `ProjectionBuildThenEditTest.aRenameDuringABackgroundFlushKeepsItsRecord`. Commit an array of records, build
+  a projection index, change a record, let the background flush start, rename a field.
+- Cause: the first repair of case 3. Index maintenance inside the rename waited for the flush, and the end of a flush
+  gives back the record pages.
+- Found by seed 38000011. Repaired: the index does not wait (TXN-914,
+  [write-up](docs/postmortems/rename-during-background-flush.md)). The stored form does not change.
+
+### 14. A removed field marks its name as repeated for the object before it
+
+- Wrong: a name has the flag of a repeated name (FMT-506) and no object has it twice. Answers stay right; queries over
+  the field look at every member and read more.
+- History: `RepeatedNameFlagTest.aMemberThatLeftDoesNotCountForTheObjectsBeside`. Of two empty objects one after the
+  other, put a field into the second, remove it, put it into the first, all in one transaction.
+- Cause: `RepeatedNames.memberRemoved` stored the key of the object minus one, which is the key of its neighbour.
+- Found by `RepeatedNameFlagPropertyTest` with a seed that no run before had. Repaired (TXN-915,
+  [write-up](docs/postmortems/repeated-name-flag-of-the-neighbour.md)). Of the stored bytes only that flag differs.
+
 ## Seen, and not a fault by the specification
 
 - An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
@@ -306,7 +328,7 @@ released. When the old name goes first, the new one gets its key, and neither ha
   `bulk adoption requires unwritten territory` when the resource has already given out more than 1,023
   node keys. Nothing is stored, and after a rollback the transaction goes on correctly. main does the same.
 
-## What was done
+## What was done in the first search
 
 ### Method
 
@@ -419,20 +441,68 @@ number is a lower bound.
 - **Change files** are refused when damaged, and the diff is computed.
 - **Revision records**: the last 16 are mended from their copy in the beacons, older ones are reported.
 
+## The second search
+
+Run on the repaired state, on 2 January 2027, about 5 hours, with up to ten processes on four cores and
+new seeds from 20,000,000 on. Nothing that the first search left out was left out here (`-Dloss.avoid=false`): long
+compressed XML texts, compressed texts of several threads, arrays among the records of a projection index, names with the
+same hash code, and the text columns with a symbol table. It found cases 12 and 13. Both are repaired, and their
+histories run to the end. Case 14 came from a property test that ran beside it.
+
+What was added, because the first search was short there:
+
+- **Text columns**: `TextColumnSearch`, random histories with and without FSST compression and with and without a
+  projection index, queried in every revision: groups, distinct values, filters, order. 1,395 histories and
+  131,402 queries, besides 390 histories and 14,524 queries of `ColumnSearch`.
+  With the fault of case 11 put back, 2 of 20 histories found it.
+- **Change log and valid time in the turned bits**: the bits are aimed at the youngest pages, which queries read.
+- **Bulk imports with kills and power losses**: two of five writers import again and again and are killed meanwhile.
+- **Two writers on two resources at the same time**: 160 histories in which every resource has a thread of
+  its own, 176 with several databases in one process, and a part of the kills and power losses.
+- **Names**: 51 histories with up to 1,500 field names (case 12).
+- **Released memory** is overwritten in every second history since case 13, and transactions flush in the background after a
+  few changed pages instead of several hundred. With the fault of case 13 put back, the fourth history found it.
+
+| | |
+| --- | --- |
+| Histories | 5,236 |
+| Commits | 266,589 |
+| Edits | 989,288 |
+| Revisions compared completely | 204,610, with 88.2 million nodes |
+| Revisions read while the writer was at work | 350,781 |
+| Index checks | 207,297 |
+| Diffs between two revisions | 38,279 |
+| Change files applied | 24,549; 9,667 more were refused, after a power loss |
+| Kills | 855, in 1,876 lives of a writer |
+| Interrupted commits | 687 there completely, 1,289 not there at all |
+| Aggregate queries | 20,472; 39,940 answers by the index, 3,814 refused |
+| Column values compared with their records | 54.8 million in 455,445 columns |
+| Scripts of `xn:diff` run | 5,301 in 480 histories; 1,174 refused, none wrong |
+| Bulk imports | 421 |
+
+No acknowledged commit was lost, and no commit was there in part. Histories by back end: `FILE_CHANNEL`
+2,101, `MEMORY_MAPPED` 544, `IN_MEMORY` 78.
+
+Turned bits, no answer was wrong:
+
+| Place | Turned | Reported | Right |
+| --- | --- | --- | --- |
+| page `changeLog` | 724 | 668 | 56 |
+| page `projection` | 2,540 | 1,683 | 857 |
+| page `temporalAggregate` | 711 | 20 | 691 |
+| page `validTime` | 2,128 | 1,433 | 695 |
+| everything else | 7,663 | 5,079 | 2,584 |
+| all | 13,766 | 8,883 | 4,883 |
+
 ## What was not covered
 
 - **Back ends**: `IO_URING` and `S3`, which need modules that are not in this repository. `FILE` no longer
   exists.
 - **Not verified**: seed 6300075, a history of 4,111 commits. The writer ended without a failure, the
   comparison ran out of memory and time.
-- **Left out on purpose**, because findings 1 to 11 would have ended most histories: for example long
-  compressed XML texts, compressed XML texts with several threads, arrays among the records of a projection
-  index, names with the same hash code, and the text columns of pages with a symbol table.
-  `-Dloss.avoid=false` brings them back. A second fault behind one of them would not have been seen.
-- **Bulk import** together with kills, power losses or auto-commit.
-- **Columns in queries**: most of the queries were answered from the records, so the columns were compared
-  directly. Finding 11 came from that comparison only minutes before the end, so text columns have had the
-  shortest search of all.
+- **Groups of a projection index after a split**: the comparison of the first search took the groups for numbered from 1
+  without a gap and skipped the others. The second search asks the index for their numbers. `CorpusReader` of the
+  frozen corpus takes them in the same way, but fails when a row is missing.
 - **Not touched**: vector index, encryption, history copy, backup, pruning of old revisions, the REST
   server, `LevelOrderAxis`, and `xn:diff` with names that hold a dot.
 - **Power loss** was simulated from the recorded writes, not with a real disk.
