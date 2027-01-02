@@ -32,6 +32,7 @@ another process compares every revision with the model. Product code is not chan
 | 17 | A bulk load into a resource with FSST text, large enough to be flushed before its commit, loses long values: the samples for the symbol table give them new overflow pages that the flushed page does not name. The commit fails here with "invalid overflow page frame number 0" | yes, repaired | yes: **the commit succeeds and the values are gone** |
 | 18 | A transaction that commits in the background refuses everything but its close, because a commit goes on or finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
 | 19 | An XML projection index keeps the value of a field after an element was put beside the text of that field, and does not get it back when the element goes. Only programs that read such an index themselves see it: no query reads the projection index of an XML resource | yes | yes |
+| 20 | A transaction that commits in the background cannot move a record, or rename a field in XML, while the commit before is hardened, if a projection index has a sorted view: the change fails, and everything since that commit has to be rolled back | yes | no such code |
 
 ## Which cases still fail
 
@@ -381,6 +382,18 @@ comment, and moves of subtrees were right.
 
 Who sees it: a program that reads the index by the classes of `io.sirix.index.projection`. No query does, because
 `create-projection-index` and the readers of the query engine exist for JSON only, where a field holds its value itself.
+
+### 20. A record cannot be moved while the commit before is hardened
+
+Found on 2 January by the same histories (seed 70000146, `KEEP_OPEN_ASYNC_COMMIT`).
+
+Smallest example: the array `[{"a":1},{"a":2}]` with a projection index over its records and the field `a`, sorted by `a`.
+A transaction with `KEEP_OPEN_ASYNC_COMMIT` sets the first `a` to 7. The next change makes the commit due, which is handed to
+the background; the change is a move of the first record behind the second. It fails with "Revision must not be bigger
+than 1!", because the sorted view looks for the old place of the record in the revision that is not published yet. The
+index then asks for a rollback. What was committed is right; the changes after that commit are lost, with this error. In
+XML the same happens when an element becomes a field by its new name. It depends on the time that the hardening takes, and
+no versioning type is spared. A commit waits for the one before, so ordinary changes do not show it.
 
 ## Seen, and not a fault by the specification
 
