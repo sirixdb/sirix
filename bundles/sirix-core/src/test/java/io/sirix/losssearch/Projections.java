@@ -426,10 +426,9 @@ final class Projections {
     final ByteArrayOutputStream key = new ByteArrayOutputStream();
     final byte[] last = number(record);
     for (final int column : keyColumns) {
-      final Object value = row[column] instanceof Loose loose
-          ? loose.number
-          : row[column];
-      if (value == UNHELD || value instanceof Zoned) {
+      final Object value = row[column];
+      // A number whose text the column does not give back has no order either: the document decides.
+      if (value == UNHELD || value instanceof Zoned || value instanceof Loose) {
         return unordered(last);
       }
       if (value == null) {
