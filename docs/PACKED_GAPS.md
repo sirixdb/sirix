@@ -240,7 +240,7 @@ bundles/sirix-benchmarks/scripts/packed-gaps-timing.sh <directory outside the ch
 ```
 
 [The script](../bundles/sirix-benchmarks/scripts/packed-gaps-timing.sh) builds both sides, runs the same cases on both, compares their answers and ends with one table. "Before" is commit
-`18cd2f2eac`, the joined format without packed gaps; "after" is the checked-out commit. Both take the cases
+`38159d7d4f`, the joined format without packed gaps; "after" is the checked-out commit. Both take the cases
 ([PackedGapsKitMain](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/PackedGapsKitMain.java)) from the checkout. It goes through three stages; each can be named to run it alone, and what is
 there is kept:
 

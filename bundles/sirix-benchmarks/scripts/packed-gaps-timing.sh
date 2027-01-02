@@ -92,7 +92,7 @@ flags=(--enable-preview --add-modules=jdk.incubator.vector --enable-native-acces
   --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED)
 
 if [[ ! -f $out/commits ]]; then
-  for name in "${BASELINE:-18cd2f2eaca4dea8b5efd5f624239086bdb00bd4}" "${CANDIDATE:-HEAD}"; do
+  for name in "${BASELINE:-38159d7d4f86becba687763ccd02644acdd5976d}" "${CANDIDATE:-HEAD}"; do
     git -C "$root" rev-parse --verify --quiet "$name^{commit}" || die "there is no commit $name here"
   done | paste -sd' ' > "$out/commits.part"
   mv "$out/commits.part" "$out/commits"
