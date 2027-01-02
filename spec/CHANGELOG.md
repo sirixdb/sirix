@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time), clause 3.
+  The background part of a commit that has just finished is not given up.
 - Amend [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit). A page that a flush
   cannot write is read from the log until the commit, and no earlier copy of its records answers for it.
 - Amend [FMT-502](FMT-disk-format.md#fmt-502--reference-counts-of-paths-and-names). The counts of names and paths are
