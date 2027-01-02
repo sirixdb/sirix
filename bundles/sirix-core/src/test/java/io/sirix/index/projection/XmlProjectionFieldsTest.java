@@ -4,6 +4,7 @@
 package io.sirix.index.projection;
 
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
@@ -15,6 +16,8 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
 import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import org.junit.jupiter.api.Test;
@@ -29,6 +32,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -89,6 +93,36 @@ final class XmlProjectionFieldsTest {
                                               : columns));
       assertEquals(expected, text.toString());
     });
+  }
+
+  /** The child of a child has the name of the step as well, but the path has one step only. */
+  @Test
+  void aRecordThatIsAFieldOfTheOneAroundItIsNoFieldOfTheNextOne() {
+    final XmlProjectionFields fields = new XmlProjectionFields(path("//r"), List.of(path("//r/r")));
+    withPaths("<r><r><r/></r></r>", paths -> {
+      fields.resolve(paths);
+      final long outer = onlyClass(paths, "/r");
+      final long middle = onlyClass(paths, "/r/r");
+      final long inner = onlyClass(paths, "/r/r/r");
+      assertArrayEquals(new long[] {middle}, fields.of(outer).keys());
+      assertArrayEquals(new long[] {inner}, fields.of(middle).keys());
+      assertEquals(0, fields.of(inner).keys().length);
+    });
+  }
+
+  private static long onlyClass(final PathSummaryReader paths, final String path) {
+    final LongIterator classes = paths.getPCRsForPath(path(path)).iterator();
+    final long only = classes.nextLong();
+    assertFalse(classes.hasNext());
+    return only;
+  }
+
+  @Test
+  void aColumnOfADefinitionIsNamedByItsFieldPathAfterTheRecordPath() {
+    final IndexDef definition = IndexDefs.createProjectionIdxDef(path("/rs/r"),
+        List.of(path("/rs/r/@id"), path("/rs/r/in/z")), List.of(Type.LON, Type.STR), 0, IndexDef.DbType.XML);
+    assertEquals("@id", XmlProjectionFields.column(definition, 0));
+    assertEquals("in/z", XmlProjectionFields.column(definition, 1));
   }
 
   @Test
@@ -152,13 +186,17 @@ final class XmlProjectionFieldsTest {
   }
 
   private void withPaths(final Check check) {
+    withPaths(DOCUMENT, check);
+  }
+
+  private void withPaths(final String document, final Check check) {
     final File file = new File(directory, "db");
     Databases.createXmlDatabase(new DatabaseConfiguration(file.toPath()));
     try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(file.toPath())) {
       database.createResource(ResourceConfiguration.newBuilder("r").buildPathSummary(true).build());
       try (final XmlResourceSession session = database.beginResourceSession("r");
           final XmlNodeTrx trx = session.beginNodeTrx()) {
-        trx.insertSubtreeAsFirstChild(XmlShredder.createStringReader(DOCUMENT));
+        trx.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document));
         try (final PathSummaryReader paths = session.openPathSummary()) {
           check.with(paths);
         }
