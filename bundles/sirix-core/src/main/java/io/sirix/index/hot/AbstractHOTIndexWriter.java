@@ -10356,8 +10356,7 @@ public abstract class AbstractHOTIndexWriter<K> {
   /** For a refusal: the slot, the partial keys and the discriminative bits of {@code node}. */
   private static String placeOf(final HOTIndirectPage node, final int slot) {
     final int[] partials = node.getPartialKeysRef();
-    final StringBuilder text =
-        new StringBuilder(64 + 12 * node.getNumChildren()).append(" [slot ").append(slot).append(" of partial keys");
+    final StringBuilder text = new StringBuilder(448).append(" [slot ").append(slot).append(" of partial keys");
     for (int i = 0, n = node.getNumChildren(); i < n; i++) {
       text.append(' ').append(Integer.toBinaryString(partials[i]));
     }
