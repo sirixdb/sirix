@@ -30,7 +30,7 @@ another process compares every revision with the model. Product code is not chan
 | 15 | A record gets a wrong number of descendants, hash or link: an old copy of it answers after a background flush could not write its page. Needs a projection index and a value that the flush cannot write ahead | yes, repaired | yes |
 | 16 | A transaction that commits in the background refuses everything but its close, because a commit that has just finished is taken for one whose thread has died. What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
 | 17 | A bulk load into a resource with FSST text, large enough to be flushed before its commit, loses long values: the samples for the symbol table give them new overflow pages that the flushed page does not name. The commit fails here with "invalid overflow page frame number 0" | yes, repaired | yes: **the commit succeeds and the values are gone** |
-| 18 | A transaction that commits in the background refuses everything but its close, because a commit finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes | no such code |
+| 18 | A transaction that commits in the background refuses everything but its close, because a commit goes on or finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
 
 ## Which cases still fail
 
@@ -356,6 +356,11 @@ about to give its slot back. The call now sees that the time is up and gives the
 published, but the transaction accepts nothing but its close: "Transaction is terminal after a durable commit cleanup
 failure". The changes behind that commit are lost, with this error. Specified is (TXN-707 clause 3): a part that is
 finished must not be given up.
+
+Repaired: the call gives up the step whose time has run out, and nothing if the part has left that step. The same held for a
+part that goes on to its next step at that moment; then the resource could even be fenced although the commit succeeded. Tests:
+`BackgroundCommitTest.aPartThatGoesOnAsItsTimeRunsOutIsNotGivenUp` and
+[the write-up](docs/postmortems/part-given-up-as-it-goes-on.md).
 
 ## Seen, and not a fault by the specification
 

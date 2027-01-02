@@ -1577,7 +1577,7 @@ An abandoned persistent async-flush tail MUST become unreachable and be repaired
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Successor setup/submission fallbacks now fence and retire the predecessor while preserving the first failure and releasing the async slot once. NodeTransactionAbortLifecycleTest covers double failures; DatabaseNotificationLifecycleTest covers delivery without blocking successor mutation.
 
-KEEP_OPEN_ASYNC_COMMIT MUST have at most one hardening in flight. Its successor MUST be based on completed phase-one bytes and may overlap independent work with hardening. Commit/rollback/close MUST fence the predecessor before depending on its durable frontier. The same holds for every page that a transaction writes before its commit: its place depends on that frontier. Until the predecessor is durable the successor MUST keep such a page in memory or wait; it MUST NOT write one. Every submission, rejection and inline fallback path MUST release the async slot exactly once. A background part that fails, dies or stands still follows TXN-707.
+KEEP_OPEN_ASYNC_COMMIT MUST have at most one hardening in flight. Its successor MUST be based on completed phase-one bytes and may overlap independent work with hardening. Commit/rollback/close MUST fence the predecessor before depending on its durable frontier. The same holds for every page that a transaction writes before its commit: its place depends on that frontier. Until the predecessor is published the successor MUST keep such a page in memory or wait; it MUST NOT write one, also when the hardening of the predecessor has failed, because a beacon may name it all the same. Every submission, rejection and inline fallback path MUST release the async slot exactly once. A background part that fails, dies or stands still follows TXN-707.
 
 ### TXN-704 — Unknown async outcome fences the resource
 
@@ -1874,7 +1874,8 @@ The *background part* of a pipelined commit is everything that another thread do
 3. **A part that has started.** The caller waits while the part goes from one step to the next: before the hardening, the
    hardening, what follows the commit point. It gives a step at most the stall time, and a thread
    that has ended inside the part gets none. A part that is finished MUST NOT be given up, also while its slot
-   is still on the way back: that it does not run any more says nothing about its thread. After a step that was
+   is still on the way back: that it does not run any more says nothing about its thread. Only the step whose time has run out is given up:
+   if the part goes on at that moment, the next step has a stall time of its own. After a step that was
    given up, the outcome is the one that the reached step allows: before the hardening starts the commit is
    known not to have happened (TXN-305) and the part MUST NOT harden it later; from there to the commit point
    the outcome is unknown, the resource is fenced (TXN-705) and the part MUST NOT publish the revision later;

@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time), clause 3.
+  Only the step whose time has run out is given up. A part that goes on at that moment is not.
+- Amend [TXN-703](TXN-transactions-durability.md#txn-703--depth-one-async-commit-pipeline). A page is written before its
+  commit only if the revision before it is published; a hardening that has failed does not let it pass.
 - Amend [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit). Samples for the symbol
   table leave a page and its references as they are. The stored form is unchanged.
 - Amend [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time), clause 3.
