@@ -1,0 +1,45 @@
+--- a/tests/test_integration_endpoints.py
++++ b/tests/test_integration_endpoints.py
+@@ -104,34 +104,19 @@
+         assert set(entry) >= {"nodeKey", "path", "references", "level"}
+
+
+-def test_py084_logout_rejects_the_documented_payload(sirix):
+-    """
+-    PY-084: proof that the logout endpoint cannot be used as documented.
+-
+-    `openapi.yaml` says the body is "the JSON object previously returned by
+-    POST /token". The server decodes it with Vert.x `UserConverter`, which wants a
+-    serialized `User`, so the documented payload is a 400 -- which is why pysirix
+-    exposes no logout. If this test ever starts failing, the server has been fixed
+-    and the method can be added.
+-    """
++def test_py084_logout_accepts_the_issued_token_object(sirix):
++    """REST-229: POST /logout accepts the object returned by POST /token."""
+     principal = dict(sirix._auth.token_data)
+-    assert sirix._client.client.post("/logout", json=principal).status_code == 400
+-
+-
+-def test_py084_logout_cannot_revoke_even_when_the_payload_is_reshaped(sirix):
+-    """
+-    PY-084: and reshaping the body is not a workaround.
+-
+-    Past the decode, `OAuth2Auth.revoke` is asked for the token types
+-    `access-token`/`refresh-token` and looks them up under those exact keys, while
+-    the principal spells them `access_token`/`refresh_token`, so revocation fails
+-    with "Cannot revoke null token" -- a 500.
+-    """
++    assert sirix._client.client.post("/logout", json=principal).status_code == 200
++
++
++def test_py084_logout_refuses_a_wrapped_principal(sirix):
++    """REST-229: a serialized User is not an issued token object."""
+     principal = dict(sirix._auth.token_data)
+     response = sirix._client.client.post(
+         "/logout", json={"principal": principal, "attributes": {}}
+     )
+-    assert response.status_code == 500
++    assert response.status_code == 400
+
+
+ @pytest.mark.parametrize("db_type", [DBType.JSON, DBType.XML])

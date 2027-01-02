@@ -2,6 +2,29 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [REST-230](REST-api.md#rest-230--a-switch-is-true-empty-or-false) and amend REST-214 and REST-405. Every
+  parameter that switches something on or off is read by one rule: `true` or empty is on, `false` is
+  off, anything else is 400. An XML answer is indented only with `prettyPrint`. No stored byte changes
+  its form.
+
+- Add [REST-231](REST-api.md#rest-231--a-body-or-a-format-the-route-cannot-take),
+  [REST-228](REST-api.md#rest-228--the-plan-accompanies-the-result),
+  [REST-229](REST-api.md#rest-229--logout-takes-what-login-issued) and
+  [JAPI-320](JAPI-java-api.md#japi-320--a-serializer-starts-at-the-node-it-is-given), and amend REST-203,
+  REST-207, REST-212, REST-223 and REST-224. A request the server cannot read or serve is told so
+  with 400, 406 or 415 instead of 500, 404 or an answer about something else. No stored byte
+  changes its form.
+
+- Add [REST-312](REST-api.md#rest-312--one-diff-route-the-revision-pair-and-the-form-of-the-answer) and
+  amend REST-203, REST-208, REST-224, REST-301, REST-307, REST-309 and REST-311. The diff route serves both
+  the flat list and, with `format=tree`, the tree; the resource read no longer knows `diffAgainst`.
+  The two revisions may be given by number or by a point in time. No stored byte changes its form.
+
+- Add [REST-226](REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes). The rights
+  of a REST query are decided where the engine admits a writer or creates, replaces or removes a
+  resource or a database, per database and without naming a function. A query opens no file or URL
+  of the server. No stored byte changes its form.
+
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.
@@ -945,7 +968,7 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
 
 - Specify the diff-annotated resource read, the server side of the web GUI's sunburst diff view
   (see the REST chapter for current implementation and conformance status):
-  - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope): `diffAgainst` on
+  - [REST-301](REST-api.md#rest-301--diff-tree-request-and-envelope): `diffAgainst` on
     the existing read with full metadata, its refusals, the `diff` member and the unchanged flat
     `/diff`.
   - [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions): change
@@ -992,7 +1015,7 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
     service from the repository's own fixture is analysed with it running. REST's Keycloak-backed
     tests are selected, and code reachable only through a Keycloak-protected route is not exempted.
 - Settle what the diff read's surviving mutants left open (decided for PR 1552):
-  - [REST-301](REST-api.md#rest-301--diff-annotated-read-request-and-envelope) and
+  - [REST-301](REST-api.md#rest-301--diff-tree-request-and-envelope) and
     [REST-307](REST-api.md#rest-307--scope-subtree-root-root-side-and-child-range): `HEAD` refuses the diff-only
     parameters without `diffAgainst` as `GET` does, and a child-range bound of key 0 is malformed,
     refused before any diff is computed.

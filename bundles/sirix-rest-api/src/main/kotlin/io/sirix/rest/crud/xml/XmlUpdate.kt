@@ -1,9 +1,11 @@
 package io.sirix.rest.crud.xml
 
+import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.api.xml.XmlNodeTrx
@@ -11,21 +13,22 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.dropsWhitespaceOnlyTex
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.beginSessionOrNotFound
-import io.sirix.rest.crud.openDatabaseOrNotFound
+import io.sirix.rest.crud.openDatabaseOrRefuse
+import io.sirix.rest.crud.readingBody
 import io.sirix.rest.crud.checkWritePrecondition
+import io.sirix.rest.crud.getCommitTimestamp
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
-import java.time.Instant
 import java.util.Locale
 import javax.xml.stream.XMLEventReader
 import io.sirix.rest.crud.moveToOrNotFound
 
 /**
- * The insertion modes of an XML update. A mode only stages its change; [insert] is the one place that
- * commits, so no mode can publish a revision without the commit metadata of the request (REST-223).
+ * The insertion modes of an XML update. A mode stages the whole document through the shredder
+ * (REST-231); the handler commits with the metadata of the request (REST-223).
  */
 enum class XmlInsertionMode {
     ASFIRSTCHILD {
@@ -50,13 +53,7 @@ enum class XmlInsertionMode {
     };
 
     /** Applies the change at the cursor and commits nothing. */
-    protected abstract fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader)
-
-    /** Applies the change at the cursor and publishes it as one revision. */
-    fun insert(wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?, commitTimestamp: Instant?) {
-        stage(wtx, xmlReader)
-        wtx.commit(commitMessage, commitTimestamp)
-    }
+    abstract fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader)
 
     companion object {
         fun getInsertionModeByName(name: String) = valueOf(name.uppercase(Locale.getDefault()))
@@ -77,7 +74,9 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
 
             var body: Buffer? = null
 
-            val database = openDatabaseOrNotFound(dbFile) { Databases.openXmlDatabase(dbFile, sirixDBUser) }
+            val database = openDatabaseOrRefuse(dbFile, DatabaseType.XML, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
+                Databases.openXmlDatabase(dbFile, sirixDBUser)
+            }
 
             database.use {
                 val manager = database.beginSessionOrNotFound(resPathName)
@@ -104,12 +103,13 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         checkWritePrecondition(ctx.request(), wtx, writeTarget(wtx, nodeId, mode.name))
                         moveToTarget(wtx, nodeId)
 
-                        // The document itself says how its bytes are decoded (JAPI-318).
-                        val content = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes))
-                        val xmlReader =
-                            if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
-
-                        mode.insert(wtx, xmlReader, commitMessage, commitTimestamp)
+                        readingBody {
+                            // The document itself declares how its bytes are decoded (JAPI-318).
+                            val content = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes))
+                            val xmlReader = if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
+                            mode.stage(wtx, xmlReader)
+                        }
+                        wtx.commit(commitMessage, commitTimestamp)
 
                         val maxNodeKey = wtx.maxNodeKey
                         // TXN-307: the insertion is committed, so a close that fails does not fail the request.

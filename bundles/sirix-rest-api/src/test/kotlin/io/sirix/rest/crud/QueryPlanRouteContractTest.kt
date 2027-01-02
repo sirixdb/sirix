@@ -39,7 +39,7 @@ class QueryPlanRouteContractTest {
                 assertEquals(plain, planned.getJsonObject("results"), route)
 
                 val windowed = read(client, port, "$route&plan=true&startResultSeqIndex=0")
-                assertEquals(setOf("rest"), windowed.fieldNames(), route)
+                assertEquals(setOf("results", "plan"), windowed.fieldNames(), route)
             }
         }
     }

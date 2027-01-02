@@ -1,5 +1,7 @@
 package io.sirix.rest.crud
 
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.api.Database
 import io.sirix.api.ResourceSession
@@ -13,7 +15,7 @@ import java.nio.file.Path
  * Answers HEAD with the status, `Content-Type` and `ETag` of the GET of the same request (REST-203,
  * REST-205), from the readers GET uses and in GET's order, so that a request with two faults gets the
  * same refusal. It serializes nothing and evaluates no query: what only that can find out is the one
- * difference, besides `diffAgainst`, which HEAD refuses (REST-301).
+ * difference.
  */
 abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val location: Path) {
 
@@ -27,9 +29,8 @@ abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val locati
 
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
+        requireQuerySwitches(ctx, null, "prettyPrint")
 
-        require(ctx.queryParam("diffAgainst").isEmpty()) { "HEAD does not support diffAgainst" }
-        DiffReadHandler.rejectWithoutDiff(ctx)
         // ordered = false, as for GET: a read does not wait for the other blocking work of the server.
         ctx.vertx().executeBlocking({ head(databaseName, ctx, resource) }, false).coAwait()
 
@@ -50,7 +51,7 @@ abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val locati
         val databasePath = location.resolve(databaseName)
         snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
 
-        openDatabaseOrNotFound(databasePath) { openDatabase(databasePath) }.use { database ->
+        openDatabaseOrRefuse(databasePath, format, HttpResponseStatus.NOT_ACCEPTABLE) { openDatabase(databasePath) }.use { database ->
             snapshot?.requireRecordedResourcesExist(database)
             // Closing the database closes the session.
             val manager = database.beginSessionOrNotFound(resource)
@@ -90,6 +91,9 @@ abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val locati
 
     /** The media type GET serves the resource in. */
     protected abstract val contentType: String
+
+    /** The format this handler reads. */
+    protected abstract val format: DatabaseType
 
     abstract fun openDatabase(dbFile: Path): Database<T>
 

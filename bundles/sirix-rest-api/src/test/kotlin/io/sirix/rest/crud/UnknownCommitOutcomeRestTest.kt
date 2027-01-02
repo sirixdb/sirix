@@ -21,7 +21,11 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Isolated
+import java.lang.management.ManagementFactory
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * TXN-705 through the HTTP routes, with a storage whose durability barriers fail one at a time.
@@ -52,7 +56,7 @@ class UnknownCommitOutcomeRestTest {
     }
 
     @Test
-    fun anUpdateWithAnUnknownOutcomeNamesTheRevisionAndTheHistoryResolvesIt() = runBlocking {
+    fun anUpdateWithAnUnknownOutcomeNamesTheRevisionAndTheHistoryResolvesIt() = withFailureThreadDump {
         OfflineRestServer.withHttp(directory) { client, port ->
             faults.arm(0, Loss.KEPT)
             create(client, port, "reference")
@@ -112,7 +116,7 @@ class UnknownCommitOutcomeRestTest {
      * write is refused as one that changed nothing. The database handle of this test is such a request.
      */
     @Test
-    fun whileAnotherRequestHoldsTheDatabaseTheHistoryDoesNotPretendToKnow() = runBlocking {
+    fun whileAnotherRequestHoldsTheDatabaseTheHistoryDoesNotPretendToKnow() = withFailureThreadDump {
         OfflineRestServer.withHttp(directory) { client, port ->
             faults.arm(0, Loss.KEPT)
             create(client, port, "doc")
@@ -150,7 +154,7 @@ class UnknownCommitOutcomeRestTest {
      * database ends at the published revision.
      */
     @Test
-    fun whileAnotherRequestHoldsTheDatabaseTheHistoryDoesNotListTheUncertainRevision() = runBlocking {
+    fun whileAnotherRequestHoldsTheDatabaseTheHistoryDoesNotListTheUncertainRevision() = withFailureThreadDump {
         OfflineRestServer.withHttp(directory) { client, port ->
             faults.arm(0, Loss.KEPT)
             create(client, port, "doc")
@@ -176,7 +180,7 @@ class UnknownCommitOutcomeRestTest {
     }
 
     @Test
-    fun aCreationWithAnUnknownOutcomeIsRemovedAndAnsweredAsAPlainFailure() = runBlocking {
+    fun aCreationWithAnUnknownOutcomeIsRemovedAndAnsweredAsAPlainFailure() = withFailureThreadDump {
         OfflineRestServer.withHttp(directory) { client, port ->
             faults.arm(0, Loss.KEPT)
             create(client, port, "reference")
@@ -212,7 +216,7 @@ class UnknownCommitOutcomeRestTest {
     }
 
     @Test
-    fun aReplacementWithAnUnknownOutcomeKeepsItsTargetAndIsAnsweredAsAPlainFailure() = runBlocking {
+    fun aReplacementWithAnUnknownOutcomeKeepsItsTargetAndIsAnsweredAsAPlainFailure() = withFailureThreadDump {
         OfflineRestServer.withHttp(directory) { client, port ->
             faults.arm(0, Loss.KEPT)
             create(client, port, "reference")
@@ -247,6 +251,67 @@ class UnknownCommitOutcomeRestTest {
                 assertEquals("[1]", read(client, port, resource))
             }
             assertTrue(kept > 0, "no barrier of the replacement failed the request")
+        }
+    }
+
+    /** Capture a wait before the client timeout or fixture cleanup can release its owner. */
+    private fun withFailureThreadDump(block: suspend () -> Unit) = runBlocking {
+        val completed = CountDownLatch(1)
+        val firstWait = AtomicReference<String?>()
+        val lastWait = AtomicReference<String?>()
+        val watchdog = Thread.ofPlatform().daemon().name("unknown-commit-outcome-diagnostic").start {
+            // Collect only on a slow case; these times do not impose a new test deadline.
+            if (!completed.await(8, TimeUnit.SECONDS)) {
+                firstWait.set(threadDump())
+                while (!completed.await(20, TimeUnit.SECONDS)) {
+                    lastWait.set(threadDump())
+                }
+            }
+        }
+        try {
+            block()
+        } catch (failure: Throwable) {
+            if (failure !is AssertionError && failure !is Exception) throw failure
+            completed.countDown()
+            watchdog.join()
+            val diagnostic = buildString {
+                appendLine(failure)
+                firstWait.get()?.let {
+                    appendLine("Thread dump after eight seconds:")
+                    appendLine(it)
+                }
+                lastWait.get()?.let {
+                    appendLine("Most recent thread dump during the wait:")
+                    appendLine(it)
+                }
+                appendLine("Thread dump at failure:")
+                append(threadDump())
+            }
+            // PIT's ordinary coverage log omits the failing assertion; stderr reaches its controller.
+            System.err.println(diagnostic)
+            throw AssertionError(diagnostic, failure)
+        } finally {
+            completed.countDown()
+            watchdog.join()
+        }
+    }
+
+    private fun threadDump(): String = buildString {
+        for (thread in ManagementFactory.getThreadMXBean().dumpAllThreads(true, true)) {
+            appendLine("\"${thread.threadName}\" #${thread.threadId} ${thread.threadState}")
+            if (thread.lockName != null) {
+                appendLine("    waiting on ${thread.lockName}; owner ${thread.lockOwnerName} #${thread.lockOwnerId}")
+            }
+            for (frame in thread.stackTrace) {
+                appendLine("    at $frame")
+            }
+            for (monitor in thread.lockedMonitors) {
+                appendLine("    locked $monitor at ${monitor.lockedStackFrame}")
+            }
+            for (synchronizer in thread.lockedSynchronizers) {
+                appendLine("    owns $synchronizer")
+            }
+            appendLine()
         }
     }
 

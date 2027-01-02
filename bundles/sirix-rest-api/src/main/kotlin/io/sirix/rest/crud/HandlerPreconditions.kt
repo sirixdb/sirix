@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.sirix.access.ResourceConfiguration
 import io.sirix.api.NodeCursor
 import io.sirix.api.ResourceSession
 import io.sirix.utils.CommitTimestamps
@@ -34,7 +35,7 @@ fun requireLongField(name: String, value: Any): Long = when (value) {
     else -> throw IllegalArgumentException("$name must be a JSON integer but was ${jsonTypeOf(value)}")
 }
 
-private fun jsonTypeOf(value: Any): String = when (value) {
+internal fun jsonTypeOf(value: Any): String = when (value) {
     is String -> "a string"
     is Boolean -> "a boolean"
     is JsonObject -> "an object"
@@ -116,6 +117,22 @@ internal fun requestedCommitTimestamp(value: String?): Instant? {
         throw IllegalArgumentException("commitTimestamp: ${e.message}", e)
     }
     require(!instant.isAfter(Instant.now())) { "commitTimestamp must not be in the future: '$value'" }
+    return instant
+}
+
+/**
+ * REST-223: the instant the request's `commitTimestamp` asks this write to record, or null
+ * without one. Read before the writer is admitted, so an instant the resource cannot record is
+ * refused before anything is staged.
+ *
+ * @throws IllegalArgumentException (400) naming `commitTimestamp` if the value is malformed, in the
+ *   future or not representable, or if the resource takes no custom commit timestamps
+ */
+internal fun getCommitTimestamp(ctx: RoutingContext, resourceConfig: ResourceConfiguration): Instant? {
+    val instant = requestedCommitTimestamp(ctx) ?: return null
+    require(resourceConfig.customCommitTimestamps()) {
+        "commitTimestamp: the resource is not configured for custom commit timestamps."
+    }
     return instant
 }
 

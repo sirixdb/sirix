@@ -47,7 +47,7 @@ internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
         assertEquals(Int.MAX_VALUE, revisionSchema["maximum"])
 
         val responses = get.objectAt("responses")
-        assertEquals(setOf("200", "400", "401", "403", "404", "410", "500"), responses.keys)
+        assertEquals(setOf("200", "400", "401", "403", "404", "406", "410", "500"), responses.keys)
         val components = api.objectAt("components")
         val schemas = components.objectAt("schemas")
         val success = responses.objectAt("200").jsonSchemaReference()

@@ -60,12 +60,11 @@ final class DiffReadScopedWorkBudgetTest {
                   : keys.root;
               final Sample sample = read(session, keys, 2, node, (scope & 1) != 0, range, 2);
               assertEquals(0, sample.hiddenReads, "immutable hidden descendants must not be positioned");
-              assertEquals(0, sample.body.getAsJsonObject("diff").get("totalChanges").getAsLong());
-              final JsonObject metadata = sample.body.getAsJsonObject("metadata");
+              assertEquals(0, sample.body.get("totalChanges").getAsLong());
+              final JsonObject metadata = sample.body.getAsJsonObject("root").getAsJsonObject("metadata");
               final boolean counted = settings.counts;
               assertEquals(counted, metadata.get("exact").getAsBoolean());
-              assertEquals(settings.hashKind != HashType.NONE,
-                  sample.body.getAsJsonObject("diff").get("hashed").getAsBoolean());
+              assertEquals(settings.hashKind != HashType.NONE, sample.body.get("hashed").getAsBoolean());
               assertEquals(counted, metadata.has("descendantCount"));
               if (counted) {
                 assertEquals(width + 2, metadata.get("descendantCount").getAsLong());
@@ -78,7 +77,7 @@ final class DiffReadScopedWorkBudgetTest {
                     : 3, metadata.get("size").getAsLong());
               }
               assertEquals(metadata.get("size"), metadata.get("oldSize"));
-              final var children = sample.body.getAsJsonArray("value");
+              final var children = sample.body.getAsJsonObject("root").getAsJsonArray("value");
               assertEquals(range
                   ? 1
                   : 2, children.size());
@@ -125,7 +124,7 @@ final class DiffReadScopedWorkBudgetTest {
           for (final boolean old : new boolean[] {false, true}) {
             for (final boolean range : new boolean[] {false, true}) {
               final Sample sample = read(session, keys, 3, keys.root, old, range, 3);
-              final JsonObject totals = sample.body.getAsJsonObject("diff");
+              final JsonObject totals = sample.body;
               assertEquals(range
                   ? 1
                   : 2, totals.get("totalChanges").getAsInt());
@@ -133,7 +132,8 @@ final class DiffReadScopedWorkBudgetTest {
                   ? 1
                   : 2, totals.getAsJsonObject("totalChangeCounts").get("updated").getAsInt());
               assertTrue(sample.hiddenReads > 0, "changed-subtree control must position descendants");
-              final JsonObject changed = sample.body.getAsJsonArray("value")
+              final JsonObject changed = sample.body.getAsJsonObject("root")
+                                                    .getAsJsonArray("value")
                                                     .get(0)
                                                     .getAsJsonObject()
                                                     .getAsJsonArray("value")
@@ -142,7 +142,7 @@ final class DiffReadScopedWorkBudgetTest {
               assertEquals(1, changed.get("value").getAsInt());
               assertEquals(0, changed.getAsJsonObject("metadata").get("oldValue").getAsInt());
               assertEquals("updated", changed.getAsJsonObject("metadata").get("change").getAsString());
-              final JsonObject metadata = sample.body.getAsJsonObject("metadata");
+              final JsonObject metadata = sample.body.getAsJsonObject("root").getAsJsonObject("metadata");
               assertEquals(settings.counts, metadata.get("exact").getAsBoolean());
               assertEquals(settings.counts, metadata.has("descendantCount"));
             }

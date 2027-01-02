@@ -94,7 +94,10 @@ info:
     existence preconditions map to 412; a missing precondition on a resource
     that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
-    databases/resources/nodes to 404 (500 on the history route and for the flat diff); stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+    databases/resources/nodes to 404; an `Accept` that names only a format the
+    resource does not store to 406; a missing or unsupported `Content-Type`, or a
+    document in the format the database does not store, to 415; a body that cannot
+    be parsed to 400; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
     A write whose commit has an unknown outcome (the force of the commit failed)
     is answered 500 with five more members: `commitOutcome` (`"unknown"`),
@@ -166,26 +169,20 @@ paths:
       parameters:
         - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/nodeIdentity'
-        - name: withResources
-          in: query
-          description: Include each database's resource names in the listing (ignored when a non-empty `query` is given).
-          schema:
-            type: boolean
-            default: false
+        - $ref: '#/components/parameters/withResources'
+        - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
         - $ref: '#/components/parameters/plan'
         - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
-        - $ref: '#/components/parameters/prettyPrintXml'
       responses:
         '200':
           description: |
             Database listing (no `query`, or an empty one) or query result (a
             non-empty `query`).
             With `plan=true` the JSON result is wrapped as
-            `{"results": …, "plan": …}`, except on a windowed request, which
-            answers the plain result envelope.
+            `{"results": …, "plan": …}`, also on a windowed request.
           headers:
             Sirix-Result-More:
               $ref: '#/components/headers/SirixResultMore'
@@ -251,7 +248,9 @@ paths:
       operationId: executeQuery
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
-        - $ref: '#/components/parameters/prettyPrintXml'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/withResources'
+        - $ref: '#/components/parameters/prettyPrint'
       requestBody:
         required: true
         content:
@@ -287,11 +286,9 @@ paths:
           description: |
             Query result, or the database listing when `query` is empty, as the
             quirk in the description above says. With `plan=true` (JSON output
-            only) the result is wrapped as `{"results": …, "plan": …}`, except
-            on a windowed request: with `startResultSeqIndex` the plan
-            parameters are ignored and the response is the plain result
-            envelope. See the referenced result schemas for empty-result
-            handling.
+            only) the result, or the window of it that `startResultSeqIndex`
+            asks for, is wrapped as `{"results": …, "plan": …}`. See the
+            referenced result schemas for empty-result handling.
           headers:
             Sirix-Result-More:
               $ref: '#/components/headers/SirixResultMore'
@@ -386,8 +383,9 @@ paths:
       security: []
       description: |
         Revokes the access token and the refresh token named in the request
-        body. The body is not the object `POST /token` returned: its members
-        are nested in `principal` and spelled with a hyphen.
+        body: the object `POST /token` returned, with `access_token` and optional
+        `refresh_token` string members. Wrapped objects and hyphenated aliases
+        are refused with 400.
       operationId: logout
       requestBody:
         required: true
@@ -395,18 +393,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [principal]
+              required: [access_token]
               properties:
-                principal:
-                  type: object
-                  required: [access-token, refresh-token]
-                  properties:
-                    access-token:
-                      type: string
-                      description: The `access_token` that `POST /token` returned.
-                    refresh-token:
-                      type: string
-                      description: The `refresh_token` that `POST /token` returned.
+                access_token: { type: string }
+                refresh_token: { type: string }
       responses:
         '200':
           description: Tokens revoked (empty body).
@@ -549,7 +539,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [database]
@@ -606,7 +596,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
@@ -653,10 +643,9 @@ paths:
         response has no `ETag` where the matching GET has none: when more than
         one revision is selected, and with a non-empty `query`.
 
-        Two differences: a `query` is not evaluated, so a fault that only its
+        One difference: a `query` is not evaluated, so a fault that only its
         evaluation finds is not reported and the `Sirix-Snapshot` and
-        `Sirix-Result-More` headers are absent; and `diffAgainst` is refused
-        with 400.
+        `Sirix-Result-More` headers are absent.
       operationId: headResource
       parameters:
         - $ref: '#/components/parameters/query'
@@ -674,6 +663,8 @@ paths:
         - $ref: '#/components/parameters/numberOfNodes'
         - $ref: '#/components/parameters/withMetaData'
         - $ref: '#/components/parameters/prettyPrint'
+        - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/plan'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
         - $ref: '#/components/parameters/snapshot'
@@ -691,6 +682,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     get:
@@ -699,8 +691,8 @@ paths:
       description: |
         Without `query`, or with an empty one: serializes the requested
         revision(s) of the resource, optionally restricted to a subtree
-        (`nodeId`) and bounded by the pagination/limit parameters. Revision selection (mutually exclusive
-        groups): `revision`, `revision-timestamp`,
+        (`nodeId`) and bounded by the pagination/limit parameters. Revision selection (at most one of these
+        groups, each complete; anything else is a 400): `revision`, `revision-timestamp`,
         `start-revision`+`end-revision`,
         `start-revision-timestamp`+`end-revision-timestamp`; defaults to the
         most recent revision. Selecting **more than one** revision wraps the
@@ -711,13 +703,14 @@ paths:
 
         With a non-empty `query`: evaluates the expression with the resource (at
         the selected single revision, positioned on `nodeId` if given) as the
-        initial context item; pagination via
+        initial context item. Any start/end revision or timestamp range selector
+        is refused with 400 on this query and its matching HEAD, even when both
+        ends are present or equal. Pagination via
         `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
         revisions with `snapshot` (see `POST /`; without `revision` or
         `revision-timestamp` the context item is pinned too). An empty `query`
-        counts as absent and the stored document is serialized as above, except
-        together with `diffAgainst`, which refuses `query` even when it is
-        empty. A query may be sent with `If-Match`; see the query notes of
+        counts as absent and the stored document is serialized as above. A query
+        may be sent with `If-Match`; see the query notes of
         `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
@@ -726,43 +719,8 @@ paths:
         and is written in the RESTful `rest:item` wrapping with `rest:id`
         node-key attributes; without `prettyPrint` the document in it holds
         exactly the stored content).
-        With `diffAgainst` and full `withMetaData`, returns the aggregated tree
-        of two JSON revisions, including deleted ghosts, endpoint change counts,
-        collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
-        is the depth cap from the scope root (1 returns only that root), and
-        `startNodeKey`/`startNodeSide` and `lastChildKey`/`lastChildSide` select
-        an inclusive, side-qualified aggregated child range.
-        The ordinary `maxChildren`, `numberOfNodes` and `nextTopLevelNodes` are refused.
       operationId: getResource
       parameters:
-        - name: diffAgainst
-          in: query
-          description: Old revision for a JSON-only diff-annotated read with full metadata. Must be less than the selected single new revision. No query, revision ranges or ordinary count-based pagination.
-          schema: { type: integer, format: int32, minimum: 1 }
-        - name: rootSide
-          in: query
-          description: Revision in which nodeId is resolved; retained nodes are always returned from the new revision. Requires diffAgainst.
-          schema: { type: string, enum: [old, new], default: new }
-        - name: startNodeSide
-          in: query
-          description: Side of the first aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise. On an ordinary read, defaults to new (the selected revision).
-          schema: { type: string, enum: [old, new] }
-        - name: lastChildKey
-          in: query
-          description: Inclusive last aggregated child for a diff read; requires startNodeKey and both bound sides.
-          schema: { type: integer, format: int64, minimum: 0 }
-        - name: lastChildSide
-          in: query
-          description: Side of the last aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise.
-          schema: { type: string, enum: [old, new] }
-        - name: changeBudget
-          in: query
-          description: Maximum number of change records in the diff response; hidden changes are counted in groups.
-          schema: { type: integer, minimum: 4, default: 5000 }
-        - name: runMin
-          in: query
-          description: Maximal unchanged sibling sequences longer than this value are represented as one run. Requires diffAgainst.
-          schema: { type: integer, minimum: 0, default: 8 }
         - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/revision'
@@ -793,12 +751,8 @@ paths:
           description: |
             Serialized resource data or query result. A direct read of one
             revision carries that revision's conditional-write token in `ETag`.
-            A read of several revisions, a query result and a diff-annotated
-            read carry no ETag.
+            A read of several revisions and a query result carry no ETag.
           headers:
-            Sirix-Diff-Source:
-              description: Source of a successful diff-annotated read; absent otherwise.
-              schema: { type: string, enum: [recorded, accumulated, computed] }
             ETag:
               $ref: '#/components/headers/ETag'
             Sirix-Result-More:
@@ -820,7 +774,6 @@ paths:
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
                   - $ref: '#/components/schemas/ExhaustedRecordPage'
-                  - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
                   - $ref: '#/components/schemas/QueryResultWithPlan'
@@ -832,6 +785,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '409': { $ref: '#/components/responses/QueryScopeConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
@@ -871,7 +825,7 @@ paths:
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
         - $ref: '#/components/parameters/dropWhitespaceOnlyText'
-        - $ref: '#/components/parameters/prettyPrintXml'
+        - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
         - name: maxNodes
@@ -888,12 +842,14 @@ paths:
           schema: { type: string }
         - name: useConventionalValidTime
           in: query
-          description: 'EXPERIMENTAL (JSON only): use the conventional validFrom/validTo field names for bitemporal queries.'
+          description: 'EXPERIMENTAL (JSON only): use the conventional validFrom/validTo field names for bitemporal queries. `true` or an empty value turns it on, `false` off; anything else is a 400.'
           schema: { type: boolean, default: false }
+          allowEmptyValue: true
         - name: autoCreateValidTimeIndex
           in: query
-          description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision).'
+          description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision). `true` or an empty value turns it on, `false` off; anything else is a 400.'
           schema: { type: boolean, default: true }
+          allowEmptyValue: true
         - name: nameIndex
           in: query
           description: 'JSON only (REST-221): repeatable; each value names one object field that gets a name index restricted to it, built in the same transaction as the document, so the revision that stores the document also stores its indexes. An empty or repeated value, or the parameter on an XML body, is a 400 and nothing is created or changed. A replacement builds exactly the indexes its request names.'
@@ -947,7 +903,6 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '412':
           description: |
             A precondition failed: `If-None-Match: *` on an existing resource,
@@ -963,6 +918,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
@@ -1024,11 +980,12 @@ paths:
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
         - $ref: '#/components/parameters/dropWhitespaceOnlyText'
-        - $ref: '#/components/parameters/prettyPrintXml'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -1076,9 +1033,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '409': { $ref: '#/components/responses/QueryScopeConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
@@ -1103,6 +1062,14 @@ paths:
       operationId: deleteResource
       parameters:
         - $ref: '#/components/parameters/nodeId'
+        - name: commitMessage
+          in: query
+          description: With `nodeId`, the message the revision records. Ignored when the whole resource is removed, which commits no revision.
+          schema: { type: string }
+        - name: commitTimestamp
+          in: query
+          description: With `nodeId`, the commit timestamp the revision records, under the rules of an update. Ignored when the whole resource is removed.
+          schema: { type: string, format: date-time }
         - name: If-Match
           in: header
           description: "The conditional-write token from a previous `ETag`. With `nodeId` it is the subtree check of that node; without one it is the resource-level check, so any revision committed after the token's refuses the delete. Optional unless the resource requires preconditions. Same forms as on update."
@@ -1205,6 +1172,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1224,7 +1192,7 @@ paths:
       parameters:
         - name: revisions
           in: query
-          description: Return only the most recent N revisions.
+          description: Return only the most recent N revisions. Refused with 400 together with `startRevision` or `endRevision`.
           schema: { type: integer, format: int32 }
         - name: startRevision
           in: query
@@ -1244,7 +1212,8 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1254,51 +1223,125 @@ paths:
       - $ref: '#/components/parameters/resource'
     get:
       tags: [versioning]
-      summary: Diff two revisions of a JSON resource
+      summary: Changes between two revisions of a JSON resource
       description: |
-        Computes (or serves pre-computed) update operations transforming
-        `first-revision` into `second-revision`. JSON resources only: for an
-        XML resource the request is refused with 400 and a message saying so.
-        Constraint: `1 ≤ first-revision < second-revision`.
+        The changes that lead from the older revision to the newer one, as a flat
+        list (default) or, with `format=tree`, as a tree. JSON resources only:
+        for an XML resource the request is refused with 400 and a message saying
+        so.
 
-        Diffs of consecutive revisions are cached server-side; `include-data=true`
-        additionally embeds the serialized subtree for inserts/replaces
-        (default is the compact form without `data` for `jsonFragment` types).
+        Each revision is given either by its number or by a point in time, which
+        selects the revision that was the most recent one then. The first must
+        be older than the second.
+
+        **Flat list.** Update operations transforming the first revision into
+        the second. `include-data=true` additionally embeds the serialized
+        subtree for inserts/replaces (default is the compact form without `data`
+        for `jsonFragment` types). `startNodeKey`, `maxDepth` and `include-data`
+        belong to this form and are refused with 400 together with
+        `format=tree`.
+
+        **Tree** (`format=tree`). The aggregated tree of both revisions: every
+        node on the way to a change, deleted nodes at their old position,
+        endpoint change counts, unchanged subtrees collapsed. `nodeId` with
+        `rootSide` selects a subtree, the four child bounds select an inclusive
+        range of the children of its root, and `maxLevel`, `changeBudget` and
+        `runMin` bound the answer; what they hide is counted, never dropped.
+        `prettyPrint` indents the tree and has no effect on the flat list.
+        The parameters of the tree, `prettyPrint` excepted, are refused with 400
+        without `format=tree`, and the other parameters of the resource read are
+        refused with it. See
+        [DIFF_READ.md](https://github.com/sirixdb/sirix/blob/main/docs/DIFF_READ.md).
       operationId: getDiff
       parameters:
+        - name: format
+          in: query
+          description: "`tree` asks for the tree; absent, the flat list. Any other value is refused with 400."
+          schema: { type: string, enum: [tree] }
         - name: first-revision
           in: query
-          required: true
-          description: The older revision.
+          description: The older revision. Exactly one of this and `first-revision-timestamp` is required.
           schema: { type: integer, format: int32, minimum: 1 }
+        - name: first-revision-timestamp
+          in: query
+          description: A point in time that selects the older revision, in the forms of `revision-timestamp`.
+          schema: { type: string }
         - name: second-revision
           in: query
-          required: true
-          description: The newer revision (must be greater than `first-revision`).
+          description: The newer revision (must be greater than the first). Exactly one of this and `second-revision-timestamp` is required.
           schema: { type: integer, format: int32, minimum: 2 }
+        - name: second-revision-timestamp
+          in: query
+          description: A point in time that selects the newer revision, in the forms of `revision-timestamp`.
+          schema: { type: string }
         - name: startNodeKey
           in: query
-          description: Restrict the diff to the subtree rooted at this node key.
+          description: Flat list only. Restrict the diff to the subtree rooted at this node key.
           schema: { type: integer, format: int64 }
         - name: maxDepth
           in: query
-          description: Restrict the diff to nodes at most this deep below the start node.
+          description: Flat list only. Restrict the diff to nodes at most this deep below the start node.
           schema: { type: integer, format: int64 }
         - name: include-data
           in: query
-          description: Embed serialized subtree data for inserts/replaces of structural nodes.
+          description: Flat list only. Embed serialized subtree data for inserts/replaces of structural nodes. `true` or an empty value turns it on, `false` off; anything else is a 400.
           schema: { type: boolean, default: false }
+          allowEmptyValue: true
+        - name: nodeId
+          in: query
+          description: Tree only. Root of the tree; absent or 0, the root value of the document.
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: rootSide
+          in: query
+          description: Tree only. Revision in which `nodeId` is resolved, `old` for a deleted node; retained nodes are always returned from the new revision.
+          schema: { type: string, enum: [old, new], default: new }
+        - name: firstChildKey
+          in: query
+          description: Tree only. Inclusive first child of a range of the root's children. The four child bounds are given together.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: firstChildSide
+          in: query
+          description: Tree only. Side of the first child, `old` for a deleted child and `new` otherwise.
+          schema: { type: string, enum: [old, new] }
+        - name: lastChildKey
+          in: query
+          description: Tree only. Inclusive last child of the range.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: lastChildSide
+          in: query
+          description: Tree only. Side of the last child, `old` for a deleted child and `new` otherwise.
+          schema: { type: string, enum: [old, new] }
+        - name: maxLevel
+          in: query
+          description: Tree only. Depth cap from the root of the tree; 1 returns only that root.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: changeBudget
+          in: query
+          description: Tree only. Maximum number of change records in the answer; hidden changes are counted in groups.
+          schema: { type: integer, minimum: 4, default: 5000 }
+        - name: runMin
+          in: query
+          description: Tree only. A sequence of more unchanged siblings than this is represented as one run.
+          schema: { type: integer, minimum: 0, default: 8 }
+        - $ref: '#/components/parameters/prettyPrint'
       responses:
         '200':
-          description: The diff.
+          description: The changes in the form asked for. The response carries no ETag, because no single revision identifies it.
+          headers:
+            Sirix-Diff-Source:
+              description: Where the changes of a tree came from; absent on the flat list.
+              schema: { type: string, enum: [recorded, accumulated, computed] }
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Diff'
+                oneOf:
+                  - $ref: '#/components/schemas/Diff'
+                  - $ref: '#/components/schemas/DiffTree'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1343,6 +1386,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1403,8 +1447,7 @@ components:
       description: |
         JSONiq / XQuery expression to evaluate. An empty value (`?query=`, or a
         valueless `?query`) counts as absent: the route answers its non-query
-        response instead. A diff-annotated read (`diffAgainst`) is the
-        exception: it refuses the parameter with 400, with or without a value.
+        response instead.
       schema: { type: string }
     nodeIdentity:
       name: nodeIdentity
@@ -1413,8 +1456,18 @@ components:
         Include database, resource and nodeKey in each stored node's JSON query result wrapper,
         including in paged results. On the `POST` routes, the first URL value takes precedence
         over the JSON body member.
-        Only true enables it (case-insensitive in the URL). XML ignores this option.
+        `true` or an empty value turns it on, `false` off; anything else is a 400.
+        It has no effect on an XML answer.
       schema: { type: boolean, default: false }
+      allowEmptyValue: true
+    withResources:
+      name: withResources
+      in: query
+      description: |
+        Include each database's resource names in the listing. `true` or an empty value turns it on, `false` off; anything else is a 400.
+        It has no effect when a non-empty `query` is given.
+      schema: { type: boolean, default: false }
+      allowEmptyValue: true
     revision:
       name: revision
       in: query
@@ -1544,14 +1597,14 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'Indent the output (any value, including empty, enables it). In JSON each member and element is on its own line, indented by two spaces per nesting level; a record page (`nextTopLevelNodes`) is not indented. In XML nothing is added inside an element that has text among its children.'
-      schema: { type: string }
-      allowEmptyValue: true
-    prettyPrintXml:
-      name: prettyPrint
-      in: query
-      description: 'Indent an XML answer (any value, including empty, enables it): a query result, or the echo of a creation or an update. Without it the answer holds the content exactly as it is stored. Nothing is added inside an element that has text among its children. A JSON query result and a JSON echo are the same with and without it.'
-      schema: { type: string }
+      description: |
+        Indent the answer by two spaces per nesting level, each member, element
+        or node on its own line. Without it nothing is added: an XML answer
+        holds exactly the stored content. `true` or an empty value turns it on, `false` off; anything else is a 400.
+        It has no effect on a record page (`nextTopLevelNodes`), on the result of
+        a query with JSON output, on the flat diff list, and on the JSON answer
+        of a creation or an update.
+      schema: { type: boolean, default: false }
       allowEmptyValue: true
     startResultSeqIndex:
       name: startResultSeqIndex
@@ -1568,13 +1621,16 @@ components:
       in: query
       description: |
         EXPERIMENTAL (queries, JSON output only): wrap the result as
-        `{"results": …, "plan": …}` with the compiled query plan. Only `true`
-        enables it (case-insensitive). Ignored without `query`, where the route
-        answers its ordinary database listing or resource body, and ignored
-        together with `startResultSeqIndex` and on the XML output path, each of
-        which answers the plain result envelope. On the `POST` routes, the first
+        `{"results": …, "plan": …}` with the compiled query plan.
+        `true` or an empty value turns it on, `false` off; anything else is a 400.
+        Without effect without `query`, where the route
+        answers its ordinary database listing or resource body, and on the XML
+        output path, which answers the plain result envelope. A window of the
+        result (`startResultSeqIndex`) is wrapped with the plan of the whole
+        query. On the `POST` routes, the first
         URL value wins over a `plan` body member.
       schema: { type: boolean, default: false }
+      allowEmptyValue: true
     planStage:
       name: planStage
       in: query
@@ -1632,15 +1688,17 @@ components:
         creation; a replacement through `PUT` takes the supplied or default
         value and does not inherit the replaced resource's. `false` cannot be
         combined with `hashType=ROLLING` (400), because node hashes require
-        descendant counts. Any value other than `true` or `false` is a 400.
+        descendant counts. `true` or an empty value turns it on, `false` off; anything else is a 400.
       schema:
         type: boolean
         default: true
+      allowEmptyValue: true
     useDeweyIDs:
       name: useDeweyIDs
       in: query
-      description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features).
+      description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features). `true` or an empty value turns it on, `false` off; anything else is a 400.
       schema: { type: boolean, default: false }
+      allowEmptyValue: true
 
     dropWhitespaceOnlyText:
       name: dropWhitespaceOnlyText
@@ -1729,18 +1787,24 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-    NoSuchRoute:
+    NotAcceptable:
       description: |
-        No route takes this request: its `Content-Type` or `Accept` names no
-        media type the operation supports.
+        `Accept` names only a format the resource does not store, or no format
+        the route answers in. The message names the format that is available.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnsupportedMediaType:
+      description: |
+        The `Content-Type` is missing or is none the operation takes, or the
+        database stores resources of the other format. The message names the
+        format that is accepted. Nothing was written.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     ServerError:
       description: |
-        Unexpected server-side failure (details are logged, not returned). A
-        request body that is not well-formed is answered with this too, except
-        by `/token`, `/logout` and revert, which answer 400.
+        Unexpected server-side failure (details are logged, not returned).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1827,7 +1891,7 @@ components:
         nodeIdentity:
           type: boolean
           default: false
-          description: Include database, resource and nodeKey for stored JSON result nodes. The URL parameter takes precedence. Only a JSON boolean true enables it in the body.
+          description: Include database, resource and nodeKey for stored JSON result nodes. The URL parameter takes precedence. Any other JSON type is refused with 400.
         startResultSeqIndex:
           type: integer
           format: int64
@@ -1848,7 +1912,7 @@ components:
         plan:
           type: boolean
           default: false
-          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only). Ignored together with `startResultSeqIndex`.'
+          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only). Any other JSON type is refused with 400.'
         planStage:
           type: string
           enum: [parsed, optimized, both, candidates]
@@ -1895,7 +1959,7 @@ components:
 
     QueryResultWithPlan:
       type: object
-      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only); not used for a windowed request, which answers with the plain result envelope.'
+      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only), also for a windowed request.'
       required: [results, plan]
       properties:
         results:
@@ -2031,16 +2095,20 @@ components:
         lastChildKey: { type: integer, format: int64 }
         lastChildSide: { type: string, enum: [old, new] }
 
-    DiffReadEnvelope:
+    DiffTree:
       type: object
-      required: [version, database, resource, old-revision, new-revision, totalChanges, totalChangeCounts, grouped, hashed]
+      description: The changes between two revisions as a tree (`format=tree`).
+      required: [format, version, database, resource, old-revision, new-revision, root, totalChanges, totalChangeCounts, grouped, hashed]
       additionalProperties: false
       properties:
+        format: { type: string, enum: [sirix-diff-tree] }
         version: { type: integer, enum: [1] }
         database: { type: string }
         resource: { type: string }
         old-revision: { type: integer, minimum: 1 }
         new-revision: { type: integer, minimum: 2 }
+        root:
+          $ref: '#/components/schemas/DiffReadRecord'
         childRange:
           $ref: '#/components/schemas/DiffChildRange'
         totalChanges: { type: integer, format: int64, minimum: 0 }
@@ -2052,7 +2120,7 @@ components:
     DiffReadRecord:
       type: object
       required: [metadata]
-      description: Node or synthetic record in an aggregated tree. Only the scope root has diff; synthetic records have only metadata.
+      description: Node or synthetic record in an aggregated tree. Synthetic records have only metadata.
       properties:
         key: { type: string }
         metadata:
@@ -2068,8 +2136,6 @@ components:
             - type: number
             - type: boolean
             - type: 'null'
-        diff:
-          $ref: '#/components/schemas/DiffReadEnvelope'
 
     ExhaustedRecordPage:
       type: object

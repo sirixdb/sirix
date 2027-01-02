@@ -1,5 +1,6 @@
 package io.sirix.rest.crud.xml
 
+import io.sirix.rest.crud.prettyPrints
 import io.sirix.rest.crud.putReadHeaders
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.RoutingContext
@@ -7,13 +8,7 @@ import io.sirix.api.xml.XmlResourceSession
 import io.sirix.service.xml.serialize.XmlSerializer
 import java.io.ByteArrayOutputStream
 
-/**
- * Whether the answer is indented: only with the `prettyPrint` parameter, whatever its value, as for
- * JSON. Without it the answer holds the stored content exactly (REST-227).
- */
-internal fun prettyPrints(ctx: RoutingContext): Boolean = ctx.queryParam("prettyPrint").isNotEmpty()
-
-/** The serializer of an XML answer: the item envelope with node keys, indented only on request. */
+/** The serializer of an XML answer: the item envelope with node keys, indented only on request (REST-230). */
 internal fun XmlSerializer.XmlSerializerBuilder.buildAnswer(ctx: RoutingContext): XmlSerializer {
     emitIDs().emitRESTful().emitRESTSequence()
     if (prettyPrints(ctx)) prettyPrint()

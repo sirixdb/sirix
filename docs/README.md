@@ -32,7 +32,7 @@ here, so the index stays a complete map of the directory. A new document needs a
 | [QUICKSTART.md](QUICKSTART.md) | Guide | Start the REST server, query versioned data, diff and revert an edit. |
 | [AGENT_QUICKSTART.md](AGENT_QUICKSTART.md) | Guide | Reversible JVM, REST and JSONiq workflows, timestamp selection and retention. |
 | [FIRST_HOUR.md](FIRST_HOUR.md) | Report | How far a stranger gets in one hour, which start options are needed, and open decisions. |
-| [DIFF_READ.md](DIFF_READ.md) | Guide | The diff-annotated JSON resource read: requesting two revisions at once, navigating collapsed subtrees and grouped changes, the three change sources and what this staged delivery does and does not verify. |
+| [DIFF_READ.md](DIFF_READ.md) | Guide | The diff tree: requests, subtree and child-range navigation, change sources and verification status. |
 | [WHY-SIRIX.md](WHY-SIRIX.md) | Guide | Why a versioned document store: history as the data model, what it buys a caller, and where the trade-offs sit. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Guide | How SirixDB works: the node-tree encoding, copy-on-write page layout, sliding-snapshot versioning, indexes, and the bitemporal model. The best single doc for understanding the system. |
 | [operations.md](operations.md) | Guide | Running SirixDB in production: configuration, memory/JVM tuning, supported environments, and deployment guidance. |
@@ -137,6 +137,7 @@ proposals alongside the descriptions of implemented designs.
 | [QUERY_MEMBERSHIP_OPTIMIZATION.md](QUERY_MEMBERSHIP_OPTIMIZATION.md) | Design | The equality membership rule that plans single-equality semi/anti-joins as a hash lookup: admission conditions, the value-comparison semantics it preserves, its work bound, and the SH1 Q12 evidence. |
 | [LESSONS.md](LESSONS.md) | Reference | The collected lessons from bug write-ups: the broken assumption, what to do next time, and the repository evidence. |
 | [postmortems/](postmortems/) | Report | One write-up per bug, with the root cause, why the tests missed it, the failing-before regression and the lesson. Start from [TEMPLATE.md](postmortems/TEMPLATE.md). |
+| [rest-refusals-pr-review.md](rest-refusals-pr-review.md) | Report | Review corrections and retained decisions for the REST refusals before the 1.0 freeze. |
 | [lessons.d/](lessons.d/) | Reference | The lesson fragments a release collects into [LESSONS.md](LESSONS.md), and the convention they follow. |
 | [CI_CORE_HEADROOM.md](CI_CORE_HEADROOM.md) | Report | Core CI timings and the measured plan for keeping the lanes inside their budget. |
 

@@ -151,7 +151,7 @@ final class DiffReadSharedLeafWorkBudgetTest {
           assertEquals(oracle[i].text(), computed[i].text(), "computed and full comparison differ at width " + width);
           assertTrue(oracle[i].reads() > width, "positive control: the full comparison must visit the wide member");
           // REST-302 clause 4: b's value or name is the one updated entry; REST-303: a collapses.
-          final JsonObject envelope = computed[i].json().getAsJsonObject("diff");
+          final JsonObject envelope = computed[i].json();
           assertEquals(1, envelope.get("totalChanges").getAsInt());
           assertEquals(1, envelope.getAsJsonObject("totalChangeCounts").get("updated").getAsInt());
           assertEquals(EMITTED, computed[i].records());
@@ -200,7 +200,7 @@ final class DiffReadSharedLeafWorkBudgetTest {
     }
 
     int records() {
-      return records(json());
+      return records(json().getAsJsonObject("root"));
     }
 
     private static int records(final JsonObject record) {

@@ -8,10 +8,6 @@ import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import io.sirix.access.DatabaseType
-import io.sirix.access.Databases.getDatabaseType
-import io.sirix.access.Databases.openJsonDatabase
-import io.sirix.access.Databases.openXmlDatabase
 import io.sirix.api.CommitOutcome
 import io.sirix.api.Database
 import io.sirix.api.ResourceSession
@@ -39,15 +35,10 @@ class HistoryHandler(private val location: Path, private val authz: Authorizatio
         // for the whole duration and adding the history latency to every concurrent request
         // (including query-editor calls) served by the same event loop.
         val content = withContext(Dispatchers.IO) {
-            @Suppress("WHEN_ENUM_CAN_BE_NULL_IN_JAVA") val database: Database<*> =
-                when (getDatabaseType(location.resolve(databaseName).toAbsolutePath())) {
-                    DatabaseType.JSON -> openJsonDatabase(location.resolve(databaseName))
-                    DatabaseType.XML -> openXmlDatabase(location.resolve(databaseName))
-                }
-
+            val database = openStoredDatabaseOrNotFound(location.resolve(databaseName))
             val buffer = StringBuilder()
             database.use {
-                val manager = database.beginResourceSession(resourceName)
+                val manager = database.beginSessionOrNotFound(resourceName)
 
                 manager.use {
                     val numberOfRevisions = ctx.queryParam("revisions")
@@ -55,6 +46,9 @@ class HistoryHandler(private val location: Path, private val authz: Authorizatio
                     val endRevision = ctx.queryParam("endRevision")
 
 
+                    require(numberOfRevisions.isEmpty() || startRevision.isEmpty() && endRevision.isEmpty()) {
+                        "revisions and startRevision/endRevision select revisions in different ways: give one of them"
+                    }
                     // Bare toInt() turned malformed params into generic 500s — they are 400s.
                     val historyList = if (numberOfRevisions.isEmpty()) {
                         if (startRevision.isEmpty() && endRevision.isEmpty()) {

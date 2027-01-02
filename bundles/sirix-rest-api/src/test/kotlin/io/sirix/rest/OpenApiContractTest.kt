@@ -89,7 +89,7 @@ class OpenApiContractTest {
         check("GET", "/db/res", 200, decimalHash)
         rejected("violates") { check("GET", "/db/res?withMetaData=true", 200, decimalHash) }
         rejected("violates") { check("GET", "/db/res?query=1", 200, "[1]") }
-        rejected("violates") { check("GET", "/db/res?withMetaData=all&diffAgainst=1", 200, "{}") }
+        rejected("violates") { check("GET", "/db/res/diff?format=tree&first-revision=1&second-revision=2", 200, "{}") }
     }
 
     @Test
@@ -122,14 +122,14 @@ class OpenApiContractTest {
         check("GET", "/db/res?query=1&plan=true", 200, wrapped)
         check("GET", "/db/res?query=1&plan=true&planStage=candidates", 200, """{"results":{"rest":[1]},"plan":null}""")
         check("GET", "/db/res?query=1", 200, plain)
-        check("GET", "/db/res?query=1&plan=true&startResultSeqIndex=0", 200, plain)
+        check("GET", "/db/res?query=1&plan=true&startResultSeqIndex=0", 200, wrapped)
         check("GET", "/db/res?query=1&plan=false", 200, plain)
         // An empty `query` falls back to the stored document, as openapi.yaml records.
         check("GET", "/db/res?query=", 200, """{"a":1}""")
         check("GET", "/db/res?query", 200, """{"a":1}""")
         rejected("violates") { check("GET", "/db/res?query=1&plan=true", 200, plain) }
         rejected("violates") { check("GET", "/db/res?query=1", 200, wrapped) }
-        rejected("violates") { check("GET", "/db/res?query=1&plan=true&startResultSeqIndex=0", 200, wrapped) }
+        rejected("violates") { check("GET", "/db/res?query=1&plan=true&startResultSeqIndex=0", 200, plain) }
     }
 
     /** `GET /` lists databases or answers a query; which one is the request's choice, not the body's. */
@@ -142,7 +142,7 @@ class OpenApiContractTest {
         check("GET", "/?withResources=true", 200, listing)
         check("GET", "/?query=1", 200, result)
         check("GET", "/?query=1&plan=true", 200, planned)
-        check("GET", "/?query=1&plan=true&startResultSeqIndex=0", 200, result)
+        check("GET", "/?query=1&plan=true&startResultSeqIndex=0", 200, planned)
         // An empty `query` falls back to the listing, as openapi.yaml records.
         check("GET", "/?query=", 200, listing)
         check("GET", "/?query", 200, listing)

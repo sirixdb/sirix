@@ -80,14 +80,12 @@ class GetHandlerFormatTest {
     }
 
     @Test
-    @DisplayName("An Accept that names only the other format is not answered in the stored one, and the cause is logged")
+    @DisplayName("An Accept that names only the other format is answered 406 naming the stored one")
     fun onlyTheOtherFormatIsNotServed() = withResources { client, port ->
-        for ((path, accept, cause) in listOf(
-            Triple("/xml-db/res", JSON, "has type XML; requested JSON"),
-            Triple("/json-db/res", XML, "has type JSON; requested XML")
-        )) {
-            val failure = loggedFailure { assertEquals(500, client.read(port, path, accept).statusCode()) }
-            assertTrue(failure.message.contains(cause), failure.message)
+        for ((path, accept, stored) in listOf(Triple("/xml-db/res", JSON, "XML"), Triple("/json-db/res", XML, "JSON"))) {
+            val response = client.read(port, path, accept)
+            assertEquals(406, response.statusCode(), path)
+            assertTrue(response.bodyAsJsonObject()!!.getString("message").contains("stores $stored resources"), response.bodyAsString())
         }
     }
 

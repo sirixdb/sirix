@@ -1,8 +1,14 @@
 package io.sirix.rest.crud.json
 
+import io.sirix.rest.crud.requestedSwitch
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseType
+import io.sirix.rest.crud.malformedBody
+import io.sirix.rest.crud.openDatabaseOrRefuse
+import io.sirix.rest.crud.readingBody
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.parsetools.JsonParser
 import io.vertx.ext.auth.User as VertxUser
@@ -82,18 +88,18 @@ class JsonCreate(
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
-            val database = Databases.openJsonDatabase(dbFile, sirixDBUser)
+            val database = openDatabase(dbFile, sirixDBUser)
 
             database.use {
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
                 val hashKind = requestedHashKind(ctx)
                 val descendantCounts = requestedDescendantCounts(ctx)
-                val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+                val useDeweyIDs = requestedSwitch(ctx, "useDeweyIDs") ?: false
 
                 // Valid time configuration for bitemporal queries
                 val validFromPath = ctx.queryParam("validFromPath").getOrNull(0)
                 val validToPath = ctx.queryParam("validToPath").getOrNull(0)
-                val useConventionalValidTime = ctx.queryParam("useConventionalValidTime").getOrNull(0)?.toBoolean() ?: false
+                val useConventionalValidTime = requestedSwitch(ctx, "useConventionalValidTime") ?: false
 
                 val validTimeConfig = when {
                     useConventionalValidTime -> ValidTimeConfig.withConventionalPaths()
@@ -162,7 +168,9 @@ class JsonCreate(
         NameIndexes.requireValidFields(ctx.queryParam(NAME_INDEX_PARAMETER), NAME_INDEX_PARAMETER)
 
     override fun openDatabase(dbFile: Path, user: User): Database<JsonResourceSession> =
-        Databases.openJsonDatabase(dbFile, user)
+        openDatabaseOrRefuse(dbFile, DatabaseType.JSON, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
+            Databases.openJsonDatabase(dbFile, user)
+        }
 
     /**
      * Imports one staged upload of `POST /{database}`. The reader streams the file, so an upload is
@@ -170,21 +178,23 @@ class JsonCreate(
      */
     override fun insertUploadedResource(manager: JsonResourceSession, file: Path, dropWhitespaceOnlyText: Boolean) {
         manager.beginNodeTrx().use { wtx ->
-            JsonReader(Files.newBufferedReader(file)).use { reader ->
-                reader.setStrictness(Strictness.STRICT)
-                when (reader.peek()) {
-                    JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY ->
-                        wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO)
-                    JsonToken.STRING -> wtx.insertStringValueAsFirstChild(reader.nextString())
-                    JsonToken.NUMBER -> wtx.insertNumberValueAsFirstChild(JsonNumber.stringToNumber(reader.nextString()))
-                    JsonToken.BOOLEAN -> wtx.insertBooleanValueAsFirstChild(reader.nextBoolean())
-                    JsonToken.NULL -> {
-                        reader.nextNull()
-                        wtx.insertNullValueAsFirstChild()
+            readingBody {
+                JsonReader(Files.newBufferedReader(file)).use { reader ->
+                    reader.setStrictness(Strictness.STRICT)
+                    when (reader.peek()) {
+                        JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY ->
+                            wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO)
+                        JsonToken.STRING -> wtx.insertStringValueAsFirstChild(reader.nextString())
+                        JsonToken.NUMBER -> wtx.insertNumberValueAsFirstChild(JsonNumber.stringToNumber(reader.nextString()))
+                        JsonToken.BOOLEAN -> wtx.insertBooleanValueAsFirstChild(reader.nextBoolean())
+                        JsonToken.NULL -> {
+                            reader.nextNull()
+                            wtx.insertNullValueAsFirstChild()
+                        }
+                        else -> throw IllegalArgumentException("Upload must contain one complete JSON document")
                     }
-                    else -> throw IllegalArgumentException("Upload must contain one complete JSON document")
+                    require(reader.peek() == JsonToken.END_DOCUMENT) { "Upload must contain one complete JSON document" }
                 }
-                require(reader.peek() == JsonToken.END_DOCUMENT) { "Upload must contain one complete JSON document" }
             }
             wtx.commit()
         }
@@ -244,7 +254,11 @@ class JsonCreate(
                 // Resume request AFTER handlers are attached
                 ctx.request().resume()
                 // Await the future (suspends until processing is complete)
-                future.coAwait()
+                try {
+                    future.coAwait()
+                } catch (e: Exception) {
+                    throw malformedBody(e) ?: e
+                }
             }
             // #region debug trace
             debugLog("shredder_completed")
@@ -254,8 +268,7 @@ class JsonCreate(
             // the document and its indexes in one revision — as the JSONiq jn:store path does. The
             // valid-time part is a no-op when the resource has no valid-time configuration or the
             // index already exists; opt out with ?autoCreateValidTimeIndex=false.
-            val autoCreateValidTimeIndex =
-                ctx.queryParam("autoCreateValidTimeIndex").getOrNull(0)?.toBoolean() ?: true
+            val autoCreateValidTimeIndex = requestedSwitch(ctx, "autoCreateValidTimeIndex") ?: true
             CreationIndexes.createBeforeCommit(manager, wtx, databaseName, autoCreateValidTimeIndex, nameIndexFields)
             wtx.commit(commitMessage, commitTimestamp)
             return@use ImportedResource(wtx.revisionNumber - 1, wtx.maxNodeKey)

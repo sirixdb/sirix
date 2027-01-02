@@ -51,15 +51,14 @@ The schema covers:
   (`{"sirix": [{"revisionNumber", "revisionTimestamp", "revision"}, …]}`,
   XML: `<sdb:sirix>`), the history entries
   (`{"history": [{revision, revisionTimestamp, author, commitMessage}]}`),
-  the diff document
+  the flat diff document
   (`{database, resource, "old-revision", "new-revision", diffs: [{insert|delete|update|replace: …}]}`),
   and the error envelope (`{"statusCode", "message"}`, with `commitOutcome`, `database`,
   `resource`, `revision` and `commitTimestamp` added when a commit's outcome is unknown).
-* The diff-annotated JSON resource read: `diffAgainst` together with full
-  `withMetaData`, its scope, range and grouping parameters, the
-  `Sirix-Diff-Source` response header and the aggregated-tree records — see the
-  [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
-  the response contract.
+* The diff tree: `GET /{database}/{resource}/diff` with `format=tree`, its scope, range and
+  grouping parameters, the `Sirix-Diff-Source` response header, the `sirix-diff-tree`
+  object and its records — see the [guide to the diff tree](DIFF_READ.md), which owns the
+  request shape and the response contract.
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes, on the delete of a
   whole resource, on the revert route and on the create-or-replace `PUT`, with the conditional-write
   token: 412 for a stale token, 428 for a missing required one. On `PUT` the token is checked
@@ -249,6 +248,42 @@ The executable form of these guarantees is `io.sirix.format.FormatCompatibilityF
 * **Client errors are 400s.** Invalid query expressions (`err:` codes) and
   malformed parameters now map to 400 with the engine/validation message
   (previously masked as generic 500s).
+* **Refusals name what was wrong** ([REST-203](../spec/REST-api.md#rest-203--serialization-revision-selection),
+  [REST-231](../spec/REST-api.md#rest-231--a-body-or-a-format-the-route-cannot-take)). What a client sees differently:
+
+  | Request | Before | Now |
+  |---|---|---|
+  | two of `revision`, `revision-timestamp`, a number range, a time range | 200 for one of them | 400 |
+  | one end of a range | 200 for the most recent revision | 400 |
+  | `/history` with `revisions` and a range | 200 for `revisions` | 400 |
+  | a body that cannot be parsed | 500 | 400 |
+  | a JSON update with `nope`, or a JSON body with a second value | stored | 400 |
+  | an unsupported or missing `Content-Type` on a creation, an upload or a revert | 404 | 415 |
+  | a document in the format the database does not store | 500 | 415 |
+  | `Accept` naming only the format the resource does not store | 500 | 406 |
+  | `Accept` without JSON on `/history`, `/diff`, `/pathSummary` | 404 | 406 |
+  | `/history`, `/diff` of an absent database or resource | 500 | 404 |
+* **One rule for every switch**
+  ([REST-230](../spec/REST-api.md#rest-230--a-switch-is-true-empty-or-false)). It covers `prettyPrint`,
+  `nodeIdentity`, `plan`, `withResources`, `include-data`, `descendantCounts`, `useDeweyIDs`,
+  `useConventionalValidTime` and `autoCreateValidTimeIndex`: `true` or an empty value is on, `false` is
+  off, anything else is 400 and names the parameter. What a client sees differently:
+
+  | Request | Before | Now |
+  |---|---|---|
+  | `prettyPrint=false` | indented | not indented |
+  | `prettyPrint=1`, or any other value | indented | 400 |
+  | `?plan`, `?nodeIdentity`, `?withResources`, `?include-data`, `?useDeweyIDs`, `?useConventionalValidTime` without a value | off | on |
+  | `?autoCreateValidTimeIndex` without a value | off | on |
+  | `?descendantCounts` without a value | 400 | on |
+  | `TRUE` for a switch other than `descendantCounts` | on | 400 |
+  | `FALSE`, `0`, `1`, `yes` for such a switch | off | 400 |
+  | `"plan"` in a query body with a value that is no boolean | 500 | 400 |
+  | `"nodeIdentity"` in a query body with a value that is no boolean | off | 400 |
+  | an XML answer without `prettyPrint` | indented | the stored content, nothing added |
+
+* **`plan=true` wraps a windowed result too** ([REST-228](../spec/REST-api.md#rest-228--the-plan-accompanies-the-result)).
+  A client that sent both and read `rest` from the top level reads it from `results` now.
 * **`descendantCount` follows the resource setting, not the node hash.**
   With full `withMetaData` the field is emitted exactly when the resource was
   created with `descendantCounts` on, and only on container nodes (objects,
@@ -261,14 +296,30 @@ The executable form of these guarantees is `io.sirix.format.FormatCompatibilityF
   paginated read (`nextTopLevelNodes`, `startNodeKey`) carried
   `"descendantCount":0` for a leaf node, which the unbounded and
   `maxLevel`/`maxChildren` reads never did. With `descendantCounts` false no
-  response carries the field, at either hash kind. A diff-annotated read
-  (`diffAgainst`) now derives count availability from the same setting: on the
+  response carries the field, at either hash kind. A diff tree
+  now derives count availability from the same setting: on the
   default settings every container carries `descendantCount`, and `size`,
   `oldSize`, `descs` and `mods` are exact with `exact` true — `size` and
   `oldSize` from the stored counts — where that read used to report lower bounds
   with `exact` false and no `descendantCount` on an unhashed resource. Only
   `descendantCounts` false still gives those lower bounds — see the
   [count-source seam](DIFF_READ.md#sources-and-concurrency).
+* **One diff endpoint.** The tree of the changes between two revisions moved from the
+  resource read (`GET /{database}/{resource}?diffAgainst=M`) to
+  `GET /{database}/{resource}/diff?format=tree`. `diffAgainst`, `rootSide`, `startNodeSide`,
+  `lastChildKey`, `lastChildSide`, `changeBudget` and `runMin` mean nothing to the resource read any
+  more, on GET and on HEAD, which answer as if they were absent. The answer is an object with
+  the root record under `root`. The flat list stays the default of the diff route, unchanged, and
+  refuses the parameters of the tree with 400. Both forms now accept `first-revision-timestamp`
+  and `second-revision-timestamp` instead of the numbers. The guide has a
+  [table of the renames](DIFF_READ.md#from-diffagainst-to-formattree) — see
+  [REST-312](../spec/REST-api.md#rest-312--one-diff-route-the-revision-pair-and-the-form-of-the-answer).
+* **A query needs the right on the database it changes, and opens no server file.** An updating
+  query used to need the server-wide `modify`; a role for the one database is now enough, and
+  `jn:drop-database` needs `delete` alone. The functions of the namespace `io`, `bit:mkdir`,
+  `bit:load` and `xn:serialize` with a file argument answer 403 for every caller of the server; the
+  command line and embedded queries are unchanged — see
+  [REST-226](../spec/REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes).
 * **`endResultSeqIndex` requires `startResultSeqIndex`.** The end bound alone
   used to be ignored, so a query answered with its whole result sequence (and an
   updating one committed once per request); it is now refused with 400 naming

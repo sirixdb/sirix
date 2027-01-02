@@ -125,13 +125,13 @@ class DiffReadModelPropertyTest {
     final String computed = read(session, resource, from, to, plain.copy());
     final String context = from + " -> " + to + "\nfirst:  " + before + "\nsecond: " + after + "\nread:   " + computed;
     final JsonObject response = JsonParser.parseString(computed).getAsJsonObject();
-    model.assertTotals(response.getAsJsonObject("diff"), context);
+    model.assertTotals(response, context);
 
     final Node root = after.document().children().isEmpty()
         ? null
         : after.document().children().getFirst();
     if (root != null && "unchanged".equals(model.change(root))) {
-      model.assertRecords(response, root, context);
+      model.assertRecords(response.getAsJsonObject("root"), root, context);
       assertEquals(computed, read(session, resource, from, to, plain.copy().scope(root.key(), false)),
           "the full comparison differs: " + context);
     }

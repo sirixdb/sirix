@@ -1055,6 +1055,10 @@ jobs:
           # answers (REST-227). Move the pin when the client changes.
           ref: 52f8af866127f560d7aff4178f93c1720d585c27
           path: ./sirix-python-client
+      # The pinned client's PY-084 tests record the old logout bugs. Keep the whole suite,
+      # with REST-229's current expectations, until the client publishes those test updates.
+      - name: Align pinned Python logout tests with REST-229
+        run: git -C sirix-python-client apply ../.github/patches/python-client-logout-contract.patch
       - name: Setup Python
         uses: actions/setup-python@v5
         with:

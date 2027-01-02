@@ -1,5 +1,10 @@
 package io.sirix.rest.crud.xml
 
+import io.sirix.rest.crud.requestedSwitch
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseType
+import io.sirix.rest.crud.openDatabaseOrRefuse
+import io.sirix.rest.crud.readingBody
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.file.OpenOptions
 import io.vertx.ext.auth.User as VertxUser
@@ -45,10 +50,10 @@ class XmlCreate(
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
-            Databases.openXmlDatabase(dbFile, sirixDBUser).use { database ->
+            openDatabase(dbFile, sirixDBUser).use { database ->
                 val hashKind = requestedHashKind(ctx)
                 val descendantCounts = requestedDescendantCounts(ctx)
-                val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+                val useDeweyIDs = requestedSwitch(ctx, "useDeweyIDs") ?: false
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
                 val resConfigOf: (String) -> ResourceConfiguration = { name ->
                     ResourceConfiguration.Builder(name)
@@ -92,7 +97,9 @@ class XmlCreate(
     }
 
     override fun openDatabase(dbFile: Path, user: User): Database<XmlResourceSession> =
-        Databases.openXmlDatabase(dbFile, user)
+        openDatabaseOrRefuse(dbFile, DatabaseType.XML, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
+            Databases.openXmlDatabase(dbFile, user)
+        }
 
     /**
      * Imports one staged upload of `POST /{database}`. The event reader streams the file, so an
@@ -101,9 +108,11 @@ class XmlCreate(
     override fun insertUploadedResource(manager: XmlResourceSession, file: Path, dropWhitespaceOnlyText: Boolean) {
         manager.beginNodeTrx().use { wtx ->
             FileInputStream(file.toFile()).use { input ->
-                val eventStream = eventStream(input, dropWhitespaceOnlyText)
+                val eventStream = readingBody { eventStream(input, dropWhitespaceOnlyText) }
                 try {
-                    wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                    readingBody<Unit> {
+                        wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                    }
                 } finally {
                     eventStream.close()
                 }
@@ -145,8 +154,10 @@ class XmlCreate(
         return wtx.use {
             val inputStream = FileInputStream(filePath.toFile())
             return@use inputStream.use {
-                val eventStream = eventStream(inputStream, dropsWhitespaceOnlyText(ctx))
-                wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                val eventStream = readingBody { eventStream(inputStream, dropsWhitespaceOnlyText(ctx)) }
+                readingBody<Unit> {
+                    wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                }
                 eventStream.close()
                 wtx.commit(commitMessage, commitTimestamp)
                 ImportedResource(wtx.revisionNumber - 1, wtx.maxNodeKey)

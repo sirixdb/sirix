@@ -146,7 +146,7 @@ class DiffReadEvidenceTest(unittest.TestCase):
                         diff["old-revision"] = 0
                     if stage == "counts":
                         diff["totalChangeCounts"] = {"updated": 0}
-                result.read.return_value = b"{" if failed and stage == "json" else json.dumps({"diff": diff}).encode()
+                result.read.return_value = b"{" if failed and stage == "json" else json.dumps(diff).encode()
                 return result
 
             probes = [CompletedProcess([], 0)] * (preceding * 2 + 1)

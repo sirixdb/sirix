@@ -11,6 +11,7 @@ import io.sirix.settings.VersioningType
 import io.sirix.service.json.shredder.JsonShredder
 import io.sirix.spec.Verifies
 import io.sirix.utils.CommitTimestamps
+import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpMethod
 import io.vertx.ext.web.client.HttpResponse
@@ -44,6 +45,34 @@ import java.nio.file.StandardOpenOption
 class ReadAnswerParityTest {
     @TempDir
     lateinit var directory: Path
+
+    /** JAPI-103: completed reads release their ownership, including failures after opening. */
+    @ParameterizedTest
+    @EnumSource(Format::class)
+    @Verifies("JAPI-103")
+    @Verifies("REST-231")
+    fun pathSummaryReleasesOwnershipBeforeAnswering(format: Format) = runBlocking {
+        RevisionHistoryFixture(directory)
+        val transport = Vertx.vertx()
+        val client = WebClient.create(transport)
+        try {
+            // REST-501's typed success schema is designed ahead of the current route (REST gap note).
+            // This test observes the current route's ownership through an ordinary HTTP client.
+            OfflineRestServer.withHttp(directory) { _, port ->
+                for ((suffix, status) in listOf("" to 200, "?revision=2" to 200, "?revision=bad" to 400)) {
+                    val response = send(client, port, HttpMethod.GET, "${format.path}/pathSummary$suffix", emptyMap())
+                    assertEquals(status, response.statusCode(), response.bodyAsString())
+                    val held = DatabasesInternals.getOpenDatabases().filter { (path, open) ->
+                        path.startsWith(directory.toRealPath()) && open.isNotEmpty()
+                    }
+                    assertEquals(emptyMap<Path, Any>(), held, "ownership after $suffix")
+                }
+            }
+        } finally {
+            client.close()
+            transport.close().coAwait()
+        }
+    }
 
     /** [answer] is `status content-type revision-of-the-token`. */
     private data class Row(val uri: String, val headers: Map<String, String>, val answer: String)
@@ -129,7 +158,8 @@ class ReadAnswerParityTest {
         }
         // A missing node is found before the shape of the body it would have.
         rows += "?nodeId=99&maxLevel=x" to "404 $ERROR null"
-        rows += "?withMetaData=anything&prettyPrint=anything" to served
+        rows += "?withMetaData=anything&prettyPrint" to served
+        rows += "?withMetaData=anything&prettyPrint=anything" to refused
         assertAnswers(rows.map { (query, answer) -> Row(format.path + query, mapOf("Accept" to format.contentType), answer) })
         // The refusal names what to correct (REST-209).
         runBlocking {
@@ -283,7 +313,7 @@ class ReadAnswerParityTest {
             gone += "/diff?first-revision=1&second-revision=2"
             gone += "/diff?first-revision=2&second-revision=3"
             served += "/diff?first-revision=3&second-revision=4"
-            gone += "?diffAgainst=2&withMetaData=true"
+            gone += "/diff?format=tree&first-revision=2&second-revision=3"
         }
         runBlocking {
             OfflineRestServer.withHttp(directory) { client, port ->

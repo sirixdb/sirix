@@ -477,7 +477,7 @@ The flat diff of two revisions of a JSON resource is the `diffs` array that `Bas
 
 Two stored JSON numbers are equal exactly when their JSON texts denote the same decimal number, the JSON text being the one the serializer writes. The Java class, the scale, trailing zeros, the notation and the sign of zero do not count: `1`, `1.0`, `1.00` and `1e0` are equal however they are stored, `0` and `-0.0` are equal, and the decimal `0.1` equals the double `0.1`. The comparison is exact: `9007199254740993` and the double `9007199254740992.0` differ. A stored value JSON has no text for, such as NaN, equals only itself.
 
-Every comparison of two JSON revisions MUST use this rule: the flat diff in all its sources ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)) and the change entries of a diff-annotated read ([REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions)). A revision that only spells a number differently therefore holds no change of it. The number itself is stored and served as it was written, and the node hash, which covers the stored encoding ([TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers)), changes with it. Comparing two integral numbers of at most 64 bits MUST allocate nothing.
+Every comparison of two JSON revisions MUST use this rule: the flat diff in all its sources ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)) and the change entries of a diff tree ([REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions)). A revision that only spells a number differently therefore holds no change of it. The number itself is stored and served as it was written, and the node hash, which covers the stored encoding ([TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers)), changes with it. Comparing two integral numbers of at most 64 bits MUST allocate nothing.
 
 ### JAPI-308 — A new version keeps the identity of its fields
 
@@ -735,6 +735,18 @@ A document written out and parsed again MUST have the content that is stored, it
 
 **Pretty printing** adds line breaks and indentation, so it is not exact. It MUST add them only inside an element that has no text among its children, and at the top level. Inside an element that has one, and everywhere below it, everything MUST be written as it is stored: a sentence that runs through inline elements keeps its spaces and gets no others, and a document stored with its indentation is not indented twice.
 
+### JAPI-320 — A serializer starts at the node it is given
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/AbstractSerializer.java):`serializeRevision`; [JsonLimitedSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonLimitedSerializer.java):`call`; [JsonRecordSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonRecordSerializer.java):`serializeWithParentWrapper`
+- **Verified by:** [AbsentNodeSerializationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/AbsentNodeSerializationTest.java); [JsonReadCommandTest.kt](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/commands/JsonReadCommandTest.kt):`anAbsentNodeIsRefused`
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The serializers wrote the whole document, and with a limit nothing, for a start node the revision does not hold ([write-up](../docs/postmortems/2026-12-rest-refusals.md)). Before a refusal in a series of revisions, the revisions in front of it and the head of the refused one may already be written; checking all of them first would open every revision twice. The cursor of a record page (`JsonRecordSerializer.startNodeKey`) is no start node: behind a cursor that is not there no record follows, and the page is empty.
+
+A JSON or XML serializer that is given a start node MUST write that node and its subtree. When a selected revision does not hold the node, the call MUST throw an `IllegalArgumentException` and MUST NOT write any node of that revision. A borrowed cursor MUST be given back on the node it was on.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -793,3 +805,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-317 | [XmlRemoveCursorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRemoveCursorTest.java) | partial |
 | JAPI-318 | See [JAPI-318 verification](#japi-318--a-load-keeps-the-content-of-an-xml-document). | partial |
 | JAPI-319 | See [JAPI-319 verification](#japi-319--writing-out-an-xml-document-keeps-its-content). | partial |
+| JAPI-320 | See [JAPI-320 verification](#japi-320--a-serializer-starts-at-the-node-it-is-given). | partial |

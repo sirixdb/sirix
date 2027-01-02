@@ -111,11 +111,10 @@ class RestMethodParityTest {
                 .map { DescendantCountRestSupport.resolve(document, it!!)["name"] as String }.toSet()
         }
         val get = parameters("get")
-        // HEAD refuses the diff parameters (REST-301), and a query's result is not HEAD's to shape.
-        val diff = setOf("diffAgainst", "rootSide", "startNodeSide", "lastChildKey", "lastChildSide", "changeBudget", "runMin")
-        val result = setOf("nodeIdentity", "plan", "planStage")
-        assertTrue(get.containsAll(diff + result))
-        assertEquals(get - diff - result, parameters("head"))
+        // A query's result is not HEAD's to shape; its switches are declared because GET refuses their other values.
+        val result = setOf("planStage")
+        assertTrue(get.containsAll(result))
+        assertEquals(get - result, parameters("head"))
     }
 
     /**
@@ -161,12 +160,62 @@ class RestMethodParityTest {
                     }
                 }
             }
-            // The subtree delete declares neither parameter; both formats leave them out alike.
-            check("DELETE", "204, token 2, revisions 2 at clock '', 1 at created ''") { path ->
+            check("DELETE", "204, token 2, revisions 2 at given '$MESSAGE', 1 at created ''") { path ->
                 client.delete(port, HOST, "$path?nodeId=${CommitMetadataSupport.TARGET}&$both")
                     .putHeader("Accept", format.contentType).send().coAwait()
             }
             assertEquals(expected.toString(), actual.toString())
+        }
+    }
+
+    /** Every kind of JSON value arrives where the mode puts it: below, before or behind the array `[1]`. */
+    @Test
+    @Verifies("REST-223")
+    fun everyInsertedValueIsReadBackAtItsPlace() = runBlocking {
+        val format = WriteFormat.JSON
+        OfflineRestServer.withHttp(directory) { client, port ->
+            var row = 0
+            for (payload in format.payloads + listOf("1.5", "-12345678901234567890", "false", "\"\"", "[]", "{}")) {
+                val expected = mapOf(
+                    "asFirstChild" to "[[$payload,1],2]", "asLeftSibling" to "[$payload,[1],2]", "asRightSibling" to "[[1],$payload,2]"
+                )
+                assertEquals(expected.keys, format.modes.toSet())
+                for ((mode, document) in expected) {
+                    val path = "/db/v${row++}"
+                    CommitMetadataSupport.create(client, port, format, path, "")
+                    val written = CommitMetadataSupport.update(client, port, format, path, mode, "", payload)
+                    assertEquals(200, written.statusCode(), "$mode $payload: ${written.bodyAsString()}")
+                    val stored = client.get(port, HOST, path).putHeader("Accept", format.contentType).send().coAwait()
+                    assertEquals(document, stored.bodyAsString(), "$mode $payload")
+                }
+            }
+        }
+    }
+
+    /** The element arrives where the mode puts it: below, before, behind or in place of `<a>`. */
+    @Test
+    @Verifies("REST-223")
+    fun everyInsertedElementIsReadBackAtItsPlace() = runBlocking {
+        val format = WriteFormat.XML
+        val a = "<a><x/></a>"
+        OfflineRestServer.withHttp(directory) { client, port ->
+            var row = 0
+            for (payload in format.payloads) {
+                val expected = mapOf(
+                    "asFirstChild" to "<r><a>$payload<x/></a><b/></r>", "asLeftSibling" to "<r>$payload$a<b/></r>",
+                    "asRightSibling" to "<r>$a$payload<b/></r>", "replace" to "<r>$payload<b/></r>", null to "<r>$payload<b/></r>"
+                )
+                assertEquals(expected.keys, format.modes.toSet())
+                for ((mode, document) in expected) {
+                    val path = "/db/v${row++}"
+                    CommitMetadataSupport.create(client, port, format, path, "")
+                    val written = CommitMetadataSupport.update(client, port, format, path, mode, "", payload)
+                    assertEquals(200, written.statusCode(), "$mode $payload: ${written.bodyAsString()}")
+                    val stored = client.get(port, HOST, path).putHeader("Accept", format.contentType).send().coAwait()
+                    val answer = stored.bodyAsString()!!.replace(Regex("\\s+rest:id=\"\\d+\"|\\n\\s*"), "")
+                    assertTrue(document in answer, "$mode $payload: expected $document in $answer")
+                }
+            }
         }
     }
 

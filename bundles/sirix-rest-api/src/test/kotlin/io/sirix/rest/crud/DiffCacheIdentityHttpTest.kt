@@ -17,6 +17,7 @@ import io.sirix.api.Database
 import io.sirix.rest.NoneAuth
 import io.sirix.service.json.BasicJsonDiff
 import io.sirix.service.json.serialize.JsonSerializer
+import io.sirix.service.json.serialize.DiffReadWork
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.User
 import io.sirix.diff.JsonDiffSidecar
@@ -28,16 +29,20 @@ import io.sirix.service.json.shredder.JsonShredder
 import io.vertx.core.json.JsonObject
 import io.vertx.core.Context
 import io.vertx.core.Future
+import io.vertx.core.Promise
 import io.vertx.core.Vertx
 import io.vertx.core.http.HttpServerResponse
+import io.vertx.core.http.HttpServerRequest
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -56,6 +61,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.StringWriter
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -498,6 +504,71 @@ class DiffCacheIdentityHttpTest {
             }
             assertRequestHandlesReleased(databasePath)
         }
+    }
+
+    /**
+     * REST-310 / REST-209: an interrupted response must leave no update-operations file behind.
+     * After completion, a fatal failure in the auxiliary cache still reaches the request failure
+     * boundary so that the server's fatal-error policy sees it. Both paths release all handles.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun responseAndCacheFailuresReleaseTheRequest(afterCompletion: Boolean): Unit = runBlocking {
+        val databasePath = directory.resolve("database")
+        createTwoRevisions(databasePath)
+        val operations = databasePath.resolve("resources/resource/update-operations")
+        val enriched = operations.resolve("diffFromRev1toRev2-enriched.json")
+        val compact = operations.resolve("diffFromRev1toRev2.json")
+        val before = Files.readString(compact)
+        val ctx = mock(RoutingContext::class.java)
+        val vertx = mock(Vertx::class.java)
+        val context = mock(Context::class.java)
+        val response = mock(HttpServerResponse::class.java, Mockito.RETURNS_SELF)
+        val completion = Promise.promise<Void>()
+        Mockito.`when`(ctx.vertx()).thenReturn(vertx)
+        Mockito.`when`(vertx.orCreateContext).thenReturn(context)
+        Mockito.`when`(context.executeBlocking(Mockito.any<Callable<String?>>(), Mockito.eq(false))).thenAnswer { call ->
+            Future.succeededFuture(call.getArgument<Callable<String?>>(0).call())
+        }
+        Mockito.`when`(ctx.pathParam("database")).thenReturn("database")
+        Mockito.`when`(ctx.pathParam("resource")).thenReturn("resource")
+        Mockito.`when`(ctx.get<User>("user")).thenReturn(NoneAuth.createUser())
+        Mockito.`when`(ctx.queryParam("first-revision")).thenReturn(listOf("1"))
+        Mockito.`when`(ctx.queryParam("second-revision")).thenReturn(listOf("2"))
+        Mockito.`when`(ctx.queryParam("include-data")).thenReturn(listOf("true"))
+        Mockito.`when`(ctx.response()).thenReturn(response)
+        Mockito.`when`(ctx.currentRoute()).thenReturn(mock(Route::class.java))
+        Mockito.`when`(response.end()).thenReturn(completion.future())
+        val httpRequest = mock(HttpServerRequest::class.java)
+        Mockito.`when`(ctx.request()).thenReturn(httpRequest)
+        val observation = "cache-failure-$afterCompletion"
+        Mockito.`when`(httpRequest.getHeader("X-Test-Observation")).thenReturn(observation)
+        val failure = if (afterCompletion) InternalError("cache publication failed")
+            else IOException("response connection lost")
+        val observer = object : DiffReadWork.Observer {
+            override fun fileWritten() {
+                assertTrue(afterCompletion)
+                assertTrue(completion.future().succeeded())
+                throw failure
+            }
+        }
+        DiffReadObservers.register(observation, observer).use {
+            supervisorScope {
+                val request = async(start = CoroutineStart.UNDISPATCHED) {
+                    DiffHandler(directory, mock(AuthorizationProvider::class.java)).handle(ctx)
+                }
+                Mockito.verify(response).end()
+                assertFalse(request.isCompleted)
+                assertFalse(Files.exists(enriched))
+                if (afterCompletion) completion.complete() else completion.fail(failure)
+                val received = runCatching { request.await() }.exceptionOrNull()
+                assertEquals(failure.javaClass, received?.javaClass)
+                assertEquals(failure.message, received?.message)
+            }
+        }
+        assertEquals(afterCompletion, Files.exists(enriched))
+        assertEquals(before, Files.readString(compact))
+        assertTrue(DatabasesInternals.getOpenDatabases()[databasePath.toRealPath()].isNullOrEmpty())
     }
 
     @Test

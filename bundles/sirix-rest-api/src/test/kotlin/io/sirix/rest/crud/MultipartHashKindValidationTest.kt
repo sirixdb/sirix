@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonObject
 import io.vertx.kotlin.coroutines.coAwait
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Isolated
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.file.Files
@@ -45,7 +47,7 @@ class MultipartHashKindValidationTest {
                 assertEquals(400, put.statusCode())
                 withContext(Dispatchers.IO) {
                     Socket("127.0.0.1", port).use { socket ->
-                        beginUpload(socket, xml, kind)
+                        beginUpload(socket, xml, if (kind.isEmpty()) "" else "?hashType=$kind")
                         val response = try {
                             readResponse(socket)
                         } catch (_: SocketTimeoutException) {
@@ -66,6 +68,29 @@ class MultipartHashKindValidationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["useDeweyIDs", "descendantCounts"])
+    @Verifies("REST-230")
+    fun aValueNoSwitchHasRejectsAnUnfinishedUploadWithoutStaging(switch: String) = runBlocking {
+        val uploads = Path.of("file-uploads")
+        Files.createDirectories(uploads)
+        uploads.fileSystem.newWatchService().use { watcher ->
+            uploads.register(watcher, ENTRY_CREATE)
+            DescendantCountRestSupport.withHttp(directory) { _, port ->
+                withContext(Dispatchers.IO) {
+                    Socket("127.0.0.1", port).use { socket ->
+                        beginUpload(socket, false, "?$switch=yes")
+                        val (status, body) = readResponse(socket)
+                        assertEquals(400, status, body)
+                        assertTrue(switch in JsonObject(body).getString("message"), body)
+                        assertNull(watcher.poll(1, TimeUnit.SECONDS), "no upload file may be created, even temporarily")
+                        assertFalse(Files.exists(DescendantCountRestSupport.database(directory, "uploads")))
+                    }
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource("true, ''", "false, ''", "true, NONE", "false, NONE", "true, ROLLING", "false, ROLLING")
     fun supportedHashKindStillStagesAndImportsTheUpload(xml: Boolean, kind: String) = runBlocking {
         val uploads = Path.of("file-uploads")
@@ -75,7 +100,7 @@ class MultipartHashKindValidationTest {
             DescendantCountRestSupport.withHttp(directory) { _, port ->
                 withContext(Dispatchers.IO) {
                     Socket("127.0.0.1", port).use { socket ->
-                        beginUpload(socket, xml, kind)
+                        beginUpload(socket, xml, if (kind.isEmpty()) "" else "?hashType=$kind")
                         val staged = watcher.poll(10, TimeUnit.SECONDS)
                         assertNotNull(staged, "positive control: an accepted unfinished upload must stage a file")
                         val events = staged!!.pollEvents()
@@ -93,11 +118,10 @@ class MultipartHashKindValidationTest {
             DescendantCountRestSupport.configuration(directory, xml, "uploads", "doc").hashType.name)
     }
 
-    private fun beginUpload(socket: Socket, xml: Boolean, kind: String) {
+    private fun beginUpload(socket: Socket, xml: Boolean, query: String) {
         socket.soTimeout = 10000
         val prefix = "--$BOUNDARY\r\nContent-Disposition: form-data; name=\"file\"; filename=\"doc\"\r\n" +
             "Content-Type: ${DescendantCountRestSupport.contentType(xml)}\r\n\r\n${content(xml)}"
-        val query = if (kind.isEmpty()) "" else "?hashType=$kind"
         val headers = "POST /uploads$query HTTP/1.1\r\nHost: localhost\r\n" +
             "Content-Type: multipart/form-data; boundary=$BOUNDARY\r\n" +
             "Content-Length: ${prefix.toByteArray(Charsets.UTF_8).size + ENDING.toByteArray(Charsets.UTF_8).size}\r\n" +

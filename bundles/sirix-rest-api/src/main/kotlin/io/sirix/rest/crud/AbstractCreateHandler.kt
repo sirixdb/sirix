@@ -76,20 +76,14 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         /**
-         * The `descendantCounts` creation parameter (REST-214, CONF-110): true when omitted, otherwise
-         * exactly `true` or `false`. Every other value is a client error naming the parameter, and so
+         * The `descendantCounts` creation parameter (REST-214, CONF-110): a switch (REST-230) that is
+         * true when omitted. A value it does not have is a client error naming the parameter, and so
          * is `false` together with `hashType=ROLLING`, because node hashes require descendant counts;
          * neither is replaced by the default. The hash kind is validated first (REST-216).
          */
         internal fun requestedDescendantCounts(ctx: RoutingContext): Boolean {
             val hashKind = requestedHashKind(ctx)
-            val descendantCounts = when (val value = ctx.queryParam("descendantCounts").getOrNull(0)) {
-                null, "true" -> true
-                "false" -> false
-                else -> throw IllegalArgumentException(
-                    "Unsupported descendantCounts '$value': the supported values are true and false"
-                )
-            }
+            val descendantCounts = requestedSwitch(ctx, "descendantCounts") ?: true
             if (hashKind == HashType.ROLLING && !descendantCounts) {
                 throw IllegalArgumentException(
                     "descendantCounts=false cannot be combined with hashType=ROLLING: node hashes require descendant counts"
@@ -284,6 +278,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             // touched; insertResource reads the validated values again. The hash kind is validated
             // inside requestedDescendantCounts, which the two settings constrain each other through.
             requestedDescendantCounts(ctx)
+            // REST-230: so is a value none of the route's switches has.
+            requireSwitches(ctx, "useDeweyIDs", "useConventionalValidTime", "autoCreateValidTimeIndex", "prettyPrint")
             requireSupportedNameIndexes(ctx)
             // REST-223: an instant that no commit can record is refused here for the same reason.
             requestedCommitTimestamp(ctx)
@@ -349,7 +345,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
 
         val hashKind = requestedHashKind(ctx)
         val descendantCounts = requestedDescendantCounts(ctx)
-        val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+        val useDeweyIDs = requestedSwitch(ctx, "useDeweyIDs") ?: false
         val dropWhitespaceOnlyText = dropsWhitespaceOnlyText(ctx)
 
         val dbFile = location.resolve(databaseName)

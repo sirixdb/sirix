@@ -8,6 +8,7 @@ import io.sirix.service.InsertPosition
 import io.sirix.settings.Fixed
 import io.vertx.core.Vertx
 import io.vertx.core.json.JsonArray
+import io.vertx.core.json.DecodeException
 import io.vertx.core.json.JsonObject
 import io.vertx.core.parsetools.JsonEventType
 import io.vertx.core.parsetools.JsonParser
@@ -169,6 +170,11 @@ class KotlinJsonStreamingShredder(
             } catch (e: Throwable) {
                 // Ensure bulk insert is disabled even on error
                 try { internalTrx.setBulkInsertion(false) } catch (_: Exception) {}
+                // Nobody receives any more. The parser pauses the request at a full channel, and a client that
+                // sends its whole body before it reads would never see the answer; a closed one takes the rest.
+                // A parser that is paused already would stop the request again at the next buffer.
+                channel.close(e)
+                resumeProducer()
                 throw e
             }
         }.onSuccess {
@@ -487,6 +493,7 @@ class KotlinJsonStreamingShredder(
                         }
                         
                         if (name == null || firstParentKind() != JsonEventType.START_OBJECT) {
+                            requireOneDocument(insertedRootNodeKey, level - 1)
                             val key = addObject()
                             if (insertedRootNodeKey == -1L) {
                                 insertedRootNodeKey = key
@@ -515,6 +522,7 @@ class KotlinJsonStreamingShredder(
                         }
                         
                         if (name == null || firstParentKind() != JsonEventType.START_OBJECT) {
+                            requireOneDocument(insertedRootNodeKey, level - 1)
                             val key = insertArray()
                             if (insertedRootNodeKey == -1L) {
                                 insertedRootNodeKey = key
@@ -548,6 +556,7 @@ class KotlinJsonStreamingShredder(
                             pendingKeyValue = KeyValue(name, value ?: NullValue())
                         } else {
                             // Array element or root value
+                            requireOneDocument(insertedRootNodeKey, level)
                             val key = when (value) {
                                 is Number -> insertNumberValue(value, false)
                                 is String -> insertStringValue(value, false)
@@ -612,6 +621,16 @@ class KotlinJsonStreamingShredder(
         } catch (e: ClosedReceiveChannelException) {
             // Channel closed - either normally or due to error
             // The actual error is captured in consumerError/producerError and thrown in call()
+        }
+    }
+
+    /**
+     * REST-231: the parser reads a sequence of values, but a resource holds one document. A value at
+     * [depth] 0 behind the one already inserted as [root] would become a second child of the document node.
+     */
+    private fun requireOneDocument(root: Long, depth: Int) {
+        if (depth == 0 && root != -1L) {
+            throw DecodeException("unexpected content after the end of the JSON document")
         }
     }
 

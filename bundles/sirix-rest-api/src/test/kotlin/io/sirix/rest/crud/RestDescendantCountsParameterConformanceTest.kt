@@ -74,6 +74,9 @@ class RestDescendantCountsParameterConformanceTest {
                 "" to true,
                 "descendantCounts=true" to true,
                 "descendantCounts=false" to false,
+                "descendantCounts=" to true,
+                "descendantCounts" to true,
+                "hashType=ROLLING&descendantCounts=" to true,
                 "hashType=ROLLING" to true,
                 "hashType=ROLLING&descendantCounts=true" to true,
                 "hashType=NONE&descendantCounts=false" to false
@@ -89,8 +92,7 @@ class RestDescendantCountsParameterConformanceTest {
             val cases = listOf(
                 "hashType=ROLLING&descendantCounts=false" to arrayOf("descendantCounts", "hashType"),
                 "descendantCounts=yes" to arrayOf("descendantCounts"),
-                "descendantCounts=False" to arrayOf("descendantCounts"),
-                "descendantCounts=" to arrayOf("descendantCounts")
+                "descendantCounts=False" to arrayOf("descendantCounts")
             )
             return Route.entries.flatMap { route ->
                 listOf(false, true).flatMap { xml -> cases.map { (query, names) -> Arguments.of(route, xml, query, names) } }

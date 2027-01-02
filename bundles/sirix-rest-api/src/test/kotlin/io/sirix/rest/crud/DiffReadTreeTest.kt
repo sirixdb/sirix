@@ -82,15 +82,15 @@ internal class DiffReadTreeTest : DiffReadFixture() {
                 drill(old[0], "old", old[5], "new"), drill(old[0], "new", old[5], "old"),
                 drill(old[1], "new", added[1], "new"),
                 // Each bound needs its own side: no key-only bound and no inferred or invalid side.
-                "&startNodeKey=${old[0]}&lastChildKey=${old[5]}",
-                "&startNodeKey=${old[0]}&startNodeSide=new&lastChildKey=${old[5]}",
-                "&startNodeKey=${old[0]}&lastChildKey=${old[5]}&lastChildSide=new",
-                "&startNodeSide=new&lastChildKey=${old[5]}&lastChildSide=new",
-                "&startNodeKey=${old[0]}&startNodeSide=new&lastChildSide=new",
-                "&startNodeKey=${old[0]}&startNodeSide=both&lastChildKey=${old[5]}&lastChildSide=new",
-                "&startNodeKey=${old[0]}&startNodeSide=new&lastChildKey=${old[5]}&lastChildSide=")
+                "&firstChildKey=${old[0]}&lastChildKey=${old[5]}",
+                "&firstChildKey=${old[0]}&firstChildSide=new&lastChildKey=${old[5]}",
+                "&firstChildKey=${old[0]}&lastChildKey=${old[5]}&lastChildSide=new",
+                "&firstChildSide=new&lastChildKey=${old[5]}&lastChildSide=new",
+                "&firstChildKey=${old[0]}&firstChildSide=new&lastChildSide=new",
+                "&firstChildKey=${old[0]}&firstChildSide=both&lastChildKey=${old[5]}&lastChildSide=new",
+                "&firstChildKey=${old[0]}&firstChildSide=new&lastChildKey=${old[5]}&lastChildSide=")
             for (query in invalid)
-                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1$query").statusCode(), query)
+                assertEquals(400, get("/db/res/diff?format=tree&first-revision=1&second-revision=2$query").statusCode(), query)
             assertEquals(root, read("&nodeId=0"))
             for ((key, side) in listOf(old[1] to "old", added[0] to "new")) {
                 val scoped = read("&nodeId=$key&rootSide=$side")
@@ -98,7 +98,7 @@ internal class DiffReadTreeTest : DiffReadFixture() {
                 scoped.diff.assertFields("totalChangeCounts" to counts(r = 1), "totalChanges" to 1)
             }
             for ((key, side) in listOf(old[1] to "new", added[0] to "old"))
-                assertEquals(404, get("/db/res?withMetaData=all&diffAgainst=1&nodeId=$key&rootSide=$side").statusCode())
+                assertEquals(404, get("/db/res/diff?format=tree&first-revision=1&second-revision=2&nodeId=$key&rootSide=$side").statusCode())
         }
     }
 
@@ -149,7 +149,7 @@ internal class DiffReadTreeTest : DiffReadFixture() {
         }
         Files.delete(steps.resolve("diffFromRev1toRev2.json"))
         http {
-            assertEquals("computed", get("/db/res?withMetaData=all&diffAgainst=1").getHeader("Sirix-Diff-Source"))
+            assertEquals("computed", get("/db/res/diff?format=tree&first-revision=1&second-revision=2").getHeader("Sirix-Diff-Source"))
             val root = read()
             assertEquals(listOf(a, b, a), root.children.map { it.key })
             assertEquals(listOf("deleted", "unchanged", "inserted"), root.children.map { it.meta.getString("change") })
@@ -168,8 +168,8 @@ internal class DiffReadTreeTest : DiffReadFixture() {
                     "totalChangeCounts" to if (side == "old") counts(d = 1) else counts(i = 1))
             }
             // The inserted record follows the ghost, and a key alone names neither of them.
-            for (query in listOf(drill(a, "new", a, "old"), "&startNodeKey=$a&lastChildKey=$a"))
-                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1$query").statusCode(), query)
+            for (query in listOf(drill(a, "new", a, "old"), "&firstChildKey=$a&lastChildKey=$a"))
+                assertEquals(400, get("/db/res/diff?format=tree&first-revision=1&second-revision=2$query").statusCode(), query)
         }
     }
 
@@ -199,8 +199,8 @@ internal class DiffReadTreeTest : DiffReadFixture() {
                 range.diff.assertFields("totalChanges" to 0,
                     "childRange" to childRange(first, side, last, side))
                 val other = if (side == "old") "new" else "old"
-                for (query in listOf(drill(first, other, last, other), "&startNodeKey=$first&lastChildKey=$last"))
-                    assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=$old&revision=${old + 1}$scope$query")
+                for (query in listOf(drill(first, other, last, other), "&firstChildKey=$first&lastChildKey=$last"))
+                    assertEquals(400, get("/db/res/diff?format=tree&first-revision=$old&second-revision=${old + 1}$scope$query")
                         .statusCode(), query)
             }
         }

@@ -156,9 +156,16 @@ internal class RestOpenApiConformance {
     fun theDocumentedLogoutRequestRevokesBothTokens() = runBlocking {
         serve(JsonObject()) {
             token = null
-            val response = send("POST", "/logout", logoutBody())
-            assertEquals(200, response.statusCode(), response.bodyAsString())
-            assertEquals(2, provider.revoked.size, "the access token and the refresh token: ${provider.revoked}")
+            val issued = """{"access_token":"a","refresh_token":"b"}"""
+            for ((body, count) in listOf(logoutBody() to 1, issued to 2)) {
+                provider.revoked.clear()
+                val response = send("POST", "/logout", body)
+                assertEquals(200, response.statusCode(), "$body: ${response.bodyAsString()}")
+                assertEquals(count, provider.revoked.size, "$body: ${provider.revoked}")
+            }
+            provider.revoked.clear()
+            assertEquals(200, send("POST", "/logout", """{"access_token":"only"}""").statusCode())
+            assertEquals(setOf("only"), provider.revoked)
         }
     }
 
@@ -287,7 +294,7 @@ internal class RestOpenApiConformance {
                 400 to scenario { send("POST", "/", query("(")) },
                 410 to scenario { staleSnapshot { text, snapshot -> send("POST", "/", windowBody(text, snapshot)) } },
                 428 to scenario { requirePreconditions(); send("POST", "/", query(APPEND)) },
-                500 to scenario { send("POST", "/", TRUNCATED) },
+                500 to scenario { removeStorageRoot(); send("POST", "/", query("")) },
             ),
             "deleteAllDatabases" to mapOf(
                 204 to scenario { send("DELETE", "/") },
@@ -303,7 +310,7 @@ internal class RestOpenApiConformance {
             "logout" to mapOf(
                 200 to scenario { send("POST", "/logout", logoutBody()) },
                 400 to scenario { send("POST", "/logout", TRUNCATED) },
-                500 to scenario { send("POST", "/logout", """{"principal":{}}""") },
+                500 to scenario { send("POST", "/logout", """{"access_token":"${OfflineIdentityProvider.IRREVOCABLE}"}""") },
             ),
             "authorize" to mapOf(
                 302 to Scenario(JsonObject().put("oAuthFlowType", "AUTH_CODE")) { send("GET", "/user/authorize") },
@@ -323,15 +330,15 @@ internal class RestOpenApiConformance {
             "createDatabase" to mapOf(
                 201 to scenario { send("PUT", "/new", "") },
                 400 to scenario { send("PUT", "/new", "", JSON, ANY_TOKEN) },
-                404 to scenario { send("PUT", "/new", "", "text/csv") },
+                415 to scenario { send("PUT", "/new", "", "text/csv") },
                 500 to scenario { blockStorageRoot(); send("PUT", "/new", "") },
             ),
             "createMultipleResources" to mapOf(
                 201 to scenario { upload("/new", "first", "second") },
                 400 to scenario { upload("/new") },
-                404 to scenario { send("POST", "/new", "[1]") },
+                415 to scenario { send("POST", "/new", "[1]") },
                 428 to scenario { requirePreconditions(); upload("/db", "res") },
-                500 to scenario { upload("/new", "first", document = TRUNCATED) },
+                500 to scenario { blockStorageRoot(); upload("/new", "first") },
             ),
             "deleteDatabase" to mapOf(
                 204 to scenario { send("DELETE", "/db") },
@@ -343,6 +350,7 @@ internal class RestOpenApiConformance {
             "headResource" to mapOf(
                 200 to scenario { head("") },
                 400 to scenario { head("?nodeId=abc") },
+                406 to scenario { send("HEAD", RESOURCE, null, JSON, "Accept" to "application/xml") },
                 404 to scenario { head("?nodeId=99999") },
                 410 to scenario { pruneFirstRevision(); head("?revision=1") },
                 500 to scenario { damageDatabase(); head("") },
@@ -350,6 +358,7 @@ internal class RestOpenApiConformance {
             "getResource" to mapOf(
                 200 to scenario { send("GET", RESOURCE) },
                 400 to scenario { send("GET", "$RESOURCE?nodeId=abc") },
+                406 to scenario { send("GET", RESOURCE, null, JSON, "Accept" to "application/xml") },
                 404 to scenario { send("GET", "$RESOURCE?nodeId=99999") },
                 409 to scenario { val change = otherResource(); send("GET", RESOURCE + parameter(change), null, JSON, "If-Match" to entityTag()) },
                 410 to scenario { staleSnapshot { text, snapshot -> send("GET", RESOURCE + window(text, snapshot)) } },
@@ -361,20 +370,22 @@ internal class RestOpenApiConformance {
                 200 to scenario { send("PUT", RESOURCE, "[1]") },
                 201 to scenario { send("PUT", "/db/new", "[1]") },
                 400 to scenario { send("PUT", "/db/new?hashType=unknown", "[1]") },
-                404 to scenario { send("PUT", "/db/new", "[1]", "text/csv") },
+                415 to scenario { send("PUT", "/db/new", "[1]", "text/csv") },
                 412 to scenario { send("PUT", RESOURCE, "[1]", JSON, "If-None-Match" to "*") },
                 428 to scenario { requirePreconditions(); send("PUT", RESOURCE, "[1]") },
-                500 to scenario { send("PUT", "/db/new", TRUNCATED) },
+                500 to scenario { damageDatabase(); send("PUT", "/db/new", "[1]") },
             ),
             "updateOrQueryResource" to mapOf(
                 200 to scenario { send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", """{"b":1}""") },
-                400 to scenario { send("POST", RESOURCE, """{"b":1}""") },
+                400 to scenario { send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", TRUNCATED) },
+                406 to scenario { send("POST", RESOURCE, query("1"), "text/plain", "Accept" to "application/xml") },
                 404 to scenario { send("POST", "$RESOURCE?nodeId=99999&insert=asFirstChild", """{"b":1}""") },
                 409 to scenario { val change = otherResource(); send("POST", RESOURCE, query(change), "text/plain", "If-Match" to entityTag()) },
                 410 to scenario { staleSnapshot { text, snapshot -> send("POST", RESOURCE, windowBody(text, snapshot), "text/plain") } },
                 412 to scenario { val stale = staleToken(); send("POST", RESOURCE, query(APPEND), "text/plain", stale) },
                 428 to scenario { requirePreconditions(); send("POST", RESOURCE, query(APPEND), "text/plain") },
-                500 to scenario { send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", TRUNCATED) },
+                415 to scenario { send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", "<a/>", "application/xml") },
+                500 to scenario { damageDatabase(); send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", "[]") },
             ),
             "deleteResource" to mapOf(
                 204 to scenario { send("DELETE", RESOURCE) },
@@ -387,6 +398,7 @@ internal class RestOpenApiConformance {
             "revertResource" to mapOf(
                 201 to scenario { send("POST", "$RESOURCE/revert", """{"targetRevision":1}""") },
                 400 to scenario { send("POST", "$RESOURCE/revert", TRUNCATED) },
+                415 to scenario { send("POST", "$RESOURCE/revert", """{"targetRevision":1}""", "text/plain") },
                 404 to scenario { send("POST", "/db/absent/revert", """{"targetRevision":1}""") },
                 409 to scenario { send("POST", "$RESOURCE/revert", """{"targetRevision":1,"expectedHead":1}""") },
                 410 to scenario { pruneFirstRevision(); send("POST", "$RESOURCE/revert", """{"targetRevision":1}""") },
@@ -397,19 +409,23 @@ internal class RestOpenApiConformance {
             "getHistory" to mapOf(
                 200 to scenario { send("GET", "$RESOURCE/history") },
                 400 to scenario { send("GET", "$RESOURCE/history?revisions=abc") },
-                404 to scenario { send("GET", "$RESOURCE/history", null, JSON, "Accept" to "text/csv") },
+                406 to scenario { send("GET", "$RESOURCE/history", null, JSON, "Accept" to "application/xml") },
                 410 to scenario { pruneFirstRevision(); send("GET", "$RESOURCE/history") },
-                500 to scenario { send("GET", "/db/absent/history") },
+                404 to scenario { send("GET", "/db/absent/history") },
+                500 to scenario { damageDatabase(); send("GET", "$RESOURCE/history") },
             ),
             "getDiff" to mapOf(
                 200 to scenario { send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2") },
                 400 to scenario { send("GET", "$RESOURCE/diff?first-revision=2&second-revision=1") },
-                404 to scenario { send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2", null, JSON, "Accept" to "text/csv") },
+                406 to scenario { send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2", null, JSON, "Accept" to "application/xml") },
                 410 to scenario { pruneFirstRevision(); send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2") },
-                500 to scenario { send("GET", "/db/absent/diff?first-revision=1&second-revision=2") },
+                404 to scenario { send("GET", "/db/absent/diff?first-revision=1&second-revision=2") },
+                500 to scenario { damageDatabase(); send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2") },
             ),
             "getPathSummary" to mapOf(
+                404 to scenario { send("GET", "/db/absent/pathSummary") },
                 410 to scenario { pruneFirstRevision(); send("GET", "$RESOURCE/pathSummary?revision=1") },
+                406 to scenario { send("GET", "$RESOURCE/pathSummary", null, JSON, "Accept" to "application/xml") },
                 500 to scenario { damageDatabase(); send("GET", "$RESOURCE/pathSummary") },
             ),
         )

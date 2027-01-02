@@ -221,8 +221,12 @@ final class CoreDiffRead {
 
   /** The response body and the work of one call. */
   record Response(String body, Observed work) {
+    /** The scope root's record, with the other members of the answer under {@code diff}. */
     JsonObject json() {
-      return JsonParser.parseString(body).getAsJsonObject();
+      final JsonObject answer = JsonParser.parseString(body).getAsJsonObject();
+      final JsonObject root = answer.remove("root").getAsJsonObject();
+      root.add("diff", answer);
+      return root;
     }
   }
 

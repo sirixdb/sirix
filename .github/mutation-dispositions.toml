@@ -2169,6 +2169,19 @@ same encoding and refusal operations, with identical persisted bytes, work and a
 protected helper is internal to the two node transaction implementations."""
 
 [[mutant]]
+class = "io.sirix.rest.crud.json.JsonCreate$insertJsonSubtreeAsFirstChild$2$2"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [146]
+description = "replaced return value with null for io/sirix/rest/crud/json/JsonCreate$insertJsonSubtreeAsFirstChild$2$2::invokeSuspend"
+kind = "equivalent"
+checked_at = "26105c4f6975054578831a51200f5aaffa41771c"
+justification = """REST-231. The value is the revision number the shredder completes with. The block is the
+body of a withContext statement whose value insertJsonSubtreeAsFirstChild discards. The return that hands on COROUTINE_SUSPENDED is another instruction, so
+suspension and resumption, the failures and the work are the same."""
+
+[[mutant]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
 method = "anyFieldHoldsNonArrayValues"
 descriptor = "([Ljava/lang/String;Ljava/util/Set;Lio/brackit/query/compiler/optimizer/PredicateNode;)Z"

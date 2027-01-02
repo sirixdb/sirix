@@ -8,7 +8,6 @@ import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
 import io.vertx.core.http.HttpHeaders
-import io.vertx.core.json.DecodeException
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
@@ -28,14 +27,7 @@ class RevertHandler(private val location: Path, private val authz: Authorization
         PathValidation.validatePathParam(resourceName, "resource")
         Auth.checkIfAuthorized(ctx.get<User>("user")!!, databaseName, AuthRole.MODIFY, authz)
         require(ctx.queryParams().isEmpty) { "Revert accepts a JSON body and always restores the whole resource" }
-        val body = try {
-            ctx.body().asJsonObject() ?: throw IllegalArgumentException("A JSON object body is required")
-        } catch (e: DecodeException) {
-            throw IllegalArgumentException("A JSON object body is required", e)
-        } catch (e: ClassCastException) {
-            // Vert.x decodes valid non-object JSON before casting it to JsonObject.
-            throw IllegalArgumentException("A JSON object body is required", e)
-        }
+        val body = requireNotNull(requestJsonObject(ctx)) { "A JSON object body is required" }
         require(body.fieldNames().all { it == "targetRevision" || it == "expectedHead" || it == "message" }) {
             "Supported fields are targetRevision, expectedHead and message"
         }

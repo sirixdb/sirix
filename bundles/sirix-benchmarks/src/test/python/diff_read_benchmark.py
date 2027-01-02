@@ -70,9 +70,9 @@ def measurement(case, record_timing):
             time.sleep(0.1)
         if process.poll() is not None:
             raise RuntimeError("fresh server exited before measurement")
-        query = urlencode(dict(withMetaData="all", changeBudget=5000, runMin=8,
-                               revision=case["new"], diffAgainst=case["old"]))
-        uri = case["origin"] + case["resource"] + "?" + query
+        query = urlencode({"format": "tree", "changeBudget": 5000, "runMin": 8,
+                           "first-revision": case["old"], "second-revision": case["new"]})
+        uri = case["origin"] + case["resource"] + "/diff?" + query
         elapsed_ms = None
         start = time.perf_counter_ns()
         try:
@@ -84,7 +84,7 @@ def measurement(case, record_timing):
             record_timing(elapsed_ms if elapsed_ms is not None else (time.perf_counter_ns() - start) / 1e6)
         if source != case["source"]:
             raise ValueError(f"{uri} returned {source}, expected {case['source']}")
-        diff = json.loads(payload)["diff"]
+        diff = json.loads(payload)
         if (diff["old-revision"], diff["new-revision"]) != (case["old"], case["new"]):
             raise ValueError("wrong revision pair")
         if "counts" in case and diff["totalChangeCounts"] != case["counts"]:

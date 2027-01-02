@@ -1,5 +1,7 @@
 package io.sirix.rest.crud
 
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.access.ResourceAccessScope
 import io.sirix.api.Database
@@ -38,10 +40,11 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
 
-        val jsonBody = ctx.body().asJsonObject()
+        val jsonBody = requestJsonObject(ctx)
         val query: String? = ctx.queryParam("query").getOrElse(0) {
             jsonBody?.getString("query")
         }
+        requireQuerySwitches(ctx, jsonBody, "prettyPrint")
         // Database open + resource-session open + revision(-timestamp) resolution are blocking
         // I/O (file reads, uber-page load, per-revision lookups). Run the whole request on a
         // worker pool — previously this ran on the Vert.x event loop (only the query evaluation
@@ -74,7 +77,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         val databasePath = location.resolve(databaseName)
         snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
 
-        val database = openDatabaseOrNotFound(databasePath) { openDatabase(databasePath) }
+        val database = openDatabaseOrRefuse(databasePath, format, HttpResponseStatus.NOT_ACCEPTABLE) { openDatabase(databasePath) }
 
         database.use {
             snapshot?.requireRecordedResourcesExist(database)
@@ -291,6 +294,9 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             getSerializedBody(manager, revisions, nodeId, ctx)
         }, false).coAwait()!!
     }
+
+    /** The format this handler reads. */
+    protected abstract val format: DatabaseType
 
     abstract fun openDatabase(dbFile: Path): Database<T>
 

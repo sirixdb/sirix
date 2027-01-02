@@ -15,7 +15,7 @@ conformance or frozen release artifact is claimed by this documentation change.
 | [VER](VER-versioning-bitemporal.md) | revisions, timestamps, retention representation, versioning equivalence | P0 core draft |
 | [CONF](CONF-configuration.md) | persisted database/resource settings and format-affecting defaults | P0 persisted-settings draft |
 | [JAPI](JAPI-java-api.md) / [manifest](JAPI-stable-api-manifest.md) | Java ownership/errors/hooks/identity and explicit compatibility inventory | P0 draft; three-tier boundary decided |
-| [REST](REST-api.md) | OpenAPI baseline, revisions, preconditions, authorization, errors; the diff-annotated resource read: change entries, aggregated tree, counts and sizes, budget and scope, change sources, work budgets, concurrency; revision-pinned query result paging: result window, snapshot token, pinned revisions; typed path summaries: selection, segments, refusals, read work | P0 draft |
+| [REST](REST-api.md) | OpenAPI baseline, revisions, preconditions, authorization, errors; the diff tree: change entries, aggregated tree, counts and sizes, budget and scope, change sources, work budgets, concurrency; revision-pinned query result paging: result window, snapshot token, pinned revisions; typed path summaries: selection, segments, refusals, read work | P0 draft |
 | [MEM](MEM-memory-pool.md) | one evictable memory pool: frames return budget across size classes, one cache frame budget with proportional eviction, compact-image pool reservation | P0 draft (decisions of 2026-11-26 folded in); steps 1, 2 and 3 implemented (`partial`) |
 | [QRY](QRY-query-execution.md) | column-served predicated count/sum with nested array membership: claimed shapes, interpreter equality, scope and seam proofs, threads, revisions, work/allocation budgets; readers of stored descendant counts; one resolver for every revision a query does not name; what a failed query releases in a session that outlives it; who owns every reader a query opens; the update script of `xn:diff` and the session a diff borrows; XML temporal functions | P0 draft (maintainer decisions of 2026-11-28 folded in) |
 | [VTP](VTP-valid-time-split.md) | change or delete a JSON or XML record for a part of its valid time: split table, identity of the pieces, response mapping, exact copies, one revision, errors | Approved 2026-12-23, interface stable from 1.0; interval planner, range type, strict bounds and error codes implemented (`partial`), no surface performs a split yet |
@@ -40,10 +40,10 @@ Full MODEL/IDX/DIFF/LIM/SEC chapters, query execution beyond the [QRY scope](QRY
 and broader valid-time semantics remain P1;
 MCP, OPS beyond distribution, and formal models remain later work. Required cross-cutting decisions already
 have stable owners here: HOT rules FMT-301–304, defaults CONF-106, budgets CONV-301,
-JSON replacement JAPI-301–302, exact XML copies JAPI-303, one XML root element JAPI-304, the content of XML documents JAPI-318, JAPI-319 and REST-227, stored DeweyIDs JAPI-305, refused moves JAPI-312, indexes after moves JAPI-313, XML replacements JAPI-314, the place of an XML import JAPI-315, joined XML texts in indexes JAPI-316, the cursor after an XML removal JAPI-317, applicable JSON diffs JAPI-306 and
+JSON replacement JAPI-301–302, exact XML copies JAPI-303, one XML root element JAPI-304, the content of XML documents JAPI-318, JAPI-319 and REST-227, stored DeweyIDs JAPI-305, refused moves JAPI-312, indexes after moves JAPI-313, XML replacements JAPI-314, the place of an XML import JAPI-315, joined XML texts in indexes JAPI-316, the cursor after an XML removal JAPI-317, the start node of a serializer JAPI-320, applicable JSON diffs JAPI-306 and
 equal JSON numbers JAPI-307, derived backup TXN-613, conditional writes TXN-311 with
 REST-204/205 and JAPI-111, descendant counts FMT-501, CONF-110 and TXN-901–908 with
 JAPI-112, REST-214/215 and QRY-701/702, hash-kind removal CONF-111 with JAPI-113 and REST-216,
-the diff-annotated read REST-301–311, and revision-pinned query result paging REST-401–404 with
-QRY-801, a query's rights at the engine's write boundary REST-226, the diff functions QRY-901/902, and XML valid time VER-402/403 with CONF-112, QRY-910 and
+the diff tree REST-301–312, and revision-pinned query result paging REST-401–404 with
+QRY-801, a query's rights at the engine's write boundary REST-226, refused bodies and formats REST-231, query plans REST-228, logout REST-229, switches REST-230, the diff functions QRY-901/902, and XML valid time VER-402/403 with CONF-112, QRY-910 and
 REST-225.

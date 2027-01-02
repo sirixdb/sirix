@@ -28,8 +28,7 @@ import java.util.stream.Collectors
 class GetHandler(
     private val location: Path,
     private val keycloak: OAuth2Auth,
-    private val authz: AuthorizationProvider,
-    private val diffAccumulationMaxOperations: Long = 0
+    private val authz: AuthorizationProvider
 ) {
     suspend fun handle(ctx: RoutingContext) {
         val context = ctx.vertx().orCreateContext
@@ -46,21 +45,19 @@ class GetHandler(
         if (databaseName != null && resourceName != null) {
             val observer = DiffReadObservers.lookup(ctx)
             try {
-                if (ctx.queryParam("diffAgainst").isNotEmpty()) {
-                    DiffReadHandler(location, diffAccumulationMaxOperations).handle(ctx, databaseName, resourceName, observer)
-                } else {
-                    DiffReadHandler.rejectWithoutDiff(ctx)
-                    dispatchByAcceptHeader(ctx)
-                }
+                dispatchByAcceptHeader(ctx)
                 return
             } finally {
                 observer?.requestFinished()
             }
         }
 
-        val jsonBody = ctx.body().asJsonObject()
+        val jsonBody = requestJsonObject(ctx)
         val query: String? = ctx.queryParam("query").getOrElse(0) {
             jsonBody?.getString("query")
+        }
+        if (databaseName == null) {
+            requireQuerySwitches(ctx, jsonBody, "withResources", "prettyPrint")
         }
 
         val acceptHeader = ctx.request().getHeader(HttpHeaders.ACCEPT) ?: "application/json"
@@ -138,6 +135,7 @@ class GetHandler(
 
     private suspend fun listDatabases(ctx: RoutingContext, context: Context) {
         val user = ctx.get<User>("user")
+        val withResources = requestedSwitch(ctx, "withResources") ?: false
         val hasGlobalView = RoleBasedAuthorization.create(AuthRole.VIEW.keycloakRole()).match(user)
 
         // ordered = false: read-only listing — don't serialize it behind every other blocking
@@ -172,8 +170,7 @@ class GetHandler(
                         }\""
                     )
 
-                    val withResources = ctx.queryParam("withResources")
-                    if (withResources.isNotEmpty() && withResources[0]!!.toBoolean()) {
+                    if (withResources) {
                         buffer.append(",")
                         emitResourcesOfDatabase(buffer, databaseName, databaseType)
                     }

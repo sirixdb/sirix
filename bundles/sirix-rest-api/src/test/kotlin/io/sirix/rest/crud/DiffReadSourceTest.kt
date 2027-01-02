@@ -21,8 +21,8 @@ import kotlin.random.Random
 /** REST-302/308. Compare HTTP bytes for exactly the same URI after changing only source availability. */
 @PlannedDiffRead
 internal class DiffReadSourceTest : DiffReadFixture() {
-    private val consecutive = "/db/res?withMetaData=all&revision=2&diffAgainst=1"
-    private val span = "/db/res?withMetaData=all&revision=3&diffAgainst=1"
+    private val consecutive = "/db/res/diff?format=tree&first-revision=1&second-revision=2"
+    private val span = "/db/res/diff?format=tree&first-revision=1&second-revision=3"
     private val file get() = steps.resolve("diffFromRev1toRev2.json")
 
     private suspend fun Requests.bytes(path: String, source: String): ByteArray {
@@ -85,10 +85,10 @@ internal class DiffReadSourceTest : DiffReadFixture() {
         for (bad in listOf(null, valid.copyOf(valid.size / 2), changed, foreign)) {
             if (bad == null) Files.delete(file) else Files.write(file, bad)
             http(JsonObject().put("diffAccumulationMaxOperations", 99)) {
-                val root = JsonObject(String(bytes(consecutive, "computed")))
+                val root = DiffReadFixture.rooted(bytes(consecutive, "computed"))
                 root.diff.assertFields("totalChanges" to 1, "totalChangeCounts" to counts(u = 1))
-                assertEquals(2, JsonObject(String(bytes(span, "computed"))).children.single().getInteger("value"))
-                bytes(consecutive.replace("/res?", "/unrecorded?"), "computed")
+                assertEquals(2, DiffReadFixture.rooted(bytes(span, "computed")).children.single().getInteger("value"))
+                bytes(consecutive.replace("/res/", "/unrecorded/"), "computed")
             }
             if (bad == null) assertFalse(Files.exists(file)) else assertArrayEquals(bad, Files.readAllBytes(file))
         }
@@ -112,7 +112,7 @@ internal class DiffReadSourceTest : DiffReadFixture() {
         val bulk = Files.readAllBytes(steps.resolve("diffFromRev1toRev${new}.json"))
         val lastStep = steps.resolve("diffFromRev${new - 1}toRev${new}.json")
         Files.deleteIfExists(lastStep)
-        val uri = "/db/res?diffAgainst=${new - 1}&revision=$new&withMetaData=all"
+        val uri = "/db/res/diff?format=tree&first-revision=${new - 1}&second-revision=$new"
         lateinit var oracle: ByteArray
         http { oracle = bytes(uri, "computed") }
         Files.write(lastStep, bulk)
@@ -165,20 +165,19 @@ internal class DiffReadSourceTest : DiffReadFixture() {
                 commit()
                 val first = at(0)
                 val last = at(childCountOfRoot() - 1)
-                val base = "/db/res?withMetaData=all&revision=$revision"
-                probes.add("$base&diffAgainst=${revision - 1}")
-                probes.add("$base&diffAgainst=${revision - 1}&nodeId=$oldKey&rootSide=old")
-                probes.add("$base&diffAgainst=1&nodeId=$first")
-                probes.add("$base&diffAgainst=1&changeBudget=4&runMin=0&maxLevel=2")
+                probes.add(tree("res", revision - 1, revision))
+                probes.add(tree("res", revision - 1, revision) + "&nodeId=$oldKey&rootSide=old")
+                probes.add(tree("res", 1, revision) + "&nodeId=$first")
+                probes.add(tree("res", 1, revision) + "&changeBudget=4&runMin=0&maxLevel=2")
                 // Both bounds are read from the new revision, so both carry the new side (REST-307).
-                probes.add("$base&diffAgainst=${revision - 1}" + drill(first, "new", last, "new"))
+                probes.add(tree("res", revision - 1, revision) + drill(first, "new", last, "new"))
             }
         }
         val fast = mutableListOf<ByteArray>()
         http(JsonObject().put("diffAccumulationMaxOperations", 10000)) {
             for (path in probes) {
-                val revision = path.substringAfter("revision=").substringBefore('&').toInt()
-                val old = path.substringAfter("diffAgainst=").substringBefore('&').toInt()
+                val revision = path.substringAfter("second-revision=").substringBefore('&').toInt()
+                val old = path.substringAfter("first-revision=").substringBefore('&').toInt()
                 fast.add(bytes(path, if (revision - old == 1) "recorded" else "accumulated"))
             }
         }

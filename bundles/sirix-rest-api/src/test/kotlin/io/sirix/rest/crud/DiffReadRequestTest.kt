@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** REST-301 and REST-308. Exercise the public GET and HEAD routes including their failure responses. */
+/** REST-301 and REST-308. Exercise the public route including its failure responses. */
 internal class DiffReadRequestTest : DiffReadFixture() {
     private fun pair(hash: HashType = HashType.NONE, resource: String = "res") =
         history("[0]", hash, resource = resource) {
@@ -43,6 +43,69 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             val json = flat.bodyAsJsonObject()
             assertEquals(1, json!!.getJsonArray("diffs").size())
             assertTrue(json.getJsonArray("diffs").getJsonObject(0).containsKey("update"))
+            // The tree left the resource read: its parameters shape nothing there any more.
+            assertArrayEquals(requireNotNull(plain.body()).bytes,
+                requireNotNull(get("/db/res?revision=2&changeBudget=1&rootSide=x").body()).bytes)
+        }
+    }
+
+    /** REST-208: a pair may be given by numbers, by points in time or by one of each, for both forms. */
+    @Test
+    fun aRevisionPairIsSelectedByNumberOrByPointInTime() {
+        history("[0]") {
+            for (value in 1..2) {
+                at(0); setNumberValue(value); commit()
+            }
+        }
+        val stamps = Databases.openJsonDatabase(databasePath).use { db ->
+            db.beginResourceSession("res").use { session ->
+                (1..3).map { revision -> session.beginNodeReadOnlyTrx(revision).use { it.revisionTimestamp.toString() } }
+            }
+        }
+        http {
+            for (format in listOf("", "&format=tree")) {
+                val expected = requireNotNull(get("/db/res/diff?first-revision=1&second-revision=3$format").bodyAsString())
+                assertTrue(expected.contains("\"new-revision\":3"), expected)
+                for (first in listOf("first-revision=1", "first-revision-timestamp=${stamps[0]}"))
+                    for (second in listOf("second-revision=3", "second-revision-timestamp=${stamps[2]}")) {
+                        val answer = get("/db/res/diff?$first&$second$format")
+                        assertEquals(200, answer.statusCode(), answer.bodyAsString())
+                        assertEquals(expected, answer.bodyAsString(), "$first $second")
+                    }
+                for (pair in listOf("first-revision-timestamp=${stamps[1]}&second-revision=2",
+                    "first-revision=3&second-revision-timestamp=${stamps[1]}",
+                    "first-revision-timestamp=${stamps[2]}&second-revision-timestamp=${stamps[2]}",
+                    "first-revision=1&first-revision-timestamp=${stamps[0]}&second-revision=2",
+                    "first-revision=1&second-revision=2&second-revision-timestamp=${stamps[1]}",
+                    "first-revision-timestamp=yesterday&second-revision=2",
+                    "first-revision=1&second-revision-timestamp=", "first-revision=1", "second-revision=2",
+                    "first-revision-timestamp=${stamps[0]}", "")) {
+                    val answer = get("/db/res/diff?$pair$format")
+                    assertEquals(400, answer.statusCode(), "$pair: ${answer.bodyAsString()}")
+                }
+            }
+        }
+    }
+
+    /** REST-301: `tree` is the one format to ask for; the flat list refuses what only the tree has. */
+    @Test
+    fun anUnknownFormatAndATreeParameterOnTheFlatListAreRefused() {
+        pair()
+        http {
+            val flat = "/db/res/diff?first-revision=1&second-revision=2"
+            for (format in listOf("", "flat", "TREE", "json")) {
+                val answer = get("$flat&format=$format")
+                assertEquals(400, answer.statusCode(), format)
+                assertTrue(requireNotNull(answer.bodyAsString()).contains("format"), format)
+            }
+            for (parameter in listOf("nodeId=1", "rootSide=new", "firstChildKey=2", "firstChildSide=new", "lastChildKey=2",
+                "lastChildSide=new", "maxLevel=1", "changeBudget=4", "runMin=8")) {
+                val answer = get("$flat&$parameter")
+                assertEquals(400, answer.statusCode(), parameter)
+                val message = requireNotNull(answer.bodyAsString())
+                assertTrue(message.contains(parameter.substringBefore('=')) && message.contains("format=tree"), message)
+            }
+            assertEquals(200, get("$flat&startNodeKey=1&maxDepth=3&include-data=true").statusCode())
         }
     }
 
@@ -52,7 +115,8 @@ internal class DiffReadRequestTest : DiffReadFixture() {
         pair()
         http {
             for (pair in listOf("first-revision=2&second-revision=2", "first-revision=2&second-revision=1",
-                "first-revision=0&second-revision=2", "first-revision=1&second-revision=0")) {
+                "first-revision=0&second-revision=2", "first-revision=1&second-revision=0", "first-revision=1&second-revision=3",
+                "first-revision=x&second-revision=2", "first-revision=1&second-revision=")) {
                 val response = get("/db/res/diff?$pair")
                 assertEquals(400, response.statusCode(), pair)
                 assertFalse(requireNotNull(response.bodyAsString()).contains("\"diffs\""), pair)
@@ -66,26 +130,21 @@ internal class DiffReadRequestTest : DiffReadFixture() {
         for (hash in listOf(HashType.NONE, HashType.ROLLING)) pair(hash, hash.name)
         http {
             for (hash in listOf(HashType.NONE, HashType.ROLLING)) {
-                val path = "/db/${hash.name}?diffAgainst=1&withMetaData=all"
-                val latest = get(path)
-                assertFalse(requireNotNull(latest.bodyAsString()).contains('\n'), "default diff reads are compact")
+                val path = tree(hash.name, 1, 2)
+                val answer = get(path)
+                assertFalse(requireNotNull(answer.bodyAsString()).contains('\n'), "a tree is compact by default")
+                assertEquals(listOf("format", "version", "database", "resource", "old-revision", "new-revision", "root",
+                    "totalChanges", "totalChangeCounts", "grouped", "hashed"), answer.bodyAsJsonObject()!!.fieldNames().toList())
                 val root = read(resource = hash.name)
                 assertEquals(setOf("metadata", "value", "diff"), root.fieldNames())
-                assertEquals(root, latest.bodyAsJsonObject())
-                assertArrayEquals(latest.body()!!.bytes, get("$path&revision=2").body()!!.bytes)
-                assertEquals(JsonObject().put("version", 1).put("database", "db").put("resource", hash.name)
+                assertEquals(JsonObject().put("format", "sirix-diff-tree").put("version", 1)
+                    .put("database", "db").put("resource", hash.name)
                     .put("old-revision", 1).put("new-revision", 2).put("hashed", hash != HashType.NONE)
                     .put("grouped", false).put("totalChanges", 1).put("totalChangeCounts", counts(u = 1)), root.diff)
-                val stamp = Databases.openJsonDatabase(databasePath).use { db ->
-                    db.beginResourceSession(hash.name).use { session ->
-                        session.beginNodeReadOnlyTrx(2).use { it.revisionTimestamp.toString() }
-                    }
-                }
-                assertEquals(root, get("$path&revision-timestamp=$stamp").bodyAsJsonObject())
                 val pretty = get("$path&prettyPrint=true")
                 assertTrue(requireNotNull(pretty.bodyAsString()).contains('\n'))
-                assertEquals(root, pretty.bodyAsJsonObject())
-                assertFalse(root.children.single().containsKey("diff"))
+                assertEquals(answer.bodyAsJsonObject(), pretty.bodyAsJsonObject())
+                assertEquals(setOf("metadata", "value"), root.children.single().fieldNames())
             }
         }
     }
@@ -95,38 +154,40 @@ internal class DiffReadRequestTest : DiffReadFixture() {
     fun invalidParametersRefuseBeforeSerializingARecord() {
         pair()
         http {
-            val base = "/db/res?"
-            val valid = "withMetaData=all&diffAgainst=1"
+            val base = "/db/res/diff?format=tree&"
+            val valid = "first-revision=1&second-revision=2"
             val cases = buildList {
-                for (value in listOf("", "x", "1.5", "-1", "0", "2", "3")) {
-                    add("withMetaData=all&diffAgainst=$value" to "diffAgainst")
-                }
-                add("diffAgainst=1" to "withMetaData")
-                for (value in listOf("nodeKey", "nodeKeyAndChildCount"))
-                    add("diffAgainst=1&withMetaData=$value" to "withMetaData")
-                for ((name, value) in mapOf("query" to "1", "maxChildren" to "2", "numberOfNodes" to "2",
-                    "nextTopLevelNodes" to "2", "start-revision" to "1", "end-revision" to "2",
-                    "start-revision-timestamp" to "2020-01-01", "end-revision-timestamp" to "2020-01-02",
-                    "rootSide" to "both", "startNodeKey" to "1", "lastChildKey" to "1", "nodeId" to "x"))
+                for (value in listOf("", "x", "1.5", "-1", "0", "2", "3"))
+                    add("first-revision=$value&second-revision=2" to "first-revision")
+                for (value in listOf("", "x", "1.5", "-1", "0", "1", "3"))
+                    add("first-revision=1&second-revision=$value" to "second-revision")
+                // Parameters of the flat list and of the resource read.
+                for ((name, value) in mapOf("startNodeKey" to "1", "maxDepth" to "2", "include-data" to "true",
+                    "withMetaData" to "all", "startNodeSide" to "new", "query" to "1",
+                    "maxChildren" to "2", "numberOfNodes" to "2", "nextTopLevelNodes" to "2", "revision" to "2",
+                    "revision-timestamp" to "2020-01-01T00:00:00Z", "start-revision" to "1", "end-revision" to "2",
+                    "start-revision-timestamp" to "2020-01-01", "end-revision-timestamp" to "2020-01-02"))
+                    add("$valid&$name=$value" to name)
+                for ((name, value) in mapOf("rootSide" to "both", "firstChildKey" to "1", "lastChildKey" to "1", "nodeId" to "x"))
                     add("$valid&$name=$value" to name)
                 for ((name, below) in mapOf("maxLevel" to "0", "changeBudget" to "3", "runMin" to "-1"))
                     for (value in listOf(below, "", "0.5", "x")) add("$valid&$name=$value" to name)
-                for ((name, value) in mapOf("rootSide" to "old", "lastChildKey" to "2", "lastChildSide" to "new",
-                    "changeBudget" to "4", "runMin" to "8"))
-                    add("withMetaData=all&$name=$value" to "diffAgainst")
-                add("$valid&startNodeKey=x&startNodeSide=new&lastChildKey=2&lastChildSide=new" to "startNodeKey")
-                add("$valid&startNodeKey=2&startNodeSide=new&lastChildKey=x&lastChildSide=new" to "lastChildKey")
-                // REST-307: a diff child range needs all four parameters, each naming old or new.
-                add("$valid&startNodeSide=new&lastChildKey=2&lastChildSide=new" to "range")
-                add("$valid&startNodeKey=2&lastChildKey=2&lastChildSide=new" to "range")
-                add("$valid&startNodeKey=2&startNodeSide=new&lastChildSide=new" to "range")
-                add("$valid&startNodeKey=2&startNodeSide=new&lastChildKey=2" to "range")
-                add("$valid&startNodeKey=2&lastChildKey=2" to "range")
+                add("$valid&firstChildKey=x&firstChildSide=new&lastChildKey=2&lastChildSide=new" to "firstChildKey")
+                add("$valid&firstChildKey=2&firstChildSide=new&lastChildKey=x&lastChildSide=new" to "lastChildKey")
+                // REST-307: a child range needs all four parameters, each side naming old or new.
+                add("$valid&firstChildSide=new&lastChildKey=2&lastChildSide=new" to "range")
+                add("$valid&firstChildKey=2&lastChildKey=2&lastChildSide=new" to "range")
+                add("$valid&firstChildKey=2&firstChildSide=new&lastChildSide=new" to "range")
+                add("$valid&firstChildKey=2&firstChildSide=new&lastChildKey=2" to "range")
+                add("$valid&firstChildKey=2&lastChildKey=2" to "range")
+                // The document node is never a child, and node 1 is not a child of itself.
+                add("$valid&firstChildKey=0&firstChildSide=new&lastChildKey=2&lastChildSide=new" to "range")
+                add("$valid&firstChildKey=2&firstChildSide=new&lastChildKey=1&lastChildSide=new" to "range")
                 for (value in listOf("", "both", "OLD", "1", "x"))
-                    for (name in listOf("startNodeSide", "lastChildSide")) {
-                        val sides = if (name == "startNodeSide") "startNodeSide=$value&lastChildSide=new"
-                            else "startNodeSide=new&lastChildSide=$value"
-                        add("$valid&startNodeKey=2&lastChildKey=2&$sides" to name)
+                    for (name in listOf("firstChildSide", "lastChildSide")) {
+                        val sides = if (name == "firstChildSide") "firstChildSide=$value&lastChildSide=new"
+                            else "firstChildSide=new&lastChildSide=$value"
+                        add("$valid&firstChildKey=2&lastChildKey=2&$sides" to name)
                     }
             }
             for ((query, name) in cases) {
@@ -135,19 +196,15 @@ internal class DiffReadRequestTest : DiffReadFixture() {
                 val message = requireNotNull(response.bodyAsString())
                 val keys = when (name) {
                     // An incomplete range may name any of its four parameters.
-                    "range" -> listOf("startNodeKey", "startNodeSide", "lastChildKey", "lastChildSide")
+                    "range" -> listOf("firstChildKey", "firstChildSide", "lastChildKey", "lastChildSide")
                     // A missing partner may be named for either one-sided range.
-                    "startNodeKey", "lastChildKey" -> listOf("startNodeKey", "lastChildKey")
+                    "firstChildKey", "lastChildKey" -> listOf("firstChildKey", "lastChildKey")
                     else -> listOf(name)
                 }
                 assertTrue(keys.any(message::contains), "$query: $message")
                 assertFalse(message.contains("\"metadata\""), query)
                 assertNull(response.getHeader("Sirix-Diff-Source"), query)
             }
-            val head = client.head(port, "127.0.0.1", base + valid).send().coAwait()
-            assertEquals(400, head.statusCode())
-            assertNull(head.getHeader("Sirix-Diff-Source"))
-            assertTrue(get(base + valid + "&revision=999").statusCode() in 400..599)
         }
     }
 
@@ -159,7 +216,7 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             for ((side, revision) in listOf("old" to 1, "new" to 2)) {
                 DefaultDiffReadObservation().observe(side).use { monitor ->
                     val response = client.get(port, "127.0.0.1",
-                        "/db/res?withMetaData=all&diffAgainst=1&revision=2&nodeId=999&rootSide=$side")
+                        tree("res", 1, 2) + "&nodeId=999&rootSide=$side")
                         .putHeader("X-Test-Observation", side).send().coAwait()
                     assertEquals(404, response.statusCode())
                     monitor.awaitFinished()
@@ -171,59 +228,9 @@ internal class DiffReadRequestTest : DiffReadFixture() {
         }
     }
 
-    /**
-     * REST-301 on HEAD (pending decision): without `diffAgainst`, a diff-only parameter, `startNodeSide`
-     * `old` or `startNodeSide` without `startNodeKey` is refused. A HEAD response has no body, so only
-     * the status is observable; the plain HEAD and the explicit default side are the controls.
-     */
     @PlannedDiffRead
     @Test
-    fun headRefusesDiffOnlyParametersWithoutDiffAgainst() {
-        pair()
-        http {
-            suspend fun head(query: String) = client.head(port, "127.0.0.1", "/db/res?withMetaData=all$query")
-                .putHeader("Accept", "application/json").send().coAwait()
-            for (query in listOf("", "&startNodeSide=new&startNodeKey=2")) {
-                assertEquals(200, head(query).statusCode(), query)
-            }
-            for (query in listOf("&rootSide=old", "&lastChildKey=2", "&lastChildSide=new", "&changeBudget=4",
-                "&runMin=8", "&startNodeSide=old&startNodeKey=2", "&startNodeSide=new")) {
-                assertEquals(400, head(query).statusCode(), query)
-            }
-        }
-    }
-
-    /** REST-301: without `diffAgainst` the ordinary paging cursor has the implicit side `new`. */
-    @PlannedDiffRead
-    @Test
-    fun plainReadPagingAcceptsOnlyTheNewSideAndDefaultsToIt() {
-        var second = -1L
-        history("[0,1,2]") {
-            second = at(1)
-            at(0); setNumberValue(9); commit()
-        }
-        http {
-            val paged = "/db/res?withMetaData=all&revision=2&nextTopLevelNodes=2&startNodeKey=$second"
-            val plain = get(paged)
-            val sided = get("$paged&startNodeSide=new")
-            assertEquals(plain.statusCode(), sided.statusCode())
-            assertArrayEquals(requireNotNull(plain.body()).bytes, requireNotNull(sided.body()).bytes)
-            assertEquals(200, plain.statusCode(), plain.bodyAsString())
-            val single = "/db/res?withMetaData=all&revision=2"
-            for ((query, named) in listOf("$paged&startNodeSide=old" to "startNodeSide",
-                "$paged&startNodeSide=both" to "startNodeSide",
-                "$single&startNodeSide=new" to "startNodeSide",
-                "$single&lastChildSide=new" to "diffAgainst")) {
-                val response = get(query)
-                assertEquals(400, response.statusCode(), query)
-                assertTrue(requireNotNull(response.bodyAsString()).contains(named), query)
-            }
-        }
-    }
-
-    @PlannedDiffRead
-    @Test
-    fun xmlDiffReadRefusedAndSchemaDeclaresDiffParameters() {
+    fun anXmlOrAbsentResourceIsRefusedAndTheSchemaDeclaresTheParameters() {
         val path = DescendantCountRestSupport.database(directory, "xml")
         Databases.createXmlDatabase(DatabaseConfiguration(path))
         Databases.openXmlDatabase(path).use { db ->
@@ -236,20 +243,29 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             }
         }
         http {
-            val response = get("/xml/res?withMetaData=all&diffAgainst=1&revision=2")
+            val response = get("/xml/res/diff?format=tree&first-revision=1&second-revision=2")
             assertEquals(400, response.statusCode())
-            assertTrue(requireNotNull(response.bodyAsString()).contains("JSON", ignoreCase = true))
+            assertTrue(requireNotNull(response.bodyAsString()).contains("JSON"))
+            for (absent in listOf("/db/res", "/xml/none"))
+                assertEquals(404, get("$absent/diff?format=tree&first-revision=1&second-revision=2").statusCode(), absent)
             val doc = DescendantCountRestSupport.openApi(requireNotNull(get("/openapi.yaml").bodyAsString()))
-            val route = DescendantCountRestSupport.objectAt(doc, "paths", "/{database}/{resource}", "get")
+            val route = DescendantCountRestSupport.objectAt(doc, "paths", "/{database}/{resource}/diff", "get")
             fun resolve(ref: String): Map<*, *> = DescendantCountRestSupport.objectAt(
                 doc, *ref.removePrefix("#/").split('/').toTypedArray())
-            val params = (route["parameters"] as List<*>).map {
-                val param = it as Map<*, *>
-                param["name"] ?: resolve(param["\$ref"] as String)["name"]
-            }
-            for (name in listOf("diffAgainst", "rootSide", "startNodeSide", "lastChildKey", "lastChildSide",
-                "changeBudget", "runMin"))
-                assertTrue(params.contains(name), "GET resource missing $name")
+            fun parameters(operation: Map<*, *>): Set<Pair<String, String>> =
+                (operation["parameters"] as List<*>).map {
+                    val entry = it as Map<*, *>
+                    val param = if (entry.containsKey("\$ref")) resolve(entry["\$ref"] as String) else entry
+                    (param["in"] as String) to (param["name"] as String)
+                }.toSet()
+            val params = parameters(route)
+            assertEquals(setOf("format", "first-revision", "first-revision-timestamp", "second-revision",
+                "second-revision-timestamp", "startNodeKey", "maxDepth", "include-data", "nodeId", "rootSide", "firstChildKey",
+                "firstChildSide", "lastChildKey", "lastChildSide", "maxLevel", "changeBudget", "runMin", "prettyPrint")
+                .map { "query" to it }.toSet(), params)
+            val read = parameters(DescendantCountRestSupport.objectAt(doc, "paths", "/{database}/{resource}", "get"))
+            for (name in listOf("diffAgainst", "rootSide", "startNodeSide", "changeBudget", "runMin"))
+                assertFalse(("query" to name) in read, "the resource read still declares $name")
             val properties = mutableSetOf<String>()
             val visited = mutableSetOf<String>()
             fun inspect(schema: Any?) {
@@ -268,7 +284,7 @@ internal class DiffReadRequestTest : DiffReadFixture() {
                 }
             }
             inspect(DescendantCountRestSupport.objectAt(route, "responses", "200", "content", "application/json", "schema"))
-            for (field in listOf("diff", "metadata", "kind", "change", "changes", "changeCounts", "oldSize",
+            for (field in listOf("diffs", "root", "format", "metadata", "kind", "change", "changes", "changeCounts", "oldSize",
                 "oldType", "groupedChanges", "groupFirstSide", "groupLastSide", "runLength", "runFirstSide",
                 "runLastSide", "childRange", "totalChangeCounts"))
                 assertTrue(field in properties, "GET response schema is missing $field")

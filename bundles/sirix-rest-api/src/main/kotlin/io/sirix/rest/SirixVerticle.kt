@@ -1,7 +1,10 @@
 package io.sirix.rest
 
+import io.sirix.rest.crud.requireSwitches
 import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.vertx.core.Future
+import io.vertx.core.Handler
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpMethod
@@ -11,7 +14,7 @@ import io.vertx.core.json.JsonObject
 import io.vertx.core.net.PemKeyCertOptions
 import io.vertx.ext.auth.JWTOptions
 import io.vertx.ext.auth.authorization.AuthorizationProvider
-import io.vertx.ext.auth.impl.UserConverter
+import io.vertx.ext.auth.User
 import io.vertx.ext.auth.impl.UserImpl
 import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.auth.oauth2.OAuth2AuthorizationURL
@@ -45,6 +48,7 @@ import io.sirix.rest.crud.HistoryHandler
 import io.sirix.rest.crud.PathSummaryHandler
 import io.sirix.rest.crud.HeadHandler
 import io.sirix.rest.crud.requireNoPreconditionHeader
+import io.sirix.rest.crud.requestJsonObject
 import io.sirix.rest.crud.json.JsonCreate
 import org.slf4j.LoggerFactory
 import io.sirix.rest.crud.json.JsonUpdate
@@ -61,6 +65,9 @@ class SirixVerticle : CoroutineVerticle() {
 
         /** Maximum time in milliseconds to wait for the HTTP server to close during shutdown. */
         private const val SHUTDOWN_TIMEOUT_MS = 30_000L
+
+        private const val ACCESS_TOKEN = "access_token"
+        private const val REFRESH_TOKEN = "refresh_token"
 
         /**
          * Response headers a cross-origin browser may read (`Access-Control-Expose-Headers`,
@@ -374,10 +381,10 @@ class SirixVerticle : CoroutineVerticle() {
             try {
                 val dataToAuthenticate: JsonObject =
                     when (rc.request().getHeader(HttpHeaders.CONTENT_TYPE)) {
-                        "application/json" -> rc.body().asJsonObject()
+                        "application/json" -> requestJsonObject(rc)
                             ?: throw IllegalArgumentException("A JSON object body is required")
                         "application/x-www-form-urlencoded" -> formToJson(rc)
-                        else -> rc.body().asJsonObject()
+                        else -> requestJsonObject(rc)
                             ?: throw IllegalArgumentException("A JSON object body is required")
                     }
 
@@ -414,14 +421,14 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.VIEW).handle(it)
                 it.next()
             }.coroutineHandler {
-                GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+                GetHandler(location, keycloak, authz).handle(it)
             }
 
         get("/").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+            GetHandler(location, keycloak, authz).handle(it)
         }
 
         delete("/").coroutineHandler {
@@ -438,12 +445,13 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database")
             .consumes("multipart/form-data")
             .handler {
-                // REST-216, REST-214, REST-221, REST-212: an unsupported hash kind, an unsupported
-                // descendantCounts value, a nameIndex this route cannot serve and a precondition it
+                // REST-216, REST-214, REST-230, REST-221, REST-212: an unsupported hash kind, an unsupported
+                // value of a switch, a nameIndex this route cannot serve and a precondition it
                 // can bind to none of the resources its uploads may replace are refused before the
                 // body handler stages a single upload file. requestedDescendantCounts validates the
                 // hash kind first.
                 requestedDescendantCounts(it)
+                requireSwitches(it, "useDeweyIDs")
                 requireNoNameIndexes(it)
                 requireNoPreconditionHeader(it.request(), "a bulk creation of resources from an upload")
                 multipartBodyHandler.handle(it)
@@ -459,7 +467,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+            GetHandler(location, keycloak, authz).handle(it)
         }
 
         put("/:database")
@@ -521,14 +529,14 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.VIEW).handle(it)
                 it.next()
             }.coroutineHandler {
-                GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+                GetHandler(location, keycloak, authz).handle(it)
             }
 
         get("/:database/:resource").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+            GetHandler(location, keycloak, authz).handle(it)
         }
 
         put("/:database/:resource").consumes("application/xml").coroutineHandler {
@@ -572,13 +580,25 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            DiffHandler(location, authz).handle(it)
+            DiffHandler(location, authz, diffAccumulationMaxOperations).handle(it)
         }
         get("/:database/:resource/pathSummary").produces("application/json").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
             PathSummaryHandler(location, authz).handle(it)
+        }
+
+        // REST-231: the routes above name the formats they take and give. A request that reaches one of
+        // their paths in another format is told so, instead of that the path does not exist.
+        put("/:database").handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "application/json, application/xml"))
+        put("/:database/:resource")
+            .handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "application/json, application/xml"))
+        post("/:database").handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "multipart/form-data"))
+        post("/:database/:resource/revert")
+            .handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "application/json"))
+        for (route in listOf("history", "diff", "pathSummary")) {
+            get("/:database/:resource/$route").handler(otherFormat(HttpResponseStatus.NOT_ACCEPTABLE, "application/json"))
         }
 
         // Exception with status code
@@ -589,24 +609,33 @@ class SirixVerticle : CoroutineVerticle() {
         route().failureHandler(routerFailureHandler())
     }
 
+    private fun otherFormat(status: HttpResponseStatus, supported: String) = Handler<RoutingContext> { ctx ->
+        ctx.fail(HttpException(status.code(), "${status.reasonPhrase()}: this route supports $supported."))
+    }
+
     /**
-     * Every path must TERMINATE the response: an onSuccess-only chain leaves the request hanging
-     * until the client timeout whenever a revoke fails or the body has no valid principal.
+     * REST-229. Every path must TERMINATE the response: an onSuccess-only chain leaves the request hanging
+     * until the client timeout whenever a revoke fails or the body names no token.
      */
     private fun handleLogout(rc: RoutingContext, keycloak: OAuth2Auth) {
-        val user = try {
-            UserConverter.decode(rc.body().asJsonObject())
+        val tokens = try {
+            issuedTokens(requireNotNull(requestJsonObject(rc)))
         } catch (e: Exception) {
             rc.fail(HttpException(HttpResponseStatus.BAD_REQUEST.code(), "Invalid logout payload."))
             return
         }
-        keycloak.revoke(user, "access-token")
-            .onSuccess {
-                keycloak.revoke(user, "refresh-token")
-                    .onSuccess { rc.response().end() }
-                    .onFailure { err -> rc.fail(err) }
-            }
+        val user = User.create(tokens)
+        keycloak.revoke(user, ACCESS_TOKEN)
+            .compose { if (tokens.containsKey(REFRESH_TOKEN)) keycloak.revoke(user, REFRESH_TOKEN) else Future.succeededFuture() }
+            .onSuccess { rc.response().end() }
             .onFailure { err -> rc.fail(err) }
+    }
+
+    private fun issuedTokens(body: JsonObject): JsonObject {
+        val access = body.getValue(ACCESS_TOKEN)
+        val refresh = body.getValue(REFRESH_TOKEN)
+        require(access is String && (!body.containsKey(REFRESH_TOKEN) || refresh is String))
+        return body
     }
 
     private suspend fun getToken(

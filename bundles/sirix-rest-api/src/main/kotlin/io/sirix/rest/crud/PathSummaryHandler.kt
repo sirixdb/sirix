@@ -6,11 +6,6 @@ import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
-import io.sirix.access.DatabaseType
-import io.sirix.access.Databases.getDatabaseType
-import io.sirix.access.Databases.openJsonDatabase
-import io.sirix.access.Databases.openXmlDatabase
-import io.sirix.api.Database
 import io.sirix.axis.DescendantAxis
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
@@ -29,16 +24,10 @@ class PathSummaryHandler(private val location: Path, private val authz: Authoriz
         val user = ctx.get<User>("user")!!
         Auth.checkIfAuthorized(user, databaseName, AuthRole.VIEW, authz)
 
-        @Suppress("WHEN_ENUM_CAN_BE_NULL_IN_JAVA") val database: Database<*> =
-            when (getDatabaseType(location.resolve(databaseName).toAbsolutePath())) {
-                DatabaseType.JSON -> openJsonDatabase(location.resolve(databaseName))
-                DatabaseType.XML -> openXmlDatabase(location.resolve(databaseName))
-            }
-
         context.executeBlocking {
             val buffer = StringBuilder()
-            database.use {
-                val manager = database.beginResourceSession(resourceName)
+            openStoredDatabaseOrNotFound(location.resolve(databaseName)).use { database ->
+                val manager = database.beginSessionOrNotFound(resourceName)
 
                 manager.use {
                     if (manager.resourceConfig.withPathSummary) {
