@@ -245,6 +245,7 @@ final class AsyncFlushColdReopenVersioningTest {
           final JsonNodeTrx wtx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
         assertTrue(wtx.moveTo(valueNodeKey));
         wtx.setStringValue("aborted");
+        openNewerDocumentPages(wtx);
         final var writer = wtx.getStorageEngineWriter();
         writer.asyncFlush();
         writer.awaitPendingAsyncFlush();
@@ -268,6 +269,7 @@ final class AsyncFlushColdReopenVersioningTest {
         assertNull(fragmentCache.get(cacheKey));
         assertTrue(wtx.moveTo(valueNodeKey));
         wtx.setStringValue("successor");
+        openNewerDocumentPages(wtx);
         final StorageEngineWriter successorWriter = wtx.getStorageEngineWriter();
         successorWriter.asyncFlush();
         successorWriter.awaitPendingAsyncFlush();
@@ -355,6 +357,16 @@ final class AsyncFlushColdReopenVersioningTest {
                                                  .maxNumberOfRevisionsToRestore(3)
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .build());
+  }
+
+  /**
+   * An epoch leaves the two newest document pages open (TXN-701): open two, so that it writes the
+   * first.
+   */
+  private static void openNewerDocumentPages(final JsonNodeTrx wtx) {
+    for (int i = 0; i < 2 * Constants.NDP_NODE_COUNT; i++) {
+      wtx.insertStringValueAsRightSibling("newer");
+    }
   }
 
   private static void rotatePastFlushedDocumentPage(final StorageEngineWriter writer) {

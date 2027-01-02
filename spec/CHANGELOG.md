@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Extend [TXN-701](TXN-transactions-durability.md#txn-701--async-flush-semantics): an epoch leaves the record
+  pages out that the transaction is going to change again, so an import writes its pages once. No stored byte
+  changes its form.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.

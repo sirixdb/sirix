@@ -278,6 +278,13 @@ public final class TransactionIntentLog implements AutoCloseable {
   /** Frozen back-references from the last snapshot() call. */
   private PageReference[] snapshotRefs;
 
+  /**
+   * The arrays of the last snapshot after {@link #cleanupSnapshot()} emptied them. The next snapshot
+   * hands them to the live log, so that an epoch allocates none.
+   */
+  private PageContainer @Nullable [] spareEntries;
+  private PageReference @Nullable [] spareRefs;
+
   /** Number of entries in the frozen snapshot. */
   private int snapshotSize;
 
@@ -929,32 +936,37 @@ public final class TransactionIntentLog implements AutoCloseable {
       final boolean supersedesPriorEntry = existingKey != Constants.NULL_ID_INT && existingKey >= 0
           && priorGeneration >= 0 && priorGeneration != currentGeneration;
 
-      // New entry
-      ensureCapacity();
-      noteHOTLeafOwners(value);
-      final boolean forwardedByReference;
-      try {
-        forwardedByReference = ref.bindToTransactionLog(size, currentGeneration, supersedesPriorEntry);
-      } catch (final RuntimeException | Error failure) {
-        forgetHOTLeafOwners(value);
-        throw failure;
-      }
-      entries[size] = value;
-      entryRefs[size] = ref;
-      value.setTransactionLogIdentity(currentGeneration, size);
-      final int newEntryIndex = size++;
-
-      // Legacy fallback for a reference constructed by old/manual field copying without sharing
-      // its resolution handle. Every in-tree copy path shares the handle; retaining this fallback
-      // makes an omitted integration path fail safe rather than lose a page.
-      if (supersedesPriorEntry && !forwardedByReference) {
-        final long oldPacked = ((long) priorGeneration << 32) | (existingKey & 0xFFFFFFFFL);
-        final long newPacked = ((long) currentGeneration << 32) | (newEntryIndex & 0xFFFFFFFFL);
-        forwardedEntries.put(oldPacked, newPacked);
-      }
+      appendEntry(ref, value, existingKey, priorGeneration, supersedesPriorEntry);
     }
 
     releaseContainerGuards(value);
+  }
+
+  /** Add an entry to the current generation and let {@code ref} identify it there. */
+  private void appendEntry(final PageReference ref, final PageContainer value, final int existingKey,
+      final int priorGeneration, final boolean supersedesPriorEntry) {
+    ensureCapacity();
+    noteHOTLeafOwners(value);
+    final boolean forwardedByReference;
+    try {
+      forwardedByReference = ref.bindToTransactionLog(size, currentGeneration, supersedesPriorEntry);
+    } catch (final RuntimeException | Error failure) {
+      forgetHOTLeafOwners(value);
+      throw failure;
+    }
+    entries[size] = value;
+    entryRefs[size] = ref;
+    value.setTransactionLogIdentity(currentGeneration, size);
+    final int newEntryIndex = size++;
+
+    // Legacy fallback for a reference constructed by old/manual field copying without sharing
+    // its resolution handle. Every in-tree copy path shares the handle; retaining this fallback
+    // makes an omitted integration path fail safe rather than lose a page.
+    if (supersedesPriorEntry && !forwardedByReference) {
+      final long oldPacked = ((long) priorGeneration << 32) | (existingKey & 0xFFFFFFFFL);
+      final long newPacked = ((long) currentGeneration << 32) | (newEntryIndex & 0xFFFFFFFFL);
+      forwardedEntries.put(oldPacked, newPacked);
+    }
   }
 
   /** Release the guards of a container the log has just taken ownership of. */
@@ -1402,6 +1414,95 @@ public final class TransactionIntentLog implements AutoCloseable {
     return null;
   }
 
+  // ==================== PAGES AN EPOCH LEAVES OPEN ====================
+
+  /**
+   * Put the copy of a page that an epoch has already taken: the transaction changes the page again.
+   *
+   * @param ref the reference of the page
+   * @param copy the copy the transaction goes on with
+   */
+  public void putCopyOfFrozen(final PageReference ref, final PageContainer copy) {
+    put(ref, copy);
+    copy.changedAfterWrite = true;
+    copy.usedInEpoch = true;
+  }
+
+  /**
+   * Note that the transaction asks for a page of this log for the first time in the current epoch.
+   * The writer's own caches answer after that, so this is no work per record.
+   */
+  public void noteUsedInEpoch(final PageContainer container) {
+    container.usedInEpoch = true;
+  }
+
+  /**
+   * Choose the record pages that the next {@link #snapshot()} leaves in the live log, because the
+   * transaction is going to change them again ({@code spec: TXN-701}): the page opened last in each
+   * index, for the document also the one before it, where the record began that is being written; and
+   * every page that was changed again after an epoch had taken it and that this epoch used, such as
+   * the page of the root, whose last child changes with every record.
+   *
+   * @param most the most pages to leave open; none if it is not positive
+   */
+  public void chooseOpenPages(final int most) {
+    int left = most;
+    int documentPages = 2;
+    long otherIndexes = 0L;
+    for (int i = size - 1; i >= 0 && left > 0; i--) {
+      final KeyValueLeafPage page = changeablePage(i);
+      if (page == null || entries[i].changedAfterWrite) {
+        continue;
+      }
+      final IndexType type = page.getIndexType();
+      final long index = 1L << type.ordinal();
+      if (type == IndexType.DOCUMENT
+          ? documentPages-- > 0
+          : (otherIndexes & index) == 0L) {
+        otherIndexes |= index;
+        entries[i].leftOpen = true;
+        left--;
+      }
+    }
+    for (int i = size - 1; i >= 0 && left > 0; i--) {
+      if (changeablePage(i) != null && entries[i].changedAfterWrite && entries[i].usedInEpoch) {
+        entries[i].leftOpen = true;
+        left--;
+      }
+    }
+  }
+
+  /** The record page of a live entry that is the current version of its page and may still change. */
+  private @Nullable KeyValueLeafPage changeablePage(final int index) {
+    final PageContainer container = entries[index];
+    final PageReference ref = entryRefs[index];
+    return container != null && ref != null && ref.getLogKey() == index
+        && ref.getActiveTilGeneration() == currentGeneration
+        && container.getModified() instanceof final KeyValueLeafPage page && !page.isAdoptedImmutableForFlush()
+            ? page
+            : null;
+  }
+
+  /**
+   * Take the chosen pages out of the snapshot that was just taken, before anything reads it. They go
+   * on in the live log under a new identity, which every copy of their references follows as it
+   * follows a page that was copied.
+   */
+  private void keepChosenPagesOpen() {
+    for (int i = 0; i < snapshotSize; i++) {
+      final PageContainer container = snapshotEntries[i];
+      if (container == null || !container.leftOpen) {
+        continue;
+      }
+      container.leftOpen = false;
+      container.usedInEpoch = false;
+      noteDocumentPagePut(container);
+      appendEntry(snapshotRefs[i], container, i, snapshotGeneration, true);
+      snapshotEntries[i] = null;
+      snapshotRefs[i] = null;
+    }
+  }
+
   // ==================== SNAPSHOT (O(1) array swap) ====================
 
   /**
@@ -1521,10 +1622,19 @@ public final class TransactionIntentLog implements AutoCloseable {
     // Increment generation AFTER capturing snapshot generation
     currentGeneration++;
 
-    // Allocate fresh arrays for continued insertion
-    entries = new PageContainer[snapshotEntries.length];
-    entryRefs = new PageReference[snapshotRefs.length];
+    // Continue on empty arrays: those of the previous snapshot, or fresh ones before there was any.
+    final PageContainer[] emptiedEntries = spareEntries;
+    final PageReference[] emptiedRefs = spareRefs;
+    spareEntries = null;
+    spareRefs = null;
+    entries = emptiedEntries == null
+        ? new PageContainer[snapshotEntries.length]
+        : emptiedEntries;
+    entryRefs = emptiedRefs == null
+        ? new PageReference[snapshotRefs.length]
+        : emptiedRefs;
     size = 0;
+    keepChosenPagesOpen();
 
     return snapshotSize;
   }
@@ -1889,7 +1999,8 @@ public final class TransactionIntentLog implements AutoCloseable {
 
   /**
    * Visit the authoritative modified record pages of the current storage epoch on its owning thread.
-   * Frozen and pinned pages are excluded: they are not mutable foreground state. The visitor may
+   * Frozen and pinned pages are excluded: they are not mutable foreground state. So are the pages the
+   * epoch leaves open ({@link #chooseOpenPages(int)}): nothing of them is written. The visitor may
    * publish an earlier side-page batch, but must not rotate this log's storage epoch. Entries added
    * during that publication are left for the next visit.
    */
@@ -1900,7 +2011,7 @@ public final class TransactionIntentLog implements AutoCloseable {
     for (int index = 0; index < limit; index++) {
       final PageContainer container = entries[index];
       final PageReference reference = entryRefs[index];
-      if (container == null || reference == null || reference.getLogKey() != index
+      if (container == null || container.leftOpen || reference == null || reference.getLogKey() != index
           || reference.getActiveTilGeneration() != generation
           || PageReference.isSupersededTransactionLogReference(reference.transactionLogReference())) {
         continue;
@@ -2163,6 +2274,8 @@ public final class TransactionIntentLog implements AutoCloseable {
 
       // Legacy map entries cannot be age-pruned: an old manual copy may remain untouched until the
       // final traversal. Current copies resolve through their shared handle and add no map entry.
+      spareEntries = snapshotEntries;
+      spareRefs = snapshotRefs;
     } finally {
       // Release snapshot arrays for GC even if processing fails
       snapshotEntries = null;

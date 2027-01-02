@@ -34,6 +34,11 @@ public final class StorageEpochTestSupport {
     return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().getCurrentGeneration();
   }
 
+  /** Record pages an async-flush epoch may leave open beside that many index root pages. */
+  public static int openPageLimit(final int indexRoots) {
+    return NodeStorageEngineWriter.openPageLimit(indexRoots);
+  }
+
   /** Reset the process-wide record-capture counters below. */
   public static void resetRecordCaptureCounters() {
     WriterRecordSnapshot.resetCounters();

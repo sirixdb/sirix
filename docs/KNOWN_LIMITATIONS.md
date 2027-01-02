@@ -53,6 +53,15 @@ Categories used:
   auto-commit mode (`-Dsirix.import.asyncFlush=false`) restores
   progress-checkpoint revisions where a crash loses only the tail.
 
+### Memory of a replacement
+
+- **Replacing a resource with 2 GB of JSON needs more than 512 MB of heap.** With that heap the process ends
+  with an `OutOfMemoryError`; the old content stays. An import into a new or an existing resource has no such
+  limit. A replacement fills its copy in a plain transaction, whose bound is a number of pages that does not
+  regard the heap ([TXN-406](../spec/TXN-transactions-durability.md#txn-406--a-store-adds-its-resources-complete-or-not-at-all),
+  gap note). REST `PUT`, the command line and the MCP server use plain transactions as well. That is read in
+  the code; what they need was not measured. Give such a process a larger heap.
+
 ## Platform
 
 - **Windows + MEMORY_MAPPED storage: interrupted-first-commit recovery cannot re-initialize in

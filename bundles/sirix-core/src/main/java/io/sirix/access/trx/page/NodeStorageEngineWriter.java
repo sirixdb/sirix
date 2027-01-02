@@ -189,6 +189,15 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    */
   static final int MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT = Integer.getInteger("sirix.asyncFlush.maxLogEntries", 16);
 
+  /** Most record pages an async-flush epoch leaves open. */
+  private static final int MAX_OPEN_PAGES = MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT / 2;
+
+  /**
+   * Most entries an epoch begins with. The rest of the log takes new pages, so every epoch makes
+   * progress.
+   */
+  private static final int MAX_ENTRIES_AT_EPOCH_START = MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT * 3 / 4;
+
   /**
    * Record pages live in 64 KiB frames; the storage-epoch bound of a plain transaction is sized in
    * them.
@@ -2357,6 +2366,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (spillingStorageEpochs && insertFsstEnabled) {
       captureEpochFsstSamples();
     }
+    if (!spillingStorageEpochs) {
+      // What is written here stays in the data file, so a page that will change again is left out. A
+      // plain transaction spills to a file of its own instead and writes its pages once, at the commit.
+      log.chooseOpenPages(openPageLimit(indexRootsInCurrentEpoch()));
+    }
     if (STAGE_ADOPTED_OVERFLOW_CARRIERS && carrierStagingSupported()) {
       // Only this epoch's mutable pages are visited. Materializing on the foreground thread exposes
       // overflow carriers before the snapshot serializer would create them on a disposable copy and
@@ -4223,6 +4237,26 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
+   * How many record pages an epoch may leave open beside the root pages of the indexes, which every
+   * epoch takes over into the next ({@link #reAddStructuralPagesToTil()}).
+   */
+  static int openPageLimit(final int indexRoots) {
+    return Math.min(MAX_OPEN_PAGES, MAX_ENTRIES_AT_EPOCH_START - indexRoots);
+  }
+
+  /** The root pages of the indexes this epoch has put into the log. */
+  private int indexRootsInCurrentEpoch() {
+    final int generation = log.getCurrentGeneration();
+    int roots = 0;
+    for (final PageReference reference : newRevisionRootPage.getReferences()) {
+      if (reference != null && reference.getActiveTilGeneration() == generation) {
+        roots++;
+      }
+    }
+    return roots;
+  }
+
+  /**
    * Re-add structural pages to the fresh TIL after snapshot.
    * <p>
    * After snapshot, the current TIL is empty. Structural pages (RevisionRootPage, PathSummaryPage,
@@ -5797,6 +5831,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // Frozen results are returned (their content is current until the CoW) but resolved fresh on
     // each call; the container is cached once the write path has CoW'd it into the current TIL.
     if (resolved != null && !log.isFrozen(reference)) {
+      log.noteUsedInEpoch(resolved);
       pageContainerCache.put(new IndexLogKey(indexType, recordPageKey, indexNumber, revision), resolved);
     }
     if (resolved != null) {
@@ -5920,12 +5955,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         // CoW: if page is in frozen snapshot, deep-copy to active TIL
         if (log.isFrozen(reference)) {
           pageContainer = deepCopyFrozenContainer(pageContainer);
-          log.put(reference, pageContainer);
+          log.putCopyOfFrozen(reference, pageContainer);
           // The reader's most-recently-read cache may still hold the FROZEN instance, which
           // stays open for the background flush — so the guard-based invalidation that covers
           // the synchronous CoW path never fires. Without this, every read for the rest of the
           // epoch returns the frozen (stale) page while writes go into the copy (#1077).
           storageEngineReader.invalidateMostRecentlyReadRecordPage(indexType, indexNumber);
+        } else {
+          log.noteUsedInEpoch(pageContainer);
         }
         return attachDocumentStringResolver(pageContainer, recordPageKey, indexType);
       }

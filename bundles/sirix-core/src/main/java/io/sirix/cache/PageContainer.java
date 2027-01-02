@@ -70,6 +70,17 @@ public final class PageContainer {
    */
   private long transactionLogIdentity = NULL_TRANSACTION_LOG_IDENTITY;
 
+  /**
+   * The page was changed again right after an epoch had taken it to write it. Set by the owning log.
+   */
+  boolean changedAfterWrite;
+
+  /** The transaction has asked for the page since the current epoch began. Set by the owning log. */
+  boolean usedInEpoch;
+
+  /** The epoch that ends next leaves the page out. Set by the owning log. */
+  boolean leftOpen;
+
   /** Empty instance. */
   private static final PageContainer EMPTY_INSTANCE = new PageContainer(null, null);
 

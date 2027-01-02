@@ -32,6 +32,7 @@
     "io.sirix.index.hot.HOTStoredRouteWorkTest",
     "io.sirix.index.hot.HOTSubInsertAllocationTest",
     "io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest",
+    "io.sirix.budget.ImportPageRewriteWorkBudgetTest",
     "io.sirix.budget.IndexCatalogueResolutionWorkBudgetTest",
     "io.sirix.budget.InlineSlotCopyAllocationBudgetTest",
     "io.sirix.budget.ImportAllocationBudgetTest",
