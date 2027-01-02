@@ -45,6 +45,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.XmlNameConflictException;
+import io.sirix.index.ChangeListener;
 import io.sirix.index.IndexType;
 import io.sirix.index.name.NameHash;
 import io.sirix.index.path.summary.PathSummaryWriter;
@@ -2348,6 +2349,12 @@ final class XmlNodeTrxImpl extends
                     : null);
           }
           releaseNames(oldPrefixKey, oldLocalNameKey, oldUriKey, nodeKind);
+          if (buildPathSummary) {
+            // A path class that keeps its number has another path now, and so has every class below it.
+            for (final ChangeListener listener : indexController.getChangeListenerSnapshot()) {
+              listener.pathSummaryImported(true);
+            }
+          }
 
           // Re-acquire the record: adaptPathForChangedNode may have rebound the write
           // singleton to a different node, because the remap it delegates to prepares every
