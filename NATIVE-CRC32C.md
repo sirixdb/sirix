@@ -115,7 +115,21 @@ What ran at the end of this branch, with the option and both repairs:
 | `native-library-smoke.yml` | `tests/native/run-smoke.sh all` (core and query) | pass |
 | `gradle.yml` | `nativeSmokeTest` of the command line (8 tests), query (50) and server (8) | pass |
 
-The last two rows build test images of their own, which do not take the new option. They show that the change disturbs nothing, not that they use the instruction. In the shared library, built with the community edition, I found the 17 `crc32` instructions with the change and none without it. The files of the workflows need no change.
+The `native-library-smoke.yml` and `gradle.yml` rows build test images of their own, which do not take the new option. They show that the change disturbs nothing, not that they use the instruction. In the shared library, built with the community edition, I found the 17 `crc32` instructions with the change and none without it. The files of the workflows need no change.
+
+The tests on the JVM and the scripts, also at the end of this branch:
+
+| Group | Tests | Failed | Skipped |
+|---|---:|---:|---:|
+| `io.sirix.page`, `io.sirix.io`, `io.sirix.node` | 9,999 | 1, see below | 3 |
+| `io.sirix.index` | 5,908 | 0 | 27 |
+| Work budgets in `sirix-core:test` (partly in the row above too) | 637 | 0 | 2 |
+| Tasks of `sirix-core` with a JVM of their own | 351 | 0 | 3 |
+| Work budgets of query, REST and MCP | 424 | 0 | 14 |
+| `.github/scripts/tests` | 1,085 | 0 | 1 |
+
+- **The one failure is not from this branch.** `DocumentRootHeapEncodingTest` allows 1,024 bytes of allocation for 20,000 records and now and then sees a few more. Run 25 times alone it failed once on this branch and once on `main`, with the same number of bytes. In an earlier run of the whole group it passed.
+- **The index tests need `-PtestHeapMax=4g` on a machine with 15 GB.** With the 12 GB the build sets, the allocator gets only 512 MB, and an `OutOfMemoryError` ends the test JVM, on `main` in the same way.
 
 ## What breaks
 
