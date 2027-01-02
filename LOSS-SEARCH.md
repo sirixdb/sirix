@@ -24,6 +24,7 @@ another process compares every revision with the model. Product code is not chan
 | 9 | Two writers at the same time store compressed XML texts with the content of the other resource, or cut off; readers get wrong texts | yes | yes |
 | 10 | A bulk import that is not the first commit writes a change file that says nothing changed | yes | yes |
 | 11 | With FSST text compression, grouping and distinct values count texts twice: the column reader puts a wrong beginning before each compressed text | yes | yes |
+| 12 | A bulk import with more than 511 different field names counts one occurrence of a name for another; later a field loses its name, or the import is refused | yes | yes, the code is the same; not run |
 
 ## Which cases still fail
 
@@ -258,6 +259,23 @@ released. When the old name goes first, the new one gets its key, and neither ha
 - Found by seed 8300017, in the comparison of the columns with the records. That comparison now leaves out
   the text columns of pages with a symbol table, as long as known findings are avoided.
 - The records in the file are right, so a repair needs no change of the format.
+
+### 12. A bulk import counts one occurrence of a name for another name
+
+- Wrong: the stored count of one name and of its path class is one too low, and that of the document's first name
+  one too high. When all uses but one are then removed, the count is 0: the dictionary drops the name and the path
+  summary its path. The field that is left is stored, but has no name any more.
+- Or: when the name occurs once in its chunk, the import ends with `path (1779, 'v61') was not pre-resolved for this
+  build chunk` and stores nothing.
+- When: `ParallelBulkJsonImporter`, a top-level array, and the 512th different field name, then the 1,024th, the
+  2,048th and so on. About half of all sets of names are not hit, because the name keeps its place by chance.
+- History: `BulkAssemblyEquivalenceOracleTest`, `aNameOfAnImportStaysAsLongAsOneFieldHasIt` (1,100 names with two
+  records each; remove the first of each pair) and `parallelMatchesCursorForAnyNumberOfNames`.
+- Cause: `FusedSliceAndScan.resolveName`. `insertName` puts the new name into the table and then lets the table grow,
+  which gives every name a new place. The caller goes on with the old place, where there is now another name or none;
+  an empty place reads as the first name.
+- Found by seed 20000110 of the second search, as the refusal. The wrong counts were found while that was traced.
+- The bytes of the format do not change with a repair; an import stores the counts that the ordinary load stores.
 
 ## Seen, and not a fault by the specification
 
