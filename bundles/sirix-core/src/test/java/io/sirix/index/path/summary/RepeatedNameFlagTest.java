@@ -13,6 +13,7 @@ import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -26,6 +27,7 @@ import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
+import io.sirix.settings.VersioningType;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +52,7 @@ import java.util.concurrent.TimeUnit;
 import static io.brackit.query.util.path.Path.parse;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -284,6 +287,23 @@ final class RepeatedNameFlagTest {
     }
   }
 
+  /**
+   * The new member comes between two others in the middle of the object, so that the walk leaves a
+   * full page of the transaction for one that it has not changed.
+   */
+  @Test
+  void aNameBehindThePageOfTheNeighboursIsNoticed() {
+    try (final JsonNodeTrx wtx = stored(object(5_000))) {
+      moveToElement(wtx, 0);
+      wtx.moveToFirstChild();
+      for (int i = 0; i < 2_500; i++) {
+        wtx.moveToRightSibling();
+      }
+      wtx.insertObjectRecordAsRightSibling("m5", new NumberValue(1));
+      assertEquals(Set.of("/[]/m5"), flags(wtx));
+    }
+  }
+
   private static String object(final int members) {
     final StringBuilder json = new StringBuilder("[{");
     for (int i = 0; i < members; i++) {
@@ -359,6 +379,66 @@ final class RepeatedNameFlagTest {
           wtx.getStorageEngineWriter().getChangedDocumentPage(object >> Constants.NDP_NODE_COUNT_EXPONENT));
       assertTrue(((KeyValueLeafPage) pages.getComplete()).getSideSlotCount() > 100, "fixture: a full page");
       assertEquals(expected, flags(wtx));
+    }
+  }
+
+  /**
+   * A transaction may fill its page. A member that is changed there and grows, as its new class has a
+   * longer key, then leaves the page.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"m200", "m700", "m899"})
+  void aRenamedMemberThatLeavesItsFullPageIsTold(final String repeated) {
+    final String text = "0123456789".repeat(40);
+    try (final JsonNodeTrx wtx = stored("[{\"old\":1}]")) {
+      moveToElement(wtx, 0);
+      final long object = wtx.getNodeKey();
+      wtx.moveToFirstChild();
+      final long member = wtx.getNodeKey();
+      wtx.setNumberValue(2);
+      for (int i = 0; i < 900; i++) {
+        wtx.moveTo(object);
+        wtx.insertObjectRecordAsLastChild("m" + i, new StringValue(text));
+      }
+      wtx.moveTo(member);
+      wtx.setObjectKeyName(repeated);
+      final PageContainer pages = requireNonNull(wtx.getStorageEngineWriter().getChangedDocumentPage(0));
+      assertNotNull(((KeyValueLeafPage) pages.getModified()).getRecord((int) member), "fixture: no room in the page");
+      assertEquals(Set.of("/[]/" + repeated), flags(wtx));
+    }
+  }
+
+  /** Each way to version a page brings the members beside it along in its own way. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aRenamedMemberBesideAStoredFullPageIsTold(final VersioningType versioning) {
+    final String text = "0123456789".repeat(40);
+    final StringBuilder json = new StringBuilder("[{");
+    for (int i = 0; i < 900; i++) {
+      json.append("\"m").append(i).append("\":\"").append(text).append("\",");
+    }
+    database.createResource(ResourceConfiguration.newBuilder(versioning.name())
+                                                 .buildPathSummary(true)
+                                                 .hashType(HashType.NONE)
+                                                 .versioningApproach(versioning)
+                                                 .build());
+    try (final JsonResourceSession versioned = database.beginResourceSession(versioning.name());
+        final JsonNodeTrx wtx = versioned.beginNodeTrx()) {
+      load(wtx, Route.CURSOR, json + "\"last\":1}]");
+      wtx.commit();
+      moveToElement(wtx, 0);
+      wtx.moveToFirstChild();
+      final long first = wtx.getNodeKey();
+      for (final int member : new int[] {899, 890, 0}) {
+        wtx.moveTo(first + member);
+        assertEquals("m" + member, wtx.getName().getLocalName(), "fixture");
+        wtx.setObjectKeyName("m" + (member / 2 + 3));
+      }
+      final PageContainer pages = requireNonNull(wtx.getStorageEngineWriter().getChangedDocumentPage(0));
+      assertTrue(((KeyValueLeafPage) pages.getComplete()).hasSideSlot((int) first + 898), "fixture: a full page");
+      RepeatedNameOracle.assertFlagged(wtx, wtx.getPathSummary(), "in the transaction");
+      assertEquals(Set.of("/[]/m452", "/[]/m448", "/[]/m3"), RepeatedNameOracle.flaggedPaths(wtx.getPathSummary()));
+      wtx.commit();
     }
   }
 

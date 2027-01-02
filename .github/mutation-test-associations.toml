@@ -2056,11 +2056,11 @@ tests = ["io.sirix.index.path.summary.RepeatedNameFlagPropertyTest", "io.sirix.i
 
 [[association]]
 class = "io.sirix.service.json.JsonText"
-tests = ["io.sirix.access.trx.node.json.JsonImportRoutesPropertyTest", "io.sirix.access.trx.node.json.NdjsonAsArrayInputStreamTest"]
+tests = ["io.sirix.service.json.JsonTextTest", "io.sirix.access.trx.node.json.JsonImportRoutesPropertyTest", "io.sirix.access.trx.node.json.NdjsonAsArrayInputStreamTest"]
 
 [[association]]
 class = "io.sirix.service.json.replay.JsonReplayPaths"
-tests = ["io.sirix.index.path.summary.RepeatedNameFlagPropertyTest", "io.sirix.index.path.summary.RepeatedNameFlagTest"]
+tests = ["io.sirix.service.json.replay.JsonReplayPathsTest", "io.sirix.budget.JsonIdentityReplayWorkBudgetTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.index.path.summary.RepeatedNameFlagPropertyTest", "io.sirix.index.path.summary.RepeatedNameFlagTest"]
 
 [[association]]
 class = "io.sirix.service.json.shredder.JacksonJsonShredder"

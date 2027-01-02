@@ -467,12 +467,12 @@ public final class RepeatedNames {
   }
 
   /**
-   * Where a record of a page starts, or {@link #NO_START} if it is to be read by the page's methods.
+   * Where the record of the new member starts, or {@link #NO_START} if it is to be read by the page's
+   * methods. The transaction has just written it: it lies in the page or is an object, and comes
+   * beside a full page only with the commit.
    */
   private static long uncheckedStart(final KeyValueLeafPage page, final int slot) {
-    if ((page.getInlineRecords(slot >>> 6) >>> slot & 1L) == 0) {
-      return NO_START;
-    }
+    assert (page.getInlineRecords(slot >>> 6) >>> slot & 1L) != 0 : "the record of a new member lies in its page";
     final MemorySegment records = page.getSlottedPage();
     final long at = records.address() + PageLayout.getRecordOffset(MEMORY, records.address(), slot);
     return at <= lastStart(records)
