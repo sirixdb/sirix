@@ -18,8 +18,10 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.WritePrecondition;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
+import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -64,6 +66,8 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
   private final Out out;
   private int readLimit;
   private boolean dirty;
+  /** What the hook before the next commit throws, or null if it lets the commit pass. */
+  private RuntimeException veto;
   private boolean reverted;
   private boolean resumed;
   private Database<?> database;
@@ -122,6 +126,13 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     w = plan.autoCommit > 0
         ? session.beginNodeTrx(plan.autoCommit, plan.after)
         : session.beginNodeTrx();
+    if (Scenario.CALLS) {
+      w.addPreCommitHook(_ -> {
+        if (veto != null) {
+          throw veto;
+        }
+      });
+    }
   }
 
   void close() {
@@ -276,6 +287,12 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
           case 2 -> random.nextInt(3_000);
           default -> random.nextInt(1_000_000);
         });
+    if (Scenario.CALLS) {
+      conditions(random);
+      if (random.nextInt(5) == 0) {
+        vetoed(message);
+      }
+    }
     final Revision revision = model.commit(message, reverted);
     try {
       out.announce(revision);
@@ -307,6 +324,60 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
           ? least
           : wanted, committedAt(number), "time of revision " + number);
     }
+  }
+
+  /** A hook refuses the commit with its own exception; the transaction stays as it is and can commit after it. */
+  private void vetoed(final String message) {
+    trace("veto");
+    veto = new IllegalStateException("the hook of the history refuses");
+    final int number = w.getRevisionNumber();
+    try {
+      w.commit(message);
+      throw new AssertionError("a commit that its hook refuses went through");
+    } catch (final IllegalStateException refused) {
+      Checker.same(veto, refused, "the exception of a commit that its hook refuses");
+    } finally {
+      veto = null;
+    }
+    Checker.same(number, w.getRevisionNumber(), "revision being written after a refused commit");
+    Checker.same(number - 1, session.getMostRecentRevisionNumber(), "newest revision after a refused commit");
+  }
+
+  /** JAPI-111: a write on the condition that a subtree is as it was goes on only if it is. */
+  private void conditions(final Random random) {
+    final Rec[] now = model.records();
+    if (now.length == 0 || model.head() == 0) {
+      return;
+    }
+    w.awaitPendingAsyncCommit();
+    final long incarnation = session.getResourceConfig().getIncarnationId();
+    for (int i = 0; i < 4; i++) {
+      final Revision then = model.revisions.get(1 + random.nextInt(model.head()));
+      final Rec top = now[random.nextInt(now.length)];
+      try {
+        w.checkPrecondition(WritePrecondition.subtreeUnchanged(incarnation, then.number(), top.key()));
+      } catch (final SirixPreconditionFailedException refused) {
+        continue;
+      }
+      Checker.same(subtree(then.records(), top.key()), subtree(now, top.key()),
+          "subtree of " + top.key() + " taken as unchanged since revision " + then.number());
+    }
+  }
+
+  private static List<String> subtree(final Rec[] records, final long key) {
+    for (int i = 0; i < records.length; i++) {
+      if (records[i].key() == key) {
+        final List<String> nodes = new ArrayList<>();
+        for (int at = i; at <= i + records[i].descendants(); at++) {
+          final Rec rec = records[at];
+          nodes.add(rec.key() + " " + rec.kind() + " " + (at == i
+              ? ""
+              : rec.parent()) + " " + rec.name() + " " + rec.value());
+        }
+        return nodes;
+      }
+    }
+    return List.of("absent");
   }
 
   private Instant committedAt(final int revision) {
