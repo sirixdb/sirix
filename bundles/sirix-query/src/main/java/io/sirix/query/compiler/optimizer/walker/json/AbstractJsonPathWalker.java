@@ -172,6 +172,9 @@ abstract class AbstractJsonPathWalker extends Walker {
 
   private static boolean isLastStepUnknown(final JsonResourceSession session, final int revision,
       final JsonSteps steps) {
+    if (!session.getResourceConfig().withPathSummary) {
+      return false;
+    }
     final int last = steps.size() - 1;
     try (final PathSummaryReader summary = session.openPathSummary(revision)) {
       return steps.isName(last)

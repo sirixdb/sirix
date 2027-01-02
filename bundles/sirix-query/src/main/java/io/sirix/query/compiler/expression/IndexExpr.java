@@ -167,6 +167,10 @@ public final class IndexExpr implements Expr {
     if (actual == null || !actual.hasSameDefinition(expected) || !supportsNumericQuery(actual)) {
       return null;
     }
+    if (!rtx.getResourceSession().getResourceConfig().withPathSummary) {
+      // A name index alone does not say which of its nodes are on the path (QRY-940).
+      return null;
+    }
     if (new JsonPCRCollector(rtx).getPCRsForPaths(Set.of(steps.path())).isNameRepeated()) {
       // The index has the members that are hidden behind another one of their name (QRY-940).
       return null;
