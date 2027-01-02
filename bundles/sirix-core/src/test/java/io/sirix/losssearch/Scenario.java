@@ -59,6 +59,8 @@ final class Scenario {
   static final boolean CALLS = Boolean.getBoolean("loss.calls");
   /** Removed nodes come back with the key they had. Their history is wrong until case 27 is decided. */
   static final boolean BACK = Boolean.getBoolean("loss.back");
+  /** XML names with prefixes, several of them with one URI or one of them with several, and the default namespace. */
+  static final boolean SPACES = Boolean.getBoolean("loss.spaces");
   /** One of so many steps goes back to an older revision. */
   static final int REVERTING = Integer.getInteger("loss.reverting", 0);
 

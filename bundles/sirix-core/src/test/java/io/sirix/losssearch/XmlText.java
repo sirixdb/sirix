@@ -16,7 +16,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
 
@@ -25,7 +27,7 @@ public final class XmlText {
 
   /** The number of texts compared. */
   int texts;
-  /** Revisions that no XML text can express: no single root element, or a character XML has none for. */
+  /** Revisions that no XML text can express: no single root element, a prefix that nobody declares, or a character XML has none for. */
   int without;
 
   void check(final XmlResourceSession session, final int revision) {
@@ -45,6 +47,9 @@ public final class XmlText {
         reader.moveToDocumentRoot();
         reader.moveToFirstChild();
         siblings(reader, expected);
+        reader.moveToDocumentRoot();
+        reader.moveToFirstChild();
+        text |= !bound(reader, Map.of("", ""));
       }
       possible = roots == 1 && !text && expected.stream().allMatch(XmlText::expressible);
     }
@@ -88,6 +93,35 @@ public final class XmlText {
     return node.codePoints()
                .allMatch(c -> c == '\t' || c == '\n' || c == '\r' || c >= 0x20 && c <= 0xD7FF || c >= 0xE000 && c <= 0xFFFD
                    || c >= 0x10000);
+  }
+
+  /** Whether each name means what the declarations around it say. The store keeps names that nobody has declared. */
+  private static boolean bound(final XmlNodeReadOnlyTrx reader, final Map<String, String> outer) {
+    boolean all = true;
+    do {
+      if (reader.getKind() != NodeKind.ELEMENT) {
+        continue;
+      }
+      final long key = reader.getNodeKey();
+      final Map<String, String> spaces = new HashMap<>(outer);
+      for (int i = 0; i < reader.getNamespaceCount(); i++) {
+        reader.moveToNamespace(i);
+        spaces.put(reader.getName().getPrefix(), reader.getName().getNamespaceURI());
+        reader.moveTo(key);
+      }
+      all = reader.getName().getNamespaceURI().equals(spaces.get(reader.getName().getPrefix()));
+      for (int i = 0; i < reader.getAttributeCount(); i++) {
+        reader.moveToAttribute(i);
+        all &= reader.getName().getPrefix().isEmpty() || reader.getName().getNamespaceURI().equals(
+            spaces.get(reader.getName().getPrefix()));
+        reader.moveTo(key);
+      }
+      if (reader.moveToFirstChild()) {
+        all &= bound(reader, spaces);
+        reader.moveTo(key);
+      }
+    } while (all && reader.moveToRightSibling());
+    return all;
   }
 
   /** One line per node in document order; texts beside each other are one text. */

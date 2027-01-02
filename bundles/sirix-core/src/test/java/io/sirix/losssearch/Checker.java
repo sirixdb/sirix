@@ -139,6 +139,8 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   /** The values that pages hold as columns too. */
   final Columns columns = new Columns();
   final XmlText xmlText = new XmlText();
+  /** Path classes with a prefix that none of their nodes has any more: that of the node that made the class. */
+  int strangePrefixes;
   long comparedRecordedDiffs;
   long refusedRecords;
 
@@ -661,27 +663,57 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   private static final class PathClass {
     long references;
     final Set<String> children = new HashSet<>();
+    /**
+     * The prefixes of its nodes: names with one URI and one local name are one name, whatever their prefixes. Only the name
+     * of a namespace declaration is its prefix.
+     */
+    final Set<String> prefixes = new HashSet<>();
     long below;
   }
 
-  private static String step(final Rec rec) {
+  /** The name without its prefix, which is no part of what makes two names equal. */
+  private static String expanded(final String name) {
+    final int end = name.startsWith("{")
+        ? name.indexOf('}')
+        : -1;
+    return end < 0
+        ? name
+        : name.substring(0, end + 1) + name.substring(name.indexOf(':', end));
+  }
+
+  private static String prefix(final String name) {
+    final int end = name.startsWith("{")
+        ? name.indexOf('}')
+        : -1;
+    return end < 0
+        ? ""
+        : name.substring(end + 1, name.indexOf(':', end));
+  }
+
+  private String step(final Rec rec) {
+    final String name = json
+        ? rec.name()
+        : expanded(rec.name());
     return switch (rec.kind()) {
-      case Model.ELEMENT -> "/E" + rec.name();
-      case Model.ATTRIBUTE -> "/A" + rec.name();
+      case Model.ELEMENT -> "/E" + name;
+      case Model.ATTRIBUTE -> "/A" + name;
       case Model.NAMESPACE -> "/N" + rec.name();
-      case Model.PI -> "/P" + rec.name();
-      default -> "/F" + rec.name();
+      case Model.PI -> "/P" + name;
+      default -> "/F" + name;
     };
   }
 
   /** The path of every record that has one; of the others the path of the closest ancestor. */
-  private static Map<Long, String> pathsOf(final Rec[] records, final Map<String, PathClass> classes) {
+  private Map<Long, String> pathsOf(final Rec[] records, final Map<String, PathClass> classes) {
     final Map<Long, String> paths = new HashMap<>();
     paths.put(0L, "");
     for (final Rec rec : records) {
       String path = paths.get(rec.parent());
       if (rec.name() != null) {
         path = enter(classes, path, step(rec));
+        if (!json) {
+          classes.get(path).prefixes.add(prefix(rec.name()));
+        }
       }
       if (rec.kind() == Model.ARRAY) {
         path = enter(classes, path, "/[]");
@@ -762,8 +794,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       final QNm name = summary.getName();
       final String full = name == null
           ? null
-          : '{' + Objects.toString(name.getNamespaceURI(), "") + '}' + Objects.toString(name.getPrefix(), "") + ':'
-              + Objects.toString(name.getLocalName(), "");
+          : '{' + Objects.toString(name.getNamespaceURI(), "") + '}' + (summary.getPathKind() == NodeKind.NAMESPACE
+              ? Objects.toString(name.getPrefix(), "")
+              : "") + ':' + Objects.toString(name.getLocalName(), "");
       final String step = switch (summary.getPathKind()) {
         case ELEMENT -> "/E" + full;
         case ATTRIBUTE -> "/A" + full;
@@ -784,6 +817,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       final PathClass expected = classes.get(path);
       if (expected == null) {
         throw new Wrong(where + ": path " + path + " is not in the document, references " + summary.getReferences());
+      }
+      if (!json && !expected.prefixes.contains(Objects.toString(name.getPrefix(), ""))) {
+        strangePrefixes++;
       }
       same(expected.references, (long) summary.getReferences(), where + ": references of path " + path);
       same((int) path.chars().filter(c -> c == '\u0001').count(), summary.getLevel(), where + ": level of " + path);
@@ -909,7 +945,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     final Map<String, Set<Long>> expected = new HashMap<>();
     for (final Rec rec : revision.records()) {
       if (rec.name() != null && rec.kind() != Model.NAMESPACE) {
-        expected.computeIfAbsent(rec.name(), _ -> new TreeSet<>()).add(rec.key());
+        expected.computeIfAbsent(json
+            ? rec.name()
+            : expanded(rec.name()), _ -> new TreeSet<>()).add(rec.key());
       }
     }
     sameSets(expected.values(), sets(controller.openNameIndex(reader, definition, new NameFilter(Set.of(), Set.of()))),
@@ -942,10 +980,11 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     if (!name.startsWith("{")) {
       return name;
     }
-    final String prefixed = name.substring(name.indexOf('}') + 1);
-    return prefixed.startsWith(":")
-        ? prefixed.substring(1)
-        : prefixed;
+    // The paths of the indexes name no namespace, so a name in one is another name.
+    final String local = name.substring(name.indexOf(':', name.indexOf('}')) + 1);
+    return name.startsWith("{}")
+        ? local
+        : name.substring(0, name.indexOf('}') + 1) + local;
   }
 
   private void pathIndex(final StorageEngineReader reader, final IndexController<R, W> controller,

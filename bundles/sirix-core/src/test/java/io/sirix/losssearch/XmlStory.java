@@ -26,6 +26,9 @@ import java.util.Random;
 final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
 
   private static final String SPACE = "urn:p";
+  /** URIs and prefixes: a prefix with two URIs, a URI with two prefixes, and the default namespace. */
+  private static final String[] SPACES = {"{urn:p}p:", "{urn:p2}p:", "{urn:p}q:", "{http://www.example.com/a/long/space}x:",
+      "{urn:d}:", "{urn:p2}w1:"};
 
   XmlStory(final Scenario plan, final String resource, final OutputStream file, final Model model) {
     super(plan, resource, file, model);
@@ -54,7 +57,8 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
       }
       Node extra = given.get(i);
       if (anyOrder && attribute) {
-        final String name = plain(w.getName().getLocalName());
+        final QNm stored = w.getName();
+        final String name = '{' + stored.getNamespaceURI() + '}' + stored.getPrefix() + ':' + stored.getLocalName();
         extra = given.stream()
                      .filter(one -> one.name.equals(name))
                      .findFirst()
@@ -78,6 +82,100 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     return new QNm(full.substring(1, end), full.substring(end + 1, colon), full.substring(colon + 1));
   }
 
+  /** A new name, without a namespace unless the history has more than one. */
+  private static String newName(final Random random, final boolean attribute) {
+    final String local = Values.name(random, true);
+    if (!Scenario.SPACES || random.nextInt(3) > 0) {
+      return plain(local);
+    }
+    final String space = SPACES[random.nextInt(SPACES.length)];
+    return attribute && prefix(space).isEmpty()
+        ? plain(local)
+        : space + local;
+  }
+
+  private static String uri(final String full) {
+    return full.substring(1, full.indexOf('}'));
+  }
+
+  private static String prefix(final String full) {
+    final int end = full.indexOf('}');
+    return full.substring(end + 1, full.indexOf(':', end));
+  }
+
+  private static String local(final String full) {
+    return full.substring(full.indexOf(':', full.indexOf('}')) + 1);
+  }
+
+  private static String written(final String full) {
+    final String prefix = prefix(full);
+    return prefix.isEmpty()
+        ? local(full)
+        : prefix + ':' + local(full);
+  }
+
+  /**
+   * Whether an element can have this name of this kind, in the place of {@code old} or beside what it has: one start tag has
+   * no expanded attribute name twice and no prefix with two URIs.
+   */
+  private static boolean fits(final Node element, final int kind, final String name, final Node old) {
+    final boolean usesPrefix = kind != Model.ATTRIBUTE || !prefix(name).isEmpty();
+    if (kind != Model.ELEMENT && usesPrefix && prefix(name).equals(prefix(element.name)) && !uri(name).equals(uri(element.name))) {
+      return false;
+    }
+    for (final Node extra : element.extras) {
+      if (extra == old) {
+        continue;
+      }
+      if (extra.kind == Model.ATTRIBUTE) {
+        if (kind == Model.ATTRIBUTE && uri(name).equals(uri(extra.name)) && local(name).equals(local(extra.name))) {
+          return false;
+        }
+        if (usesPrefix && !prefix(extra.name).isEmpty() && prefix(name).equals(prefix(extra.name)) && !uri(name).equals(
+            uri(extra.name))) {
+          return false;
+        }
+      } else if (usesPrefix && prefix(name).equals(prefix(extra.name)) && (kind == Model.NAMESPACE || !uri(name).equals(
+          uri(extra.name)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Puts into a new tree the declarations that a parser needs, each at the element where it is not in force yet. */
+  private static void declare(final Node element, final Map<String, String> outer) {
+    final Map<String, String> spaces = new HashMap<>(outer);
+    final List<Node> needed = new ArrayList<>();
+    final List<Node> named = new ArrayList<>(element.extras);
+    named.addFirst(element);
+    for (final Node one : named) {
+      final String prefix = prefix(one.name);
+      final String uri = uri(one.name);
+      if ((one.kind == Model.ELEMENT || !prefix.isEmpty()) && !uri.equals(spaces.put(prefix, uri))) {
+        final Node declaration = new Node(Model.NAMESPACE, '{' + uri + '}' + prefix + ':', null);
+        declaration.parent = element;
+        needed.add(declaration);
+      }
+    }
+    element.extras.addAll(0, needed);
+    for (final Node child : element.children) {
+      if (child.kind == Model.ELEMENT) {
+        declare(child, spaces);
+      }
+    }
+  }
+
+  /** The text of a new tree. */
+  private static String written(final Node tree) {
+    if (Scenario.SPACES && tree.kind == Model.ELEMENT) {
+      declare(tree, Map.of("", ""));
+    }
+    final StringBuilder text = new StringBuilder();
+    write(tree, text);
+    return text.toString();
+  }
+
   private boolean big(final Random random) {
     return plan.scale == Scenario.Scale.TEXT && random.nextInt(4) == 0 || random.nextInt(400) == 0;
   }
@@ -92,25 +190,16 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
   }
 
   private Node element(final Random random) {
-    final Node node = new Node(Model.ELEMENT, plain(Values.name(random, true)), null);
+    final Node node = new Node(Model.ELEMENT, newName(random, false), null);
     for (int i = random.nextInt(4); i > 1; i--) {
-      final String name = plain(Values.name(random, true));
-      if (!holds(node, name)) {
+      final String name = newName(random, true);
+      if (fits(node, Model.ATTRIBUTE, name, null)) {
         final Node attribute = new Node(Model.ATTRIBUTE, name, shortText(random).replaceAll("[\t\n]", "-"));
         attribute.parent = node;
         node.extras.add(attribute);
       }
     }
     return node;
-  }
-
-  private static boolean holds(final Node element, final String name) {
-    for (final Node extra : element.extras) {
-      if (extra.name.equals(name)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private Node leaf(final Random random, final Node left) {
@@ -151,14 +240,16 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
   private static void write(final Node node, final StringBuilder text) {
     final String local = node.name == null
         ? null
-        : node.name.substring(node.name.indexOf('}') + 1).replaceFirst("^:", "");
+        : written(node.name);
     switch (node.kind) {
       case Model.ELEMENT -> {
         text.append('<').append(local);
         for (final Node extra : node.extras) {
-          final String name = extra.name.substring(extra.name.indexOf('}') + 1).replaceFirst("^:", "");
+          final String name = written(extra.name);
           if (extra.kind == Model.NAMESPACE) {
-            text.append(" xmlns:p=\"" + SPACE + "\"");
+            text.append(prefix(extra.name).isEmpty()
+                ? " xmlns"
+                : " xmlns:" + prefix(extra.name)).append("=\"").append(uri(extra.name)).append('"');
           } else {
             text.append(' ').append(name).append("=\"").append(escape((String) extra.value)).append('"');
           }
@@ -288,11 +379,10 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     final boolean parsed = chosen == null || chosen.kind() != Model.ELEMENT || chosen.descendants() > 300;
     if (parsed) {
       fresh = tree(random, 1 + random.nextInt(20), 1);
-      final StringBuilder text = new StringBuilder();
-      write(fresh, text);
-      trace("replace " + old.key + " by " + Model.brief(text.toString()));
+      final String text = written(fresh);
+      trace("replace " + old.key + " by " + Model.brief(text));
       w.moveTo(old.key);
-      w.replaceNode(XmlShredder.createStringReader(text.toString()));
+      w.replaceNode(XmlShredder.createStringReader(text));
     } else {
       fresh = subtree(records, chosen);
       trace("replace " + old.key + " by " + chosen.key() + " of revision " + from);
@@ -351,13 +441,12 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
   }
 
   private void importAt(final Random random, final Node node, final Node parent, final int at) {
-    final StringBuilder text = new StringBuilder();
-    write(node, text);
+    final String text = written(node);
     final int how = how(random, parent, at);
     trace("import " + (text.length() < Integer.getInteger("loss.long", 3_000)
         ? text
         : Model.brief(text)) + " at " + at + " of " + parent.key + " as " + how);
-    final var reader = XmlShredder.createStringReader(text.toString());
+    final var reader = XmlShredder.createStringReader(text);
     switch (how) {
       case FIRST -> w.insertSubtreeAsFirstChild(reader, XmlNodeTrx.Commit.No);
       case RIGHT -> w.insertSubtreeAsRightSibling(reader, XmlNodeTrx.Commit.No);
@@ -467,8 +556,12 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
     if (node == null) {
       return;
     }
-    final String name = plain(Values.name(random, true));
-    if (name.equals(node.name) || node.kind == Model.ATTRIBUTE && holds(node.parent, name)) {
+    final String name = node.kind == Model.PI
+        ? plain(Values.name(random, true))
+        : newName(random, node.kind == Model.ATTRIBUTE);
+    if (name.equals(node.name) || node.kind != Model.PI && !fits(node.kind == Model.ATTRIBUTE
+        ? node.parent
+        : node, node.kind, name, node)) {
       return;
     }
     trace("rename " + node.key + " from " + Model.brief(node.name) + " to " + Model.brief(name));
@@ -496,19 +589,23 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
       return;
     }
     final Node fresh;
-    final int kind = random.nextInt(8);
+    final int kind = random.nextInt(Scenario.SPACES
+        ? 3
+        : 8);
     int at = element.extras.size();
     if (kind == 0) {
-      fresh = new Node(Model.NAMESPACE, "{" + SPACE + "}p:", null);
-      if (holds(element, fresh.name)) {
+      fresh = new Node(Model.NAMESPACE, Scenario.SPACES
+          ? SPACES[random.nextInt(SPACES.length)]
+          : "{" + SPACE + "}p:", null);
+      if (!fits(element, Model.NAMESPACE, fresh.name, null)) {
         return;
       }
-      at = 0;
+      at = (int) element.extras.stream().filter(extra -> extra.kind == Model.NAMESPACE).count();
       w.moveTo(element.key);
       w.insertNamespace(name(fresh.name), Movement.NONE);
     } else {
-      final String name = plain(Values.name(random, true));
-      if (holds(element, name)) {
+      final String name = newName(random, true);
+      if (!fits(element, Model.ATTRIBUTE, name, null)) {
         return;
       }
       fresh = new Node(Model.ATTRIBUTE, name, shortText(random));

@@ -18,6 +18,7 @@ import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.io.StorageType;
 import io.sirix.losssearch.Model.In;
 import io.sirix.losssearch.Model.Revision;
+import io.sirix.page.ForcedForms;
 import io.sirix.transfer.HistoryExport;
 import io.sirix.transfer.HistoryImport;
 
@@ -51,7 +52,7 @@ import java.util.stream.Stream;
  * <dir> <seed>} turns single bits of a finished store, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
  * does both in one, {@code shrink <dir> <seed>} looks for the steps a failure needs. With
  * {@code -Dloss.flush} plain transactions flush like imports, and with {@code -Dloss.pin} a flush leaves
- * the pages of long values in the log. See {@code LOSS-SEARCH.md}.
+ * the pages of long values in the log. {@code -Dloss.rows} says which pages have rows, see {@link PageForms}. See {@code LOSS-SEARCH.md}.
  */
 public final class LossSearch {
 
@@ -126,7 +127,13 @@ public final class LossSearch {
     }
     if (args[0].equals("beside")) {
       final List<Long> seeds = Arrays.stream(args).skip(2).map(Long::valueOf).toList();
-      System.exit(beside(directory, seeds)
+      // All histories of a process have the forms that its first seed has.
+      final boolean wrong;
+      try (ForcedForms _ = PageForms.of(seeds.getFirst()).force(seeds.getFirst())) {
+        wrong = beside(directory, seeds);
+      }
+      System.out.println("forms " + PageForms.of(seeds.getFirst()) + ' ' + PageForms.counts());
+      System.exit(wrong
           ? 1
           : 0);
     }
@@ -136,14 +143,17 @@ public final class LossSearch {
       FrameSlotAllocator.setPoisonOnReleaseForTesting(overwriteReleased(plan.seed));
       final Path store = directory.resolve("s" + plan.seed);
       if (args[0].equals("shrink")) {
-        shrink(plan, store);
+        try (ForcedForms _ = PageForms.of(plan.seed).force(plan.seed)) {
+          shrink(plan, store);
+        }
         continue;
       }
       if (args[0].equals("verify") && !Files.exists(store.resolve("written"))) {
         continue;
       }
       final long start = System.nanoTime();
-      try {
+      final PageForms forms = PageForms.of(plan.seed);
+      try (ForcedForms _ = forms.force(plan.seed)) {
         final String counts;
         if (args[0].equals("live")) {
           counts = live(plan, store);
@@ -176,13 +186,13 @@ public final class LossSearch {
           delete(store);
           counts = run(plan, store, KEEP, args[0].equals("both") || plan.storage == StorageType.IN_MEMORY);
         }
-        System.out.println("OK " + args[0] + ' ' + counts + " ms=" + (System.nanoTime() - start) / 1_000_000 + " | "
-            + plan);
+        System.out.println("OK " + args[0] + ' ' + counts + " ms=" + (System.nanoTime() - start) / 1_000_000 + ' ' + PageForms.counts()
+            + " | " + plan + ' ' + forms);
       } catch (final Throwable e) {
         failed = true;
         final StringWriter trace = new StringWriter();
         e.printStackTrace(new PrintWriter(trace));
-        System.out.println("FAILED " + args[0] + " | " + plan + "\n" + trace);
+        System.out.println("FAILED " + args[0] + " | " + plan + ' ' + forms + "\n" + trace);
         if (!List.of("live", "settle", "power", "lose").contains(args[0])) {
           delete(store);
         }
@@ -419,7 +429,7 @@ public final class LossSearch {
         + checker.columns.stored + " symbolColumns=" + checker.columns.withSymbols + " compressedTexts="
         + checker.columns.compressed + " columns=" + checker.columns.built + " columnValues=" + checker.columns.values
         + " xmlTexts="
-        + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " projections="
+        + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " strangePrefixes=" + checker.strangePrefixes + " projections="
         + checker.projections.served + " splitProjections=" + checker.projections.split + " stale="
         + checker.projections.stale + " cells=" + checker.projections.cells + " segmentCells="
         + checker.projections.segmentCells + " sortedViews=" + checker.projections.sortedViews + " sortedRows="
