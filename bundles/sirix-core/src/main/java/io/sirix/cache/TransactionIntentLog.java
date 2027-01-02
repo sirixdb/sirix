@@ -1539,8 +1539,19 @@ public final class TransactionIntentLog implements AutoCloseable {
   }
 
   /**
-   * The generation the document record page {@code recordPageKey} was last put into this log in, or
-   * {@code -1} if it never was.
+   * A pinned page is changed in place until the commit, without another put, so that no copy of its
+   * records counts from now on: {@link #PINNED_GENERATION} is later than every capture.
+   * {@code spec: TXN-314}
+   */
+  private void noteDocumentPagePinned(final KeyValueLeafPage page) {
+    if (page.getIndexType() == IndexType.DOCUMENT) {
+      documentPagePutGeneration.put(page.getPageKey(), PINNED_GENERATION);
+    }
+  }
+
+  /**
+   * The generation the document record page {@code recordPageKey} was last put into this log in,
+   * {@link #PINNED_GENERATION} if a flush pinned it since, or {@code -1} if it never was put.
    */
   public int documentPagePutGeneration(final long recordPageKey) {
     return documentPagePutGeneration.get(recordPageKey);
@@ -2357,6 +2368,7 @@ public final class TransactionIntentLog implements AutoCloseable {
             if (refStillIdentifiesSlot && ref.getActiveTilGeneration() != currentGeneration) {
               if (PINNING_ENABLED) {
                 pin(ref, container, i);
+                noteDocumentPagePinned((KeyValueLeafPage) modified);
                 KVL_PAGES_PINNED_BY_PROMOTION.increment();
               } else {
                 put(ref, container);

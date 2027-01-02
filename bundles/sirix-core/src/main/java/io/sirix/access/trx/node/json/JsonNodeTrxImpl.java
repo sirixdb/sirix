@@ -69,6 +69,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
+import io.sirix.index.name.NameHash;
 import io.sirix.index.path.summary.PathStatsAccumulator;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.index.path.summary.PathSummaryWriter.OPType;
@@ -1466,6 +1467,7 @@ final class JsonNodeTrxImpl extends
       final A admitted = admission.get();
       try {
         load.run(admitted);
+        recordLoadedDocument();
       } catch (final IOException | RuntimeException | Error failure) {
         markRollbackOnly(failure);
         throw failure;
@@ -1473,6 +1475,21 @@ final class JsonNodeTrxImpl extends
     } finally {
       endAtomicOperation();
     }
+  }
+
+  /**
+   * The loader writes its records without the operations of this class, so the document it has built
+   * enters the log of the commit here, as the one insertion it is (FMT-218).
+   */
+  private void recordLoadedDocument() {
+    if (!resourceSession.getResourceConfig().storeDiffs()) {
+      return;
+    }
+    final long cursor = getNodeKey();
+    if (moveToDocumentRoot() && moveToFirstChild()) {
+      adaptUpdateOperationsForInsert(getDeweyID(), getNodeKey());
+    }
+    moveTo(cursor);
   }
 
   void bulkAccountRecord(final int mutations) {
@@ -3514,7 +3531,11 @@ final class JsonNodeTrxImpl extends
     final long boundary = position == MovePosition.AS_FIRST_CHILD
         ? anchor.getFirstChildKey()
         : anchor.getRightSiblingKey();
-    hashes.capturePath(movedKey);
+    if (oldParent == newParent) {
+      hashes.capturePath(movedKey);
+    } else {
+      hashes.captureLeaving(movedKey);
+    }
     hashes.capturePath(right);
     hashes.capturePath(anchorKey);
     hashes.capturePath(boundary);
@@ -4261,8 +4282,16 @@ final class JsonNodeTrxImpl extends
       // On a sparse page it can still be bound to the complete page. setRecord detaches that
       // read binding and retains this instance across the path-summary traversal below.
       installRecord(node);
+      final long formerNamePart = updateHashes
+          ? NameHash.partOf(storageEngineWriter, nameNode)
+          : 0L;
       nameNode.setLocalNameKey(newNameKey);
       nameNode.setName(renamed);
+      if (updateHashes) {
+        // Both names have their entries here: the former one is released after the path summary.
+        hashes.replaceNamePart(nameNode.getNodeKey(), formerNamePart,
+            NameHash.partOf(storageEngineWriter, nameNode));
+      }
       if (container) {
         nodeReadOnlyTrx.setCurrentNode(node);
       }

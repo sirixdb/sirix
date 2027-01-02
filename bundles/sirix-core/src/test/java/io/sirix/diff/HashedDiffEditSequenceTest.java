@@ -19,7 +19,6 @@ import io.sirix.axis.DescendantAxis;
 import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffFactory.DiffType;
 import io.sirix.diff.algorithm.fmse.FMSE;
-import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -157,7 +156,7 @@ final class HashedDiffEditSequenceTest {
           for (int edits = 1 + random.nextInt(3); edits > 0; edits--) {
             xmlEdit(writer, random, ++step, history);
             assertStoredHashesEqualFullRehash(
-                key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1), history.toString());
+                writer.getStorageEngineWriter(), history.toString());
           }
           writer.commit();
         }
@@ -215,7 +214,7 @@ final class HashedDiffEditSequenceTest {
           final XmlNodeReadOnlyTrx reader = targetSession.beginNodeReadOnlyTrx();
           final FMSE fmse = FMSE.createInstance()) {
         fmse.diff(writer, reader);
-        assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
+        assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(),
             name);
       }
       assertEquals(serialize(targetSession, 1), serialize(session, 2), "the import must produce the given document");

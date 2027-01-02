@@ -212,7 +212,7 @@ final class GrowingPageWriteTest {
       checks.run();
       if (hashes == HashType.ROLLING) {
         RollingHashOracle.assertStoredHashesEqualFullRehash(
-            key -> wtx.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1), context);
+            wtx.getStorageEngineWriter(), context);
       }
       wtx.rollback();
     }

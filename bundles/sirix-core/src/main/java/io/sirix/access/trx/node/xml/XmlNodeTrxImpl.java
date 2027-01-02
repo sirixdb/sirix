@@ -47,6 +47,7 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.XmlNameConflictException;
 import io.sirix.index.ChangeListener;
 import io.sirix.index.IndexType;
+import io.sirix.index.name.NameHash;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
@@ -1859,12 +1860,13 @@ final class XmlNodeTrxImpl extends
         final AttributeNode node =
             storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
 
+        final long namePart = xmlHashing().namePartOfRemoved(node);
         removeName();
         final ElementNode parent =
             storageEngineWriter.prepareRecordForModification(node.getParentKey(), IndexType.DOCUMENT, -1);
         parent.removeAttribute(node.getNodeKey());
         persistUpdatedRecord(parent);
-        nodeHashing.adaptHashesWithRemove();
+        nodeHashing.adaptHashesWithRemove(namePart);
         storageEngineWriter.removeRecord(node.getNodeKey(), IndexType.DOCUMENT, -1);
         endCountedOperation();
         moveToParent();
@@ -1872,12 +1874,13 @@ final class XmlNodeTrxImpl extends
         final NamespaceNode node =
             storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
 
+        final long namePart = xmlHashing().namePartOfRemoved(node);
         removeName();
         final ElementNode parent =
             storageEngineWriter.prepareRecordForModification(node.getParentKey(), IndexType.DOCUMENT, -1);
         parent.removeNamespace(node.getNodeKey());
         persistUpdatedRecord(parent);
-        nodeHashing.adaptHashesWithRemove();
+        nodeHashing.adaptHashesWithRemove(namePart);
         storageEngineWriter.removeRecord(node.getNodeKey(), IndexType.DOCUMENT, -1);
         endCountedOperation();
         moveToParent();
@@ -1888,6 +1891,7 @@ final class XmlNodeTrxImpl extends
         final long rightSiblingKey = node.getRightSiblingKey();
         final long leftSiblingKey = node.getLeftSiblingKey();
         final long parentKey = node.getParentKey();
+        final long namePart = xmlHashing().namePartOfRemoved(node);
 
         // for (final var descendantAxis = new DescendantAxis(getPathSummary()); descendantAxis.hasNext(); )
         // {
@@ -1951,7 +1955,7 @@ final class XmlNodeTrxImpl extends
         // NamePage mapping if it's not a text node.
         final ImmutableXmlNode xmlNode = (ImmutableXmlNode) node;
         nodeReadOnlyTrx.setCurrentNode(xmlNode);
-        adaptForRemove(node);
+        adaptForRemove(node, namePart);
         // When this removal is the outermost counted operation the counts are stored here, before
         // the cursor is placed: a count that changes its width moves its record, and the removal
         // can leave the cursor on the parent, so the cursor must bind to the record where it is
@@ -2297,6 +2301,9 @@ final class XmlNodeTrxImpl extends
           renameStarted = true;
 
           final boolean refreshOwnHash = beginRenameHashes(node.getNodeKey(), oldHash);
+          final long formerNamePart = refreshOwnHash
+              ? NameHash.partOf(storageEngineWriter, node)
+              : 0L;
 
           // De-index under the OLD name/path before the rename — without this the NAME index
           // still lists the element/attribute under its old QNm and the CAS index keeps the old
@@ -2328,6 +2335,10 @@ final class XmlNodeTrxImpl extends
           node.setLocalNameKey(localNameKey);
           node.setURIKey(uriKey);
           node.setPrefixKey(prefixKey);
+          if (refreshOwnHash) {
+            // Both names have their entries here: the former one is released after the path summary.
+            nodeHashing.replaceNamePart(savedNodeKey, formerNamePart, NameHash.partOf(storageEngineWriter, node));
+          }
           if (ownerPage != null) {
             // A key that took the record out of its page left the ones set after it on a detached
             // object. A record that was outside its page before is the stored one itself.
@@ -2544,7 +2555,7 @@ final class XmlNodeTrxImpl extends
     }
   }
 
-  private void adaptForRemove(final StructNode oldNode) {
+  private void adaptForRemove(final StructNode oldNode, final long namePart) {
     markStructuralMutation();
     final long leftKey = oldNode.getLeftSiblingKey();
     final long rightKey = oldNode.getRightSiblingKey();
@@ -2557,10 +2568,10 @@ final class XmlNodeTrxImpl extends
         ? oldNode.getDescendantCount()
         : 0;
     long removedHash = rolling
-        ? hashing.removedHash(key)
+        ? hashing.removedHash(key, namePart)
         : 0;
     if (!rolling) {
-      nodeHashing.adaptHashesWithRemove();
+      nodeHashing.adaptHashesWithRemove(namePart);
     }
 
     final boolean merged = mergeAdjacentTexts(kind, leftKey, rightKey);
@@ -2569,7 +2580,7 @@ final class XmlNodeTrxImpl extends
       moveTo(rightKey);
       survivingRight = getRightSiblingKey();
       if (rolling) {
-        removedHash += hashing.removedHash(rightKey);
+        removedHash += hashing.removedHash(rightKey, 0L);
       } else {
         // A move's nested removal always removes a text, so only counts-only edits reach this branch.
         countMaintenance.add(storageEngineWriter, parentKey, -1);

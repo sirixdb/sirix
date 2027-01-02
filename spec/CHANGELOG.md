@@ -2,6 +2,20 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit). A page that a flush
+  cannot write is read from the log until the commit, and no earlier copy of its records answers for it.
+- Amend [FMT-502](FMT-disk-format.md#fmt-502--reference-counts-of-paths-and-names). The counts of names and paths are
+  the same whichever way the nodes were written, also after a bulk import with any number of names.
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). One
+  transaction may build a projection and edit the document; the size of a value does not decide whether it can commit.
+  Index maintenance in the middle of an operation does not wait for the background flush.
+- Amend [TXN-915](TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name). Clause 5 names the only
+  case in which a write sets a flag without a repetition.
+- Amend [TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) with clauses 7 to 9, and TXN-910. The
+  hash of a named record covers the text of its name and no longer the key of the name, which another name can get
+  later. Comparisons of two revisions compare names and not keys. Stored hashes of named records change.
+- Amend [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity). A change file holds every change of its
+  commit, also what a bulk import has built, or the commit writes none.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
   kept in memory under a revision number.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction

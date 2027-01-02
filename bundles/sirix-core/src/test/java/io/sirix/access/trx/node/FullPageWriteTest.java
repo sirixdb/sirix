@@ -12,7 +12,6 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.index.IndexType;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -301,12 +300,12 @@ final class FullPageWriteTest {
 
   private static void assertHashes(final XmlNodeTrx wtx, final String context) {
     RollingHashOracle.assertStoredHashesEqualFullRehash(
-        key -> wtx.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1), context);
+        wtx.getStorageEngineWriter(), context);
   }
 
   private static void assertHashes(final NodeReadOnlyTrx rtx, final String context) {
     RollingHashOracle.assertStoredHashesEqualFullRehash(
-        key -> rtx.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1), context);
+        rtx.getStorageEngineReader(), context);
   }
 
   private static void assertTexts(final JsonNodeReadOnlyTrx trx, final List<Long> keys, final int length) {

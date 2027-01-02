@@ -22,7 +22,6 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.counts.CountOracle;
-import io.sirix.index.IndexType;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -477,9 +476,9 @@ final class FullPageWritePropertyTest {
         check(trx, entry, context);
       }
       if (scenario.settings().hashes()) {
-        RollingHashOracle.assertStoredHashesEqualFullRehash(key -> trx instanceof NodeTrx writer
-            ? writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1)
-            : trx.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1), context);
+        RollingHashOracle.assertStoredHashesEqualFullRehash(trx instanceof NodeTrx writer
+            ? writer.getStorageEngineWriter()
+            : trx.getStorageEngineReader(), context);
         CountOracle.assertExact(trx, context);
       }
     }

@@ -1063,8 +1063,8 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
       final byte[] value = new byte[1 + bytes.length];
       value[0] = SEG_KIND_INLINE;
       System.arraycopy(bytes, 0, value, 1, bytes.length);
-      // Check/remove first: a pending bulk ref is append-only and must fail before the inline value
-      // replaces its owner marker. The value is fully allocated above, so OOME cannot strand a
+      // Remove first: a failure to settle a pending side page must come before the inline value replaces
+      // its owner marker. The value is fully allocated above, so OOME cannot strand a
       // resolved ref between removal and the owner-slot update.
       boolean sideReferenceRemoved = false;
       try {
@@ -4459,9 +4459,6 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
         return;
       }
     }
-    if (priorWasReferencedBlob) {
-      rejectPendingSidePageMutation(slotKey, BLOB_SEGMENT_ID, "replace");
-    }
     if (inline) {
       writeInlineBlobPayload(slotKey, payload, hash, priorWasReferencedBlob, verifiedPrior != null,
           preserveGroupExtrema, preserveOwnedGroupNodes);
@@ -5175,9 +5172,9 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
    *
    * <p>
    * Re-attaching the same {@code (ownerSlotKey, columnSegmentId)} replaces a resolved reference —
-   * whole-segment last-writer-wins. A reference still owned by the append-only bulk batch cannot be
-   * replaced: its old payload would still be written but no revision could reach it, permanently
-   * stranding space inside an otherwise successful commit. An unchanged segment is shared across
+   * whole-segment last-writer-wins. A reference still owned by the append-only bulk batch is settled
+   * first ({@link #settlePendingSidePage}), which a transaction needs that builds the index and then
+   * edits the document. An unchanged segment is shared across
    * revisions by NOT re-attaching it (the carried-forward reference keeps its resolved key).
    */
   public void putSegmentPage(final long ownerSlotKey, final int columnSegmentId, final byte[] bytes) {
@@ -5225,9 +5222,8 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
           + " attaching its segments, or the reference cannot follow it across splits.");
     }
     final PageReference previousReference = leaf.getPageReference(refKey);
-    if (previousReference != null && previousReference.hasPendingPageWrite()) {
-      throw pendingSidePageMutation("replace", ownerSlotKey, columnSegmentId);
-    }
+    // The append batch may still own the previous reference. It completes that object, which the leaf no
+    // longer holds then; waiting for it here would end a flush in the middle of an operation (TXN-914).
     final PageReference ref = new PageReference();
     ref.setPage(OverflowPage.forProjectionPayload(bytes));
     try {
@@ -5287,13 +5283,11 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
       return;
     }
     Throwable guardedFailure = null;
+    final PageReference existingReference;
     try {
-      final PageReference existingReference = probeLeaf.getPageReference(refKey);
+      existingReference = probeLeaf.getPageReference(refKey);
       if (existingReference == null) {
         return;
-      }
-      if (existingReference.hasPendingPageWrite()) {
-        throw pendingSidePageMutation("remove", ownerSlotKey, columnSegmentId);
       }
     } catch (final RuntimeException | Error failure) {
       guardedFailure = failure;
@@ -5303,40 +5297,6 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
     }
     final LeafNavigationResult navResult = prepareLeafOfTree(rootReference, keyBuf, 8);
     navResult.leaf().removePageReference(refKey);
-  }
-
-  private IllegalStateException pendingSidePageMutation(final String operation, final long ownerSlotKey,
-      final int columnSegmentId) {
-    return new IllegalStateException("Cannot " + operation + " pending projection side page (ownerSlotKey="
-        + ownerSlotKey + ", columnSegmentId=" + columnSegmentId + ", indexNumber=" + indexNumber
-        + "): bulk-staged side keys are append-only until foreground publication; abort the transaction instead");
-  }
-
-  /**
-   * Fail before an owning slot is rewritten when its side reference still belongs to the append
-   * batch.
-   */
-  private void rejectPendingSidePageMutation(final long ownerSlotKey, final int columnSegmentId,
-      final String operation) {
-    final long refKey = HOTLeafPage.overflowPageRefKey(ownerSlotKey, columnSegmentId);
-    final byte[] keyBuf = KEY_BUFFER.get();
-    PathKeySerializer.INSTANCE.serialize(ownerSlotKey, keyBuf, 0);
-    final HOTLeafPage leaf = acquireLeafForRead(keyBuf);
-    if (leaf == null) {
-      return;
-    }
-    Throwable guardedFailure = null;
-    try {
-      final PageReference reference = leaf.getPageReference(refKey);
-      if (reference != null && reference.hasPendingPageWrite()) {
-        throw pendingSidePageMutation(operation, ownerSlotKey, columnSegmentId);
-      }
-    } catch (final RuntimeException | Error failure) {
-      guardedFailure = failure;
-      throw failure;
-    } finally {
-      releaseLeafReadGuard(leaf, guardedFailure);
-    }
   }
 
   /**
