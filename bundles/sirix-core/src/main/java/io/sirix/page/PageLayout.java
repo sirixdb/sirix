@@ -642,7 +642,7 @@ public final class PageLayout {
    */
   public static long getRecordOffset(final MemorySegment memory, final long pageAt, final int slotIndex) {
     return HEAP_START + Integer.toUnsignedLong(
-        memory.get(JAVA_INT_UNALIGNED, pageAt + dirEntryOffset(slotIndex) + DIRENTRY_OFF_HEAP_OFFSET));
+        memory.get(JAVA_INT_UNALIGNED, pageAt + (DIRENTRY_OFF_HEAP_OFFSET + dirEntryOffset(slotIndex))));
   }
 
   /**

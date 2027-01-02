@@ -197,6 +197,25 @@ final class MemberInsertWorkBudgetTest {
   }
 
   @Test
+  void aNameThatLeftANewObjectComesBackWithoutARead() throws Exception {
+    store();
+    trx.commit();
+    assertReads(0, () -> {
+      moveToElement(0);
+      trx.insertSubtreeAsRightSibling(JsonShredder.createStringReader("{\"m1\":1,\"m2\":1,\"m3\":1}"),
+          JsonNodeTrx.Commit.NO);
+      final long object = trx.getNodeKey();
+      for (int i = 0; i < 2; i++) {
+        trx.moveTo(object);
+        trx.moveToFirstChild();
+        trx.remove();
+      }
+      trx.moveTo(object);
+      trx.insertObjectRecordAsLastChild("m1", new NumberValue(1));
+    }, "a new object has had m1 once, and it is gone");
+  }
+
+  @Test
   void theOnlyMemberOfAClassIsMovedWithoutARead() throws Exception {
     store();
     trx.commit();
