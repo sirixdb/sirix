@@ -2161,7 +2161,7 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
    rename. Restricted definitions incur a document subtree walk only if their matching class membership
    changes. The implementation MUST NOT retain a list of the document records.
 
-### TXN-914 — Who sets the flag of a repeated name
+### TXN-915 — Who sets the flag of a repeated name
 
 - **Level:** MUST
 - **Status:** partial
@@ -2171,7 +2171,7 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 - **Evidence class:** code+test
 - **Gap/note:** Clause 5 sets the flag without need when an object that was stored before this transaction has members on other pages. Reading those pages instead is open; [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md#what-an-insert-costs) has both prices.
 
-A path class of an object member has the flag of [FMT-504](FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name)
+A path class of an object member has the flag of [FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name)
 in every revision in which an object has the name twice. Every write of a JSON node transaction keeps it so.
 
 1. **Set.** When a member comes into an object that has a member of the same path class, the transaction MUST set
@@ -2496,5 +2496,5 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
 | TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
-| TXN-914 | See [TXN-914 verification](#txn-914--who-sets-the-flag-of-a-repeated-name). | partial |
+| TXN-915 | See [TXN-915 verification](#txn-915--who-sets-the-flag-of-a-repeated-name). | partial |
 | TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |

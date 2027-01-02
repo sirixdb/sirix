@@ -24,9 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The flag of a repeated member name is the high bit of the kind byte of a path-summary record
- * (FMT-504). The images are written by hand from the requirement.
+ * (FMT-506). The images are written by hand from the requirement.
  */
-@Verifies("FMT-504")
+@Verifies("FMT-506")
 final class RepeatedNameFlagConformanceTest {
 
   private static final HexFormat HEX = HexFormat.of();

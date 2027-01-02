@@ -2037,7 +2037,7 @@ tests = ["io.sirix.query.function.ServerFileAccessTest"]
 class = "io.sirix.query.StoreDatabasePaths"
 tests = ["io.sirix.query.function.ServerFileAccessTest"]
 
-# TXN-914 (the flag of a repeated name), TXN-922 (one grammar for every import) and TXN-923.
+# TXN-915 (the flag of a repeated name), TXN-922 (one grammar for every import) and TXN-923.
 [[association]]
 class = "io.sirix.access.trx.node.json.BulkJsonScanner"
 tests = ["io.sirix.access.trx.node.json.JsonImportRoutesPropertyTest"]

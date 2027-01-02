@@ -419,7 +419,7 @@ final class StoredForms {
     body(image, chunked);
   }
 
-  /** The flag of FMT-504, if the record is that of a path class. */
+  /** The flag of FMT-506, if the record is that of a path class. */
   private void pathClass(final BytesIn<?> record, final long recordKey) {
     if (NodeKind.getKind(record.readByte()) == NodeKind.PATH
         && ((PathNode) NodeKind.PATH.deserialize(record, recordKey, null, configuration)).isNameRepeated()) {

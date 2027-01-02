@@ -331,7 +331,7 @@ public final class EngineWorkCounters {
       "one record read by the NAME index's exact re-check of a truncated key's candidates",
       NameIndexRecheck::recheckRecordReads);
 
-  /** Members of an object read to find out whether a new one repeats a name (TXN-914). */
+  /** Members of an object read to find out whether a new one repeats a name (TXN-915). */
   public static final WorkCounter REPEATED_NAME_MEMBER_READS = WorkCounter.alwaysOn("json.repeatedNameMemberReads",
       "one member of an object read to look for a repeated name", RepeatedNames::membersRead);
 

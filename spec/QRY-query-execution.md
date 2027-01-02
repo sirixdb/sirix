@@ -1138,7 +1138,7 @@ one. A query that needs the order in such a document asks for it.
 route. An item, a count, a sum, a filter and a group MUST NOT see a later one.
 
 Nobody searches for a repetition when a query runs: the path class of a member says whether it may be repeated
-([FMT-504](FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name)).
+([FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name)).
 
 - A route that takes members by the class of their path, which are the CAS, PATH and NAME indexes, a projection
   index and every form of the vectorized executor, MUST read the flag of each class of an object member along each path

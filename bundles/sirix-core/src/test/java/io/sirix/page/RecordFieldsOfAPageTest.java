@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The name and the neighbours of a record, read from a page without a cursor (TXN-914). */
+/** The name and the neighbours of a record, read from a page without a cursor (TXN-915). */
 final class RecordFieldsOfAPageTest {
 
   @TempDir

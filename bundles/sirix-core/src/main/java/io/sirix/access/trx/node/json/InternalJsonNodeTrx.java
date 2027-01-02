@@ -13,7 +13,7 @@ public interface InternalJsonNodeTrx extends InternalNodeTrx<JsonNodeTrx>, JsonN
 
   /**
    * {@link #insertObjectRecordAsLastChild} for a caller that has looked the name up in the object and
-   * found no member, so that the transaction need not do it again (TXN-914).
+   * found no member, so that the transaction need not do it again (TXN-915).
    *
    * @param lookedUpIn the revision that the caller looked at; this transaction's own revision number
    *        if it looked through this transaction

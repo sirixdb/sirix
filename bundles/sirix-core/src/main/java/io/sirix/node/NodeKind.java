@@ -2485,7 +2485,7 @@ public enum NodeKind implements DeweyIdSerializer {
   private static final NodeKind[] INSTANCEFORID = new NodeKind[256];
 
   /**
-   * The bit next to the kind in a path-summary record that marks a repeated member name (FMT-504).
+   * The bit next to the kind in a path-summary record that marks a repeated member name (FMT-506).
    */
   private static final int REPEATED_NAME_FLAG = 0x80;
 

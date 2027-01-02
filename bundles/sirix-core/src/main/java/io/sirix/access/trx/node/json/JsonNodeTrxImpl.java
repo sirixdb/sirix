@@ -1178,7 +1178,7 @@ final class JsonNodeTrxImpl extends
   }
 
   /**
-   * A member was linked into an object: its path class gets the flag if it repeats a name (TXN-914).
+   * A member was linked into an object: its path class gets the flag if it repeats a name (TXN-915).
    */
   private void noteMemberAdded(final long pathNodeKey, final long objectKey, final long memberKey) {
     if (buildPathSummary) {

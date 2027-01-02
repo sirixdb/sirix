@@ -564,7 +564,7 @@ changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](
 
 ## The flag of a repeated member name
 
-[FMT-504](../spec/FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name) came after the seven parts, from the branch
+[FMT-506](../spec/FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name) came after the seven parts, from the branch
 `claude/sirixdb-1-0-faults-ssyveq`. It changes one bit.
 
 **Which bytes change.** In a record of the path summary (record kind 16), the byte with the kind of the path node, in front of
@@ -585,7 +585,7 @@ changes:
 `RepeatedNameFlagConformanceTest` has the two images and fails if one of them is lost.
 
 **What the integration branch has to take over.** A flag that is missing is a wrong answer without an error, so every way
-that writes a member has to report it ([TXN-914](../spec/TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name)):
+that writes a member has to report it ([TXN-915](../spec/TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name)):
 
 | Where | What |
 |---|---|

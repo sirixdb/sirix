@@ -73,11 +73,11 @@ has one. Neither says anything about the usual class in between.
 
 Proposal B below, decided and built on 2027-01-01. A path class has a fact: *an object has, or had, two members of this
 path class.* It is the high bit of the byte that holds the kind of the path node
-([FMT-504](../spec/FMT-disk-format.md#fmt-504--the-flag-of-a-repeated-member-name)). Kinds use 7 bits, so the byte of every
+([FMT-506](../spec/FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name)). Kinds use 7 bits, so the byte of every
 path class without a repetition stays as it is.
 
 * **Who sets it.** Every write that brings a member into an object
-  ([TXN-914](../spec/TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name)): insert, import, copy,
+  ([TXN-915](../spec/TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name)): insert, import, copy,
   rename, move.
 * **Who clears it.** Nobody. After a removal the class is handled with care although it need not be. A revert brings back the
   flags of the older revision with its path summary.
@@ -90,7 +90,7 @@ An import has one number for each path class, the last object with a member of i
 follow each other among the members of the class, so this is enough, and no member is read.
 
 An insert into an object that exists needs to know whether the name is there. Most inserts know it without a look at the other
-members ([TXN-914](../spec/TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name), clause 4). What is
+members ([TXN-915](../spec/TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name), clause 4). What is
 left is the first insert of a transaction into an object that was stored before, in a path class that other objects have.
 It reads the names of the members once, straight from the page that the insert has changed, without a cursor and without an
 object for each. A second insert into the same object reads them once more and keeps the classes; after that none is read.

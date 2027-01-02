@@ -1,6 +1,6 @@
 package io.sirix.index.path.summary;
 
-/** What the caller of an insert knows about the name of the new member (TXN-914). */
+/** What the caller of an insert knows about the name of the new member (TXN-915). */
 public enum MemberLookup {
   /** Nothing. */
   NONE,

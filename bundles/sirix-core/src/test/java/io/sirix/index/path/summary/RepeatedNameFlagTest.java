@@ -58,7 +58,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** TXN-914: which changes set the flag of a path class, and which do not. */
+/** TXN-915: which changes set the flag of a path class, and which do not. */
 @DisplayName("The flag of a repeated member name")
 final class RepeatedNameFlagTest {
 

@@ -134,7 +134,7 @@ public final class PathNode implements StructNode, NameNode {
   // ---------------------------------------------------------------------
 
   /**
-   * Whether an object of this revision may have two members of this path class (FMT-504).
+   * Whether an object of this revision may have two members of this path class (FMT-506).
    * {@code false} says that none has.
    */
   public boolean isNameRepeated() {
@@ -143,7 +143,7 @@ public final class PathNode implements StructNode, NameNode {
 
   /**
    * Note that an object may have two members of this path class. Nothing takes the note back
-   * (TXN-914).
+   * (TXN-915).
    *
    * @throws IllegalStateException if this is not the path class of an object member
    */

@@ -369,7 +369,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `NodeKind.OBJECT_NAMED_STRING` | `json-temporal-aggregate` |
 | `NodeKind.PATH` | `json-temporal-aggregate`, `xml-incremental` |
 | `NodeKind.PROCESSING_INSTRUCTION` | `xml-sliding-snapshot` |
-| `NodeKind.REPEATED_NAME_FLAG` | part of `NodeKind.PATH`: the highest bit of its kind byte (FMT-504); `path-node:repeated-name` holds it |
+| `NodeKind.REPEATED_NAME_FLAG` | part of `NodeKind.PATH`: the highest bit of its kind byte (FMT-506); `path-node:repeated-name` holds it |
 | `NodeKind.REVISION_REFERENCES_NODE` | left out: a history is such a record only on a page of its own, see `NodeHistoryFrame.FLAG_OVERFLOW` |
 | `NodeKind.SEGMENT_DICTIONARY_DIRECTORY` | `json-segment-dictionary` |
 | `NodeKind.STRING_VALUE` | `json-temporal-aggregate` |
