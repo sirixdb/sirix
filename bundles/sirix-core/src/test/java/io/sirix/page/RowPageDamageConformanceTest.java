@@ -18,6 +18,7 @@ import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -840,6 +841,25 @@ final class RowPageDamageConformanceTest {
         assertEquals("Damaged row page 0: a link leads to node key " + (4 + distance),
             assertThrows(SirixIOException.class, () -> RowPageReaderPropertyTest.open(image, table)).getMessage());
       }
+    }
+  }
+
+  /** FMT-262: the label of a record without a parent in front of it in its row is that of a sibling of the root, also if a table calls it its own parent. */
+  @Test
+  @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void theLabelOfARecordThatIsItsOwnParentEnds() {
+    final List<RowRecordFixture> records = List.of(
+        new RowRecordFixture(3, 24, new long[] {9_000, -1, -1, 4, 4}, 1, 1, -1, -1, -1, 1, null).withLabel(17, 33),
+        new RowRecordFixture(4, 53, new long[] {3, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null).withLabel(17, 33, 17));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(0, records, shapes);
+    final ShapeTable table = shapes.table();
+    try (KeyValueLeafPage page = RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, table)) {
+      assertArrayEquals(records.get(1).labelBytes(), page.getDeweyIdAsByteArray(4));
+    }
+    ShapeFixture.setParent(table, 0, 1, 0);
+    try (KeyValueLeafPage page = RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, table)) {
+      assertArrayEquals(records.get(1).withLabel(17, 49).labelBytes(), page.getDeweyIdAsByteArray(4));
     }
   }
 

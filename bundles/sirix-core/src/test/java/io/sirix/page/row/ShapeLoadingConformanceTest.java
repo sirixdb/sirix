@@ -86,7 +86,9 @@ final class ShapeLoadingConformanceTest {
   }
 
   private static List<Revision> commitRandom(final Store store, final Random random, final int... added) {
-    return commit(store, _ -> ShapeFixture.random(random, 9), added);
+    return commit(store, _ -> random.nextInt(3) == 0
+        ? ShapeFixture.randomXml(random, 9)
+        : ShapeFixture.random(random, 9), added);
   }
 
   private static List<Revision> commit(final Store store, final IntFunction<Shape> next, final int... added) {
@@ -119,9 +121,9 @@ final class ShapeLoadingConformanceTest {
   private static Shape shape(final ShapeStore store, final int number) {
     final long found = store.directory[number];
     final int first = ShapeStore.firstLongOf(found);
-    final int records = ShapeStore.recordsOf(found);
+    final int size = ShapeStore.sizeOf(found);
     final ShapeAppender alone = new ShapeAppender(ShapeTable.EMPTY);
-    assertTrue(alone.append(Arrays.copyOfRange(store.entries, first, first + records * ShapeEntry.LONGS), records));
+    assertTrue(alone.append(Arrays.copyOfRange(store.entries, first, first + ShapeExtension.units(size) * ShapeEntry.LONGS), size));
     return ShapeFixture.shape(alone.table(), 0);
   }
 

@@ -7,8 +7,10 @@ import io.sirix.exception.UnsupportedFormatVersionException;
 import io.sirix.page.PageReference;
 import io.sirix.page.ShapeTablePage;
 import io.sirix.page.row.ShapeFixture.Entry;
+import io.sirix.page.row.ShapeFixture.Qualified;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -17,6 +19,7 @@ import java.io.ByteArrayOutputStream;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 
@@ -142,6 +145,33 @@ final class ShapeTablePageConformanceTest {
         new ShapeTablePage(List.of(), new int[0], new int[0], 1, largest.bytes());
     assertEquals(List.of(largest),
         ShapeFixture.shapes(ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> page)));
+  }
+
+  /** FMT-266: the elements of a shape have at most 8,000 namespaces and attributes together, whichever of them has how many. */
+  @ParameterizedTest
+  @CsvSource({"8000, 0, 0, 0, ", "0, 8000, 0, 0, ", "0, 0, 8000, 0, ", "0, 0, 0, 8000, ", "3000, 1000, 2000, 2000, ",
+      "8001, 0, 0, 0, namespaces is stored as 8001", "0, 8001, 0, 0, attributes is stored as 8001",
+      "4000, 4001, 0, 0, attributes is stored as 4001", "4000, 0, 4001, 0, namespaces is stored as 4001",
+      "0, 4000, 4001, 0, namespaces is stored as 4001", "0, 4000, 0, 4001, attributes is stored as 4001",
+      "3000, 1000, 2000, 2001, attributes is stored as 2001"})
+  void theElementsOfAShapeHaveAtMost8000NamespacesAndAttributes(final int namespaces, final int attributes, final int ofSecond,
+      final int attributesOfSecond, final @Nullable String reason) {
+    final Shape shape = new Shape(List.of(
+        new Entry(1, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, 1, 1, 7, 8, 1, 1, keys(namespaces, attributes)),
+        new Entry(1, 0, -1, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE, 7, 9, 0, 0,
+            keys(ofSecond, attributesOfSecond))));
+    final ShapeTablePage page = new ShapeTablePage(List.of(), new int[0], new int[0], 1, shape.bytes());
+    if (reason == null) {
+      assertEquals(List.of(shape), ShapeFixture.shapes(ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> page)));
+    } else {
+      final String message = String.valueOf(assertThrows(IllegalStateException.class,
+          () -> ShapeFixture.read(ShapeTable.EMPTY, reference(1, 2), at -> page)).getMessage());
+      assertTrue(message.contains(reason), message);
+    }
+  }
+
+  private static Qualified keys(final int namespaces, final int attributes) {
+    return new Qualified(-1, -1, Collections.nCopies(namespaces, 1), Collections.nCopies(attributes, 1));
   }
 
   @Test

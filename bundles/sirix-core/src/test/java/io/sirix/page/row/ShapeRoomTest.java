@@ -4,6 +4,7 @@
 package io.sirix.page.row;
 
 import io.sirix.page.row.ShapeFixture.Entry;
+import io.sirix.page.row.ShapeFixture.Qualified;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
@@ -80,5 +81,20 @@ final class ShapeRoomTest {
     assertEquals(225, roomAfter(200, 225));
     assertEquals(452, roomAfter(200, 226));
     assertEquals(1_024, roomAfter(1_000));
+  }
+
+  private static int roomAfterElementWith(final int keys) {
+    final Shape shape = new Shape(List.of(new Entry(1, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.NONE,
+        ShapeFixture.NONE, 1, 1, 0, 0, new Qualified(-1, -1, List.of(), Collections.nCopies(keys, 1)))));
+    final ShapeReader reader = new ShapeReader(MemorySegment.ofArray(shape.bytes()));
+    reader.next();
+    return reader.entries().length / ShapeEntry.LONGS;
+  }
+
+  /** The record takes 1 of the 128 places, its lists 126 with four keys in a long, and 1 stays free. */
+  @Test
+  void theRoomForTheKeysOfAnElementDoubles() {
+    assertEquals(128, roomAfterElementWith(2_014));
+    assertEquals(256, roomAfterElementWith(2_015));
   }
 }

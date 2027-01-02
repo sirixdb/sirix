@@ -6430,3 +6430,234 @@ The single input is sourceHeight == 1 with a child whose page is not in memory: 
 tallest < 0, which is false because tallest starts at 0 and only grows, so neither program refuses and both
 return tallest. HOTInsertCheckBoundsTest.theTallestChildIsKnownWithoutAPageWhereNoPageCanChangeIt asks
 that input."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeExtension"
+method = "write"
+descriptor = "([JIIIIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [67]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The loop clears the longs of the lists from the last one down to the one behind next. With >= it also
+clears entries[next], which the line behind the loop overwrites with the two numbers before anybody reads
+it. The entry has room there, because the numbers stand in it. The shape is the same; it is one store
+more for an element with lists, whatever their length."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeExtension"
+method = "isThere"
+descriptor = "(J)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [16]
+description = "replaced boolean return with true for io/sirix/page/row/ShapeExtension::isThere"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The one caller is the check of the links at opening, which asks for the lists of an element only if the
+record has an extension. Without one, namespaces() and attributes() look at the bit for lists, find it
+unset and answer 0, so the loop over the keys has no step and nothing is refused that was not refused
+before. Every page is taken or refused as before; a record without an extension costs the two looks at
+that bit."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "findPrefixes"
+descriptor = "(Lio/sirix/page/row/RowRecords;Lio/sirix/page/row/RowSplitter;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [43]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """before is -1 until a row had a label, and then the number of that row. With <= the two differ only for
+before = 0: the front of the next row with a label is then searched in the table and not compared with
+that of row 0. The table holds the front of row 0 already, so an equal front finds its number and another
+one gets the next number, exactly as through the comparison. It is one search more, once for a page."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "findPrefixes"
+descriptor = "(Lio/sirix/page/row/RowRecords;Lio/sirix/page/row/RowSplitter;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [104]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The table is searched from the place of the hash until an equal front or a free place. Its length is a
+power of two and larger than the number of rows, so stepping back visits every place as stepping on does,
+and every search of one table steps the same way, as it is cleared for each page. A front is found
+exactly when it was entered, the numbers follow the order of first use, and a step costs the same in both
+directions."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "isLabel"
+descriptor = "(Lio/sirix/page/row/RowRecords;IJIIJ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [6]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The two differ only for division = DIVISIONS, 270,549,119. bytesOf gives 4 for it, and its encoding would
+start with the octet 0xF0. A label whose bytes end in that encoding has bytesAt = 0 for this octet, which
+is not 4, and any other label has another division there. So the comparison behind the limit answers
+false for every label where the limit did."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "mostBytes"
+descriptor = "(ILio/sirix/page/row/LabelsBesideRows;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [7]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """This part of the sum is for the numbers of the labels of rows: 12 bytes a row and a head of a few bytes.
+The sum is only used to make room in a buffer, and that has 272,574 bytes for everything beside the texts
+from the start. The labels of rows come from a slotted page of at most 262,144 bytes, in which each takes
+its own bytes, two more for its length and a record, which is more than the row form stores for them. So
+the body is written inside the buffer with either sum, and its bytes are the same. What can go beyond it,
+labels beside the rows and texts, is counted by other terms, and a test has a page with a megabyte of
+them."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "mostBytes"
+descriptor = "(ILio/sirix/page/row/LabelsBesideRows;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [9]
+description = "Replaced long multiplication with division"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """This part of the sum is for the numbers of the labels of rows: 12 bytes a row and a head of a few bytes.
+The sum is only used to make room in a buffer, and that has 272,574 bytes for everything beside the texts
+from the start. The labels of rows come from a slotted page of at most 262,144 bytes, in which each takes
+its own bytes, two more for its length and a record, which is more than the row form stores for them. So
+the body is written inside the buffer with either sum, and its bytes are the same. What can go beyond it,
+labels beside the rows and texts, is counted by other terms, and a test has a page with a megabyte of
+them."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "mostBytes"
+descriptor = "(ILio/sirix/page/row/LabelsBesideRows;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [10]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """This part of the sum is for the numbers of the labels of rows: 12 bytes a row and a head of a few bytes.
+The sum is only used to make room in a buffer, and that has 272,574 bytes for everything beside the texts
+from the start. The labels of rows come from a slotted page of at most 262,144 bytes, in which each takes
+its own bytes, two more for its length and a record, which is more than the row form stores for them. So
+the body is written inside the buffer with either sum, and its bytes are the same. What can go beyond it,
+labels beside the rows and texts, is counted by other terms, and a test has a page with a megabyte of
+them."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "mostBytes"
+descriptor = "(ILio/sirix/page/row/LabelsBesideRows;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [12]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """This part of the sum is for the numbers of the labels of rows: 12 bytes a row and a head of a few bytes.
+The sum is only used to make room in a buffer, and that has 272,574 bytes for everything beside the texts
+from the start. The labels of rows come from a slotted page of at most 262,144 bytes, in which each takes
+its own bytes, two more for its length and a record, which is more than the row form stores for them. So
+the body is written inside the buffer with either sum, and its bytes are the same. What can go beyond it,
+labels beside the rows and texts, is counted by other terms, and a test has a page with a megabyte of
+them."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "mostBytes"
+descriptor = "(ILio/sirix/page/row/LabelsBesideRows;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [39]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """Without the loop the fronts of the labels of rows are not in the sum, which is only used to make room in
+a buffer. They come from a slotted page of at most 262,144 bytes, in which each takes its own bytes, two
+more and a record, and the buffer has 272,574 bytes beside the texts from the start. The row form stores
+less for these rows than the slotted page does, so the body is written inside the buffer with either sum,
+and its bytes are the same."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "mostBytes"
+descriptor = "(ILio/sirix/page/row/LabelsBesideRows;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [50]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """This adds the front of the label of a row to a sum that is only used to make room in a buffer. The fronts
+come from a slotted page of at most 262,144 bytes, in which each takes its own bytes, two more and a
+record, and the buffer has 272,574 bytes beside the texts from the start. So the body is written inside
+the buffer with either sum, and its bytes are the same."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabels"
+method = "writeSteps"
+descriptor = "([JII[I[II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [6]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
+Adding it and taking it away name the same long of the shape for every record."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabels"
+method = "writeSteps"
+descriptor = "([JII[I[II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [68]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
+Adding it and taking it away name the same long of the shape for every record."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeReader"
+method = "pathInFront"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [12]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The two differ only for a parent at distance 0, a record that is its own parent. The bytes cannot say it:
+the code of a distance is its zigzag form plus 2, so 0 would have the code 2, which means a parent as
+that of the root and is read as AS_ROOT, a large number below zero. So link() never returns 0 for a
+parent, and the path is that of a record in front or 0, as before."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeReader"
+method = "pathInFront"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [27]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
+Adding it and taking it away name the same long of the shape for every record."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeReader"
+method = "readFields"
+descriptor = "(IIIIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [259]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
+justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
+Adding it and taking it away name the same long of the shape for every record."""
