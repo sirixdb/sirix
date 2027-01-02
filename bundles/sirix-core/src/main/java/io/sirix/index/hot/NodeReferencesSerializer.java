@@ -1231,7 +1231,7 @@ public final class NodeReferencesSerializer {
     private void add(final long key) {
       Roaring64Bitmap spilled = bitmap;
       if (spilled != null) {
-        spilled.add(key);
+        spilled.addLong(key);
         return;
       }
       // The compact result is binary-searched by NodeReferences.contains, so the array MUST come
@@ -1241,12 +1241,12 @@ public final class NodeReferencesSerializer {
       // the guarantee unconditionally: a non-ascending append spills to a bitmap, which is
       // order-insensitive and de-duplicates.
       if (count > 0 && Long.compareUnsigned(key, lastKey) <= 0) {
-        spillToBitmap().add(key);
+        spillToBitmap().addLong(key);
         return;
       }
       if (count == keys.length) {
         if (count >= compactLimit) {
-          spillToBitmap().add(key);
+          spillToBitmap().addLong(key);
           return;
         }
         keys = Arrays.copyOf(keys, count * 2);
@@ -1283,7 +1283,7 @@ public final class NodeReferencesSerializer {
       }
       if (spilled != null) {
         for (int i = 0; i < ordinals; i++) {
-          spilled.add(target[from + i]);
+          spilled.addLong(target[from + i]);
         }
         return;
       }
@@ -1312,7 +1312,7 @@ public final class NodeReferencesSerializer {
       }
       if (count == keys.length) {
         if (count >= compactLimit) {
-          spillToBitmap().add(key);
+          spillToBitmap().addLong(key);
           return;
         }
         keys = Arrays.copyOf(keys, count * 2);
@@ -1327,7 +1327,7 @@ public final class NodeReferencesSerializer {
     private Roaring64Bitmap spillToBitmap() {
       final Roaring64Bitmap spilled = new Roaring64Bitmap();
       for (int i = 0; i < count; i++) {
-        spilled.add(keys[i]);
+        spilled.addLong(keys[i]);
       }
       bitmap = spilled;
       count = 0;
@@ -2135,7 +2135,7 @@ public final class NodeReferencesSerializer {
         throw new IllegalArgumentException(
             "Packed keys must be strictly increasing at entries " + (i - 1) + " and " + i);
       }
-      bitmap.add(key);
+      bitmap.addLong(key);
       previousKey = key;
       pos += 8;
     }

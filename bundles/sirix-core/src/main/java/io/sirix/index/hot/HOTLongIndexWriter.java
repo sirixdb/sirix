@@ -157,7 +157,7 @@ public final class HOTLongIndexWriter extends AbstractHOTIndexWriter<Long> {
     final NodeReferences singleBit = SINGLE_BIT_REFS.get();
     final Roaring64Bitmap singleBitmap = singleBit.getNodeKeys();
     singleBitmap.clear();
-    singleBitmap.add(bit16);
+    singleBitmap.addLong(bit16);
     serializeValueInto(singleBit);
 
     doIndex(keyBuf, compLen, lastSerializedValueBuf, lastSerializedValueLen);

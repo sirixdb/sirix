@@ -17,8 +17,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.roaringbitmap.longlong.Roaring64Bitmap;
 
 import java.lang.management.ManagementFactory;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -119,6 +121,59 @@ final class LongPostingListAllocationBudgetTest {
     } finally {
       leaf.close();
     }
+  }
+
+  /**
+   * A reader that wants a bitmap gets one from keys that are added one by one. What the bitmap itself allocates for a key
+   * is the library's; nothing may come on top of it. An object for each key costs a scan more cache lines than the list.
+   */
+  @ParameterizedTest(name = "{0} keys in lists of {1}")
+  @CsvSource({"500, 50", "500, 500", "6000, 50", "6000, 60", "6000, 6000"})
+  void aBitmapOfTheKeysCostsOnlyWhatItsKeysCost(final int count, final int ofOneList) throws Exception {
+    final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.VALIDTIME);
+    try {
+      final long[] keys = new long[count];
+      final int lists = count / ofOneList;
+      for (int list = 0; list < lists; list++) {
+        final long[] ofList = new long[ofOneList];
+        for (int key = 0; key < ofOneList; key++) {
+          ofList[key] = 7L * key;
+          keys[list * ofOneList + key] = (long) list << 16 | ofList[key];
+        }
+        assertTrue(leaf.put(new byte[] {(byte) list}, NodeReferencesSerializer.serialize(NodeReferences.ofSortedArray(ofList))));
+      }
+      final long plain = leastAllocated(() -> {
+        final Roaring64Bitmap bitmap = new Roaring64Bitmap();
+        for (final long key : keys) {
+          bitmap.addLong(key);
+        }
+        return bitmap;
+      });
+      final long read = leastAllocated(() -> {
+        final ChunkAccumulator accumulator = new ChunkAccumulator();
+        for (int list = 0; list < lists; list++) {
+          accumulator.addChunk(leaf, leaf.valueRef(list), (long) list << 16);
+        }
+        return accumulator.toNodeReferencesAndReset().getNodeKeys();
+      });
+      // The runs of up to 512 keys that are collected first, the state for long lists, and the copies of the lists.
+      assertTrue(read <= plain + 4 * 512 * Long.BYTES + 4_096 + 4L * count,
+          "bytes for " + count + " keys: " + read + ", the bitmap alone: " + plain);
+    } finally {
+      leaf.close();
+    }
+  }
+
+  private static long leastAllocated(final Supplier<Roaring64Bitmap> work) {
+    final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    final long thread = Thread.currentThread().threadId();
+    long least = Long.MAX_VALUE;
+    for (int window = 0; window < 20; window++) {
+      final long before = bean.getThreadAllocatedBytes(thread);
+      escaped = work.get();
+      least = Math.min(least, bean.getThreadAllocatedBytes(thread) - before);
+    }
+    return least;
   }
 
   /** What a walk over an index does with a chunk: take it from its leaf with a change, count it, compare it, read it. */

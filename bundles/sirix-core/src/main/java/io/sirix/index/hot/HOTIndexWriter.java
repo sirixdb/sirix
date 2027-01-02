@@ -299,7 +299,7 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
     final NodeReferences singleBit = SINGLE_BIT_REFS.get();
     final Roaring64Bitmap singleBitmap = singleBit.getNodeKeys();
     singleBitmap.clear();
-    singleBitmap.add(bit16);
+    singleBitmap.addLong(bit16);
     serializeValueInto(singleBit);
   }
 

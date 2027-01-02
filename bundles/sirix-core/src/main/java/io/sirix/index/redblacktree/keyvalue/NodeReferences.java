@@ -245,7 +245,8 @@ public final class NodeReferences implements References {
     }
     final Roaring64Bitmap materialized = new Roaring64Bitmap();
     for (final long key : (long[]) current) {
-      materialized.add(key);
+      // Not add, which takes an array of keys: one more array for each key.
+      materialized.addLong(key);
     }
     // Publish lock-free rather than under a monitor: the promotion happens at most once per
     // instance, so a monitor here is pure inflation risk on a read path. The loser of a race
@@ -265,7 +266,7 @@ public final class NodeReferences implements References {
 
   @Override
   public NodeReferences addNodeKey(final long nodeKey) {
-    getNodeKeys().add(nodeKey);
+    getNodeKeys().addLong(nodeKey);
     return this;
   }
 
