@@ -30,7 +30,6 @@ already carried in row groups, open tails, chunk batches and flag summaries.
 compares every revision with the rows computed from the document alone. These cases are wrong at
 622ca44054 and at 38159d7d4f, and need a repair of their own; none of them touches a stored byte:
 
-- an element inserted in a field leaves the old text, and a comment takes the value away;
 - a rename or move that keeps a path class leaves wrong cells or fails the edit;
 - an index cannot be created before the document has a record;
 - records inside records are refused;

@@ -843,18 +843,34 @@ public final class ProjectionIndexRowExtractor {
       poisonXmlCell(column);
       return;
     }
-    if (!rtx.moveToFirstChild()) {
-      readXmlScalarIntoRow(EMPTY_UTF8, column);
+    byte[] text = EMPTY_UTF8;
+    boolean plain = true;
+    if (rtx.moveToFirstChild()) {
+      do {
+        final NodeKind kind = rtx.getKind();
+        if (kind == NodeKind.ELEMENT) {
+          plain = false;
+        } else if (kind == NodeKind.TEXT) {
+          final byte[] part = rtx.getRawValue();
+          // Two text nodes are only possible around a comment or an instruction, which do not count.
+          text = text.length == 0
+              ? part
+              : joined(text, part);
+        }
+      } while (plain && rtx.moveToRightSibling());
       rtx.moveTo(elementKey);
-      return;
     }
-    if (rtx.getKind() != NodeKind.TEXT || rtx.hasRightSibling()) {
+    if (plain) {
+      readXmlScalarIntoRow(text, column);
+    } else {
       poisonXmlCell(column);
-      rtx.moveTo(elementKey);
-      return;
     }
-    readXmlScalarIntoRow(rtx.getRawValue(), column);
-    rtx.moveTo(elementKey);
+  }
+
+  private static byte[] joined(final byte[] first, final byte[] second) {
+    final byte[] whole = Arrays.copyOf(first, Math.addExact(first.length, second.length));
+    System.arraycopy(second, 0, whole, first.length, second.length);
+    return whole;
   }
 
   /** The field is there, but not as one value of the declared type: the document decides. */

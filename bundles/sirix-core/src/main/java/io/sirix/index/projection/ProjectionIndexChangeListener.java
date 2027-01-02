@@ -224,6 +224,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    */
   private final boolean bulkSkipsNamedKinds;
   private final boolean arrayElementRoot;
+  private final boolean xml;
+
+  /** XML only: the classes that hold a field; an element directly below one takes its value away. */
+  private LongOpenHashSet xmlFieldPcrs;
 
   /** Root PCRs of the record set; new matches are learned by {@link #classifyUnseenPcr(long)}. */
   private LongOpenHashSet rootPcrs;
@@ -428,6 +432,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     this.maintenanceTrx = Objects.requireNonNull(maintenanceTrx, "maintenanceTrx");
     this.bulkLoad = injectedBulkLoad;
     this.bulkSkipsNamedKinds = injectedBulkLoad != null && injectedBulkLoad.isArrayElementRoot();
+    this.xml = maintenanceTrx instanceof XmlNodeReadOnlyTrx;
     this.arrayElementRoot = maintenanceTrx instanceof JsonNodeReadOnlyTrx
         && ProjectionIndexBuilder.isArrayLayerPath(indexDef.getProjectionRootPath());
   }
@@ -1530,6 +1535,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     relevantPcrs = new LongOpenHashSet();
     irrelevantPcrs = new LongOpenHashSet();
     columnWordsByPcr = new Long2ObjectOpenHashMap<>();
+    xmlFieldPcrs = new LongOpenHashSet();
     final int columnCount = indexDef.getProjectionFields().size();
     allColumnWords = new long[(columnCount + Long.SIZE - 1) / Long.SIZE];
     Arrays.fill(allColumnWords, -1L);
@@ -1570,9 +1576,38 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       for (final LongIterator it = fieldPcrs.iterator(); it.hasNext();) {
         final long pcr = it.nextLong();
         registerColumnPcrAndAncestors(pcr, column);
-        registerNamedArrayColumn(pcr, column);
+        if (xml) {
+          xmlFieldPcrs.add(pcr);
+        } else {
+          registerNamedArrayColumn(pcr, column);
+        }
       }
       column++;
+    }
+    if (xml) {
+      for (final long pcr : relevantPcrs.toLongArray()) {
+        inheritColumnsOfFieldAbove(pcr);
+      }
+    }
+  }
+
+  /**
+   * An element directly below a field takes the field's value away, or gives it back when it goes. So
+   * its class touches the columns of the field too.
+   */
+  private void inheritColumnsOfFieldAbove(final long pathNodeKey) {
+    final PathNode node = pathSummary.getPathNodeForPathNodeKey(pathNodeKey);
+    if (node == null || node.getPathKind() != NodeKind.ELEMENT || !xmlFieldPcrs.contains(node.getParentKey())) {
+      return;
+    }
+    final long[] above = columnWordsByPcr.get(node.getParentKey());
+    final long[] own = columnWordsByPcr.get(pathNodeKey);
+    if (own == null) {
+      columnWordsByPcr.put(pathNodeKey, above.clone());
+      return;
+    }
+    for (int word = 0; word < own.length; word++) {
+      own[word] |= above[word];
     }
   }
 
@@ -1619,6 +1654,16 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    */
   private boolean classifyUnseenPcr(final long pathNodeKey) {
     registerMatchingColumns(pathNodeKey);
+    if (xml) {
+      final PathNode node = pathSummary.getPathNodeForPathNodeKey(pathNodeKey);
+      final long parent = node == null
+          ? -1L
+          : node.getParentKey();
+      if (parent > 0 && !relevantPcrs.contains(parent) && !irrelevantPcrs.contains(parent)) {
+        classifyUnseenPcr(parent);
+      }
+      inheritColumnsOfFieldAbove(pathNodeKey);
+    }
     boolean relevant = columnWordsByPcr.containsKey(pathNodeKey);
     if (matchesRootPath(pathNodeKey)) {
       registerRootPcr(pathNodeKey);
@@ -1712,6 +1757,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         if (fieldPaths.get(column).matches(path)
             || namedArrayPath != null && fieldPaths.get(column).matches(namedArrayPath)) {
           registerColumnPcrAndAncestors(pathNodeKey, column);
+          if (xml) {
+            xmlFieldPcrs.add(pathNodeKey);
+          }
         }
       }
     } finally {
