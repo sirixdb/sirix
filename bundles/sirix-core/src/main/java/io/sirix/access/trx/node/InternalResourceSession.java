@@ -38,6 +38,13 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
     NO
   }
 
+  /**
+   * Whether this resource keeps a stored node history (VER-207): it was created with
+   * {@code storeNodeHistory} and its writer records the {@code RECORD_TO_REVISIONS} index. Without
+   * one the history of a record is read by visiting the revisions themselves.
+   */
+  boolean storesNodeHistory();
+
   Reader createReader();
 
   /**

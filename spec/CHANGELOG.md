@@ -2,6 +2,113 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
+  Clause 1.4 says in words what it required already: the first key of the first child of a node and the last key
+  of the last one are judged like every other key of a child that is read. The writer read the edges between
+  children only, so a last child whose last key the node led elsewhere was taken. Clause 4 now says what the
+  refusal of such a child names. Six more sentences say what the writer did already and no test asked: a child
+  without a key says nothing and an edge is judged once (clause 1.2), the published reference is one of the route
+  and holds a page (clause 1.3), the part is judged by the rules of a stored trie after the log (clause 2), no
+  check follows a part deeper than a route goes (clause 4), and the scratch space holds no page after the put
+  (clause 6).
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). The note records the part
+  which ran out of 9,000 seconds on lines no test judged directly, and that a line of `AbstractHOTIndexWriter`
+  counts 8 from now on. The requirement itself is unchanged.
+- Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
+  the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
+  writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact
+  parent pages a page stores a place in the file in as many bytes as the number needs, and a message of 32 KiB in
+  the predecessor moves the places of the next commit: its revision root page had 191 bytes instead of 186, every
+  other page was equal, and the message was not in it.
+- Amend [FMT-604](FMT-disk-format.md#fmt-604--aggregate-part-chunks-limits-and-refusals). A leaf of the aggregate
+  tree splits at 10,320 bytes of slots, five full chunks, and no longer at 4,128. With two chunks the trees of a
+  small store had 19,000 and 20,000 leaves of one or two slots after 10,000 publications, under roots of height 10
+  and 13; a publication of one record read more leaves and more nodes than without the compact form and took 5.0 %
+  and 3.6 % more instructions after 2,000 and 10,000 publications. With five chunks it takes 12.8 %, 1.6 %, 10.9 %
+  and 15.0 % fewer after 200, 800, 2,000 and 10,000, makes 4.5 % to 17.7 % fewer read calls, and the store grows by
+  89,194 bytes for one commit and its publication where it grew by 116,457 without the compact form; four chunks
+  made 4.1 % more read calls after 200 publications, six 1.6 %, and 16 chunks or no limit take 14 % to 37 % more
+  instructions at every mark. The requirement holds the whole table. The limit stays a rule of the writer: a reader
+  accepts a leaf of any size up to the size of a page, and no stored byte changes its meaning.
+- Add [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
+  An insert into a HOT index which makes a node judges what it made and proves that it kept every child it did not
+  change: there once, under the same reference, in the same order, with a partial key that says the same. It reads
+  a stored page for that only at the edge of a child it changed. The checks read every child of every node on the
+  route; a commit of one record read the more pages the more leaves the index had. The exhaustive form stays behind
+  a switch which the property, stress and power-loss tests turn on.
+- Add [MEM-205](MEM-memory-pool.md#mem-205--a-page-that-no-cache-admitted-is-not-searched-for). A page cache
+  that is asked for a page instance that no cache ever admitted answers without a walk over its entries. A
+  commit walked the whole HOT leaf cache for every leaf that a split had made.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 150 minutes for PIT and no longer 80. A mutant that hangs ends PIT's test process, and the next process runs
+  every test class that covers its mutants before it judges one; where nearly every test class covers the lines
+  that is 12 to 13 minutes for each such mutant, and one part of 98 held five of them.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A line of a source
+  whose mutants cost many times the usual counts as several lines when the parts of a mutation analysis are sized,
+  and a lane has at most 128 parts and no longer 64. Six of 43 parts of a large pull request held up to 400 lines
+  of such sources and ran out of 80 minutes.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 80 minutes for PIT and not the 40 of an undivided run: it collects the coverage of the whole test selection
+  again, which took a third of the 40 minutes and more.
+- Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
+  was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
+  checked the place of every byte of every word.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). What the process keeps in memory under
+  a revision number does not answer for the revision that a later commit publishes under a number a truncate freed.
+  The names of a revision did.
+- Add [FMT-227](FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure). The dictionaries of the name
+  page are closed. A structure that a later release adds has a reference slot of its own in the revision root,
+  an index type or page kind of its own and an `incompat` bit. An unknown slot is refused and never dropped.
+- Amend [TXN-604](TXN-transactions-durability.md#txn-604--recover-from-durable-disk-frontier). A recovery reads
+  the revision root that it keeps before it cuts the uncommitted tail, and refuses the store unchanged when it
+  cannot read it.
+- Amend [FMT-241](FMT-disk-format.md#fmt-241--node-history-page): a reader refuses a history in an overflow page that ends
+  behind its kind, has an unknown flag, or a number that is not positive or that its bytes do not hold.
+- Amend [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place): a page under modification takes a larger
+  frame only for an entry that does not fit, and an entry an overflow page only without room in the largest one.
+- Add [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and amend FMT-228 to FMT-230: the
+  children of HOT nodes, older fragments and overflow pages have a checksum in the reference that names them.
+- Add [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read): a read that needs an unreadable page fails.
+  It does not answer that the record does not exist, and it ends.
+- Amend [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound). An extraction position of a HOT node counts
+  from the key byte of the leading bit and not from the start of the key, so a long common prefix adds no level.
+  A reader refuses distances that do not start at 0 and increase.
+- Amend [FMT-224](FMT-disk-format.md#fmt-224--retired-identifiers). Index type 2 and reference slot 1 of the
+  revision root are retired with the tree of changed nodes, which never held a record. A revision root and a
+  name page no longer carry its two counters and the number of arrays.
+- Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
+  stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
+- Add [FMT-247](FMT-disk-format.md#fmt-247--the-last-revision-number). No write transaction opens behind
+  revision 2^31 - 2, and a later release may read the revision fields as unsigned numbers.
+- Amend [FMT-102](FMT-disk-format.md#fmt-102--superblock-bytes). A reader compares the two offsets of the
+  superblock with those of the file role; they were written and hashed but not read.
+- Add [FMT-246](FMT-disk-format.md#fmt-246--a-length-is-compared-with-the-bytes-that-remain). A length or a
+  number of entries in a metadata page, a string or an integer is compared with the bytes that remain before
+  anything is allocated for it.
+- Add [FMT-245](FMT-disk-format.md#fmt-245--the-head-of-a-record-page). A reader refuses a record page with an
+  unknown header flag or structural flag, with a region kind that is there twice, or whose two copies of key,
+  revision and index type differ, and a record page that is not the one its reference stands for.
+- Add [CONF-115](CONF-configuration.md#conf-115--the-names-of-an-index-catalogue) and amend CONF-103. An index
+  catalogue has a version and holds only the names of the table; dbsetting.obj holds five members in
+  their order. Anything else is refused with its name.
+- Add [CONF-114](CONF-configuration.md#conf-114--checksums-of-settings-files-and-index-catalogues). The two
+  settings files and the index catalogues end with an XXH3-64 of all bytes before it, which is always
+  verified. They are UTF-8 on every machine.
+- Add [CONF-113](CONF-configuration.md#conf-113--settings-name-formats-not-code-or-places) and amend CONF-101
+  to CONF-104. Settings name the byte handlers (`byteHandlers`: `deflate`, `lz4`, `encryptor`) and the record form
+  (`default`) by format names instead of Java classes, an encrypted resource finds its key in its own
+  directory, and dbsetting.obj holds no path. An external key directory stays an explicit option.
+- Add [FMT-502](FMT-disk-format.md#fmt-502--reference-counts-of-paths-and-names). The number of nodes of a path
+  and the number of occurrences of a name are unsigned variable-length numbers up to 2^63 - 1 in their
+  smallest form, with an exact increment. They were i32 and wrapped.
+- Amend [VER-305](VER-versioning-bitemporal.md#ver-305--fragment-chain-rules): a restore window of 1 is tested
+  for all versioning types and has no exception any more.
+- Amend [FMT-207](FMT-disk-format.md#fmt-207--strict-reference-decoding). A reader refuses a slot bitmap
+  with a zero byte at its end or a negative length, a slot that a full body does not have, and more
+  than four references in a four-slot body.
+- Amend [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). The leaf sections of
+  FMT-233 to FMT-235 meet it. Suffixes count in bit positions, not in differences, and only a leaf
+  that one stored image describes stays encoded in a cache (FMT-236).
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.
@@ -93,6 +200,20 @@
   change; the new revision keeps the reference, with its key and its fragment chain. The
   requirement defines what a change is, and holds the table of what each versioning type stores for
   a changed leaf. No stored byte changes its form.
+- Add [FMT-237](FMT-disk-format.md#fmt-237--change-log-slab-columns),
+  [FMT-238](FMT-disk-format.md#fmt-238--change-log-flag-blocks) and
+  [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). A change-log slab stores
+  its entries as columns and an unchanged cell once, and a leaf that a new slot only passes on its way
+  is no longer stored again in full. The flags of exceptional records are kept in blocks of
+  1,024 record keys with a dictionary of flag rows; rows that do not fit its first slot share slots of up to
+  256 bytes. An insert splits a change-log leaf before its slots exceed 16,512 bytes, or 33,024 if all belong to
+  one slab, and a read of one slot takes it from the newest fragment that holds it. Both replace the forms of change-log format 4,
+  which is no longer read (FMT-404). The third is met by the leaf sections of FMT-233 to FMT-235.
+- Add [FMT-244](FMT-disk-format.md#fmt-244--joined-lists-of-a-node-history-page). Long lists of nodes that
+  change together can share one common list on a node-history page (FMT-241); each keeps only its first
+  revision and what differs. Flag `0x08` of the page announces them. A page without such lists has the bytes
+  it had. A loaded page decodes a common list once and keeps it, within a limit that its cache size contains.
+  Added for the maintainer's decision before the freeze.
 - Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
   the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
   included, and holds no operation without effect. A diff served from the file a commit wrote serves
@@ -224,6 +345,94 @@
   requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
   bundle is outside the build or its changes are only comments and white space, selects no test.
 
+- Add [FMT-240](FMT-disk-format.md#fmt-240--integer-lane-of-a-projection-column-body): the integer
+  lane of a projection column body has three forms. Beside the plain form there are a common
+  divisor and a dictionary of at most 256 values, each taken only from 64 rows on and only where
+  the segment shrinks by a tenth. Limits follow from the reads, which may not cost more per value
+  than the plain form. Lanes of 64 bits keep the plain form. A body in a new form lies where its
+  plain form would, in the HOT leaf or in a page of its own. Its *Work* paragraph bounds what a sum,
+  a decoding, a pruned row group and the writer's two searches may do.
+- Add [FMT-601](FMT-disk-format.md#fmt-601--aggregate-parts-in-narrow-columns) to
+  [FMT-605](FMT-disk-format.md#fmt-605--answers-and-read-work-of-the-aggregate-structure) for the
+  slots of temporal aggregates. Parts, group heads and slot keys store every number as a base and a
+  difference of 0 to 64 bits, sums of up to 128 bits. This replaces the eight-byte form (format 5) and
+  the integer and string items of group keys, which the change log shares;
+  [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure) lists both as removed.
+  A part states its widths and counts as octets and the lengths of its numbers as half bytes, all at
+  places that its kind and the declared lanes fix, so a reader checks them eight bytes at a time and
+  finds a number by adding lengths. A point read names the lanes it asks for and reads no base, sum,
+  vector or candidate of another, and it takes the totals of a part of one chunk where the leaf holds
+  the chunk, without a copy. A leaf of the aggregate tree splits at 4,128 bytes of slots.
+- Add [FMT-241](FMT-disk-format.md#fmt-241--node-history-page),
+  [FMT-242](FMT-disk-format.md#fmt-242--refusal-of-a-damaged-node-history-page) and
+  [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place).
+  A leaf page of the record-to-revisions index has a page kind of its own, `21`, and stores runs of
+  neighbouring nodes with the same history instead of one record per node. It is read in place.
+  Record pages (page kind 1) with index type 3 are refused; [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)
+  lists the removed form. The maintainer accepted the layout and its 13 choices on 2026-12-25, until
+  the freeze and on the condition that neither reads nor commits become measurably slower than on
+  main; the three requirements stay partial until a paired timing has shown it. One choice was changed
+  the same day because of that condition: a list of more than 10 revisions is a packed history, in
+  the page and in a record of kind 35, instead of the integer encoding used before, which made a
+  commit of many such lists up to 2.8 times as large as on main. A block of a packed history can say
+  that its gaps repeat, because lists of a node that changes at regular intervals took up to 6.9
+  times the bytes of main without it. FMT-243 also says
+  how a page read for modification and a merged page take the entries of their fragments: a run is
+  decoded once, and a merged page has the frame of a page read from storage.
+- Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),
+  [VER-208](VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) and
+  [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision).
+  The history of a node lists every revision in which the node changed, also the revisions between
+  a revert's target and the revert, and the revert itself; a reader completes the stored
+  record-to-revisions entry from the last-revert revisions and does the work of one lookup when
+  there was no revert, or when the node was created after the last one. A prepared reader on a
+  store whose revision before a revert was pruned reads exactly only the nodes that need that
+  revision. A temporal axis yields every revision of its range that holds the node; a
+  gap that a revert opened or closed does not end it. The maintainer decided VER-208 on
+  2026-12-24; it replaces the rule of 2026-11-16 in `docs/TEMPORAL_FUNCTIONS_SPEC.md` that
+  `jn:past`, `jn:future` and `jn:all-times` stop at the first revision without the node. A history copy publishes the last-revert revision of every
+  copied revert, and a copy that starts after source revision 1 names the revision in which a
+  copied revert brings back a state from before its start. `sdb:item-history` on a resource without
+  a stored history reports the revisions a revert changed; the first revision of a node costs one
+  lookup, also after a revert. No stored byte changes.
+- Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
+  Its note no longer lists the two history defects as open; VER-207 and VER-208 own them.
+- Add [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
+  Within one resource incarnation a node key is allocated at most once among committed revisions.
+  The node-key frontier never decreases from one revision to the next, and a revert allocates from
+  the frontier of the last committed revision, not from the one of its target. Path node keys, name
+  keys and index-internal identifiers stay scoped to one revision.
+- Amend [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions) and
+  [TXN-403](TXN-transactions-durability.md#txn-403--revert-appends-without-rewriting-history).
+  Both said that a revert restores the node-key frontier of its target, so that later keys may
+  denote other nodes. The engine never did that, and VER-104 now forbids it. The last-revert gate
+  stays, for the remaining reason: a revert republishes records with their older stamps.
+- Add [FMT-233](FMT-disk-format.md#fmt-233--hot-leaf-sections): a HOT leaf holds a key section and a
+  value section, each with a named form. It states what every section keeps (its length in constant
+  time, every value byte for byte, one entry without its predecessors, reads in place) and defines
+  the packed column and the span column. Value form 2 is set aside for the change log.
+- Add [FMT-234](FMT-disk-format.md#fmt-234--hot-leaf-key-section) (keys as bit columns, or as suffix
+  bytes where that is smaller), [FMT-235](FMT-disk-format.md#fmt-235--hot-leaf-value-sections)
+  (opaque values, postings as one ordinal column per leaf) and
+  [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored) (no expansion on load).
+- Change FMT-210, FMT-211 and FMT-217: a HOT leaf has one layout, without a slot directory, length
+  prefixes or body modes. Flags `0x04` and `0x08` are unassigned. Retire FMT-212 and FMT-214. Stores
+  written before are refused. The choices a maintainer can decide differently are in
+  [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#choices).
+- Add [FMT-228](FMT-disk-format.md#fmt-228--compact-reference-block),
+  [FMT-229](FMT-disk-format.md#fmt-229--strict-decoding-of-the-reference-block) and
+  [FMT-230](FMT-disk-format.md#fmt-230--size-of-a-stored-reference-block): one compact block for
+  the child references of every page that stores them, the refusals of its reader, and a bound on
+  its bytes. Add [VER-305](VER-versioning-bitemporal.md#ver-305--fragment-chain-rules) and
+  [TXN-619](TXN-transactions-durability.md#txn-619--stored-references-point-backward), which state
+  what the four versioning types and the commit already do and what the block relies on. All five
+  are proposed for issue 1395 and not decided: a paired timing against the fixed-width form
+  decides which form is frozen. Add four open requirements that choose no behavior:
+  [FMT-231](FMT-disk-format.md#fmt-231--owner-link-form-of-an-indirect-page),
+  [FMT-232](FMT-disk-format.md#fmt-232--read-cost-of-owner-links) and
+  [VER-306](VER-versioning-bitemporal.md#ver-306--owner-liveness) for a later owner-link form, and
+  [MEM-303](MEM-memory-pool.md#mem-303--heap-bound-of-cached-parent-pages) for the Java heap of
+  cached parent pages.
 - Change [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision) and
   [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner), decided by the
   maintainer on 2026-12-24: a lookup that fails to open its reader closes only what it opened. It

@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| Five bounds of the narrow aggregate columns held for one reader of the bytes and not for the next: a chunk number taken from a bit position, a domain checked after a shift, a head whose numbers were derived but not compared, a sum added before the difference was taken, an index that is a product. Random data met none of them. | When several readers read the same bytes (in place, from an array, opened, folded), change every octet of the header and require that all of them refuse or all of them mean the same. Build the cases at the edges by their length and their largest numbers; random data does not find one bit position in 16,320. Compare a stored number with its domain before any arithmetic that can take bits away. | [Bounds of the aggregate parts](postmortems/aggregate-part-bounds.md), `TemporalAggregatePartFormatConformanceTest`, `TemporalAggregateHeadFormatConformanceTest` |

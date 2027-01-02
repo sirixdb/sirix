@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
  * both sides.
  */
 @Verifies("FMT-309")
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class HOTNodeCutPropertyTest {
   private static final int REVISION = 1;
 

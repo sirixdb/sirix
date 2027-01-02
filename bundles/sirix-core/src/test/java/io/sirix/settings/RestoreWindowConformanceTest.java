@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
@@ -37,7 +38,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.io.StringWriter;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -714,12 +714,12 @@ final class RestoreWindowConformanceTest {
     final Path file = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
                               .resolve(RESOURCE)
                               .resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
-    final JsonObject settings = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+    final JsonObject settings = JsonParser.parseString(StoreTextFiles.readSettings(file)).getAsJsonObject();
     final JsonObject revisioning = settings.getAsJsonObject("revisioning");
     final String member = "numbersOfRevisiontoRestore";
     assertTrue(revisioning.has(member), settings.toString());
     revisioning.addProperty(member, window);
-    Files.writeString(file, settings.toString());
+    StoreTextFiles.writeSettings(file, settings.toString());
   }
 
   private static StorageEngineReader reader(final ResourceConfiguration config, final int revision) {

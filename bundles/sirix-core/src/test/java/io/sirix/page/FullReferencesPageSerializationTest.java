@@ -34,7 +34,8 @@ public final class FullReferencesPageSerializationTest {
     // A reference with a key, two page fragments and an 8-byte hash.
     final PageReference first = new PageReference();
     first.setKey(42L);
-    first.setPageFragments(List.of(new PageFragmentKeyImpl(1, 200L, 0L, 0L), new PageFragmentKeyImpl(2, 763L, 0L, 0L)));
+    first.setPageFragments(List.of(new PageFragmentKeyImpl(1, 200L, 0L, 0L, true, PAGE_HASH + 1),
+        new PageFragmentKeyImpl(2, 763L, 0L, 0L, true, 0L)));
     first.setHash(PAGE_HASH);
     refs[0] = first;
 
@@ -72,6 +73,10 @@ public final class FullReferencesPageSerializationTest {
     assertEquals(200L, fragments.get(0).key());
     assertEquals(2, fragments.get(1).revision());
     assertEquals(763L, fragments.get(1).key());
+    assertTrue(fragments.get(0).hasHash());
+    assertEquals(PAGE_HASH + 1, fragments.get(0).hash());
+    assertTrue(fragments.get(1).hasHash(), "0 is a checksum like any other");
+    assertEquals(0L, fragments.get(1).hash());
 
     assertEquals(9_999_999L, back[500].getKey());
     assertTrue(back[500].getPageFragments().isEmpty());

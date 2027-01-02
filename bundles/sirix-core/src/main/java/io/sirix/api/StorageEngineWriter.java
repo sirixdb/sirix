@@ -165,7 +165,7 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * @param delta additional occurrences; must be positive
    * @param nodeKind the kind selecting the dictionary
    */
-  default void addNameCount(int key, int delta, NodeKind nodeKind) {
+  default void addNameCount(int key, long delta, NodeKind nodeKind) {
     throw new UnsupportedOperationException("batched name counting is not supported by this writer");
   }
 

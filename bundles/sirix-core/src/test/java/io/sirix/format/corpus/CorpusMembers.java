@@ -2,6 +2,7 @@ package io.sirix.format.corpus;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
@@ -47,6 +48,10 @@ final class CorpusMembers {
 
   private static final IndexDef.DbType JSON = IndexDef.DbType.JSON;
   private static final IndexDef.DbType XML = IndexDef.DbType.XML;
+
+  /** The names of the sparse columns, a number behind each, and how many there are. */
+  private static final String SPARSE = "sparse";
+  private static final int SPARSE_COLUMNS = 60;
 
   private CorpusMembers() {}
 
@@ -286,6 +291,7 @@ final class CorpusMembers {
         history.set(i % 20, "id", i).commit();
       }
     }));
+    members.add(json("json-node-histories", settings -> settings, CorpusMembers::histories));
     members.add(json("json-reverted", settings -> settings, history -> {
       history.load(records(50)).commit();
       history.set(1, "name", "second").commit();
@@ -311,6 +317,39 @@ final class CorpusMembers {
              .index(IndexDefs.createProjectionIdxDef(path("/[]"), List.of(path("/[]/b")), List.of(Type.STR), 0, JSON))
              .commit();
     }));
+  }
+
+  /**
+   * Fields that change together, some of them now and then alone, one in every revision, one at
+   * regular intervals and one with a long pause. At the end one field of every record changes.
+   */
+  private static void histories(final JsonHistory history) {
+    final int together = 8;
+    final int regular = 20;
+    final int always = 21;
+    final int paused = 22;
+    final SplittableRandom random = new SplittableRandom(SEED);
+    history.load(records(200)).commit();
+    for (int revision = 2; revision < 150; revision++) {
+      if (random.nextInt(3) == 0) {
+        for (int recordIndex = 0; recordIndex < together; recordIndex++) {
+          history.set(recordIndex, "id", revision);
+        }
+      } else if (random.nextInt(4) == 0) {
+        history.set(random.nextInt(together), "id", -revision);
+      }
+      if (revision > 9 && revision % 4 == 0) {
+        history.set(regular, "id", revision);
+      }
+      if (revision < 20 + random.nextInt(3) || revision > 130) {
+        history.set(paused, "id", revision);
+      }
+      history.set(always, "id", revision).commit();
+    }
+    for (int recordIndex = 0; recordIndex < 200; recordIndex++) {
+      history.set(recordIndex, "amount", recordIndex + 0.5);
+    }
+    history.commit();
   }
 
   /** Keys that differ in few characters far apart, and one key most records share. */
@@ -506,6 +545,29 @@ final class CorpusMembers {
         history.insert(1, codes(1).get(0)).commit();
       }
     }));
+    members.add(json("json-projection-of-few-numbers", settings -> settings, history -> {
+      final long[] levels = {-7, 3, 1_000, 70_001, 123_456_789};
+      final SplittableRandom random = new SplittableRandom(SEED);
+      final JsonArray records = new JsonArray();
+      for (int i = 0; i < 1_100; i++) {
+        final JsonObject recordObject = new JsonObject();
+        recordObject.addProperty("level", levels[random.nextInt(levels.length)]);
+        records.add(recordObject);
+      }
+      history.load(records)
+             .index(
+                 IndexDefs.createProjectionIdxDef(path("/[]"), List.of(path("/[]/level")), List.of(Type.LON), 0, JSON))
+             .commit();
+      history.set(3, "level", 4).commit();
+    }));
+    members.add(json("json-indexes-of-nothing", settings -> settings, history -> {
+      history.load(new JsonArray())
+             .index(IndexDefs.createPathIdxDef(Set.of(), 0, JSON), IndexDefs.createNameIdxDef(0, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 0, JSON))
+             .commit();
+      history.append(JsonHistory.record("{\"id\":1}")).commit();
+      history.remove(0).commit();
+    }));
     members.add(json("json-sorted-projection", settings -> settings, history -> {
       history.load(typedRecords(300)).index(projection(0, new ProjectionSortedSpec(List.of(15, 4)))).commit();
       changeTyped(history);
@@ -537,6 +599,44 @@ final class CorpusMembers {
             changeTyped(history);
           }
         }));
+    members.add(new CorpusMember("json-sparse-aggregate", CorpusProfile.DEFAULT,
+        Set.of(CorpusVariation.PUBLICATION_IDENTITY), member -> {
+          try (JsonHistory history = new JsonHistory(member,
+              CorpusHistory.settings("json-sparse-aggregate").validTimePaths("validFrom", "validTo"))) {
+            history.load(sparseRecords(400)).index(sparseProjection());
+            temporalAggregate(history);
+            history.commit();
+            history.set(1, "count", 7).remove(2).commit();
+          }
+        }));
+  }
+
+  /** Records with one of many sparse columns, whose value often has not the type of its column. */
+  private static JsonArray sparseRecords(final int count) {
+    final SplittableRandom random = new SplittableRandom(SEED);
+    final JsonArray records = new JsonArray(count);
+    for (int i = 0; i < count; i++) {
+      final JsonObject recordObject = JsonHistory.record("{\"group\":\"group-" + i % 3 + "\",\"count\":"
+          + random.nextInt(1_000) + ",\"validFrom\":\"2020-01-01T00:00:00Z\",\"validTo\":\"2022-01-01T00:00:00Z\"}");
+      recordObject.add(SPARSE + random.nextInt(SPARSE_COLUMNS), switch (random.nextInt(3)) {
+        case 0 -> new JsonPrimitive("no number");
+        case 1 -> new JsonPrimitive(i + 0.5);
+        default -> new JsonPrimitive(i);
+      });
+      records.add(recordObject);
+    }
+    return records;
+  }
+
+  private static IndexDef sparseProjection() {
+    final List<Path<QNm>> fields =
+        new ArrayList<>(List.of(path("/[]/group"), path("/[]/count"), path("/[]/validFrom"), path("/[]/validTo")));
+    final List<Type> types = new ArrayList<>(List.of(Type.STR, Type.LON, Type.STR, Type.STR));
+    for (int column = 0; column < SPARSE_COLUMNS; column++) {
+      fields.add(path("/[]/" + SPARSE + column));
+      types.add(Type.LON);
+    }
+    return IndexDefs.createProjectionIdxDef(path("/[]"), fields, types, 0, JSON);
   }
 
   static List<IndexDef> vectorDefinitions() {

@@ -3,6 +3,7 @@ package io.sirix.io;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
@@ -32,8 +33,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Cross-backend format checks: `docs/DISK_FORMAT.md` §4 claims FILE_CHANNEL (default) and
- * MEMORY_MAPPED share ONE on-disk format. This test proves it end-to-end — a resource written
- * by either backend opens, verifies (superblock incl. resource UUID, page checksums), reads
+ * MEMORY_MAPPED share ONE on-disk format. This test proves it end-to-end — a resource written by
+ * either backend opens, verifies (superblock incl. resource UUID, page checksums), reads
  * identically, and accepts further commits under the other backend. It also proves the
  * resource-UUID cross-link catches wrong-file mixups on the real open path, and that the
  * unavailable/removed backends (FILE, IO_URING, S3) fail fast with actionable errors instead of
@@ -94,8 +95,7 @@ public final class StorageBackendInteropTest {
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
         assertEquals(reader, session.getResourceConfig().storageType,
             "test wiring: the persisted backend swap must be in effect");
-        assertEquals(goldenJson, serialize(session),
-            "revision 1 must read back byte-identically under " + reader);
+        assertEquals(goldenJson, serialize(session), "revision 1 must read back byte-identically under " + reader);
         try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
           wtx.moveToDocumentRoot();
           wtx.moveToFirstChild();
@@ -170,23 +170,22 @@ public final class StorageBackendInteropTest {
     final Path config = findFile(RESOURCE, "ressetting.obj");
     final String json = Files.readString(config);
     assertTrue(json.contains("\"" + from.name() + "\""), "config must persist the writer backend");
-    Files.writeString(config, json.replace("\"" + from.name() + "\"", "\"" + to.name() + "\""));
+    StoreTextFiles.writeSettings(config, json.replace("\"" + from.name() + "\"", "\"" + to.name() + "\""));
   }
 
   private void swapPersistedBackendOf(final String resource, final StorageType to) throws IOException {
     final Path config = findFile(resource, "ressetting.obj");
     final String json = Files.readString(config)
-        .replace("\"" + StorageType.FILE_CHANNEL.name() + "\"", "\"" + to.name() + "\"")
-        .replace("\"" + StorageType.MEMORY_MAPPED.name() + "\"", "\"" + to.name() + "\"");
-    Files.writeString(config, json);
+                             .replace("\"" + StorageType.FILE_CHANNEL.name() + "\"", "\"" + to.name() + "\"")
+                             .replace("\"" + StorageType.MEMORY_MAPPED.name() + "\"", "\"" + to.name() + "\"");
+    StoreTextFiles.writeSettings(config, json);
   }
 
   private Path findFile(final String resource, final String fileName) throws IOException {
     try (Stream<Path> paths = Files.walk(tempDir)) {
-      return paths.filter(p -> p.getFileName().toString().equals(fileName)
-              && p.toString().contains(resource))
-          .findFirst()
-          .orElseThrow(() -> new AssertionError(fileName + " not found for resource " + resource));
+      return paths.filter(p -> p.getFileName().toString().equals(fileName) && p.toString().contains(resource))
+                  .findFirst()
+                  .orElseThrow(() -> new AssertionError(fileName + " not found for resource " + resource));
     }
   }
 

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class AggregateSummaryTest {
   @Test
@@ -32,6 +33,29 @@ final class AggregateSummaryTest {
     assertEquals(11, summary.max(1));
   }
 
+  /**
+   * A lane outside the answer is refused before its place is computed. The place of a lane far
+   * outside wraps around: three times 1,431,655,765 is one below 2^32, the place of the record count,
+   * and twice the smallest integer is 0, the minimum of the first lane.
+   */
+  @Test
+  void aLaneOutsideTheAnswerIsRefusedAlsoWhereItsPlaceWrapsAround() {
+    final AggregateSummary summary = summary(new long[] {5, 3, 40, 0, 2, 60, 0}, new long[] {4, 6}, new long[] {8, 9});
+    assertEquals(3, summary.present(0));
+    assertEquals(2, summary.present(1));
+    assertEquals(6, summary.min(1));
+    assertEquals(9, summary.max(1));
+    for (final int lane : new int[] {-1, 2, 3, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE + 1,
+        1_431_655_765, 1_431_655_766, -1_431_655_765, 715_827_883, -715_827_882}) {
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.present(lane), "present, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.min(lane), "minimum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.max(lane), "maximum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sum(lane), "sum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sumFitsLong(lane), "sum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sumLongExact(lane), "sum, lane " + lane);
+    }
+  }
+
   @Test
   void mergingReusedSummaryDoesNotModifyItsInputs() {
     final long[] sums = {1, 1, 7, 0};
@@ -48,6 +72,48 @@ final class AggregateSummaryTest {
     assertEquals(7, sums[2]);
     assertEquals(7, minimum[0]);
     assertEquals(7, maximum[0]);
+  }
+
+  /**
+   * Two summaries of two lanes are added lane by lane: the present values, the low word of a sum with
+   * its carry into the high word, and high words that are not zero themselves. A table adds the same.
+   */
+  @Test
+  void summariesOfTwoLanesAreAddedLaneByLaneWithTheirHighWords() {
+    final long[] first = {4, 3, -1, 5, 2, Long.MIN_VALUE, 7};
+    final long[] second = {6, 5, 2, 9, 4, Long.MIN_VALUE, 11};
+    final AggregateSummary summary = summary(first, new long[] {-3, 10}, new long[] {8, 20});
+    summary.add(summary(second, new long[] {-5, 12}, new long[] {6, 30}));
+    final AggregateSummary.Table table = new AggregateSummary.Table(2, 1);
+    table.append(summary(first, new long[] {-3, 10}, new long[] {8, 20}));
+    table.add(0, summary(second, new long[] {-5, 12}, new long[] {6, 30}));
+    final AggregateSummary row = new AggregateSummary(2);
+    table.read(0, row);
+    for (final AggregateSummary result : new AggregateSummary[] {summary, row}) {
+      assertEquals(10, result.count());
+      assertEquals(8, result.present(0));
+      assertEquals(6, result.present(1));
+      // -1 and 2 as unsigned words are 2^64 + 1: the carry goes to the high words 5 and 9.
+      assertEquals(BigInteger.valueOf(15).shiftLeft(64).add(BigInteger.ONE), result.sum(0));
+      // Twice 2^63 is 2^64: the low word is 0, the carry goes to the high words 7 and 11.
+      assertEquals(BigInteger.valueOf(19).shiftLeft(64), result.sum(1));
+      assertEquals(-5, result.min(0));
+      assertEquals(8, result.max(0));
+      assertEquals(10, result.min(1));
+      assertEquals(30, result.max(1));
+    }
+  }
+
+  /** A sum of zero fits a long. A sum of minus 2^64 has a low word of zero too, and does not. */
+  @Test
+  void aSumWithALowWordOfZeroFitsALongOnlyIfItIsZero() {
+    final AggregateSummary zero = summary(new long[] {1, 1, 0, 0}, new long[] {0}, new long[] {0});
+    assertTrue(zero.sumFitsLong(0));
+    assertEquals(0, zero.sumLongExact(0));
+    final AggregateSummary wide = summary(new long[] {1, 1, 0, -1}, new long[] {0}, new long[] {0});
+    assertEquals(BigInteger.ONE.shiftLeft(64).negate(), wide.sum(0));
+    assertFalse(wide.sumFitsLong(0));
+    assertThrows(ArithmeticException.class, () -> wide.sumLongExact(0));
   }
 
   @Test
@@ -115,7 +181,8 @@ final class AggregateSummaryTest {
 
   private static AggregateSummary summary(final long[] sums, final long[] minimum, final long[] maximum) {
     final AggregateSummary result = new AggregateSummary(minimum.length);
-    result.setSums(sums);
+    assertEquals(sums.length, result.totals().length);
+    System.arraycopy(sums, 0, result.totals(), 0, sums.length);
     for (int lane = 0; lane < minimum.length; lane++) {
       result.setExtrema(lane, minimum[lane], maximum[lane]);
     }

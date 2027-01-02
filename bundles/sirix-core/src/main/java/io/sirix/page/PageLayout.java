@@ -466,6 +466,10 @@ public final class PageLayout {
   private static final VarHandle HEADER_LONG_LE =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
+  /** Little-endian int view over a byte array, for the on-disk header; see the note above. */
+  private static final VarHandle HEADER_INT_LE =
+      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+
   /** Little-endian short view over a byte array, for the on-disk header; see the note above. */
   private static final VarHandle HEADER_SHORT_LE =
       MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
@@ -479,6 +483,22 @@ public final class PageLayout {
   /** Read the populated slot count of an on-disk header held in a byte array. */
   public static int getPopulatedCount(final byte[] header) {
     return Short.toUnsignedInt((short) HEADER_SHORT_LE.get(header, OFF_POPULATED_COUNT));
+  }
+
+  /** The flags a 1.0 reader knows (FMT-245). */
+  private static final int KNOWN_FLAGS = FLAG_DEWEY_IDS_STORED | FLAG_HAS_FSST_TABLE | FLAG_COMPLETE_COLUMN_COVERAGE;
+
+  /** The flags of an on-disk header held in a byte array that a 1.0 reader does not know, or 0. */
+  static int unknownFlags(final byte[] header) {
+    return header[OFF_FLAGS] & 0xFF & ~KNOWN_FLAGS;
+  }
+
+  /**
+   * Whether an on-disk header held in a byte array repeats these values, which precede it (FMT-245).
+   */
+  static boolean repeats(final byte[] header, final long recordPageKey, final int revision, final byte indexType) {
+    return (long) HEADER_LONG_LE.get(header, OFF_RECORD_PAGE_KEY) == recordPageKey
+        && (int) HEADER_INT_LE.get(header, OFF_REVISION) == revision && header[OFF_INDEX_TYPE] == indexType;
   }
 
   /** Read the flags byte of an on-disk header held in a byte array. */

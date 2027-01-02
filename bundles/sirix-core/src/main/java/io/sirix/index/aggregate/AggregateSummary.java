@@ -7,72 +7,81 @@ import java.util.Objects;
 
 /** Exact integer summaries. Signed 128-bit sums cover every long lane over a long record count. */
 public final class AggregateSummary {
-  private long count;
-  private final long[] present;
-  private final long[] low;
-  private final long[] high;
-  private final long[] min;
-  private final long[] max;
+  /** The values of one lane among the totals: present values, low and high half of the sum. */
+  private static final int TOTALS = 3;
+
+  private final int lanes;
+  /**
+   * The record count, then the totals of each lane. A point read adds the totals of its parts here,
+   * in the order of the stored rows, so that an answer is not copied from one array into three.
+   */
+  private final long[] totals;
+  /** Minimum and maximum of each lane. */
+  private final long[] extrema;
 
   public AggregateSummary(final int lanes) {
     if (lanes < 0 || lanes > 16) {
       throw new IllegalArgumentException("Invalid aggregate lane count: " + lanes);
     }
-    present = new long[lanes];
-    low = new long[lanes];
-    high = new long[lanes];
-    min = new long[lanes];
-    max = new long[lanes];
-    Arrays.fill(min, Long.MAX_VALUE);
-    Arrays.fill(max, Long.MIN_VALUE);
+    this.lanes = lanes;
+    totals = new long[1 + TOTALS * lanes];
+    extrema = new long[2 * lanes];
+    for (int lane = 0; lane < lanes; lane++) {
+      extrema[2 * lane] = Long.MAX_VALUE;
+      extrema[2 * lane + 1] = Long.MIN_VALUE;
+    }
   }
 
-  void setSums(final long[] sums) {
-    if (sums.length != 1 + 3 * lanes()) {
-      throw new IllegalArgumentException("Invalid aggregate summary dimensions");
-    }
-    count = sums[0];
-    for (int lane = 0; lane < lanes(); lane++) {
-      final int offset = 1 + 3 * lane;
-      present[lane] = sums[offset];
-      low[lane] = sums[offset + 1];
-      high[lane] = sums[offset + 2];
-    }
+  /**
+   * The record count and the totals of each lane, for a reader in this package that adds in place.
+   */
+  long[] totals() {
+    return totals;
   }
 
   void setExtrema(final int lane, final long minimum, final long maximum) {
-    min[lane] = minimum;
-    max[lane] = maximum;
+    extrema[2 * lane] = minimum;
+    extrema[2 * lane + 1] = maximum;
   }
 
   public int lanes() {
-    return present.length;
+    return lanes;
   }
 
   public long count() {
-    return count;
+    return totals[0];
   }
 
+  // A lane is checked before its place is computed: the place of a lane far outside wraps around and
+  // lies in the arrays again, at the record count or at another lane.
   public long present(final int lane) {
-    return present[lane];
+    return totals[1 + TOTALS * Objects.checkIndex(lane, lanes)];
   }
 
   public long min(final int lane) {
-    return min[lane];
+    return extrema[2 * Objects.checkIndex(lane, lanes)];
   }
 
   public long max(final int lane) {
-    return max[lane];
+    return extrema[2 * Objects.checkIndex(lane, lanes) + 1];
+  }
+
+  private long low(final int lane) {
+    return totals[2 + TOTALS * lane];
+  }
+
+  private long high(final int lane) {
+    return totals[3 + TOTALS * Objects.checkIndex(lane, lanes)];
   }
 
   public BigInteger sum(final int lane) {
     final byte[] bytes = new byte[16];
-    ByteBuffer.wrap(bytes).putLong(high[lane]).putLong(low[lane]);
+    ByteBuffer.wrap(bytes).putLong(high(lane)).putLong(low(lane));
     return new BigInteger(bytes);
   }
 
   public boolean sumFitsLong(final int lane) {
-    return high[lane] == (low[lane] < 0
+    return high(lane) == (low(lane) < 0
         ? -1
         : 0);
   }
@@ -81,7 +90,7 @@ public final class AggregateSummary {
     if (!sumFitsLong(lane)) {
       throw new ArithmeticException("Aggregate sum exceeds a long");
     }
-    return low[lane];
+    return low(lane);
   }
 
   /** Merge into this caller-owned accumulator without allocation. */
@@ -89,18 +98,19 @@ public final class AggregateSummary {
     if (other.lanes() != lanes()) {
       throw new IllegalArgumentException("Incompatible aggregate lane counts");
     }
-    count = Math.addExact(count, other.count);
-    for (int lane = 0; lane < present.length; lane++) {
-      present[lane] = Math.addExact(present[lane], other.present[lane]);
-      final long previous = low[lane];
-      final long next = previous + other.low[lane];
+    final long[] added = other.totals;
+    totals[0] = Math.addExact(totals[0], added[0]);
+    for (int lane = 0, at = 1; lane < lanes; lane++, at += TOTALS) {
+      totals[at] = Math.addExact(totals[at], added[at]);
+      final long previous = totals[at + 1];
+      final long next = previous + added[at + 1];
       final long carry = Long.compareUnsigned(next, previous) < 0
           ? 1
           : 0;
-      high[lane] = high[lane] + other.high[lane] + carry;
-      low[lane] = next;
-      min[lane] = Math.min(min[lane], other.min[lane]);
-      max[lane] = Math.max(max[lane], other.max[lane]);
+      totals[at + 2] = totals[at + 2] + added[at + 2] + carry;
+      totals[at + 1] = next;
+      extrema[2 * lane] = Math.min(extrema[2 * lane], other.extrema[2 * lane]);
+      extrema[2 * lane + 1] = Math.max(extrema[2 * lane + 1], other.extrema[2 * lane + 1]);
     }
   }
 
@@ -144,13 +154,13 @@ public final class AggregateSummary {
       }
       final int row = size++;
       int offset = row * stride;
-      data[offset++] = summary.count;
-      for (int lane = 0; lane < lanes; lane++) {
-        data[offset++] = summary.present[lane];
-        data[offset++] = summary.low[lane];
-        data[offset++] = summary.high[lane];
-        data[offset++] = summary.min[lane];
-        data[offset++] = summary.max[lane];
+      data[offset++] = summary.totals[0];
+      for (int lane = 0, at = 1; lane < lanes; lane++, at += TOTALS) {
+        data[offset++] = summary.totals[at];
+        data[offset++] = summary.totals[at + 1];
+        data[offset++] = summary.totals[at + 2];
+        data[offset++] = summary.extrema[2 * lane];
+        data[offset++] = summary.extrema[2 * lane + 1];
       }
       return row;
     }
@@ -159,19 +169,20 @@ public final class AggregateSummary {
     public void add(final int row, final AggregateSummary summary) {
       checkLanes(summary);
       int offset = Objects.checkIndex(row, size) * stride;
-      data[offset] = Math.addExact(data[offset], summary.count);
+      final long[] added = summary.totals;
+      data[offset] = Math.addExact(data[offset], added[0]);
       offset++;
-      for (int lane = 0; lane < lanes; lane++, offset += 5) {
-        data[offset] = Math.addExact(data[offset], summary.present[lane]);
+      for (int lane = 0, at = 1; lane < lanes; lane++, at += TOTALS, offset += 5) {
+        data[offset] = Math.addExact(data[offset], added[at]);
         final long previous = data[offset + 1];
-        final long next = previous + summary.low[lane];
+        final long next = previous + added[at + 1];
         final long carry = Long.compareUnsigned(next, previous) < 0
             ? 1
             : 0;
         data[offset + 1] = next;
-        data[offset + 2] += summary.high[lane] + carry;
-        data[offset + 3] = Math.min(data[offset + 3], summary.min[lane]);
-        data[offset + 4] = Math.max(data[offset + 4], summary.max[lane]);
+        data[offset + 2] += added[at + 2] + carry;
+        data[offset + 3] = Math.min(data[offset + 3], summary.extrema[2 * lane]);
+        data[offset + 4] = Math.max(data[offset + 4], summary.extrema[2 * lane + 1]);
       }
     }
 
@@ -179,13 +190,13 @@ public final class AggregateSummary {
     public void read(final int row, final AggregateSummary destination) {
       checkLanes(destination);
       int offset = Objects.checkIndex(row, size) * stride;
-      destination.count = data[offset++];
-      for (int lane = 0; lane < lanes; lane++) {
-        destination.present[lane] = data[offset++];
-        destination.low[lane] = data[offset++];
-        destination.high[lane] = data[offset++];
-        destination.min[lane] = data[offset++];
-        destination.max[lane] = data[offset++];
+      destination.totals[0] = data[offset++];
+      for (int lane = 0, at = 1; lane < lanes; lane++, at += TOTALS) {
+        destination.totals[at] = data[offset++];
+        destination.totals[at + 1] = data[offset++];
+        destination.totals[at + 2] = data[offset++];
+        destination.extrema[2 * lane] = data[offset++];
+        destination.extrema[2 * lane + 1] = data[offset++];
       }
     }
 

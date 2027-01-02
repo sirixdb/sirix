@@ -217,6 +217,32 @@ public final class EngineWorkCounters {
       "one row visited by dense row-mask construction", ProjectionRecordKeySet::denseRowsVisited,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
 
+  public static final WorkCounter PROJECTION_BLOCKS_SUMMED = WorkCounter.gated("projection.blocksSummed",
+      "one block of two to eight packed codes added up at once", ProjectionColumnStore::blocksSummed,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_CODES_LOADED_ONE_BY_ONE =
+      WorkCounter.gated("projection.codesLoadedOneByOne", "one packed code decoded with a load of its own",
+          ProjectionColumnStore::codesLoadedOneByOne, "-Dsirix.projection.segmentDiag=true",
+          ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_CODES_DECODED_IN_PAIRS =
+      WorkCounter.gated("projection.codesDecodedInPairs", "one packed code decoded from a load that holds two",
+          ProjectionColumnStore::codesDecodedInPairs, "-Dsirix.projection.segmentDiag=true",
+          ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_CODES_READ_AT_END = WorkCounter.gated("projection.codesReadAtEnd",
+      "one packed code summed behind a look for the end of the segment", ProjectionColumnStore::codesReadAtEnd,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_DICTIONARY_ENTRIES = WorkCounter.gated("projection.dictionaryEntries",
+      "one entry of an integer dictionary read from its segment", ProjectionColumnStore::dictionaryEntriesRead,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_DICTIONARY_SLOTS = WorkCounter.gated("projection.dictionarySlots",
+      "one place looked at for the integer dictionary entry of a cell", ProjectionColumnStore::dictionarySlotsProbed,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
   public static final WorkCounter PROJECTION_KEY_SEGMENTS = WorkCounter.gated("projection.keySegments",
       "one projection KEYS segment requested", ProjectionColumnStore::keySegmentsFetched,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
@@ -268,6 +294,16 @@ public final class EngineWorkCounters {
   public static final WorkCounter HOT_SUFFIX_PROBE_READS =
       WorkCounter.gated("hot.suffixProbeReads", "one native suffix lane inspected during binary search",
           HOTLeafPage::suffixProbeReads, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
+
+  /** Words of a stored leaf's sections that were not read with one load (FMT-236). */
+  public static final WorkCounter HOT_CHECKED_WORD_LOADS =
+      WorkCounter.gated("hot.checkedWordLoads", "one word of a stored leaf read with a check of each byte's place",
+          HOTLeafPage::checkedWordLoads, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
+
+  /** Suffix words of stored leaves that were compared outside a search (FMT-236). */
+  public static final WorkCounter HOT_PACKED_COMPARISON_READS =
+      WorkCounter.gated("hot.packedComparisonReads", "one suffix word of a stored leaf compared outside a search",
+          HOTLeafPage::packedComparisonReads, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
 
   /** Side-reference map accesses, including absent overflow references of inline slots. */
   public static final WorkCounter HOT_SIDE_REFERENCE_READS =

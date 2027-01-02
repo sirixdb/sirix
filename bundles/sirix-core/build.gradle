@@ -14,7 +14,7 @@ dependencies {
     api implLibraries.tink
     api implLibraries.fastUtil
     api implLibraries.roaringbitmap
-    implementation implLibraries.integercompression
+    testImplementation implLibraries.integercompression
     implementation implLibraries.zeroAllocationHashing
 
     runtimeOnly implLibraries.logbackClassic
@@ -460,7 +460,10 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.budget.RuntimeRequirementsAllocationBudgetTest'
         includeTestsMatching 'io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.InlineSlotCopyAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.ReferenceBlockWriteAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.LifecycleLockAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.NodeHistoryReadAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.NodeHistoryLookupAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ValidTimeTimestampAllocationBudgetTest'
         includeTestsMatching 'io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
@@ -469,8 +472,13 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.cache.ScratchLeaseTest'
         includeTestsMatching 'io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest'
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
+        includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
+        includeTestsMatching 'io.sirix.index.changelog.ChangeLogLookupAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTCarryForwardAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.access.ResourceSettingsReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.NarrowSubsetSearchAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.HOTSubInsertAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.HOTInsertComparisonAllocationBudgetTest'
     }
 }
 
@@ -593,6 +601,17 @@ def cleanerStartupTest = tasks.register('cleanerStartupTest', Test) {
     filter { includeTestsMatching 'io.sirix.utils.CleanerStartupTest' }
 }
 
+// A native image loads eight bytes with one instruction and then decodes wide codes by another loop
+// than the JVM (FMT-240). The property is read once per process.
+def projectionDirectLoadTest = tasks.register('projectionDirectLoadTest', Test) {
+    group = 'verification'
+    description = 'Checks the unpacking of projection codes with the loads of a native image.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.sirix.index.projection.NarrowCodeUnpackTest' }
+}
+
 def sharedArenaPolicyCases = [
     'shared-strategy': ['shared', 'false', 'false'],
     'diagnostic-global': ['global', 'false', 'true'],
@@ -670,7 +689,7 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, hotNarrowVectorEquivalenceTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, hotNarrowVectorEquivalenceTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest, projectionDirectLoadTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
@@ -702,6 +721,11 @@ gradle.projectsEvaluated {
         minHeapSize = '128m'
         systemProperty 'sirix.allocator.maxSize', '128M'
         systemProperty 'sirix.cache.page.max.entries', '7'
+    }
+    projectionDirectLoadTest.configure {
+        maxHeapSize = '256m'
+        minHeapSize = '128m'
+        systemProperty 'sirix.projection.manualLE', 'false'
     }
     cleanerStartupTest.configure {
         maxHeapSize = '256m'
@@ -769,8 +793,9 @@ gradle.projectsEvaluated {
 tasks.named('jacocoTestReport') {
     executionData validTimeDisabledLookupCacheTest.get(), dictionaryReadViewAllocationTest.get(),
             zeroAllocationBudgetTest.get(), topTierAllocationBudgetTest.get(), hotLeafNarrowVectorAllocationTest.get(),
-            hotNarrowVectorEquivalenceTest.get(), descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
-            allocatorColdStartupTest.get(), cleanerStartupTest.get()
+            hotNarrowVectorEquivalenceTest.get(),
+            descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
+            allocatorColdStartupTest.get(), cleanerStartupTest.get(), projectionDirectLoadTest.get()
     executionData sharedArenaPolicyTests.collect { it.get() }
     executionData lz4OwnershipTests.collect { it.get() }
 }
@@ -813,7 +838,7 @@ tasks.register('jacocoMergedReport', JacocoReport) {
 }
 
 tasks.named('test', Test).configure {
-    dependsOn configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest
+    dependsOn configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest, projectionDirectLoadTest
     dependsOn sharedArenaPolicyTests
     dependsOn lz4OwnershipTests
     exclude 'io/sirix/utils/CleanerStartupTest*.class'
@@ -825,14 +850,22 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/interval/ValidTimeDisabledLookupCacheTest*.class'
     exclude 'io/sirix/index/projection/GlobalValueDictionaryReadViewMissPathTest*.class'
     exclude 'io/sirix/budget/InlineSlotCopyAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest*.class'
     exclude 'io/sirix/page/HOTLeafCodecAllocationTest*.class'
+    exclude 'io/sirix/index/projection/ProjectionIntegerFormsAllocationTest*.class'
+    exclude 'io/sirix/index/changelog/ChangeLogLookupAllocationBudgetTest*.class'
+    exclude 'io/sirix/index/hot/page/HOTCarryForwardAllocationBudgetTest*.class'
+    exclude 'io/sirix/access/ResourceSettingsReadAllocationBudgetTest*.class'
     exclude 'io/sirix/page/HOTLeafRefusalAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTNodeLookupAllocationTest*.class'
     exclude 'io/sirix/index/hot/NarrowSubsetSearchAllocationTest*.class'
     exclude 'io/sirix/index/hot/HOTSubInsertAllocationTest*.class'
+    exclude 'io/sirix/index/hot/HOTInsertComparisonAllocationBudgetTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/NodeHistoryReadAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/NodeHistoryLookupAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/XmlLoadAllocationBudgetTest*.class'

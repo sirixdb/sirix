@@ -3,6 +3,7 @@ package io.sirix.page;
 import io.sirix.utils.SirixCleaner;
 import io.sirix.cache.ScratchLease;
 import io.sirix.cache.ScratchUse;
+import io.sirix.node.DeletedNode;
 import io.sirix.node.LE;
 import java.math.BigInteger;
 import java.math.BigDecimal;
@@ -307,6 +308,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private boolean addedReferences;
 
+  /** What an assertion says about a page that holds node history as runs. */
+  private static final String NO_SLOTS = "an encoded page has no slots";
+  /** The frame holds the runs and lists of FMT-241 instead of a slot directory and a heap. */
+  private boolean nodeHistoryRuns;
+
+  /** The decoded common lists of an encoded page, or {@code null} when it has no joined lists. */
+  private @Nullable NodeHistoryCommonLists commonLists;
+
+  /** The common lists that lookups in the slots of this page under modification have decoded. */
+  private SlottedCommonLists slottedCommonLists = SlottedCommonLists.NONE;
+
   /**
    * Hard ceiling for the slotted-page backing memory: the largest {@link FrameSlotAllocator} size
    * class (256 KiB). {@link #growSlottedPage()} doubles the capacity, so any growth past this ceiling
@@ -378,6 +390,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   private void ensureRecords() {
     if (records == null) {
+      if (nodeHistoryRuns) {
+        throw new IllegalStateException(
+            "Node-history page " + recordPageKey + " was read from storage and is not modified in place");
+      }
       records = new DataRecord[Constants.NDP_NODE_COUNT];
     }
   }
@@ -824,6 +840,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       final MemorySegment freshSegment = segmentAllocator.allocate(slottedPageCapacity);
       MemorySegment.copy(slottedPage, 0, freshSegment, 0, slottedPageCapacity);
       copy.setSlottedPage(freshSegment);
+      copy.nodeHistoryRuns = nodeHistoryRuns;
+      if (nodeHistoryRuns) {
+        copy.commonLists = NodeHistoryCommonLists.of(freshSegment);
+      }
     }
 
     try {
@@ -1771,6 +1791,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @param slotIndex the slot index to copy
    * @throws IllegalStateException if the source holds no record in that slot, in any stored form
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public void copySlotFromPage(final KeyValueLeafPage sourcePage, final int slotIndex) {
     if (sourcePage == null) {
       throw new NullPointerException("sourcePage");
@@ -1784,6 +1807,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     if (sourcePage.areDeweyIDsStored != areDeweyIDsStored) {
       throw new IllegalArgumentException("Source and target disagree about DeweyID storage");
+    }
+    assert !nodeHistoryRuns : "an encoded page takes no slots";
+    if (sourcePage.nodeHistoryRuns) {
+      throw new IllegalArgumentException("Source page " + recordPageKey + " has runs, not slots");
     }
     MemorySegment srcPage = sourcePage.getSlottedPage();
     if ((srcPage == null || !PageLayout.isSlotPopulated(srcPage, slotIndex)) && sourcePage.hasSideSlot(slotIndex)) {
@@ -2088,6 +2115,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * target revision (not the donor fragment's).
    */
   public void copySlottedPageFrom(final KeyValueLeafPage src) {
+    assert !nodeHistoryRuns && !src.nodeHistoryRuns : "encoded pages are merged by mergeNodeHistory";
     src.refuseUnresolvedGlobalTags("the versioning combine's slotted-page copy");
     src.ensureAllChunks();
     final MemorySegment srcSp = src.slottedPage;
@@ -3281,6 +3309,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /** Physical directory kind, intentionally ignoring the logical overflow sidecar. */
   public int getInlineSlotNodeKindId(final int slotNumber) {
+    assert !nodeHistoryRuns : NO_SLOTS;
     if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber)) {
       return 0;
     }
@@ -3319,6 +3348,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return the nodeKindId (&gt;0 for flyweight format, 0 for legacy)
    */
   public int getSlotNodeKindId(final int slotNumber) {
+    assert !nodeHistoryRuns : NO_SLOTS;
     final MemorySegment page = slottedPage;
     if (page != null && PageLayout.isSlotPopulated(page, slotNumber)) {
       return PageLayout.getDirNodeKindId(page, slotNumber);
@@ -4727,6 +4757,344 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * Whether this page holds node history in the encoded form of FMT-241. Such a page has a header and
+   * a slot bitmap like every record page but no slot directory: {@link #readNodeHistory} is the way
+   * to its entries, and it is never modified.
+   */
+  public boolean holdsNodeHistoryRuns() {
+    return nodeHistoryRuns;
+  }
+
+  /**
+   * What this encoded page says of a node, read in place (FMT-243).
+   *
+   * @return the node's revisions, a {@link DeletedNode} when the page removes the node, or
+   *         {@code null} when it has no entry or keeps the entry in an overflow page
+   */
+  public @Nullable DataRecord readNodeHistory(final long nodeKey) {
+    assert nodeHistoryRuns : "a slotted page has no runs";
+    return NodeHistoryFrame.lookup(this, slottedPage, nodeKey, StorageEngineReader.recordPageOffset(nodeKey));
+  }
+
+  /**
+   * A packed or joined list of node history out of a slot of this page, for the transaction that
+   * modifies the page. The page keeps the common lists that it decodes for this (FMT-244).
+   *
+   * @return {@code null} when the slot has none that can be read this way; the general way reads
+   *         every slot
+   */
+  public @Nullable DataRecord readLongNodeHistory(final long nodeKey) {
+    final MemorySegment page = slottedPage;
+    final int slot = StorageEngineReader.recordPageOffset(nodeKey);
+    if (nodeHistoryRuns || page == null || !PageLayout.isSlotPopulated(page, slot)) {
+      return null;
+    }
+    final int length = PageLayout.getRecordOnlyLength(page, slot);
+    if (length <= NodeHistoryFrame.REVISIONS_IMAGE_HEADER) {
+      return null;
+    }
+    final long at = PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(page, slot));
+    return NodeHistoryFrame.longListInSlot(this, page, at, at + length, nodeKey);
+  }
+
+  /** The revisions of the common list with these bytes in a slot, {@code null} when they are none. */
+  int @Nullable [] commonListOfSlots(final long from, final int length) {
+    final SlottedCommonLists kept = slottedCommonLists;
+    final int[] revisions = kept.get(slottedPage, from, length);
+    if (revisions != null) {
+      return revisions;
+    }
+    final SlottedCommonLists more = kept.with(slottedPage, from, length);
+    if (more == null) {
+      return null;
+    }
+    if (more.bytes() <= NodeHistoryCommonLists.MOST_BYTES) {
+      slottedCommonLists = more;
+    }
+    return more.newest();
+  }
+
+  /**
+   * The common lists that this encoded page keeps, {@code null} when it has no joined lists
+   * (FMT-244).
+   */
+  @Nullable
+  NodeHistoryCommonLists commonLists() {
+    return commonLists;
+  }
+
+  /** The configuration of the resource that this page belongs to. */
+  ResourceConfiguration resourceConfig() {
+    return resourceConfig;
+  }
+
+  /** Wrap a filled node-history frame, which the page owns from here on. */
+  static KeyValueLeafPage ofNodeHistory(final long recordPageKey, final int revision,
+      final ResourceConfiguration resourceConfig, final Map<Long, PageReference> references,
+      final MemorySegment frame) {
+    final KeyValueLeafPage page = new KeyValueLeafPage(recordPageKey, revision, IndexType.RECORD_TO_REVISIONS,
+        resourceConfig, resourceConfig.areDeweyIDsStored, resourceConfig.recordPersister, references, null, null, -1);
+    page.setSlottedPage(frame);
+    page.nodeHistoryRuns = true;
+    page.commonLists = NodeHistoryCommonLists.of(frame);
+    return page;
+  }
+
+  /**
+   * Merge the fragments of a node-history page (FMT-243): for every node the newest fragment that
+   * says something wins, whether it says a list, "removed" or an overflow page. The result stays
+   * encoded; only when it exceeds the largest frame does it take the slotted form, in which entries
+   * without room go to overflow pages.
+   *
+   * @param fragments encoded pages, newest first
+   * @param revision the revision the merged page is read for
+   */
+  public static KeyValueLeafPage mergeNodeHistory(final List<? extends KeyValuePage<?>> fragments, final int revision) {
+    final KeyValueLeafPage newest = (KeyValueLeafPage) fragments.getFirst();
+    if (fragments.size() == 1 && newest.nodeHistoryRuns) {
+      return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig,
+          new ConcurrentHashMap<>(newest.references), NodeHistoryFrame.copy(newest.slottedPage, revision));
+    }
+    final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
+    final Map<Long, PageReference> references = new ConcurrentHashMap<>();
+    for (int i = 0; i < fragments.size(); i++) {
+      final KeyValueLeafPage fragment = (KeyValueLeafPage) fragments.get(i);
+      if (!fragment.nodeHistoryRuns) {
+        throw new IllegalArgumentException("Fragment " + i + " of page " + newest.recordPageKey + " is not encoded");
+      }
+      encoder.add(fragment);
+      if (!fragment.references.isEmpty()) {
+        for (final Map.Entry<Long, PageReference> entry : fragment.references.entrySet()) {
+          if (encoder.isOverflow(StorageEngineReader.recordPageOffset(entry.getKey()))) {
+            references.putIfAbsent(entry.getKey(), entry.getValue());
+          }
+        }
+      }
+    }
+    final NodeHistoryLanes lanes = encoder.shape();
+    if (lanes.length > NodeHistoryFrame.MAX_LANE_BYTES) {
+      return mergeIntoSlots(fragments, revision, references);
+    }
+    // Everything that reads the fragments comes first, so nothing can fail while no page owns the
+    // frame.
+    encoder.encodeLanes();
+    final MemorySegment frame = NodeHistoryFrame.allocate(Allocators.getInstance(), lanes, newest.recordPageKey,
+        revision, newest.areDeweyIDsStored, 0L);
+    encoder.fill(frame);
+    return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig, references, frame);
+  }
+
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
+  private static KeyValueLeafPage mergeIntoSlots(final List<? extends KeyValuePage<?>> fragments, final int revision,
+      final Map<Long, PageReference> references) {
+    final KeyValueLeafPage newest = (KeyValueLeafPage) fragments.getFirst();
+    final KeyValueLeafPage merged = new KeyValueLeafPage(newest.recordPageKey, newest.indexType, newest.resourceConfig,
+        revision, null, null, false);
+    try {
+      merged.references.putAll(references);
+      for (int i = 0; i < fragments.size(); i++) {
+        final long[] wanted = merged.getSlotBitmap();
+        for (final long key : merged.references.keySet()) {
+          final int slot = StorageEngineReader.recordPageOffset(key);
+          wanted[slot >>> 6] |= 1L << (slot & 63);
+        }
+        for (int word = 0; word < BITMAP_WORDS; word++) {
+          wanted[word] = ~wanted[word];
+        }
+        merged.copyNodeHistoryRuns((KeyValueLeafPage) fragments.get(i), wanted);
+      }
+      return merged;
+    } catch (final RuntimeException | Error failure) {
+      merged.close();
+      throw failure;
+    }
+  }
+
+  /**
+   * Take entries of an encoded page into the slotted form of this one (FMT-243). The list of a run is
+   * decoded once, whatever the number of its slots.
+   *
+   * @param source the page to take entries from
+   * @param wanted a bitmap of the slots to take; a slot without an entry in {@code source} stays as
+   *        it is
+   */
+  public void copyNodeHistoryRuns(final KeyValueLeafPage source, final long[] wanted) {
+    if (nodeHistoryRuns || !source.nodeHistoryRuns) {
+      throw new IllegalArgumentException(
+          "Runs of page " + source.recordPageKey + " go from an encoded page into slots");
+    }
+    if (source.recordPageKey != recordPageKey) {
+      throw new IllegalArgumentException(
+          "Source and target page keys differ: " + source.recordPageKey + " != " + recordPageKey);
+    }
+    final MemorySegment from = source.slottedPage;
+    final long shape = NodeHistoryFrame.shape(from);
+    int run = 0;
+    int start = 0;
+    int code = 0;
+    for (int word = 0; word < BITMAP_WORDS; word++) {
+      for (long starts = NodeHistoryFrame.startWord(from, word); starts != 0; starts &= starts - 1) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(starts);
+        if (code != 0) {
+          copyNodeHistoryRun(source, shape, code, start, slot, wanted);
+        }
+        start = slot;
+        code = NodeHistoryFrame.code(from, shape, run++);
+      }
+    }
+    if (code != 0) {
+      copyNodeHistoryRun(source, shape, code, start, Constants.NDP_NODE_COUNT, wanted);
+    }
+    // The header gets its counters once: the runs advance the cached ones alone.
+    updateHeapEnd(cachedHeapEnd);
+    updateHeapUsed(cachedHeapUsed);
+    updatePopulatedCount(cachedPopulatedCount);
+    clearSerializedCache();
+    addedReferences = false;
+  }
+
+  /** Give the wanted slots from {@code start} to {@code end} the entry with this code. */
+  private void copyNodeHistoryRun(final KeyValueLeafPage source, final long shape, final int code, final int start,
+      final int end, final long[] wanted) {
+    final int firstWord = start >>> 6;
+    final int lastWord = (end - 1) >>> 6;
+    int slots = Long.bitCount(wanted[firstWord] & slotsWithin(firstWord, start, end));
+    for (int word = firstWord + 1; word <= lastWord; word++) {
+      slots += Long.bitCount(wanted[word] & slotsWithin(word, start, end));
+    }
+    if (slots == 0) {
+      return;
+    }
+    final int length = writeNodeHistoryImages(source.slottedPage, shape, code, slots);
+    if (length == 0) {
+      copyNodeHistoryRunWithOverflow(source, shape, code, start, end, wanted);
+      return;
+    }
+    for (int word = firstWord; word <= lastWord; word++) {
+      publishNodeHistorySlots(word, wanted[word] & slotsWithin(word, start, end), length);
+    }
+  }
+
+  /**
+   * The slots of one bitmap word that lie from {@code start} to {@code end}, {@code end} excluded.
+   */
+  private static long slotsWithin(final int word, final int start, final int end) {
+    final int first = Math.max(start - (word << 6), 0);
+    final int count = Math.min(end - (word << 6), Long.SIZE) - first;
+    return -1L >>> Long.SIZE - count << first;
+  }
+
+  /**
+   * Write the record image of the entry with this code {@code copies} times behind the end of the
+   * heap.
+   *
+   * @return the bytes of one image with its DeweyID trailer, or 0, with nothing written, when a slot
+   *         cannot hold the image or the largest page not all copies
+   */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
+  private int writeNodeHistoryImages(final MemorySegment from, final long shape, final int code, final int copies) {
+    final int at = PageLayout.HEAP_START + cachedHeapEnd;
+    int written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
+    if (written < 0) {
+      // The image does not fit into the page as it is.
+      if (!canHold(-written)) {
+        return 0;
+      }
+      growFor(-written);
+      written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
+    }
+    final int length = written + (areDeweyIDsStored
+        ? PageLayout.DEWEY_ID_TRAILER_SIZE
+        : 0);
+    final int imageBytes = copies * length;
+    if (length > PageConstants.MAX_RECORD_SIZE || !canHold(imageBytes)) {
+      return 0;
+    }
+    growFor(imageBytes);
+    final MemorySegment page = slottedPage;
+    if (written < length) {
+      page.set(LE.SHORT, at + written, (short) 0); // no DeweyID
+    }
+    for (int done = length; done < imageBytes; done <<= 1) {
+      MemorySegment.copy(page, at, page, at + done, Math.min(done, imageBytes - done));
+    }
+    return length;
+  }
+
+  /** Whether the page has, or could grow to have, room for {@code bytes} more in its heap. */
+  private boolean canHold(final int bytes) {
+    return PageLayout.HEAP_START + cachedHeapEnd + bytes <= MAX_SLOTTED_PAGE_CAPACITY;
+  }
+
+  /**
+   * Give the page room for {@code bytes} more in its heap, which it {@linkplain #canHold can hold}.
+   */
+  private void growFor(final int bytes) {
+    while (slottedPageCapacity < PageLayout.HEAP_START + cachedHeapEnd + bytes) {
+      growSlottedPage();
+    }
+  }
+
+  /** Point the {@code slots} of one bitmap word at the next images behind the end of the heap. */
+  private void publishNodeHistorySlots(final int word, final long slots, final int length) {
+    final MemorySegment page = slottedPage;
+    final long populated = PageLayout.getBitmapWord(page, word);
+    for (long replaced = slots & populated; replaced != 0; replaced &= replaced - 1) {
+      cachedHeapUsed -= PageLayout.getDirDataLength(page, (word << 6) + Long.numberOfTrailingZeros(replaced));
+    }
+    if (!references.isEmpty()) {
+      releaseOverflowEntries(word, slots);
+    }
+    int heapEnd = cachedHeapEnd;
+    for (long left = slots; left != 0; left &= left - 1) {
+      PageLayout.setDirEntry(page, (word << 6) + Long.numberOfTrailingZeros(left), heapEnd, length, 0);
+      heapEnd += length;
+    }
+    cachedHeapUsed += heapEnd - cachedHeapEnd;
+    cachedHeapEnd = heapEnd;
+    final long added = slots & ~populated;
+    if (added != 0) {
+      PageLayout.setBitmapWord(page, word, populated | added);
+      cachedPopulatedCount += Long.bitCount(added);
+      lastSlotIndex = (word << 6) + Long.SIZE - 1 - Long.numberOfLeadingZeros(added);
+    }
+    final long preservedAt = PageLayout.PRESERVATION_BITMAP_OFF + ((long) word << 3);
+    page.set(LE.LONG, preservedAt, page.get(LE.LONG, preservedAt) & ~slots);
+  }
+
+  /** Drop what the {@code slots} of one bitmap word have outside the heap: they take new entries. */
+  private void releaseOverflowEntries(final int word, final long slots) {
+    for (long left = slots; left != 0; left &= left - 1) {
+      final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
+      removeSideSlot(slot);
+      references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+    }
+  }
+
+  /**
+   * The heap has no room for all of a run: what does not fit goes to overflow pages, slot by slot.
+   */
+  private void copyNodeHistoryRunWithOverflow(final KeyValueLeafPage source, final long shape, final int code,
+      final int start, final int end, final long[] wanted) {
+    for (int slot = start; slot < end; slot++) {
+      if ((wanted[slot >>> 6] >>> slot & 1) == 0) {
+        continue;
+      }
+      final int length = writeNodeHistoryImages(source.slottedPage, shape, code, 1);
+      if (length > 0) {
+        publishNodeHistorySlots(slot >>> 6, 1L << slot, length);
+      } else {
+        final DataRecord entry = source.readNodeHistory((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+        installCanonicalOverflowCarrier(entry, serializeOverflowRecord(entry), slot, null);
+      }
+    }
+  }
+
+  /**
    * Returns a primitive int array of populated slot indices for O(k) iteration.
    * <p>
    * This enables efficient iteration over only populated slots instead of iterating all 1024 slots
@@ -5032,7 +5400,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   public int getSlotMemoryByteSize() {
     final int inlineBytes = slottedPage != null
-        ? PageLayout.HEAP_START + cachedHeapEnd
+        ? (nodeHistoryRuns
+            ? NodeHistoryFrame.LANES
+            : PageLayout.HEAP_START) + cachedHeapEnd
         : 0;
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     return sidecar == null
@@ -5060,6 +5430,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public MemorySegment getSlot(int slotNumber) {
+    assert !nodeHistoryRuns : NO_SLOTS;
     if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber)) {
       return null;
     }
@@ -5966,7 +6337,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // chunk table's lengths, never by decoding: sizing is an accounting question, and asking a page
     // how big it is must not be what expands it.
     long pageBytes = slottedPage != null
-        ? slottedPageCapacity + pendingChunkBytes()
+        ? slottedPageCapacity + pendingChunkBytes() + commonListBytes()
         : 0L;
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     if (sidecar != null) {
@@ -5979,15 +6350,28 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * What the common lists of this page take on the heap (FMT-244). A cache charges a page once, so
+   * those of an encoded page count before a lookup has decoded them. No cache holds a page whose
+   * slots are still modified, and only its transaction adds lists to it.
+   */
+  private long commonListBytes() {
+    final NodeHistoryCommonLists lists = commonLists;
+    return lists == null
+        ? slottedCommonLists.bytes()
+        : lists.bytes();
+  }
+
+  /**
    * The part of {@link #getActualMemorySize()} that is no allocator frame (MEM-202): the chunks this
-   * page still holds encoded on the heap, and the region payloads its table took from an arena of its
-   * own. The sidecar's chunks and the table's allocator payloads are frames and are not here.
+   * page still holds encoded on the heap, its common lists of node histories, and the region payloads
+   * its table took from an arena of its own. The sidecar's chunks and the table's allocator payloads
+   * are frames and are not here.
    *
    * @return bytes of this page's memory size that are no allocator frame
    */
   public long nonFrameRetainedBytes() {
     final long pending = slottedPage != null
-        ? pendingChunkBytes()
+        ? pendingChunkBytes() + commonListBytes()
         : 0L;
     final RegionTable regions = regionTable;
     return regions == null

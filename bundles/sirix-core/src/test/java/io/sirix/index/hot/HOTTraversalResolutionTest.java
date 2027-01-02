@@ -27,6 +27,7 @@ import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -592,6 +593,70 @@ final class HOTTraversalResolutionTest {
       assertArrayEquals(key, stored.getFirstKey());
     } finally {
       log.close();
+    }
+  }
+
+  /**
+   * MEM-205. Before the log frees the frame of a leaf it asks the leaf cache whether the cache still
+   * holds that leaf. The halves of a split were made in the transaction and were never cached; the
+   * cache walked all of its entries for each of them. A leaf that was cached once and taken out is
+   * still searched for, and a leaf the cache holds keeps its frame.
+   */
+  @Test
+  @Verifies("MEM-205")
+  void aLeafMadeInTheTransactionIsReleasedWithoutAWalkOfTheCache() {
+    final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
+    final HOTLeafPage bystander = leafWith(new byte[] {1});
+    cache.put(new PageReference().setKey(DURABLE_OFFSET), bystander);
+    final BufferManager buffers = mock(BufferManager.class, RETURNS_DEEP_STUBS);
+    when(buffers.getHOTLeafPageCache()).thenReturn(cache);
+    final TransactionIntentLog log = new TransactionIntentLog(buffers, 64);
+    try {
+      // Retired by a split: releaseOrphanedHOTLeaves.
+      final HOTLeafPage half = leafWith(new byte[] {2});
+      final PageReference halfReference = new PageReference();
+      log.put(halfReference, PageContainer.getInstance(half, half));
+      log.releaseOrphanedHOTLeaves(INDEX_SCOPE, null, List.of(halfReference),
+          TransactionIntentLog.RELEASE_SITE_UNKNOWN);
+      assertTrue(half.isClosed(), "a leaf that only the log owned is released");
+      assertEquals(0, cache.membershipWalks(), "the cache is not walked for a leaf it never held");
+
+      // Replaced in its log entry: the leaf of the old container that the new one does not use.
+      final HOTLeafPage before = leafWith(new byte[] {3});
+      final HOTLeafPage after = leafWith(new byte[] {4});
+      final PageReference reference = new PageReference();
+      log.put(reference, PageContainer.getInstance(before, before));
+      log.put(reference, PageContainer.getInstance(after, after));
+      assertTrue(before.isClosed(), "the leaf that lost its entry is released");
+      assertFalse(after.isClosed());
+      assertEquals(0, cache.membershipWalks(), "the cache is not walked for a leaf it never held");
+
+      // A leaf that the cache held once and gave to the log is searched for, and released.
+      final HOTLeafPage taken = leafWith(new byte[] {5});
+      final PageReference takenKey = new PageReference().setKey(REPLACEMENT_OFFSET);
+      cache.put(takenKey, taken);
+      cache.removePage(taken);
+      final PageReference takenReference = new PageReference();
+      log.put(takenReference, PageContainer.getInstance(taken, taken));
+      log.releaseOrphanedHOTLeaves(INDEX_SCOPE, null, List.of(takenReference),
+          TransactionIntentLog.RELEASE_SITE_UNKNOWN);
+      assertTrue(taken.isClosed());
+      assertEquals(1, cache.membershipWalks(), "a leaf that was cached once gets the exact answer");
+
+      // A leaf that the cache holds keeps its frame: the cache hands it to readers. The log takes a
+      // leaf out of the cache when it logs it, so this is a leaf that was cached again afterwards.
+      final PageReference sharedReference = new PageReference();
+      log.put(sharedReference, PageContainer.getInstance(bystander, bystander));
+      assertFalse(cache.containsPage(bystander), "the log took the leaf out of the cache");
+      final long walks = cache.membershipWalks();
+      cache.put(new PageReference().setKey(DURABLE_OFFSET), bystander);
+      log.releaseOrphanedHOTLeaves(INDEX_SCOPE, null, List.of(sharedReference),
+          TransactionIntentLog.RELEASE_SITE_UNKNOWN);
+      assertFalse(bystander.isClosed(), "a leaf in the cache is not released by the log");
+      assertEquals(walks, cache.membershipWalks(), "a cached leaf is found under its remembered key");
+    } finally {
+      log.close();
+      cache.clear();
     }
   }
 

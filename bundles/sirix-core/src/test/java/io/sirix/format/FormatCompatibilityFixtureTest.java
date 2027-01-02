@@ -10,6 +10,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.Database;
@@ -89,7 +90,7 @@ final class FormatCompatibilityFixtureTest {
   private static final String ARCHIVE = "/format/compat-1-0-store.zip";
 
   /** The SHA-256 of the archive, as {@code compat-1-0-store.txt} records it. */
-  private static final String ARCHIVE_SHA_256 = "7d28b3a4bf40bdaaa9b09651d5c6fad2f4e1b3c6e652afce2dfcb1e2731f1bc6";
+  private static final String ARCHIVE_SHA_256 = "b901f647240ff2dafd159bdec7742e9923b88ccf2342296d2b123c6f7102aced";
 
   private static final String RESOURCE = "fixture";
 
@@ -367,7 +368,7 @@ final class FormatCompatibilityFixtureTest {
     final JsonObject settings = JsonParser.parseString(Files.readString(settingsFile())).getAsJsonObject();
     assertFalse(settings.has("extensions"), "the fixture has no extensions object");
     settings.add("extensions", JsonParser.parseString("{\"laterSetting\":{\"nested\":[1,2,3]},\"flag\":true}"));
-    Files.writeString(settingsFile(), settings.toString());
+    StoreTextFiles.writeSettings(settingsFile(), settings.toString());
 
     assertReadsAndAcceptsACommit();
     // FMT-203: the entry describes the image it sat in; the uber page this writer wrote has none.

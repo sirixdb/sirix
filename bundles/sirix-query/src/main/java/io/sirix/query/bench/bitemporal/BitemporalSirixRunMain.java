@@ -22,7 +22,6 @@ import java.util.HexFormat;
 /** Executes, fully materializes, validates and canonicalizes all twelve SH1 Sirix queries. */
 public final class BitemporalSirixRunMain {
 
-  private static final Path REQUIRED_ROOT = Path.of("/var/tmp/sirix-bitemporal");
 
   private BitemporalSirixRunMain() {
     throw new AssertionError("no instances");
@@ -34,8 +33,8 @@ public final class BitemporalSirixRunMain {
       System.exit(2);
       return;
     }
-    final Path databaseRoot = requireCampaignPath(Path.of(args[0]), "database root");
-    final Path output = requireCampaignPath(Path.of(args[1]), "output directory");
+    final Path databaseRoot = BitemporalCampaign.requireInside(Path.of(args[0]), "database root");
+    final Path output = BitemporalCampaign.requireInside(Path.of(args[1]), "output directory");
     if (!Files.isDirectory(databaseRoot.resolve(BitemporalSchema.DATABASE))) {
       throw new IllegalArgumentException("missing Sirix database bt under " + databaseRoot);
     }
@@ -87,14 +86,6 @@ public final class BitemporalSirixRunMain {
     }
     manifest.append("]}\n");
     Files.writeString(output.resolve("manifest.json"), manifest, StandardCharsets.UTF_8);
-  }
-
-  private static Path requireCampaignPath(final Path path, final String label) {
-    final Path normalized = path.toAbsolutePath().normalize();
-    if (!normalized.startsWith(REQUIRED_ROOT)) {
-      throw new IllegalArgumentException(label + " must be under " + REQUIRED_ROOT + ": " + normalized);
-    }
-    return normalized;
   }
 
   private static void assertValidTimeIndex(final JsonDBCollection collection, final String resource) {

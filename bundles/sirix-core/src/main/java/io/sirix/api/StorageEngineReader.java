@@ -231,7 +231,7 @@ public interface StorageEngineReader extends AutoCloseable {
    * @param recordKind kind of record
    * @return the number of references for a given keyy.
    */
-  int getNameCount(int nameKey, NodeKind recordKind);
+  long getNameCount(int nameKey, NodeKind recordKind);
 
   /**
    * Getting the raw name related to the name key and the record kind.

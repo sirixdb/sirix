@@ -561,8 +561,8 @@ For a compatible compound-child fold, composed sparse partials MUST remain stric
 and unique; acceptance MUST preserve the original two-stage router for every key, including
 absent keys. Reject a fold whose combined sparse requirements alias or reorder slots.
 The merged mask MUST fit the existing wire layout: a SingleMask may start beyond byte 255,
-but MultiMask extraction positions are u8, so a union whose last and first byte positions
-differ by at least eight MUST be refused if its last byte exceeds 255.
+but MultiMask extraction positions are u8 distances from the first byte, so a union whose last and
+first byte positions differ by more than 255 MUST be refused.
 A refused fold preflight MUST NOT publish that fold. Commit normalization MUST reject
 unresolved/non-HOT children, stale transaction ownership, cycles and dirty recursion beyond
 the writer's 64-level spine limit. Any normalization failure MUST make the transaction
@@ -688,6 +688,14 @@ with `IllegalArgumentException`; persisted counts outside I10's global range rai
 `IllegalStateException` before layout or child decoding. Structural detection and writer
 publication/preflight guards enforce the same I10 rule as `HOTInvariantValidator`.
 
+**What the writer guard reads** ([FMT-311](../spec/FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log)).
+`nodeStructurallyMalformed` judges I10, I3, I4 and I7 on the node, and I8, I11 and I12 for the children
+the transaction changed: one it made, or one the transaction log holds. Each of them is compared with
+the child in front and the child behind, of which exactly the leaf at that edge is read. Two stored
+children side by side are not read; the insert which put them there judged them, and the insert at
+hand proves that it kept them (§4.8). With `hot.validate.structural.exhaustive` the guard reads and
+judges every child, as it did before.
+
 ---
 
 ## 3. Node and page formats
@@ -739,7 +747,7 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 
 - Ordinary leaf fields: `recordPageKey`, `revision`, `indexType` (final); `slotMemory`,
   `char[] slotOffsets` (512 entries for ordinary leaves), `entryCount`, `usedSlotMemorySize` (`hot/page/HOTLeafPage.java#recordPageKey` through `#usedSlotMemorySize`).
-  Packed read images retain the wire directory in `HOTLeafBody` instead of a separate offset array.
+  A stored leaf has a `HOTLeafBody` instead of slots and offsets (§3.2.3).
   Compact images follow the [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 - Entries are appended at `usedSlotMemorySize`; order is carried only by `slotOffsets`, which an
   insert shifts with `System.arraycopy` (`#insertAtSuffix`).
@@ -781,6 +789,10 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
   runtimes. Candidates are verified against the full suffix, with binary search over suffixes as
   the fallback; the result is the index or
   `−(insertionPoint + 1)` (`#findEntry`, `#buildPextIndex`, `#pextSearch`, `#simdEqualitySearchBytes`, `#binarySearchSuffix`).
+- **In-leaf search of a stored leaf**: after the same common-prefix check, a leaf in bit columns packs
+  the probe once and compares it with the packed codes; a leaf in suffix bytes is searched like
+  ordinary slots, the PEXT index included. No key is decoded for either
+  ([FMT-234](../spec/FMT-disk-format.md#fmt-234--hot-leaf-key-section)).
 - **Side-reference map**: `PageReference`s to overflow pages owned by entries (used by projection
   segments and referenced CAS/VALIDTIME posting chunks), with a lifecycle ACTIVE → RETIRED → RELEASING → RELEASED
   (`#SIDE_REFERENCES_ACTIVE`, `#SideReferenceMap`, `#retireAndReleaseSideReferences`).
@@ -796,13 +808,13 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 #### 3.2.3 Serialized layout (`PageKind.HOT_LEAF_PAGE`)
 
 The authoritative wire layout and validation rules are
-[FMT-210, FMT-211, FMT-212 and FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes);
-writer selection is
-[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance): the 1.0 writer
-emits every leaf in mode zero.
+[FMT-210 and FMT-211](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope) for the frame and
+[FMT-233 to FMT-235](../spec/FMT-disk-format.md#fmt-233--hot-leaf-sections) for the key and value
+sections; writer selection is
+[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
 `PageKind.serializeHOTLeaf` and `PageKind.deserializeHOTLeaf` implement that contract.
 
-- Full-image packing changes only the serialized offsets and payload; the source leaf's offsets,
+- Encoding reads the ordinary slots of the source leaf; its offsets,
   dirty state and native ownership remain unchanged (`PageKind.HOT_LEAF_PAGE.serializePage`).
 - **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && getDirtyEntryCount() > 0`
   (`PageKind.serializeHOTLeaf`). A sparse image holds only the entries changed since the page was
@@ -811,15 +823,15 @@ emits every leaf in mode zero.
   [TXN-313](../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
   Fresh pages from splits and structural rewrites are full images
   with `completeDump = true` (`hot/AbstractHOTIndexWriter.java#registerFreshPage` ("freshLeaf.setCompleteDump(true)"); `hot/page/HOTLeafPage.java#copyAsFreshPage`).
-- Mode-zero materialization reads the u16 directory directly into a `char[]` with writable
-  capacity. Packed materialization retains a `HOTLeafBody` with its wire directory, metadata and
-  slots. Compact decoding follows the
+- A loaded leaf keeps the stored image: a `HOTLeafBody` describes the sections and reads single
+  entries from them ([FMT-236](../spec/FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored)).
+  Compact decoding follows the
   [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
-- Ordinary decoding may transfer ownership of a `DecompressionResult` without copying. Parsing uses
+- Decoding may take over the ownership of a `DecompressionResult` without copying. Parsing uses
   its bounded `segment()`; the page records `backingBuffer()` for stamp binding and retains the
-  releaser for the whole allocation. Without that handoff, mode-zero decoding allocates a writable
-  frame and packed decoding requests storage for the packed body. Mutable copies restore ordinary
-  slots with independently owned values (§3.4); a mode-zero slice promotes on first mutation.
+  releaser for the whole allocation. Without that handoff, decoding allocates a frame of the size of
+  the sections and copies them as one block. Mutable copies restore ordinary slots with independently
+  owned values (§3.4).
 - There is no checksum in the body; see §3.6 for what is and is not hashed.
 
 ### 3.3 HOTIndirectPage
@@ -850,13 +862,12 @@ Body fields below follow the shared envelope and any extension block.
 | 8 | u8 | layoutType id |
 | 9 | i32 LE | numChildren |
 | 10a | SINGLE_MASK: u16 LE `initialBytePos`, u64 LE `bitMask`, i16 LE `mostSignificantBitIndex` | the i16 is written but **ignored** on read; the factory recomputes it (`#HOT_INDIRECT_PAGE`: `serializePage` "SingleMask: write initialBytePos + bitMask"; `deserializePage` "SingleMask: read initialBytePos + bitMask" and the `createSpanNode` / `createMultiNode` calls) |
-| 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 positions, ⌈n/8⌉ × u64 LE masks | (`#HOT_INDIRECT_PAGE`: `serializePage` "MultiMask: write extraction positions and masks"; `deserializePage` "MultiMask: read extraction positions and masks") |
+| 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 distances from key byte `mostSignificantBitIndex >>> 3` (the first is 0, each larger than the one before), ⌈n/8⌉ × u64 LE masks | (`#HOT_INDIRECT_PAGE`: `serializePage` "MultiMask: write extraction positions and masks"; `deserializePage` "MultiMask: read extraction positions and masks") |
 | 11 | numChildren × {u8 \| u16 LE \| i32 LE} | partial keys, width per §2.6.3 (`hot/page/HOTIndirectPage.java#writePartialKeys`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Read partial keys")) |
-| 12 | numChildren × (i64 childDiskKey, u8 fragmentCount, fragmentCount × (i32 revision, i64 key)) | child references with their fragment chains; a null child is written as key −1, count 0; `fragmentCount > 255` throws (`#HOT_INDIRECT_PAGE`: `serializePage` "Write child references"; `deserializePage` "Read child references with embedded pageFragments") |
+| 12 | reference block | the child references with their fragment chains, as one [reference block](../spec/FMT-disk-format.md#fmt-228--compact-reference-block) of `numChildren` children with the checksum of every child and older fragment; a null child is written as a reference without a key (one byte) (`page/ReferenceBlock.java`; `page/PageKind.java#HOT_INDIRECT_PAGE`) |
 
-- The field order of a child reference (`key, count, fragments`) differs from the generic
-  reference encoding (`count, fragments, key, hash`) (`page/SerializationType.java#DATA` (`serializeBitmapReferencesPage`), `#writePageFragments`, `#readPageFragments`).
-- **Child references carry no hash** (§3.6).
+- The children use the same reference block as every other page with child references
+  (`page/SerializationType.java#DATA`), checksums included ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)).
 - Child-count validation and its error cases follow §2.8.
 
 #### 3.3.3 Copy-on-write helpers
@@ -877,8 +888,8 @@ staged in the intent log (`#commit`).
 
 `copyForRead()` preserves the page key, revision and completeness boundary without a CoW
 dependency. It and the writable copies above allocate a 64 KiB frame: ordinary sources copy
-`[0, usedSlotMemorySize)` including dead bytes, while packed sources expand into independent ordinary
-slots, so the leaf page cache only ever holds mode-zero leaves (FMT-210). Cache charges follow
+`[0, usedSlotMemorySize)` including dead bytes, while a stored leaf is decoded into independent
+ordinary slots. Cache charges follow
 the [retained-allocation rule](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 All copies deep-copy side references except those whose page write is still pending, which remain
 shared (`HOTLeafPage.copyInternal`).
@@ -890,8 +901,9 @@ shared (`HOTLeafPage.copyInternal`).
 For a HOT leaf, `reference.getKey()` is the disk key of the newest physical image and
 `getPageFragments()` lists older images newest-first; reconstructing a leaf reads the window of
 `1 + fragments.size()` images (`trx/NodeStorageEngineReader.java#loadHOTPageFragments`, `#loadHOTLeafPageWithVersioning`). On disk a
-fragment is `(i32 revision, i64 key)`; database and resource ids are patched in after reading
-(`page/SerializationType.java#readPageFragments`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Database/resource ids on PageFragmentKeyImpl are placeholders")). Each chain image's header
+fragment is its revision, its key and its checksum, each in the form of
+[FMT-228](../spec/FMT-disk-format.md#fmt-228--compact-reference-block); database and resource ids are patched in after reading
+(`page/ReferenceBlock.java#readFragments`). Each chain image's header
 revision must equal its fragment key's revision, otherwise `SirixIOException`
 (`trx/NodeStorageEngineReader.java#loadChainFragmentsGuarded` ("HOT fragment revision mismatch")).
 
@@ -967,21 +979,19 @@ each versioning type stores for a changed leaf is specified in
 Additional HOT details owned by this specification, beyond the scope of `docs/DISK_FORMAT.md`:
 
 1. The indirect-page body layout (§3.3.2); the leaf wire contract is owned by
-   [FMT-210 through FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+   [FMT-210, FMT-211 and FMT-233 to FMT-235](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope).
 2. The side-map's in-memory representation and ownership (§3.2.2); its wire framing is owned by
-   [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-directory-and-slot-framing).
+   [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-framing).
 3. Sparse leaf images, the `completeDump` bit and HOT fragment chains (§3.5).
 4. The logical page key in HOT headers vs. the disk key in references (§1.2).
 5. `NamePage` also serializes the HOT allocator map (`page/PageKind.java#NAMEPAGE` (`maxHotPageKeys` in `deserializePage` and `serializePage`)); the document
    lists the CAS, Path, Projection, ValidTime, TemporalAggregate and ChangeLog index pages but not `NamePage` (`docs/DISK_FORMAT.md#2-pages`).
-6. **HOT references are not a complete Merkle chain.** Indirect child references, side-map
-   references, and older fragment keys persist offsets without hashes (`PageKind.HOT_INDIRECT_PAGE`,
-   `PageKind.HOT_LEAF_PAGE`, `NodeStorageEngineReader`). Only a hash-bearing head reference enables
-   the ordinary page checksum check. Referenced posting payloads instead carry a content hash in
-   their leaf marker, with verification owned by
+6. **Checksums.** The references to indirect children, leaves and older fragments carry the XXH3-64 of
+   the stored page ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)), which a
+   reader verifies before it decodes the page. A side-map reference persists an offset only.
+   Referenced posting payloads carry a content hash in their leaf marker, with verification owned by
    [On-disk format](DISK_FORMAT.md#cas-and-validtime-posting-chunks). Projection side-page descriptor
-   hashes are specified in [Segment projection indexes](SEGMENT_PROJECTION_INDEXES.md). These
-   payload checks do not add hashes to indirect child or older fragment references.
+   hashes are specified in [Segment projection indexes](SEGMENT_PROJECTION_INDEXES.md).
 
 ---
 
@@ -1013,9 +1023,9 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
    cached source. Otherwise use `pageReader.read(reference, resourceConfig)`. An indirect page is
    swizzled and returned without any cache. A leaf goes through `loadHOTLeafPageWithVersioning`:
    FULL adopts the image; otherwise the chain is loaded (§4.1.1) and combined (§3.5.2);
-   a packed result is first expanded into ordinary slots (`expandForCache`, FMT-210) and then
+   the result is
    adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired
-   (`#loadHOTLeafPageWithVersioning`, `#expandForCache`, `#adoptCompleteHOTLeaf`).
+   (`#loadHOTLeafPageWithVersioning`, `#adoptCompleteHOTLeaf`).
 6. `SirixIOException` → null, which `HOTTrieReader` turns into
    `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#compareFirstKeyOfChild`).
 
@@ -1859,7 +1869,8 @@ about. No per-entry estimate can see that, and the shape is not exotic: the guar
 when `K` parts from the leaf's range at a high bit, which is precisely when that bit tends to fall
 inside the leaf's prefix. The free bytes count from the full 64 KiB page. A stored leaf is in memory of
 its exact size and gets a full page when it is written to, so its memory has no room, however small the
-leaf is (`HOTStraddlingLastChildTest.theLeafTakesAKeyInPlace`). A leaf with a packed body (its ordinary
+leaf is (`HOTStraddlingLastChildTest.theLeafTakesAKeyInPlace`). In an index that limits
+its leaves (FMT-237, FMT-604) the free bytes count from the limit, because the insert splits the leaf there. A leaf with a packed body (its ordinary
 size is not known before it is expanded) is not certain to have room.
 
 `HOTOrderingGuardTest` pins both overflows from an assembled state — a full root over bits 1–7 of
@@ -2150,12 +2161,36 @@ node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md#
   Before this rule the detector checked `isClosed()` once and read unguarded; an eviction during the
   read made it report I5, I8 or I12 in a sound trie and end the transaction
   (`docs/postmortems/2026-11-18-hot-validator-unguarded-leaf-read.md`).
-- **Only production call**: `validatePublishedStructuralScopeBounded` after a structural publication,
-  when `VALIDATE_STRUCTURAL_MUTATIONS` (default on) and the scope fits the bounded budget; oversized
-  scopes are counted in `STRUCTURAL_VALIDATION_OVERSIZE_SKIPPED` and not checked
+- **Before the pages of an insert enter the log** (`hot/AbstractHOTIndexWriter.java#registerFreshSubtree`, the one place every
+  structural publication passes; [FMT-311](../spec/FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log)
+  clause 1). `hot/AbstractHOTIndexWriter.java#madeNodesMalformed` runs the writer guard of §2.8 on every node the insert made, with one
+  addition: the node has to lead each key read at an edge to the child which holds it. Then
+  `hot/AbstractHOTIndexWriter.java#requireUntouchedChildrenKept` compares the new part with the nodes of the route it replaces, both in
+  memory. Every child the insert neither made nor changed has to be there once, under the same
+  reference (page key, log key and checksum), in the same order. A child which is not there was taken
+  over: a node is judged by its children, a leaf by its first and last key, which have to be readable
+  in the new part on pages in memory; a page the insert never read is read once for that, on the way
+  to the refusal. Two things show in memory that a kept child stands where its keys lead
+  (`hot/AbstractHOTIndexWriter.java#keptPartialKeysDefect`): each one of its partial key has its branch in the node or was a one of
+  that child before, at the same key bit, and two kept children which stood in one node and stand in
+  one node again are told apart by the same key bit. A one without a branch is no fault by itself: the
+  shapes of `HOTConstructedShapeIntegrationTest` hold such ones in stored nodes, and they stay true of
+  the keys below the child. A child for which the two do not hold is read and judged by keys
+  (`hot/AbstractHOTIndexWriter.java#keptChildOutOfPlace`, counted in `STRUCTURAL_KEPT_CHILD_READ`): the last key in front of it, its own
+  first and last key and the first key behind it are in order, and the node leads each to the child
+  which holds it. A kept child node below a parent whose most significant bit moved
+  down is read for its own (the split of a full node whose children are nodes). A refusal counts
+  `STRUCTURAL_CONSERVATION_FAILURE`. Scratch arrays of the writer; nothing is allocated.
+- **After the pages entered the log**: `validatePublishedStructuralScopeBounded` runs the detector over
+  the published part when `VALIDATE_STRUCTURAL_MUTATIONS` (default on) and the part fits the bounded
+  budget; oversized parts are counted in `STRUCTURAL_VALIDATION_OVERSIZE_SKIPPED` and not checked
   (`hot/AbstractHOTIndexWriter.java#validatePublishedStructuralScope`, `#validatePublishedStructuralScopeBounded`, called from `#dispatchInsert`). The key's own route is always checked by
   `validatePublishedStructuralPath` (`#validatePublishedStructuralPath`): it proves every node on the route the transaction
-  log resolves well-formed and that route ending in a live leaf. Once per outermost mutation that
+  log resolves well-formed and that route ending in a live leaf. Neither reads a stored page which is
+  not on the route: the detector and the guard pass over a child which is neither in the log nor on
+  its reference (FMT-311 clause 2). With `hot.validate.structural.exhaustive` both read every child and
+  every page of the part, as they did before; the property, stress and power-loss tests run so
+  (`ExhaustiveStructuralChecks`, `HOTExhaustiveStructuralChecksTest`). Once per outermost mutation that
   published — the dispatch's own splice, and a periodic leaf consolidation that published a fresh
   parent — it also asks the terminal leaf for the key, never inside the dispatch `subInsertAt` runs,
   whose route from the root is not yet final. That terminus is read-your-write: a fresh page published
@@ -2222,7 +2257,10 @@ a page in the TIL is stored at the commit, so only pages the operation changes g
 
 Before a structural split, integration or recompression reads child heights, the writer resolves
 every required direct child and retains guards on cache-backed leaves through the operation,
-releasing them on success or failure. A swizzled leaf alone has no lifetime guarantee: even the
+releasing them on success or failure. Required are the children of a full node above height 1 which
+the operation may split, as far up the route as each node is full: a node of height 1 holds leaves
+only, and a fold into a node which is not full needs the pages of what is folded in
+(`HOTIncrementalInsert.heightOfTallest`; FMT-311 clause 3). A swizzled leaf alone has no lifetime guarantee: even the
 allocating writer thread can synchronously evict it under allocator pressure. TIL-owned pages
 already have transaction lifetime. `ensurePathChildrenLoaded`, `ensureNodeChildrenLoaded` and
 `ChildPageGuards` implement this boundary; `HOTStructuralChildEvictionTest` exercises it under
@@ -2445,7 +2483,8 @@ unless noted.
 | `sirix.hot.prefetch.window` | 16 | sibling window width for range-scan hints; also the size of the hint scratch array | `hot/reader/HOTTrieReader.java#PREFETCH_WINDOW`, `#spanScratch` |
 | `sirix.hot.prefetch.parallelism` | 0 | permits for virtual-thread sibling prefetch on non-advisory backends; 0 disables | `hot/reader/HOTTrieReader.java#PREFETCH_LIMIT`, `#initialPrefetchLimit` |
 | `sirix.hotLookupCache.maxEntries` | budget-derived, 1 024 to 65 536 before the heap-share bound | lookup-cache capacity; 0 disables; negative or invalid values warn and use the default; values above 2^24 are clamped. The [heap-envelope share](DERIVED_QUERY_CACHES.md#heap-envelope) further caps defaults and overrides; fewer than eight affordable entries disables retention | `cache/BufferManagerImpl.java#hotLookupCacheEntries` and constructor |
-| `hot.validate.structural.disable` | false (validation on) | skips post-publication detector and route validation | `hot/AbstractHOTIndexWriter.java#VALIDATE_STRUCTURAL_MUTATIONS`, `#dispatchInsert` |
+| `hot.validate.structural.disable` | false (validation on) | skips the comparison before the pages enter the log, the post-publication detector and route validation | `hot/AbstractHOTIndexWriter.java#VALIDATE_STRUCTURAL_MUTATIONS`, `#dispatchInsert`, `#registerFreshSubtree` |
+| `hot.validate.structural.exhaustive` | false | the structural checks read and judge every child of every node of the route and every page of the published part, not only what the insert made or changed (FMT-311 clause 5); tests switch it per class | `hot/AbstractHOTIndexWriter.java#setExhaustiveStructuralChecks`, `#nodeStructurallyMalformed` |
 | `sirix.filechannel.prefetchBatch` | 32 (clamped 0..1024) | the batch size `FileChannelReader` advertises; 0 turns off the advisory route, so HOT falls back to the (disabled) virtual-thread route | `io/filechannel/FileChannelReader.java#PREFETCH_BATCH` |
 | `sirix.mm.prefetchBatch` / `sirix.mm.prefetchSpan` | 128 / 64 KiB | the same for the memory-mapped backend | `io/memorymapped/MMFileReader.java#PREFETCH_BATCH`, `#PREFETCH_SPAN_BYTES` |
 
@@ -2523,7 +2562,7 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 | cached posting list | 256 node keys | `hot/cache/HOTLookupCache.java#MAX_CACHED_NODE_KEYS` |
 | bulk loader memory | ≈ n × (key bytes + 20), all in memory; bulk only into an empty tree | §4.7.2 |
 | deletes | never shrink the tree; tombstones stay until a split or complete dump drops their image from the window | §4.6, §3.5 |
-| stored HOT child references | not hashed; only the newest image of a chain is verifiable | §3.6 |
+| stored HOT child references | 8 bytes of checksum per child and per older fragment | §3.6 |
 
 ### 7.2 Open questions
 
@@ -2539,9 +2578,7 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 4. **Remaining excess height on skewed descending inserts**: see §2.6 for the normalization
    contract, regression bounds and remaining frontier-shape follow-up under issue #1457.
 5. **I5 coverage for oversized mutation scopes** (§5.3 item 2).
-6. **Integrity of HOT subtrees**: indirect children and leaf fragments are unhashed (§3.6), so a torn or
-   misdirected write below the newest leaf image is detected only structurally, if at all.
-7. **Height optimality** under multi-entry leaves is not established; the paper states the structure is
+6. **Height optimality** under multi-entry leaves is not established; the paper states the structure is
    not minimum-height (§5.3 item 3).
 
 ---

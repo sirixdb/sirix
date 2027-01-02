@@ -28,7 +28,7 @@ no hash slot. PATH uses its generic codec image in a heap slot.
 | ELEMENT | parent, right, left, first, last, path, prefix, local name, URI, previous revision, last revision, child count, optional hash | attribute count 0, namespace count 0 | 0,1,2,3,4,5,6,7,8,9,10,11,19,20,20+count width |
 | JSON_DOCUMENT | first child | empty | 0,1,2,3,3+width,4+width,5+width |
 | XML_DOCUMENT | first child, optional hash | empty | 0,1,2,3,3+width,4+width,5+width |
-| PATH | parent difference, two i32 revisions, four i64 links, i64 child count | three i32 name keys, path key, kind, i32 references, i32 level | generic record, no table |
+| PATH | parent difference, two i32 revisions, four i64 links, i64 child count | three i32 name keys, path key, kind, references (unsigned variable length, FMT-502), i32 level | generic record, no table |
 
 Native document containers retain their fixed per-kind field table. Removing a count makes its
 entry zero-width; later offsets move back by the omitted width. Native OBJECT/ARRAY/ELEMENT/fused

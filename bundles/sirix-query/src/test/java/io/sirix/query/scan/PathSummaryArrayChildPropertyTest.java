@@ -255,7 +255,8 @@ final class PathSummaryArrayChildPropertyTest {
   private static void verifySummaryChildren(final PathSummaryReader summary, final Map<Long, Integer> references) {
     final long parent = summary.getNodeKey();
     if (parent > 0L) {
-      assertEquals(references.remove(parent), Integer.valueOf(summary.getReferences()), "path " + parent);
+      assertEquals(references.remove(parent), Integer.valueOf(Math.toIntExact(summary.getReferences())),
+          "path " + parent);
     }
     long arrayChild = -1L;
     if (summary.moveToFirstChild()) {

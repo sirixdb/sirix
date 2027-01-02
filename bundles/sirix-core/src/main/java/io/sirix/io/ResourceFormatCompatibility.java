@@ -59,9 +59,11 @@ public final class ResourceFormatCompatibility {
     return verify(config, true);
   }
 
-  /** With unreadable settings, both files must still name the same nonzero resource UUID. */
+  /**
+   * With unreadable settings, both files must still name the same nonzero resource UUID. The caller
+   * has tried to read the settings, which refuses the ones of another format before anything else.
+   */
   public static Proof verifyWithoutSettings(final ResourceConfiguration config) {
-    ResourceConfiguration.requireSupportedBinaryEncoding(config.resourcePath);
     return verify(config, false);
   }
 

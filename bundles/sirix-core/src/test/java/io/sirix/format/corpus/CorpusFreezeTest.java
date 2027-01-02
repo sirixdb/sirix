@@ -80,7 +80,6 @@ final class CorpusFreezeTest {
         final String content = new String(Files.readAllBytes(store.resolve(file)), StandardCharsets.ISO_8859_1);
         assertFalse(content.contains("sirix-corpus-freeze"), file);
       }
-      CorpusFiles.relocate(store, store.toString());
       assertEquals(List.of(), CorpusReader.check(store));
     }
 

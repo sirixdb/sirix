@@ -212,20 +212,38 @@ final class FormatReservationsTest {
   }
 
   @Test
-  @DisplayName("only index type 14 and hash form 2 name a reservation")
+  @DisplayName("only index types 2 and 14 and hash form 2 name a reservation")
   void onlyTheReservedIndexTypeAndHashFormNameAReservation() {
     final String unknown = "Unknown value";
     for (int value = -128; value <= 0xFF; value++) {
       assertEquals(value == 14
           ? unknown + " — index type ID 14 is reserved for the erasure log and is not supported in this version;"
               + " the page was written by a newer version"
-          : unknown, FormatReservations.refusedIndexTypeMessage(value, unknown), "index type " + value);
-      assertEquals(value == 14, FormatReservations.isReservedIndexTypeId(value), "index type " + value);
+          : value == 2
+              ? unknown + " — index type ID 2 is permanently unassigned in this format and is never written"
+              : unknown,
+          FormatReservations.refusedIndexTypeMessage(value, unknown), "index type " + value);
+      assertEquals(value == 14 || value == 2, FormatReservations.isReservedIndexTypeId(value), "index type " + value);
       assertEquals(value == 2
           ? unknown + " — hash form 2 is reserved for a 32-byte digest and is not supported in this version;"
               + " the page was written by a newer version"
           : unknown, FormatReservations.refusedHashFormMessage(value, unknown), "hash form " + value);
     }
+  }
+
+  @Test
+  @DisplayName("only slot 1 of a page with 13 known slots is refused as permanently unassigned")
+  void onlyTheRevisionRootSlotIsRetired() {
+    for (final int knownSlots : new int[] {0, 1, 4, 12, 14, 1024}) {
+      FormatReservations.refuseRetiredReferenceSlot(knownSlots, true);
+      FormatReservations.refuseRetiredReferenceSlot(knownSlots, false);
+    }
+    FormatReservations.refuseRetiredReferenceSlot(13, false);
+    assertEquals(
+        "Unknown reference slot 1 — reference slot 1 of a revision root page is permanently unassigned in this"
+            + " format and is never written",
+        assertThrows(IllegalStateException.class,
+            () -> FormatReservations.refuseRetiredReferenceSlot(13, true)).getMessage());
   }
 
   @Test

@@ -61,6 +61,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.Indexes;
 import io.sirix.io.Writer;
 import io.sirix.io.StorageType;
+import io.sirix.io.TextFileChecksum;
 import io.sirix.node.DeletedNode;
 import io.sirix.node.NodeKind;
 import io.sirix.node.json.ObjectNamedStringNode;
@@ -86,6 +87,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
+import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.SegmentScopedReadDictionaries;
 import io.sirix.node.SegmentDictionaryDirectoryNode;
 import io.sirix.page.OverflowPage;
@@ -125,6 +127,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.ref.Cleaner.Cleanable;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.FileAlreadyExistsException;
@@ -829,6 +832,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private static final class SidePageBatch implements IntComparator {
     private PageReference[] references;
     private long[] diskOffsets;
+    /** With {@link #carriesHash} the checksum of the written page. */
+    private long[] hashes;
+    /**
+     * Whether the parent of the page stores its checksum: a record page does, a HOT side map does not.
+     */
+    private boolean[] carriesHash;
     private long[] localityGroups;
     private int[] writeOrder;
     private boolean needsOrdering;
@@ -840,6 +849,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     private SidePageBatch(final int initialCapacity, final MemorySegment payloadStorage) {
       references = new PageReference[initialCapacity];
       diskOffsets = new long[initialCapacity];
+      hashes = new long[initialCapacity];
+      carriesHash = new boolean[initialCapacity];
       localityGroups = new long[initialCapacity];
       writeOrder = new int[initialCapacity];
       this.payloadStorage = payloadStorage;
@@ -856,7 +867,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       return page.stagedView(readOnlyPayloadStorage, payloadOffset);
     }
 
-    private void addReserved(final PageReference reference, final int payloadLength, final long localityGroup) {
+    private void addReserved(final PageReference reference, final int payloadLength, final long localityGroup,
+        final boolean withHash) {
       if (size >= references.length) {
         throw new IllegalStateException("Immutable side-page batch slot was not reserved before publication");
       }
@@ -867,6 +879,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       writeOrder[size] = size;
       references[size] = reference;
       diskOffsets[size] = Constants.NULL_ID_LONG;
+      carriesHash[size] = withHash;
       size++;
       payloadBytes += payloadLength;
     }
@@ -882,10 +895,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final int newCapacity = Math.min(MAX_STAGED_SIDE_PAGE_COUNT, Math.max(required, doubled));
       final PageReference[] grownReferences = Arrays.copyOf(references, newCapacity);
       final long[] grownOffsets = Arrays.copyOf(diskOffsets, newCapacity);
+      final long[] grownHashes = Arrays.copyOf(hashes, newCapacity);
+      final boolean[] grownCarriesHash = Arrays.copyOf(carriesHash, newCapacity);
       final long[] grownGroups = Arrays.copyOf(localityGroups, newCapacity);
       final int[] grownOrder = Arrays.copyOf(writeOrder, newCapacity);
       references = grownReferences;
       diskOffsets = grownOffsets;
+      hashes = grownHashes;
+      carriesHash = grownCarriesHash;
       localityGroups = grownGroups;
       writeOrder = grownOrder;
     }
@@ -922,10 +939,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     /** Publish a batch only after every frozen queue has passed validation. */
     private void publishCompletedWrites() {
       for (int i = 0; i < size; i++) {
-        // HOT side-map wire records persist only the offset. Payload integrity is the owning
-        // descriptor's XXH3, so retaining another checksum on every pinned reference would
-        // recreate transaction-long metadata for no read-side benefit.
-        references[i].completePendingPageWrite(diskOffsets[i]);
+        // HOT side-map wire records persist only the offset: the owning descriptor holds the checksum of
+        // the payload. A record page stores the checksum of each of its overflow pages (FMT-249).
+        references[i].completePendingPageWrite(diskOffsets[i], hashes[i], carriesHash[i]);
       }
       clear(false);
     }
@@ -1553,7 +1569,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // $CASES-OMITTED$
     final long createdRecordKey = switch (indexType) {
       case DOCUMENT -> newRevisionRootPage.incrementAndGetMaxNodeKeyInDocumentIndex();
-      case CHANGED_NODES -> newRevisionRootPage.incrementAndGetMaxNodeKeyInChangedNodesIndex();
       case RECORD_TO_REVISIONS -> {
         // CRITICAL FIX: Use the document node key for page allocation, not an auto-allocated key.
         // The RevisionReferencesNode stores document node key as its nodeKey, and we need to
@@ -1944,6 +1959,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (cachedRecord != null) {
       return cachedRecord;
     }
+    if (page instanceof final KeyValueLeafPage leaf && leaf.getIndexType() == IndexType.RECORD_TO_REVISIONS) {
+      final DataRecord history = leaf.readLongNodeHistory(recordKey);
+      if (history != null) {
+        return history;
+      }
+    }
 
     return storageEngineReader.getValue(page, recordKey);
   }
@@ -2091,16 +2112,20 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   @Override
   public boolean stageUncommittedOverflowPage(final PageReference reference) {
-    return stageUncommittedOverflowPage(reference, 0L, false);
+    return stageUncommittedOverflowPage(reference, 0L, false, false);
   }
 
   @Override
   public boolean stageUncommittedOverflowPage(final PageReference reference, final long localityGroup) {
-    return stageUncommittedOverflowPage(reference, localityGroup, true);
+    return stageUncommittedOverflowPage(reference, localityGroup, true, false);
   }
 
+  /**
+   * @param withHash whether the page that holds the reference stores the checksum of the overflow
+   *        page
+   */
   private boolean stageUncommittedOverflowPage(final PageReference reference, final long localityGroup,
-      final boolean retainAcrossEpochs) {
+      final boolean retainAcrossEpochs, final boolean withHash) {
     if (isClosed) {
       throw new IllegalStateException("The storage engine writer is already closed");
     }
@@ -2168,7 +2193,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     batch.ensureCapacity(batch.size + 1);
     final OverflowPage nativePage = batch.copyToNative(overflowPage);
     reference.replaceAndBindPendingPageWrite(overflowPage, nativePage);
-    batch.addReserved(reference, payloadLength, localityGroup);
+    batch.addReserved(reference, payloadLength, localityGroup, withHash);
     if (HFT_TELEMETRY_ENABLED) {
       hftStagedSidePages++;
       hftStagedSideBytes += payloadLength;
@@ -3648,6 +3673,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       } else {
         writeUncommittedPage(config, shadowRef, overflowPage, bgBuffer);
       }
+      sidePages.hashes[i] = sidePages.carriesHash[i]
+          ? shadowRef.getHashAsLong()
+          : 0L;
       sidePages.diskOffsets[i] = shadowRef.getKey();
       if ((at & 63) == 63) {
         markAsyncFlushProgress();
@@ -4727,7 +4755,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         indexCatalog.catalogueRevision() == Indexes.NO_CATALOGUE_FILE && !indexCatalog.isEmpty();
     if (reverted || neverPersisted || indexCatalog.differsFromPersisted() || Files.exists(indexes)) {
       try (final OutputStream out = newOutputStream(indexes, CREATE, TRUNCATE_EXISTING)) {
-        indexController.serialize(out);
+        final ByteArrayOutputStream catalogue = new ByteArrayOutputStream();
+        indexController.serialize(catalogue);
+        out.write(TextFileChecksum.sealXml(catalogue.toByteArray()));
       } catch (final IOException e) {
         throw new SirixIOException("Index definitions couldn't be serialized!", e);
       }
@@ -6375,7 +6405,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   @Override
-  public void addNameCount(final int key, final int delta, final NodeKind nodeKind) {
+  public void addNameCount(final int key, final long delta, final NodeKind nodeKind) {
     storageEngineReader.assertNotClosed();
     getNamePage(newRevisionRootPage).addCount(key, delta, nodeKind, this);
   }
@@ -6645,7 +6675,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         // the live log by now, so a throw here would poison the transaction for a carrier that can
         // still take the resident route: count it and move on.
         BulkAdoptionDiagnostics.carrierRefused();
-      } else if (stageUncommittedOverflowPage(reference)) {
+      } else if (stageUncommittedOverflowPage(reference, 0L, false, true)) {
         BulkAdoptionDiagnostics.carrierStaged();
       } else {
         BulkAdoptionDiagnostics.carrierRefused();
@@ -6935,6 +6965,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
     // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
     JsonPCRCollector.invalidateCache();
+    // Decoded projections are cached per (resource path, revision) as well.
+    ProjectionIndexCatalog.invalidateUnder(
+        resourceSession.getResourceConfig().getResource().toAbsolutePath().toString());
     JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
         resourceSession.getResourceConfig().getIncarnationId());
     return this;

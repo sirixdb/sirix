@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -126,18 +125,20 @@ final class HOTReaderEvictionProgressTest {
       final NodeReferences refs = new NodeReferences();
       refs.getNodeKeys().add(NODE_KEY);
       assertTrue(leaf.put(composite, NodeReferencesSerializer.serialize(refs)));
+      // The seek ends on the chunk itself, so the walk compares no key again: the place of the payload is
+      // the first thing it reads of the entry.
       doAnswer(invocation -> {
         if (guardedReadFailure != null && leaf.getGuardCount() > 0) {
           throw guardedReadFailure;
         }
-        final int comparison = (int) invocation.callRealMethod();
+        final long reference = (long) invocation.callRealMethod();
         if (evictDuringRead) {
           evictions++;
           // close() is guard-aware: retirement must defer freeing an actively pinned leaf.
           leaf.close();
         }
-        return comparison;
-      }).when(leaf).compareKeyPrefix(anyInt(), any(byte[].class), anyInt());
+        return reference;
+      }).when(leaf).valueRef(anyInt());
       leaves.add(leaf);
       return leaf;
     }

@@ -564,10 +564,10 @@ public final class HOTBulkBuilder {
    * {@code R(S)} branch.
    *
    * <p>
-   * A bit set no layout can name — a span of eight bytes or more whose last byte is past
-   * {@link HOTIndirectPage#MAX_EXTRACTION_BYTE_POSITION} — is spread over levels by
-   * {@link #assembleOverLevels} instead (FMT-305). Reducing an extraction position to its byte would
-   * route the node on an unrelated key byte, which is a wrong answer and not a slower one.
+   * A bit set no layout can name — a span wider than {@link HOTIndirectPage#MAX_EXTRACTION_DISTANCE}
+   * bytes — is spread over levels by {@link #assembleOverLevels} instead (FMT-305). Reducing a
+   * distance to its byte would route the node on an unrelated key byte, which is a wrong answer and
+   * not a slower one.
    *
    * @param discBits discriminative bits as sorted ascending absolute (MSB-first) positions;
    *        {@code discBits[0]} is the assembled node's MSB
@@ -635,7 +635,7 @@ public final class HOTBulkBuilder {
     for (final var entry : maskByByte.entrySet()) {
       final int bytePos = entry.getKey();
       final int byteMaskBits = entry.getValue();
-      extractionPositions[idx] = (byte) bytePos;
+      extractionPositions[idx] = (byte) (bytePos - firstByte);
       // BE chunk packing: extraction byte at chunk-offset o occupies long bits (7-o)*8..+7.
       extractionMasks[idx / 8] |= ((long) (byteMaskBits & 0xFF)) << ((7 - idx % 8) * 8);
       final int highBit = 31 - Integer.numberOfLeadingZeros(byteMaskBits & 0xFF);

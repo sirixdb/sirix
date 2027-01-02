@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.ref.Reference;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
  * Hash algorithms for page checksum verification.
@@ -70,7 +71,7 @@ public enum HashAlgorithm {
       if (segment.isNative()) {
         requireAccessibleNativeSegment(segment);
       }
-      return HASHER.hash(segment, HashAccesses.SEGMENT, 0, segment.byteSize());
+      return hashSegment(segment);
     }
 
     @Override
@@ -91,13 +92,30 @@ public enum HashAlgorithm {
       if (view.isNative()) {
         requireAccessibleNativeSegment(view);
       }
+      // The words are read from the buffer, not from its view: below the top tier of the compiler a
+      // read of a segment is a chain of calls for each word (see SegmentXxh3). The view above still
+      // decides whether the memory may be read at all. The readers' buffers are little-endian; any
+      // other buffer is little-endian for the length of the loop only, without a second head.
+      final ByteOrder order = buffer.order();
       try {
+        if (length > SegmentXxh3.SHORT_INPUT) {
+          return SegmentXxh3.hash(buffer.order(ByteOrder.LITTLE_ENDIAN), buffer.position(), length);
+        }
         return HASHER.hash(view, HashAccesses.SEGMENT, 0L, length);
       } finally {
+        buffer.order(order);
         // The kernel sees only an address. Keep the direct buffer (and therefore its Cleaner
         // attachment) strongly reachable until the final native load has completed.
         Reference.reachabilityFence(buffer);
       }
+    }
+
+    /** The library's loop reads a segment through a call for each word; pages take the own loop. */
+    private long hashSegment(final MemorySegment segment) {
+      final long length = segment.byteSize();
+      return length > SegmentXxh3.SHORT_INPUT
+          ? SegmentXxh3.hash(segment)
+          : HASHER.hash(segment, HashAccesses.SEGMENT, 0L, length);
     }
 
     @Override

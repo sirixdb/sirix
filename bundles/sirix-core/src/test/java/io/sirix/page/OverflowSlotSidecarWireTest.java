@@ -165,6 +165,8 @@ final class OverflowSlotSidecarWireTest {
     final PageReference reference = page.getPageReference(nodeKey(slot));
     assertNotNull(reference, "every side image needs a same-key overflow reference");
     assertEquals(referenceKey(slot), reference.getKey());
+    assertTrue(reference.hasHash());
+    assertEquals(referenceHash(slot), reference.getHashAsLong());
   }
 
   private static SidecarFixture fixture(final ResourceConfiguration config) {
@@ -214,6 +216,7 @@ final class OverflowSlotSidecarWireTest {
       final byte[] image) {
     final PageReference reference = new PageReference();
     reference.setKey(referenceKey(slot));
+    reference.setHash(referenceHash(slot));
     page.setPageReference(nodeKey(slot), reference);
     final long token = page.prepareSideSlot(kindId, MemorySegment.ofArray(image), image.length);
     page.publishSideSlot(slot, token);
@@ -254,7 +257,8 @@ final class OverflowSlotSidecarWireTest {
       final BitSet references = SerializationType.deserializeBitSet(source);
       final int referenceCount = source.readInt();
       assertEquals(referenceCount, references.cardinality());
-      source.skip((long) referenceCount * Long.BYTES);
+      assertEquals(SerializationType.HASH_FORM_XXH3_64, source.readByte());
+      source.skip((long) referenceCount * (Long.BYTES + Long.BYTES));
 
       final BitSet sideSlots = SerializationType.deserializeBitSet(source);
       assertEquals(3, sideSlots.cardinality());
@@ -277,6 +281,10 @@ final class OverflowSlotSidecarWireTest {
 
   private static long referenceKey(final int slot) {
     return 10_000L + slot;
+  }
+
+  private static long referenceHash(final int slot) {
+    return 0x0102_0304_0506_0708L * (slot + 1);
   }
 
   private record SidecarFixture(KeyValueLeafPage page, byte[] booleanImage, byte[] stringDescriptor,

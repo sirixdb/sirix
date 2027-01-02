@@ -32,6 +32,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.exception.SirixIOException;
 import io.sirix.page.DeweyIDPage;
 import io.sirix.page.NamePage;
 import io.sirix.page.PageReference;
@@ -97,6 +98,11 @@ public final class StorageEngineWriterFactory {
     NodeStorageEngineReader storageEngineReader = null;
     try {
       final ResourceConfiguration resourceConfig = resourceSession.getResourceConfig();
+      if (lastStoredRevision >= UberPage.MAX_REVISION) {
+        throw new SirixIOException(
+            "Resource " + resourceConfig.getName() + " has reached revision " + lastStoredRevision
+                + ", the last revision number its format can hold; it can still be read, but not changed");
+      }
       final boolean usePathSummary = resourceConfig.withPathSummary;
       final TransactionIntentLogFactory logFactory = new TransactionIntentLogFactoryImpl();
       log = logFactory.createTrxIntentLog(bufferManager, resourceConfig);
@@ -129,7 +135,6 @@ public final class StorageEngineWriterFactory {
       resourceSession.restoreIndexCatalogue(representRevision, indexController.getIndexes());
 
       newRevisionRootPage.setMaxNodeKeyInDocumentIndex(lastCommitedRoot.getMaxNodeKeyInDocumentIndex());
-      newRevisionRootPage.setMaxNodeKeyInInChangedNodesIndex(lastCommitedRoot.getMaxNodeKeyInChangedNodesIndex());
       if (!uberPage.isBootstrap()) {
         // TXN-310: the strictly-increasing predecessor is the last committed revision of this
         // timeline. Cloning carries the REPRESENTED revision's timestamp, which is an older,
@@ -143,7 +148,6 @@ public final class StorageEngineWriterFactory {
 
       // First create revision tree if needed.
       newRevisionRootPage.createDocumentIndexTree(this.databaseType, storageEngineReader, log);
-      newRevisionRootPage.createChangedNodesIndexTree(this.databaseType, storageEngineReader, log);
 
       if (resourceConfig.storeNodeHistory()) {
         newRevisionRootPage.createRecordToRevisionsIndexTree(this.databaseType, storageEngineReader, log);

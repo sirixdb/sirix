@@ -93,6 +93,18 @@ public final class FormatReservations {
   public static final byte RETIRED_NODE_KIND_ID_55 = 55;
 
   /**
+   * FMT-224: the index-type ID of a tree of changed nodes that nothing filled. Retired; never assign
+   * it.
+   */
+  public static final byte RETIRED_INDEX_TYPE_ID_2 = 2;
+
+  /**
+   * FMT-224: the reference slot of a revision root page that held this tree. Retired; never assign
+   * it.
+   */
+  public static final int RETIRED_REVISION_ROOT_SLOT_1 = 1;
+
+  /**
    * Page-kind ID reserved for a redirect page: a page that stands in for one an eraser rewrote
    * (FMT-225).
    */
@@ -217,13 +229,13 @@ public final class FormatReservations {
   }
 
   /**
-   * Whether an index-type ID is reserved, so that no index type may be declared with it.
+   * Whether an index-type ID is retired or reserved, so that no index type may be declared with it.
    *
    * @param id the index-type ID, unsigned
-   * @return whether the ID is the reserved index-type ID
+   * @return whether the ID is the retired or the reserved index-type ID
    */
   public static boolean isReservedIndexTypeId(final int id) {
-    return id == RESERVED_INDEX_TYPE_ID_ERASURE_LOG;
+    return !indexTypeReservation(id).isEmpty();
   }
 
   /**
@@ -255,13 +267,11 @@ public final class FormatReservations {
    *
    * @param id the refused ID as read
    * @param unknownTypeMessage the message for an index type this version does not know
-   * @return {@code unknownTypeMessage}, followed by the reservation when {@code id} is
-   *         {@link #RESERVED_INDEX_TYPE_ID_ERASURE_LOG}
+   * @return {@code unknownTypeMessage}, followed by the reservation when {@code id} is retired or
+   *         reserved
    */
   public static String refusedIndexTypeMessage(final int id, final String unknownTypeMessage) {
-    return withReservation(unknownTypeMessage, "index type ID " + id, id == RESERVED_INDEX_TYPE_ID_ERASURE_LOG
-        ? "reserved for the erasure log"
-        : "", "page");
+    return withReservation(unknownTypeMessage, "index type ID " + id, indexTypeReservation(id), "page");
   }
 
   /**
@@ -299,6 +309,29 @@ public final class FormatReservations {
             ? "reserved for the erasure log"
             : "",
         "page");
+  }
+
+  /**
+   * Refuse a revision root page whose reference bitmap names the retired slot. As in
+   * {@link #refusedReferenceSlotMessage}, the number of slots tells which page it is.
+   *
+   * @param knownSlots the number of reference slots the page has in this version
+   * @param retiredSlotNamed whether the bitmap names {@link #RETIRED_REVISION_ROOT_SLOT_1}
+   */
+  public static void refuseRetiredReferenceSlot(final int knownSlots, final boolean retiredSlotNamed) {
+    if (retiredSlotNamed && knownSlots == RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG) {
+      throw new IllegalStateException(withReservation("Unknown reference slot " + RETIRED_REVISION_ROOT_SLOT_1,
+          "reference slot " + RETIRED_REVISION_ROOT_SLOT_1 + " of a revision root page", RETIRED, "page"));
+    }
+  }
+
+  /** The reservation of an index-type ID as a predicate phrase; empty for every other ID. */
+  private static String indexTypeReservation(final int id) {
+    return switch (id) {
+      case RETIRED_INDEX_TYPE_ID_2 -> RETIRED;
+      case RESERVED_INDEX_TYPE_ID_ERASURE_LOG -> "reserved for the erasure log";
+      default -> "";
+    };
   }
 
   /** The reservation of a page-kind ID as a predicate phrase; empty for every other ID. */

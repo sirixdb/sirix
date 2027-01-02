@@ -425,10 +425,21 @@ public final class HOTTrieReader implements AutoCloseable {
     public final @Nullable HOTLeafPage leaf;
     /** Entry index within {@link #leaf} of the seeked entry. {@code -1} when {@code leaf == null}. */
     public final int indexInLeaf;
+    /**
+     * Whether a lower-bound seek found the search key itself at {@link #indexInLeaf}, so that the
+     * caller knows the key of that entry without reading it again. {@code false} says nothing: the
+     * entry may still have that key.
+     */
+    public final boolean exact;
 
     private LowerBoundResult(@Nullable HOTLeafPage leaf, int indexInLeaf) {
+      this(leaf, indexInLeaf, false);
+    }
+
+    private LowerBoundResult(@Nullable HOTLeafPage leaf, int indexInLeaf, boolean exact) {
       this.leaf = leaf;
       this.indexInLeaf = indexInLeaf;
+      this.exact = exact;
     }
 
     /** Sentinel for "seek past end of trie". */
@@ -609,7 +620,7 @@ public final class HOTTrieReader implements AutoCloseable {
     }
     if (exact >= 0) {
       if (isLowerBound) {
-        return new LowerBoundResult(candidateLeaf, exact);
+        return new LowerBoundResult(candidateLeaf, exact, true);
       }
       // upper_bound: step past the exact match, onto a leaf the seek has not seen — a step the
       // cursor's read-ahead window belongs to, exactly as before the §4.3.1 repair.
@@ -863,7 +874,7 @@ public final class HOTTrieReader implements AutoCloseable {
         }
         if (found >= 0) {
           return isLowerBound
-              ? new LowerBoundResult(leaf, found)
+              ? new LowerBoundResult(leaf, found, true)
               : advanceOneFrom(leaf, found, entryCount, false);
         }
         final int insertionPoint = -(found + 1);

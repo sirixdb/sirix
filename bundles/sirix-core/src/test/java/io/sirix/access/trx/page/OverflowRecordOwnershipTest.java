@@ -331,8 +331,9 @@ final class OverflowRecordOwnershipTest {
 
   private static void rotatePastFlushedPage(final StorageEngineWriter storage) {
     // The first flush can defer the document page until its side pages have been stored.
-    final long key = storage.getActualRevisionRootPage().getMaxNodeKeyInChangedNodesIndex() + 1;
-    storage.createRecord(new RevisionReferencesNode(key, new int[] {1}), IndexType.CHANGED_NODES, -1);
+    // The page of another index: a history of a node key that no node has yet.
+    final long key = storage.getActualRevisionRootPage().getMaxNodeKeyInRecordToRevisionsIndex() + 1;
+    storage.createRecord(new RevisionReferencesNode(key, new int[] {1}), IndexType.RECORD_TO_REVISIONS, 0);
     storage.asyncFlush();
     storage.awaitPendingAsyncFlush();
   }

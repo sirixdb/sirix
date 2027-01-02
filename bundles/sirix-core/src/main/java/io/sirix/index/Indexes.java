@@ -1,6 +1,7 @@
 package io.sirix.index;
 
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Una;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.Type;
@@ -211,6 +212,7 @@ public final class Indexes implements Materializable {
     if (!INDEXES_TAG.equals(name)) {
       throw new DocumentException("Expected tag '%s' but found '%s'", INDEXES_TAG, name);
     }
+    IndexCatalogueForm.requireKnown(root);
 
     // A controller is cached by prospective write revision and can therefore be reused after a
     // rollback. Parse into a detached set first, then replace the cache entry's catalogue in one
@@ -221,12 +223,6 @@ public final class Indexes implements Materializable {
     try (Stream<? extends Node<?>> children = root.getChildren()) {
       Node<?> child;
       while ((child = children.next()) != null) {
-        QNm childName = child.getName();
-
-        if (!childName.equals(IndexDef.INDEX_TAG)) {
-          throw new DocumentException("Expected tag '%s' but found '%s'", IndexDef.INDEX_TAG, childName);
-        }
-
         final Node<?> dbTypeAttrNode = child.getAttribute(new QNm("dbType"));
 
         final var dbType = IndexDef.DbType.ofString(dbTypeAttrNode.atomize().asStr().toString());
@@ -290,6 +286,7 @@ public final class Indexes implements Materializable {
   public Node<?> materialize() throws DocumentException {
     FragmentHelper helper = new FragmentHelper();
     helper.openElement(INDEXES_TAG);
+    helper.attribute(IndexCatalogueForm.VERSION_ATTRIBUTE, new Una(IndexCatalogueForm.VERSION));
 
     for (IndexDef idxDef : indexes) {
       helper.insert(idxDef.materialize());

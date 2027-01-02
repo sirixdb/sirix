@@ -184,7 +184,7 @@ final class IndexDefPersistedDefinitionTest {
   @Test
   void printedXmlPathsAreRejectedInsteadOfBecomingAnUnfilteredIndex() {
     final byte[] catalogue = """
-        <indexes><index id="0" type="PATH" dbType="XML"><path>/root/@flag</path></index></indexes>
+        <indexes version="1"><index id="0" type="PATH" dbType="XML"><path>/root/@flag</path></index></indexes>
         """.getBytes(StandardCharsets.UTF_8);
     final Indexes indexes = new Indexes();
     assertThrows(DocumentException.class,

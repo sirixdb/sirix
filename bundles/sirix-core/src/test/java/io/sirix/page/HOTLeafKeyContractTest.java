@@ -4,7 +4,6 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-212/213: physical prefix boundaries cannot change any logical key accessor. */
+/** FMT-211/228: physical prefix boundaries cannot change any logical key accessor. */
 final class HOTLeafKeyContractTest {
   private static final ResourceConfiguration CONFIG =
       ResourceConfiguration.newBuilder("key-contract").versioningApproach(VersioningType.FULL).build();
@@ -27,8 +26,7 @@ final class HOTLeafKeyContractTest {
       final byte[][] keys = new byte[prefix == Long.BYTES
           ? 1
           : 3][Long.BYTES];
-      try (HOTLeafPage source = new HOTLeafPage(7, 1, IndexType.PATH);
-          MemorySegmentBytesOut output = new MemorySegmentBytesOut()) {
+      try (HOTLeafPage source = new HOTLeafPage(7, 1, IndexType.PATH)) {
         for (int i = 0; i < keys.length; i++) {
           for (int pos = 0; pos < Long.BYTES; pos++) {
             keys[i][pos] = (byte) (0x81 + pos * 7);
@@ -38,8 +36,7 @@ final class HOTLeafKeyContractTest {
           }
           assertTrue(source.put(keys[i], new byte[] {(byte) (42 + i)}));
         }
-        PageKind.serializeHOTLeaf(CONFIG, output, source, HOTLeafPackingPolicy.ALL_MODES);
-        final byte[] frame = output.toByteArray();
+        final byte[] frame = HOTLeafFrames.write(CONFIG, source);
         final ByteArrayBytesIn fragmentInput = new ByteArrayBytesIn(frame);
         fragmentInput.position(1);
         try (
@@ -47,7 +44,7 @@ final class HOTLeafKeyContractTest {
                 SerializationType.DATA);
             HOTLeafPage compact = PageKind.deserializeHOTLeafFragment(fragmentInput);
             HOTLeafPage mutable = packed.copyForRead()) {
-          assertTrue(packed.hasPackedBody(), "the fixture must exercise the packed representation");
+          assertTrue(packed.hasPackedBody(), "the fixture must exercise the stored representation");
           for (final HOTLeafPage page : new HOTLeafPage[] {source, packed, compact, mutable}) {
             assertLogicalKeys(page, keys);
           }

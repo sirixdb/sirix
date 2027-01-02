@@ -1,6 +1,6 @@
 # Bug: HOT leaf read paths accepted different V0 frames
 
-- Fix and issue. The [kind-12 framing contract](../../spec/FMT-disk-format.md#fmt-211--hot-leaf-directory-and-slot-framing)
+- Fix and issue. The [kind-12 framing contract](../../spec/FMT-disk-format.md#fmt-211--hot-leaf-framing)
   specifies one directory width, bounded stop-bit fields, a sorted side
   map and exact frame consumption.
 - Symptom. Whole-page decoding accepted a beta directory, extra bytes

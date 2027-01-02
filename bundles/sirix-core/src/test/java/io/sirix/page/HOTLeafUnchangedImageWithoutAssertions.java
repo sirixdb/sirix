@@ -173,7 +173,7 @@ public final class HOTLeafUnchangedImageWithoutAssertions {
 
   private static HOTLeafPage roundTrip(final ResourceConfiguration config, final HOTLeafPage leaf) {
     try (BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
-      PageKind.serializeHOTLeaf(config, sink, leaf, 0);
+      PageKind.serializeHOTLeaf(config, sink, leaf);
       final ByteArrayBytesIn source = new ByteArrayBytesIn(sink.toByteArray());
       source.position(1);
       return (HOTLeafPage) PageKind.HOT_LEAF_PAGE.deserializePage(config, source, SerializationType.DATA);

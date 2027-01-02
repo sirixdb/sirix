@@ -36,9 +36,10 @@ import io.sirix.api.Database;
 import org.jspecify.annotations.Nullable;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.DurableFiles;
+import io.sirix.io.TextFileChecksum;
 
-import java.io.FileReader;
-import java.io.FileWriter;
+import java.io.StringReader;
+import java.io.StringWriter;
 import java.io.IOException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -419,17 +420,16 @@ public final class DatabaseConfiguration {
       // lock now, so a concurrent reader must observe either the old or the new file in full,
       // never a truncated write in progress.
       tmpFile = Files.createTempFile(configFile.getParent(), "dbsetting", ".tmp");
-      try (final FileWriter fileWriter = new FileWriter(tmpFile.toFile());
-          final JsonWriter jsonWriter = new JsonWriter(fileWriter)) {
+      final StringWriter text = new StringWriter(256);
+      try (final JsonWriter jsonWriter = new JsonWriter(text)) {
         jsonWriter.beginObject();
-        final String filePath = config.file.toAbsolutePath().toString();
-        jsonWriter.name("file").value(filePath);
         jsonWriter.name("ID").value(config.maxResourceID);
         jsonWriter.name("databaseId").value(config.databaseId);
         jsonWriter.name("databaseType").value(config.databaseType.toString());
         jsonWriter.name("maxSegmentAllocationSize").value(config.maxSegmentAllocationSize);
         jsonWriter.endObject();
       }
+      Files.write(tmpFile, TextFileChecksum.sealJson(text.toString()));
       DurableFiles.forceFile(tmpFile);
       moveIntoPlace(tmpFile, configFile);
     } catch (final IOException e) {
@@ -512,10 +512,8 @@ public final class DatabaseConfiguration {
   }
 
   private static DatabaseConfiguration fromParsedConfig(final Path dbFile, final ParsedConfig parsed) {
-    // The recorded path is informational only: a database directory that was moved or copied
-    // still records its ORIGINAL location, and deriving I/O paths from it silently redirected
-    // every read AND write to the old directory. Bind the configuration to the directory the
-    // settings were actually read from.
+    // Bind the configuration to the directory the settings were read from; they hold no path
+    // (CONF-113).
     final DatabaseConfiguration config =
         new DatabaseConfiguration(dbFile).setMaximumResourceID(parsed.maxResourceID())
                                          .setDatabaseType(parsed.databaseType())
@@ -530,38 +528,48 @@ public final class DatabaseConfiguration {
   }
 
   private static ParsedConfig parseConfigFile(final Path configFile, final BasicFileAttributes attributes) {
-    try (final FileReader fileReader = new FileReader(configFile.toFile());
-        final JsonReader jsonReader = new JsonReader(fileReader)) {
+    try (final JsonReader jsonReader =
+        new JsonReader(new StringReader(TextFileChecksum.openJson(Files.readAllBytes(configFile), configFile)))) {
       jsonReader.beginObject();
-      final String fileName = jsonReader.nextName();
-      assert fileName.equals("file");
-      // The serialized location is informational; the actual path owns I/O.
-      final String _ = jsonReader.nextString();
-      final String IDName = jsonReader.nextName();
-      assert IDName.equals("ID");
-      final int ID = jsonReader.nextInt();
-
-      // Read databaseId if present (for backward compatibility)
-      long databaseId = -1;
-      String nextName = jsonReader.nextName();
-      if (nextName.equals("databaseId")) {
-        databaseId = jsonReader.nextLong();
-        nextName = jsonReader.nextName();
+      final int ID = readMember(jsonReader, "ID", JsonReader::nextInt, configFile);
+      final long databaseId = readMember(jsonReader, "databaseId", JsonReader::nextLong, configFile);
+      final String type = readMember(jsonReader, "databaseType", JsonReader::nextString, configFile);
+      final long maxSegmentAllocationSize =
+          readMember(jsonReader, "maxSegmentAllocationSize", JsonReader::nextLong, configFile);
+      if (jsonReader.hasNext()) {
+        throw new SirixIOException(configFile + ": unknown database settings field '" + jsonReader.nextName() + "'");
       }
-
-      assert nextName.equals("databaseType");
-      final String type = jsonReader.nextString();
-      final String maxSegmentAllocationSizeName = jsonReader.nextName();
-      assert maxSegmentAllocationSizeName.equals("maxSegmentAllocationSize");
-      final long maxSegmentAllocationSize = jsonReader.nextLong();
       jsonReader.endObject();
       final DatabaseType dbType =
-          DatabaseType.fromString(type).orElseThrow(() -> new IllegalStateException("Type can not be unknown."));
+          DatabaseType.fromString(type)
+                      .orElseThrow(() -> new SirixIOException(configFile + ": unknown databaseType '" + type + "'"));
 
       return new ParsedConfig(ID, databaseId, dbType, maxSegmentAllocationSize, attributes.lastModifiedTime(),
           attributes.size());
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
+  }
+
+  /** The members have a fixed order (CONF-103). */
+  private static <T> T readMember(final JsonReader reader, final String name, final MemberValue<T> value,
+      final Path file) throws IOException {
+    final String found = reader.hasNext()
+        ? reader.nextName()
+        : "";
+    if (!found.equals(name)) {
+      throw new SirixIOException(
+          file + ": expected the database settings field '" + name + "' but found '" + found + "'");
+    }
+    try {
+      return value.read(reader);
+    } catch (final IllegalStateException | NumberFormatException wrongKind) {
+      throw new SirixIOException(file + ": the database settings field '" + name + "' has no valid value", wrongKind);
+    }
+  }
+
+  @FunctionalInterface
+  private interface MemberValue<T> {
+    T read(JsonReader reader) throws IOException;
   }
 }

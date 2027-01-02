@@ -73,6 +73,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import org.jspecify.annotations.Nullable;
 
 import static io.sirix.node.Utils.getVarLong;
 import static io.sirix.node.Utils.putVarLong;
@@ -616,7 +617,7 @@ public enum NodeKind implements DeweyIdSerializer {
       final long pathNodeKey = getVarLong(source);
 
       final NodeKind kind = NodeKind.getKind(source.readByte());
-      final int references = source.readInt();
+      final long references = DescendantCountCodec.decode(source);
       final int level = source.readInt();
 
       final PathNode pathNode = new PathNode(null, kind, references, level, recordID, parentKey, previousRevision,
@@ -661,7 +662,7 @@ public enum NodeKind implements DeweyIdSerializer {
       putVarLong(sink, node.getPathNodeKey());
 
       sink.writeByte(node.getPathKind().getId());
-      sink.writeInt(node.getReferences());
+      DescendantCountCodec.encode(sink, node.getReferences());
       sink.writeInt(node.getLevel());
 
       // Optional per-path statistics trailer — mirrors the deserialize path. Writes
@@ -1454,7 +1455,7 @@ public enum NodeKind implements DeweyIdSerializer {
     @Override
     public DataRecord deserialize(final BytesIn<?> source, final long recordID, final byte[] deweyID,
         final ResourceConfiguration resourceConfiguration) {
-      return new HashCountEntryNode(recordID, source.readInt());
+      return new HashCountEntryNode(recordID, DescendantCountCodec.decode(source));
     }
 
     public DataRecord deserialize(final MemorySegment segment, final long recordID, final byte[] deweyID,
@@ -1468,7 +1469,7 @@ public enum NodeKind implements DeweyIdSerializer {
     public void serialize(final BytesOut<?> sink, final DataRecord record,
         final ResourceConfiguration resourceConfiguration) {
       final HashCountEntryNode node = (HashCountEntryNode) record;
-      sink.writeInt(node.getValue());
+      DescendantCountCodec.encode(sink, node.getValue());
     }
   },
 
@@ -1494,20 +1495,57 @@ public enum NodeKind implements DeweyIdSerializer {
     @Override
     public DataRecord deserialize(final BytesIn<?> source, final long recordID, final byte[] deweyID,
         final ResourceConfiguration resourceConfiguration) {
-      final boolean isCompressed = source.readBoolean();
+      final byte form = source.readByte();
       // Use int for length to support nodes with many revision references (> 255)
-      final var length = source.readInt();
-      final var revisions = new int[length];
+      final int length = source.readInt();
+      return new RevisionReferencesNode(recordID, switch (form) {
+        case 0 -> readPlain(source, recordID, length);
+        case 1 -> readPacked(source, recordID, length);
+        case RevisionReferencesNode.JOINED_FORM -> readJoined(source, recordID, length);
+        default -> throw new IllegalStateException("The history of node " + recordID + " has form " + form);
+      });
+    }
+
+    private static int[] readPlain(final BytesIn<?> source, final long nodeKey, final int length) {
+      if (length <= 0 || length > source.remaining() >>> 2) {
+        throw new IllegalStateException("The history of node " + nodeKey + " declares " + length + " revisions, "
+            + source.remaining() + " bytes remain");
+      }
+      final int[] revisions = new int[length];
       for (int i = 0; i < length; i++) {
         revisions[i] = source.readInt();
       }
-      final int[] uncompressedRevisions;
-      if (isCompressed) {
-        uncompressedRevisions = INTEGRATED_INT_COMPRESSOR.uncompress(revisions);
-      } else {
-        uncompressedRevisions = revisions;
+      return revisions;
+    }
+
+    private static int[] readPacked(final BytesIn<?> source, final long nodeKey, final int length) {
+      if (length < 0 || length > source.remaining()) {
+        throw new IllegalStateException(
+            "The history of node " + nodeKey + " declares " + length + " bytes, " + source.remaining() + " remain");
       }
-      return new RevisionReferencesNode(recordID, uncompressedRevisions);
+      final byte[] packed = new byte[length + RevisionListCodec.SLACK];
+      source.read(packed, 0, length);
+      return requireDecoded(RevisionListCodec.decode(MemorySegment.ofArray(packed), 0, length), nodeKey);
+    }
+
+    /** A joined list as a slot of a page under modification holds it (FMT-244). */
+    // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+    // block, far below the range of an int, so the int result is exact.
+    @SuppressWarnings("java:S2184")
+    private static int[] readJoined(final BytesIn<?> source, final long nodeKey, final int length) {
+      final int ownBytes = source.readShort();
+      final byte[] both = new byte[length + RevisionListCodec.SLACK];
+      source.read(both, 0, length - Short.BYTES);
+      return requireDecoded(
+          RevisionListCodec.decodeJoined(MemorySegment.ofArray(both), 0, ownBytes, ownBytes, length - Short.BYTES),
+          nodeKey);
+    }
+
+    private static int[] requireDecoded(final int @Nullable [] revisions, final long nodeKey) {
+      if (revisions == null) {
+        throw new IllegalStateException("The history of node " + nodeKey + " is damaged");
+      }
+      return revisions;
     }
 
     @Override
@@ -1515,18 +1553,37 @@ public enum NodeKind implements DeweyIdSerializer {
         final ResourceConfiguration resourceConfiguration) {
       final var revisionRefNode = (RevisionReferencesNode) record;
       final var revisions = revisionRefNode.getRevisions();
-      final int[] compressedRevisions;
-      if (revisions.length > 10) {
-        compressedRevisions = INTEGRATED_INT_COMPRESSOR.compress(revisions);
+      requireHistory(record.getNodeKey(), revisions);
+      if (revisions.length > MAX_PLAIN_REVISIONS) {
+        final RevisionListCodec codec = RevisionListCodec.ofThread();
+        final int length = codec.encode(revisions);
         sink.writeBoolean(true);
-      } else {
-        compressedRevisions = revisions;
-        sink.writeBoolean(false);
+        sink.writeInt(length);
+        sink.write(codec.bytes(), 0, length);
+        return;
       }
-      // Use int for length to support nodes with many revision references (> 255)
-      sink.writeInt(compressedRevisions.length);
-      for (int compressedRevision : compressedRevisions) {
-        sink.writeInt(compressedRevision);
+      sink.writeBoolean(false);
+      sink.writeInt(revisions.length);
+      for (final int revision : revisions) {
+        sink.writeInt(revision);
+      }
+    }
+
+    /** A longer list is a packed history (FMT-241). */
+    private static final int MAX_PLAIN_REVISIONS = 10;
+
+    /** FMT-241: a history is one or more strictly ascending revisions, none negative. */
+    private static void requireHistory(final long nodeKey, final int[] revisions) {
+      int previous = -1;
+      for (final int revision : revisions) {
+        if (revision <= previous) {
+          throw new IllegalStateException(
+              "The history of node " + nodeKey + " has revision " + revision + " after " + previous);
+        }
+        previous = revision;
+      }
+      if (revisions.length == 0) {
+        throw new IllegalStateException("The history of node " + nodeKey + " is empty");
       }
     }
   },

@@ -17,6 +17,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Not a correctness gate -- the other canaries cover that. This is a coverage probe for Stage 3c's
  * defensive arm.
  */
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class HOTRebuildPropagationStressTest {
 
   @TempDir

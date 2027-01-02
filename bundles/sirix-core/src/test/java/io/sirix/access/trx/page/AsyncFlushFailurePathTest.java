@@ -116,6 +116,30 @@ final class AsyncFlushFailurePathTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  @DisplayName("A backend that takes no page ahead of the root declines a side page and leaves it where it is")
+  void backendWithoutEarlyWritesDeclinesASidePage(final boolean grouped) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.IN_MEMORY).build());
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        final StorageEngineWriter engineWriter = wtx.getStorageEngineWriter();
+        final OverflowPage page = new OverflowPage(new byte[32 * 1024]);
+        final PageReference reference = new PageReference();
+        reference.setPage(page);
+
+        assertFalse(grouped
+            ? engineWriter.stageUncommittedOverflowPage(reference, 1L)
+            : engineWriter.stageUncommittedOverflowPage(reference));
+        assertSame(page, reference.getPage());
+        assertFalse(reference.hasPendingPageWrite());
+        wtx.rollback();
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   @Timeout(value = 3, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
   @DisplayName("Staged side payloads move to a fixed native reservoir and rollback closes it")
   void stagedSidePayloadUsesNativeReservoir(final boolean grouped) {

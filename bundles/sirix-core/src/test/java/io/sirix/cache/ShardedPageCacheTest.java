@@ -5,6 +5,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -371,6 +372,99 @@ class ShardedPageCacheTest {
       cached.close();
       neverCached.close();
     }
+  }
+
+  @Test
+  @DisplayName("containsPage: a HOT leaf that no cache admitted is answered without a walk over the entries (MEM-205)")
+  @Verifies("MEM-205")
+  void aPageThatNoCacheAdmittedIsNotSearchedFor() {
+    try (Arena arena = Arena.ofConfined()) {
+      final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1024L * 1024L);
+      final HOTLeafPage cached = hotLeaf(arena, 30, 0);
+      final HOTLeafPage fresh = hotLeaf(arena, 31, 0);
+      assertTrue(cached.neverCached(), "a new page has no admission");
+      cache.put(keyFor(30), cached);
+      assertFalse(cached.neverCached(), "an admission is recorded");
+
+      fresh.setLastCacheKey(null);
+      assertTrue(fresh.neverCached(), "to forget a key is no admission");
+      assertFalse(cache.containsPage(fresh), "a page that was never handed to the cache is not in it");
+      assertEquals(0, cache.membershipWalks(), "the answer for a page without an admission needs no walk");
+      assertTrue(cache.containsPage(cached));
+      assertEquals(0, cache.membershipWalks(), "a page under its remembered key is found by that key");
+
+      final HOTLeafPage copy = cached.copy();
+      assertTrue(copy.neverCached(), "a copy is another instance; the admission of its source is not its own");
+      assertFalse(cache.containsPage(copy));
+      assertEquals(0, cache.membershipWalks());
+      copy.close();
+      cache.clear();
+      fresh.close();
+    }
+  }
+
+  @Test
+  @DisplayName("containsPage: a page that was admitted once, or records nothing, is still searched for (MEM-205)")
+  @Verifies("MEM-205")
+  void aPageThatWasCachedOnceIsStillSearchedFor() {
+    try (Arena arena = Arena.ofConfined()) {
+      final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1024L * 1024L);
+      final HOTLeafPage bystander = hotLeaf(arena, 40, 0);
+      cache.put(keyFor(40), bystander);
+
+      // Removed by every way a mapping ends: the key is forgotten, the admission is not.
+      final HOTLeafPage removed = hotLeaf(arena, 41, 0);
+      cache.put(keyFor(41), removed);
+      cache.removePage(removed);
+      assertNull(removed.lastCacheKey());
+      assertFalse(removed.neverCached(), "removePage forgets the key, not the admission");
+      assertFalse(cache.containsPage(removed));
+      assertEquals(1, cache.membershipWalks(), "a page that was cached once is searched for");
+      final HOTLeafPage removedByKey = hotLeaf(arena, 42, 0);
+      cache.put(keyFor(42), removedByKey);
+      assertSame(removedByKey, cache.removeAndGet(keyFor(42)));
+      assertFalse(removedByKey.neverCached(), "removeAndGet forgets the key, not the admission");
+      assertFalse(cache.containsPage(removedByKey));
+      assertEquals(2, cache.membershipWalks());
+
+      // The case a wrong "no" would turn into a freed frame under readers: the mapping is there, the
+      // key is gone (another owner of the instance erased it).
+      final HOTLeafPage mapped = hotLeaf(arena, 43, 0);
+      cache.put(keyFor(43), mapped);
+      mapped.setLastCacheKey(null);
+      assertTrue(cache.containsPage(mapped), "a mapped page without its key is still found");
+      assertEquals(3, cache.membershipWalks());
+
+      // A remembered key that maps nothing says "not under this key" only.
+      mapped.setLastCacheKey(keyFor(99));
+      assertTrue(cache.containsPage(mapped), "a stale key does not hide the mapping");
+      assertEquals(4, cache.membershipWalks());
+
+      cache.clear();
+      assertFalse(bystander.neverCached(), "clearing forgets the key, not the admission");
+      removed.close();
+    }
+
+    // A page type that records no admission says nothing by having none.
+    final ShardedPageCache<KeyValueLeafPage> records = new ShardedPageCache<>(1024L * 1024L);
+    final KeyValueLeafPage page = mock(KeyValueLeafPage.class);
+    when(page.getActualMemorySize()).thenReturn(PAGE_BYTES);
+    when(page.acquireGuard()).thenReturn(true);
+    final KeyValueLeafPage other = mock(KeyValueLeafPage.class);
+    records.put(keyFor(50), page);
+    assertTrue(records.containsPage(page));
+    assertFalse(records.containsPage(other));
+    assertEquals(2, records.membershipWalks(), "a record page is searched for whether it is there or not");
+    records.close();
+
+    // Nor does a page type that records its key and no admission: no key is no proof for it.
+    final ShardedPageCache<FramePageStub> frames = new ShardedPageCache<>(1024L * 1024L);
+    final FramePageStub frame = FramePageStub.ofFrame(60, PAGE_BYTES);
+    frames.put(keyFor(60), frame);
+    frame.setLastCacheKey(null);
+    assertTrue(frames.containsPage(frame), "a mapped page of a type without admissions is still found");
+    assertEquals(1, frames.membershipWalks());
+    frames.clear();
   }
 
   @Test

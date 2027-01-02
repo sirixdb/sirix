@@ -12,31 +12,34 @@ import static org.junit.Assert.assertTrue;
 public final class StrictReferenceFormatTest {
   @Test
   public void everyUnknownHashFormRefusesBeforeHashPayload() {
-    // bitmap length=1, slot=0, no fragments, key=0, then hash-form.
-    final byte[] bytes = new byte[21];
+    // bitmap length=1, slot=0; reference block: base 0, hash form, one child at the base with a hash.
+    final byte[] bytes = new byte[14];
     bytes[0] = 1;
     bytes[2] = 1;
+    bytes[5] = 2;
     for (int form = 2; form < 256; form++) {
-      bytes[12] = (byte) form;
+      bytes[4] = (byte) form;
       final BytesIn<?> source = Bytes.wrapForRead(bytes);
       final IllegalStateException error = assertThrows(IllegalStateException.class,
           () -> SerializationType.DATA.deserializeBitmapReferencesPage(13, source));
       assertTrue(error.getMessage(), error.getMessage().contains("hash form " + form));
-      assertEquals(13, source.position());
+      assertEquals(5, source.position());
     }
-    bytes[12] = 1;
-    bytes[13] = 0x12;
-    bytes[20] = 0x34;
+    bytes[4] = 1;
+    bytes[6] = 0x12;
+    bytes[13] = 0x34;
     assertEquals(0x1200000000000034L,
         SerializationType.DATA.deserializeBitmapReferencesPage(13, Bytes.wrapForRead(bytes))
                               .getReferences()
                               .getFirst()
                               .getHashAsLong());
-    bytes[12] = 0;
+    // Hash form 0: the same child without the hash bit, and nothing behind it is read.
+    bytes[4] = 0;
+    bytes[5] = 0;
     final BytesIn<?> source = Bytes.wrapForRead(bytes);
     assertTrue(
         !SerializationType.DATA.deserializeBitmapReferencesPage(13, source).getReferences().getFirst().hasHash());
-    assertEquals(13, source.position());
+    assertEquals(6, source.position());
   }
 
   @Test

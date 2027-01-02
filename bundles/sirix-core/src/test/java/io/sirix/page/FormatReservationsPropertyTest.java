@@ -147,23 +147,30 @@ class FormatReservationsPropertyTest {
     assertArrayEquals(image, encode(page));
   }
 
-  /** An indirect page with one reference whose hash form byte and hash bytes are given. */
+  /**
+   * An indirect page with one reference whose reference block (FMT-228) has the given hash form, and
+   * whose child is followed by {@code hashBytes} bytes of hash.
+   */
   private static byte[] indirectImageWithHashForm(final int hashForm, final int hashBytes) throws IOException {
     final IndirectPage page = new IndirectPage();
     page.getOrCreateReference(0).setKey(4096L);
     final byte[] plain = encode(page);
-    // The page's only reference is followed by its two-byte slot offset alone:
-    // [fragment count u8 = 0][key i64][hash form u8 = 0][slot offset i16 = 0].
-    final int formAt = plain.length - 1 - Short.BYTES;
+    // The block of the page's only reference is followed by its two-byte slot offset alone:
+    // [base = 4096 / 8 as a varint: 80 04][hash form u8 = 0][child u8 = 0][slot offset i16 = 0].
+    final int formAt = plain.length - 2 - Short.BYTES;
     assertEquals(0, plain[formAt]);
-    assertEquals(4096L,
-        ByteBuffer.wrap(plain, formAt - Long.BYTES, Long.BYTES).order(ByteOrder.LITTLE_ENDIAN).getLong(),
-        "the key sits directly before the form byte");
+    assertEquals(0, plain[formAt + 1], "the child stands at the base and has no hash");
+    assertEquals((byte) 0x80, plain[formAt - 2], "the base sits directly before the form byte");
+    assertEquals(0x04, plain[formAt - 1], "the base sits directly before the form byte");
     final byte[] image = new byte[plain.length + hashBytes];
     System.arraycopy(plain, 0, image, 0, formAt);
     image[formAt] = (byte) hashForm;
-    Arrays.fill(image, formAt + 1, formAt + 1 + hashBytes, (byte) 0x33);
-    System.arraycopy(plain, formAt + 1, image, formAt + 1 + hashBytes, Short.BYTES);
+    // Bit 1 of the child says that a hash follows it.
+    image[formAt + 1] = (byte) (hashBytes == 0
+        ? 0
+        : 2);
+    Arrays.fill(image, formAt + 2, formAt + 2 + hashBytes, (byte) 0x33);
+    System.arraycopy(plain, formAt + 2, image, formAt + 2 + hashBytes, Short.BYTES);
     return image;
   }
 

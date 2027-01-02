@@ -46,6 +46,12 @@ import static java.util.Objects.requireNonNull;
 public final class UberPage implements Page {
 
   /**
+   * The last revision number of the 1.0 format (FMT-247): the uber page stores the number of
+   * revisions, one more than this, in 31 bits.
+   */
+  public static final int MAX_REVISION = Integer.MAX_VALUE - 1;
+
+  /**
    * Number of revisions.
    */
   private final int revisionCount;
@@ -210,8 +216,8 @@ public final class UberPage implements Page {
   public int[] getPageCountExp(final IndexType indexType) {
     return switch (indexType) {
       case PATH_SUMMARY -> Constants.PATHINP_LEVEL_PAGE_COUNT_EXPONENT;
-      case DOCUMENT, CHANGED_NODES, RECORD_TO_REVISIONS, DEWEYID_TO_RECORDID, PATH, CAS, NAME, VECTOR, PROJECTION,
-          VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
+      case DOCUMENT, RECORD_TO_REVISIONS, DEWEYID_TO_RECORDID, PATH, CAS, NAME, VECTOR, PROJECTION, VALIDTIME,
+          TEMPORAL_AGGREGATE, CHANGE_LOG ->
         Constants.INP_LEVEL_PAGE_COUNT_EXPONENT;
       case REVISIONS -> Constants.UBPINP_LEVEL_PAGE_COUNT_EXPONENT;
       // $CASES-OMITTED$

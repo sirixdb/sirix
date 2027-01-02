@@ -181,7 +181,7 @@ final class HOTCompactFragmentBatchReadTest {
           final HOTLeafPage newPage = assertInstanceOf(HOTLeafPage.class, compact[i]);
           assertTrue(oldPage.slots().isNative());
           assertTrue(newPage.isCompactImage(), "batch decode must avoid writable allocator frames");
-          assertEquals(newPage.getUsedSlotsSize(), newPage.slots().byteSize());
+          assertEquals(newPage.getActualMemorySize(), newPage.slots().byteSize(), "the charged sections");
           assertArrayEquals(serialize(oldPage), serialize(ordinary[i]), "ordinary batch versus scalar fragment " + i);
           assertArrayEquals(serialize(oldPage), serialize(newPage), "fragment " + i);
           expected.add(oldPage);

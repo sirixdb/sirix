@@ -12,7 +12,9 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.cache.PageContainer;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
@@ -22,7 +24,13 @@ import io.sirix.page.PageReference;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.VersioningType;
+import org.jspecify.annotations.Nullable;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -54,6 +62,8 @@ final class HOTRawTrie implements AutoCloseable {
   private static final String RESOURCE = "raw-hot-trie";
 
   private final IndexType kind;
+  /** How many bytes the slots of a leaf may take, or 0 if the page is the limit. */
+  private final int leafLimit;
   private final Path databasePath;
   private final NavigableMap<byte[], byte[]> model = new TreeMap<>(Arrays::compareUnsigned);
   private final Map<Integer, NavigableMap<byte[], byte[]>> published = new TreeMap<>();
@@ -63,6 +73,11 @@ final class HOTRawTrie implements AutoCloseable {
   private RawWriter writer;
 
   HOTRawTrie(final Path databasePath, final IndexType kind, final VersioningType versioning) {
+    this(databasePath, kind, versioning, 0);
+  }
+
+  HOTRawTrie(final Path databasePath, final IndexType kind, final VersioningType versioning, final int leafLimit) {
+    this.leafLimit = leafLimit;
     this.databasePath = databasePath;
     this.kind = kind;
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(databasePath)));
@@ -75,7 +90,7 @@ final class HOTRawTrie implements AutoCloseable {
   private void open() {
     session = database.beginResourceSession(RESOURCE);
     transaction = session.beginNodeTrx();
-    writer = new RawWriter(transaction.getStorageEngineWriter(), kind);
+    writer = new RawWriter(transaction.getStorageEngineWriter(), kind, leafLimit);
   }
 
   /** The smallest key of {@code length} bytes which holds the bits of {@code hex}. */
@@ -169,7 +184,7 @@ final class HOTRawTrie implements AutoCloseable {
   void commit() {
     transaction.commit();
     published.put(session.getMostRecentRevisionNumber(), new TreeMap<>(model));
-    writer = new RawWriter(transaction.getStorageEngineWriter(), kind);
+    writer = new RawWriter(transaction.getStorageEngineWriter(), kind, leafLimit);
     check();
   }
 
@@ -309,6 +324,42 @@ final class HOTRawTrie implements AutoCloseable {
         transaction.getStorageEngineWriter().getRevisionNumber(), kind, this::nextPageKey));
   }
 
+  /** The reference of the root of the open transaction. */
+  PageReference rootReference() {
+    return Objects.requireNonNull(writer.getRootReference());
+  }
+
+  /**
+   * A node of the open transaction which no log holds, as a handler builds one before it publishes.
+   */
+  HOTIndirectPage assemble(final int[] bits, final int[] partials, final PageReference[] children, final int height) {
+    return HOTBulkBuilder.assembleIndirect(bits, partials, children, height,
+        transaction.getStorageEngineWriter().getRevisionNumber(), kind, this::nextPageKey);
+  }
+
+  /**
+   * An empty leaf of the open transaction which no log holds, as a handler makes one; what it gets is
+   * not in the map.
+   */
+  HOTLeafPage assembleLeaf() {
+    return new HOTLeafPage(nextPageKey(), transaction.getStorageEngineWriter().getRevisionNumber(), kind);
+  }
+
+  /** The page of {@code reference} as the open transaction resolves it, read if it has to be. */
+  Page page(final PageReference reference) {
+    return transaction.getStorageEngineWriter().loadHOTPage(reference);
+  }
+
+  /** A put which the map does not take: one the writer is expected to refuse. */
+  void putUnrecorded(final byte[] key, final byte[] value) {
+    writer.put(key, value);
+  }
+
+  /** The commit is refused, because a put before it ended the transaction; answers with its cause. */
+  Throwable refusedCommit() {
+    return assertThrows(SirixIOException.class, transaction::commit).getCause();
+  }
+
   /**
    * What the writer's own check of a node says about an assembled one, before and after it publishes.
    */
@@ -317,6 +368,82 @@ final class HOTRawTrie implements AutoCloseable {
         AbstractHOTIndexWriter.class.getDeclaredMethod("nodeStructurallyMalformed", HOTIndirectPage.class);
     check.setAccessible(true);
     return (boolean) check.invoke(writer, transaction.getStorageEngineWriter().loadHOTPage(node));
+  }
+
+  /**
+   * What the one private method {@code function} of the writer answers to {@code arguments}, asked as
+   * {@link #refusedByTheWriter} asks the check of a node. A refusal of the method is thrown as it is.
+   */
+  @Nullable
+  Object asked(final String function, final Object... arguments) throws ReflectiveOperationException {
+    for (final Method method : AbstractHOTIndexWriter.class.getDeclaredMethods()) {
+      if (method.getName().equals(function) && method.getParameterCount() == arguments.length) {
+        method.setAccessible(true);
+        try {
+          return method.invoke(writer, arguments);
+        } catch (final InvocationTargetException refused) {
+          if (refused.getCause() instanceof RuntimeException failure) {
+            throw failure;
+          }
+          throw refused;
+        }
+      }
+    }
+    throw new NoSuchMethodException(function);
+  }
+
+  /**
+   * What the writer holds in its private field {@code field}: scratch space of its comparison, or the
+   * route a part of which an insert is replacing.
+   */
+  @Nullable
+  Object held(final String field) throws ReflectiveOperationException {
+    final Field held = AbstractHOTIndexWriter.class.getDeclaredField(field);
+    held.setAccessible(true);
+    return held.get(writer);
+  }
+
+  /**
+   * The writer's comparison of what an insert made with the part it replaces, as a measured path
+   * (FMT-311 clause 6, CONV-306). For the publication hook: the pages of the insert hang on
+   * {@code published} and are not in the log, and the writer still holds the route. A window returns
+   * how many of its runs found a defect.
+   */
+  ZeroAllocationBudget.Workload comparison(final PageReference published) {
+    try {
+      final Field routeField = AbstractHOTIndexWriter.class.getDeclaredField("replacedRoute");
+      routeField.setAccessible(true);
+      final Object route = Objects.requireNonNull(routeField.get(writer), "no route is replaced here");
+      final Method comparison = AbstractHOTIndexWriter.class.getDeclaredMethod("untouchedChildrenDefect",
+          routeField.getType(), PageReference.class);
+      comparison.setAccessible(true);
+      final MethodHandle handle =
+          MethodHandles.lookup()
+                       .unreflect(comparison)
+                       .asType(MethodType.methodType(Object.class, Object.class, Object.class, Object.class));
+      final Object target = writer;
+      final Object reference = published;
+      return (operations, plantedObjects) -> {
+        long defects = 0;
+        try {
+          for (int i = 0; i < operations; i++) {
+            if (i < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+            if ((Object) handle.invokeExact(target, route, reference) != null) {
+              defects++;
+            }
+          }
+        } catch (final Exception | Error failure) {
+          throw failure;
+        } catch (final Throwable failure) {
+          throw new IllegalStateException("the comparison could not be run", failure);
+        }
+        return defects;
+      };
+    } catch (final ReflectiveOperationException failure) {
+      throw new AssertionError("the comparison could not be reached", failure);
+    }
   }
 
   /** Make the assembled trie the index, and commit it as its first revision. */
@@ -353,10 +480,13 @@ final class HOTRawTrie implements AutoCloseable {
   private static final class RawWriter extends AbstractHOTIndexWriter<byte[]> {
     private byte[] keyBuffer = new byte[64];
 
-    RawWriter(final StorageEngineWriter engine, final IndexType kind) {
+    RawWriter(final StorageEngineWriter engine, final IndexType kind, final int leafLimit) {
       super(engine, kind, kind == IndexType.NAME
           ? PageConstants.JSON_NAME_INDEX_OFFSET
           : 0);
+      if (leafLimit > 0) {
+        limitLeaves((key, shared) -> leafLimit);
+      }
       switch (kind) {
         case PATH -> initializePathIndex();
         case NAME -> initializeNameIndex();

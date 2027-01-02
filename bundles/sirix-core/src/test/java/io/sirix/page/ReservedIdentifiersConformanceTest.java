@@ -116,7 +116,9 @@ final class ReservedIdentifiersConformanceTest {
     root.setCommitTimestamp(Instant.ofEpochSecond(1_700_000_000L));
     // Every slot the format assigns is present, so the bitmap is the largest a 1.0 writer emits.
     for (int slot = 0; slot < RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT; slot++) {
-      root.getOrCreateReference(slot).setKey(8192L + 512L * slot);
+      if (slot != 1) { // retired
+        root.getOrCreateReference(slot).setKey(8192L + 512L * slot);
+      }
     }
     return encode(root);
   }
@@ -168,7 +170,7 @@ final class ReservedIdentifiersConformanceTest {
         "page kind ID 20 is reserved for redirect pages", "page kind 20");
     assertEquals(1, source.position(), "the refusal comes before any byte behind the kind is read");
 
-    for (final int id : new int[] {0, 21, 22, 127, 128, 255}) {
+    for (final int id : new int[] {0, 22, 23, 127, 128, 255}) {
       final String what = "page kind " + id;
       final String message = refusalOf(IllegalStateException.class, () -> PageKind.getKind((byte) id), what);
       // An ID that is neither assigned, retired nor reserved keeps the refusal it always had.
@@ -249,38 +251,37 @@ final class ReservedIdentifiersConformanceTest {
   }
 
   /**
-   * An indirect page with one reference, written by hand from the kind-4 layout: kind, version,
-   * flags, the four-reference delegate ({@code 0}), one reference, then the reference itself as
-   * fragment count, key and hash form.
+   * The indirect page image with the hash form of its reference block (FMT-228) replaced and a hash
+   * behind its first child, written by hand from the kind-4 layout: kind, version, flags, the
+   * four-reference delegate ({@code 0}), the reference count, then the block: the base, the hash
+   * form, and the children.
    */
   private static byte[] indirectPageWithHashForm(final int hashForm, final byte[] hash) throws IOException {
     final byte[] plain = indirectPageImage();
     final IndirectPage page = (IndirectPage) decode(plain);
     assertEquals(4096L, page.getReferences().get(0).getKey());
-    // Locate the hash form byte of the first reference: the page's first reference is written as
-    // [fragment count u8 = 0][key i64][hash form u8], and a hash-free page holds form 0 there.
     final int formAt = firstHashFormOffset(plain);
-    assertEquals(0, plain[formAt], "a reference without a hash carries form 0");
+    assertEquals(0, plain[formAt], "a block without a hash carries form 0");
+    // The first child: 1024 bytes below the base, as a varint of two bytes. Bit 1 says that a hash
+    // follows it.
+    assertEquals((byte) 0x80, plain[formAt + 1]);
+    assertEquals(0x08, plain[formAt + 2]);
     final byte[] head = Arrays.copyOf(plain, formAt);
-    return concat(head, new byte[] {(byte) hashForm}, hash, Arrays.copyOfRange(plain, formAt + 1, plain.length));
+    return concat(head, new byte[] {(byte) hashForm, (byte) 0x82, 0x08}, hash,
+        Arrays.copyOfRange(plain, formAt + 3, plain.length));
   }
 
   /**
-   * The offset of the first reference's hash form: behind its one-byte fragment count and its key.
+   * The offset of the hash form of the page's reference block: behind the delegate type, the
+   * reference count and the base. The largest key of the page is 5120, so the base is 640 frames, a
+   * varint of two bytes.
    */
   private static int firstHashFormOffset(final byte[] indirectImage) {
-    final byte[] key = new byte[Long.BYTES];
-    long value = 4096L;
-    for (int i = 0; i < Long.BYTES; i++) {
-      key[i] = (byte) value;
-      value >>>= 8;
+    final int at = FLAGS + 1;
+    if (indirectImage[at] == 0 && indirectImage[at + 2] == (byte) 0x80 && indirectImage[at + 3] == 0x05) {
+      return at + 4;
     }
-    for (int at = FLAGS + 1; at + Long.BYTES < indirectImage.length; at++) {
-      if (indirectImage[at] == 0 && Arrays.equals(indirectImage, at + 1, at + 1 + Long.BYTES, key, 0, Long.BYTES)) {
-        return at + 1 + Long.BYTES;
-      }
-    }
-    throw new AssertionError("first reference not found in " + HexFormat.of().formatHex(indirectImage));
+    throw new AssertionError("reference block not found in " + HexFormat.of().formatHex(indirectImage));
   }
 
   @Test
@@ -328,7 +329,7 @@ final class ReservedIdentifiersConformanceTest {
   void theReservedRevisionRootSlotIsRefused() throws IOException {
     final byte[] plain = revisionRootImage();
     assertEquals(13, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
-    assertEquals((byte) 0xFF, plain[REVISION_ROOT_BITMAP_LENGTH + 2], "slots 0 to 7 are present");
+    assertEquals((byte) 0xFD, plain[REVISION_ROOT_BITMAP_LENGTH + 2], "slots 0 and 2 to 7 are present");
     assertEquals((byte) 0x1F, plain[REVISION_ROOT_BITMAP_LENGTH + 3], "slots 8 to 12 are present");
     assertDoesNotThrow(() -> decode(plain));
 
@@ -353,6 +354,31 @@ final class ReservedIdentifiersConformanceTest {
       assertEquals("Unknown reference slot " + highestSlots[index] + " (known slot count 13)",
           refusalOf(IllegalStateException.class, () -> decode(unknown), what), what);
     }
+  }
+
+  @Test
+  @DisplayName("a revision root that names reference slot 1 is refused as permanently unassigned")
+  void theRetiredRevisionRootSlotIsRefused() throws IOException {
+    final byte[] plain = revisionRootImage();
+    // Slot 1 is bit 1 of the first bitmap byte.
+    for (final int low : new int[] {0xFF, 0x02, 0x03}) {
+      final byte[] retired = revisionRootWithBitmap(plain, low, 0x1F);
+      final String what = "bitmap low byte 0x" + Integer.toHexString(low);
+      assertRetired(refusalOf(IllegalStateException.class, () -> decode(retired), what),
+          "reference slot 1 of a revision root page", what);
+      final ByteArrayBytesIn source = new ByteArrayBytesIn(retired);
+      source.readByte();
+      assertThrows(IllegalStateException.class,
+          () -> PageKind.REVISIONROOTPAGE.deserializePage(CONFIG, source, SerializationType.DATA));
+      assertEquals(REVISION_ROOT_BITMAP_LENGTH + 4, source.position(), "no reference is read: " + what);
+    }
+  }
+
+  @Test
+  @DisplayName("index type 2 is refused as permanently unassigned")
+  void theRetiredIndexTypeIsRefused() {
+    assertRetired(refusalOf(IllegalStateException.class, () -> IndexType.getType((byte) 2), "index type 2"),
+        "index type ID 2", "index type 2");
   }
 
   // ---------------------------------------------------------------------------------------------

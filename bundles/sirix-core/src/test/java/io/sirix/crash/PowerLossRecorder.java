@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -88,7 +89,16 @@ final class PowerLossRecorder {
 
   private final List<Op> ops = new ArrayList<>();
   private final Map<String, Milestone> milestones = new LinkedHashMap<>();
-  private long nextSeq;
+  private final AtomicLong nextSeq;
+
+  PowerLossRecorder() {
+    this(new AtomicLong());
+  }
+
+  /** A recorder whose operations are numbered in one order with those of others, one per resource. */
+  PowerLossRecorder(final AtomicLong sequence) {
+    nextSeq = sequence;
+  }
 
   /**
    * Optional observer invoked synchronously, on the recording thread, right after each op is recorded
@@ -111,26 +121,27 @@ final class PowerLossRecorder {
 
   synchronized void recordWrite(final TargetFile file, final long offset, final byte[] bytes,
       final WriteDurability durability) {
-    final Op op = new Op(nextSeq++, file, OpKind.WRITE, offset, bytes, false, -1, durability);
+    final Op op = new Op(nextSeq.getAndIncrement(), file, OpKind.WRITE, offset, bytes, false, -1, durability);
     ops.add(op);
     notifyListener(op);
   }
 
   synchronized void recordForce(final TargetFile file, final boolean metaData) {
-    final Op op = new Op(nextSeq++, file, OpKind.FORCE, -1, null, metaData, -1, WriteDurability.NONE);
+    final Op op = new Op(nextSeq.getAndIncrement(), file, OpKind.FORCE, -1, null, metaData, -1, WriteDurability.NONE);
     ops.add(op);
     notifyListener(op);
   }
 
   synchronized void recordTruncate(final TargetFile file, final long newSize) {
-    final Op op = new Op(nextSeq++, file, OpKind.TRUNCATE, -1, null, false, newSize, WriteDurability.NONE);
+    final Op op =
+        new Op(nextSeq.getAndIncrement(), file, OpKind.TRUNCATE, -1, null, false, newSize, WriteDurability.NONE);
     ops.add(op);
     notifyListener(op);
   }
 
   /** Marks "the API call that produced {@code acknowledgedRevision} has returned". */
   synchronized void mark(final String name, final int acknowledgedRevision) {
-    milestones.put(name, new Milestone(name, nextSeq - 1, acknowledgedRevision));
+    milestones.put(name, new Milestone(name, nextSeq.get() - 1, acknowledgedRevision));
   }
 
   synchronized List<Op> snapshotOps() {

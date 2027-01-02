@@ -50,9 +50,11 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.stream.Stream;
@@ -72,6 +74,12 @@ final class StoredForms {
   private static final int DECODER_SLACK = 64;
   private static final int MAX_BODY_BYTES = 8 << 20;
 
+  /** The column kinds whose body is an integer lane. */
+  private static final Set<String> INTEGER_COLUMNS = Set.of("ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG",
+      "ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP", "ProjectionIndexRowGroupPage.COLUMN_KIND_DATE",
+      "ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL",
+      "ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT");
+
   private final MemorySegment output;
   private final MemorySegment input;
   private final FFILz4Compressor lz4 = new FFILz4Compressor();
@@ -81,6 +89,12 @@ final class StoredForms {
   private final SortedSet<String> forms = new TreeSet<>();
   private final List<String> magics;
   private final ByteBuffer file;
+  /**
+   * The body segments of projection columns by their checksum, which is how a descriptor names them.
+   */
+  private final Map<Long, byte[]> bodies = new HashMap<>();
+  /** The number of rows of every body whose column holds integers, by the same checksum. */
+  private final Map<Long, Integer> integerBodies = new HashMap<>();
 
   StoredForms(final DeclaredForms declared, final ResourceConfiguration configuration, final ByteBuffer file,
       final SegmentAllocator allocator) {
@@ -151,6 +165,7 @@ final class StoredForms {
       offset = offset + Integer.BYTES + length + Writer.PAGE_FRAGMENT_BYTE_ALIGN - 1
           & -(long) Writer.PAGE_FRAGMENT_BYTE_ALIGN;
     }
+    scan.integerLanes();
     return scan.forms;
   }
 
@@ -179,8 +194,7 @@ final class StoredForms {
     add("RegionCompressionType." + configuration.regionCompressionType.name());
     add("StringCompressionType." + configuration.stringCompressionType.name());
     configuration.byteHandlePipeline.getComponents()
-                                    .forEach(handler -> add(
-                                        "ByteHandlerKind." + ByteHandlerKind.getKind(handler.getClass()).name()));
+                                    .forEach(handler -> add("ByteHandlerKind." + ByteHandlerKind.of(handler).name()));
   }
 
   /** The uber page of the primary beacon. */
@@ -238,16 +252,24 @@ final class StoredForms {
       }
     }
     switch (kind) {
-      case KEYVALUELEAFPAGE, OVERFLOWPAGE -> {
+      case KEYVALUELEAFPAGE, NODE_HISTORY_PAGE, OVERFLOWPAGE -> {
+        // These kinds hold no child references.
       }
       default -> {
-        for (final PageReference reference : decode(image).getReferences()) {
-          reference(reference);
+        final List<PageReference> references = decode(image).getReferences();
+        if (kind == PageKind.HOT_LEAF_PAGE) {
+          if (!references.isEmpty()) {
+            // A bare key: the entry that owns the side page holds its checksum.
+            add("reference:side-page");
+          }
+        } else {
+          referenceBlock(references);
         }
       }
     }
     switch (kind) {
       case KEYVALUELEAFPAGE -> recordPage(image);
+      case NODE_HISTORY_PAGE -> nodeHistory(image);
       case HOT_LEAF_PAGE -> hotLeaf(image);
       case HOT_INDIRECT_PAGE -> {
         final HOTIndirectPage page = (HOTIndirectPage) decode(image);
@@ -267,14 +289,37 @@ final class StoredForms {
     }
   }
 
-  /** How a reference names its target. */
-  private void reference(final PageReference reference) {
-    if (reference == null || reference.getKey() < 0) {
-      return;
+  /** The children of a page in its reference block (FMT-228); a block has one hash form. */
+  private void referenceBlock(final List<PageReference> children) {
+    boolean stored = false;
+    boolean checksum = false;
+    for (final PageReference child : children) {
+      if (child != null) {
+        stored = true;
+        checksum |= child.hasHash();
+        reference(child);
+      }
     }
-    add(reference.hasHash()
+    if (stored) {
+      hashForm(checksum);
+    }
+  }
+
+  private void hashForm(final boolean checksum) {
+    add(checksum
         ? "SerializationType.HASH_FORM_XXH3_64"
         : "SerializationType.HASH_FORM_NONE");
+  }
+
+  /** How a reference names its target. */
+  private void reference(final PageReference reference) {
+    if (reference.getKey() < 0) {
+      add("ReferenceBlock.FLAG_SPECIAL");
+      return;
+    }
+    if (!reference.hasHash()) {
+      add("reference:no-checksum");
+    }
     add(reference.getPageFragments().isEmpty()
         ? "reference:whole-page"
         : "reference:fragments");
@@ -335,13 +380,7 @@ final class StoredForms {
             ? (byte) kind
             : record.get(ValueLayout.JAVA_BYTE, 0)).name());
       }
-      for (final PageReference overflow : page.getReferencesMap().values()) {
-        final OverflowPage record = (OverflowPage) decode(image(overflow.getKey()));
-        final String kind = NodeKind.getKind(record.getDataBytes()[0]).name();
-        add("NodeKind." + kind);
-        add("outside-its-page:" + kind);
-        reference(overflow);
-      }
+      recordsOutside(page);
       if (page.getFsstSymbolTableId() != KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID) {
         add("PageKind.FSST_SYMBOL_TABLE_REFERENCE_MARKER");
       }
@@ -353,6 +392,163 @@ final class StoredForms {
     }
     body(image, chunked);
   }
+
+  /** The records of a page that lie on pages of their own. */
+  private void recordsOutside(final KeyValueLeafPage page) throws IOException {
+    for (final PageReference overflow : page.getReferencesMap().values()) {
+      final OverflowPage overflowRecord = (OverflowPage) decode(image(overflow.getKey()));
+      final String kind = NodeKind.getKind(overflowRecord.getDataBytes()[0]).name();
+      add("NodeKind." + kind);
+      add("outside-its-page:" + kind);
+      reference(overflow);
+      hashForm(overflow.hasHash());
+    }
+  }
+
+  // --------------------------------------------------------------------------- node-history pages
+
+  /** The lanes of FMT-241 and FMT-244, read in the order of their tables. */
+  private void nodeHistory(final byte[] image) throws IOException {
+    final KeyValueLeafPage page = (KeyValueLeafPage) decode(image);
+    try {
+      add("IndexType." + page.getIndexType().name());
+      recordsOutside(page);
+    } finally {
+      page.close();
+    }
+    flags("NodeHistoryFrame.FLAG_", image[2]);
+    final ByteBuffer in = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).position(3);
+    varint(in); // page key
+    varint(in); // page revision
+    in.getLong(); // salt
+    final int runs = varint(in) + varint(in) + varint(in) + varint(in);
+    final int shortLists = varint(in);
+    int firstWidth = 0;
+    int deltas = 0;
+    int deltaWidth = 0;
+    if (shortLists > 0) {
+      add("node-history:short-lists");
+      varint(in); // smallest first revision
+      firstWidth = in.get();
+      deltas = varint(in);
+      deltaWidth = deltas > 0
+          ? in.get()
+          : 0;
+    }
+    int longLists = 0;
+    int longBytes = 0;
+    if ((image[2] & declared.value("NodeHistoryFrame.FLAG_LONG_LISTS")) != 0) {
+      longLists = varint(in);
+      longBytes = varint(in);
+    }
+    int joined = 0;
+    int common = 0;
+    if ((image[2] & declared.value("NodeHistoryFrame.FLAG_JOINED_LISTS")) != 0) {
+      joined = varint(in);
+      common = varint(in);
+    }
+    final boolean removed = (image[2] & declared.value("NodeHistoryFrame.FLAG_REMOVED")) != 0;
+    skipLane(in, runs, bits(shortLists + longLists + joined + (removed
+        ? 1
+        : 0)));
+    skipLane(in, shortLists, firstWidth);
+    if (deltas > 0) {
+      skipLane(in, shortLists + 1, bits(deltas));
+      skipLane(in, deltas, deltaWidth);
+    }
+    final int listedStarts = 128;
+    add(runs > listedStarts
+        ? "node-history:map-of-starts"
+        : "node-history:list-of-starts");
+    in.position(in.position() + Math.min(runs, listedStarts));
+    if (longBytes > 0) {
+      final int lists = longLists + joined + common;
+      final int endWidth = bits(longBytes);
+      final int endsAt = in.position();
+      skipLane(in, lists + 1, endWidth);
+      skipLane(in, joined, bits(common - 1));
+      final int bytesAt = in.position();
+      for (int list = 0; list < lists; list++) {
+        packedHistory(in.position(bytesAt + laneValue(image, endsAt, endWidth, list)),
+            bytesAt + laneValue(image, endsAt, endWidth, list + 1));
+      }
+      if (in.position() != bytesAt + longBytes) {
+        throw new IllegalStateException("The lists of a node-history page end at " + in.position());
+      }
+    }
+  }
+
+  /** The blocks of one long list. */
+  private void packedHistory(final ByteBuffer in, final int end) {
+    final int gapsInGroup = 32;
+    int rest = varint(in) - 1;
+    varint(in); // first revision
+    while (rest > 0) {
+      final int head = in.get();
+      final int width = head & 0x1f;
+      final boolean repeats = (head & 0x40) != 0;
+      int held = Math.min(rest, gapsInGroup);
+      int covered = held;
+      if (repeats) {
+        final int period = in.get();
+        final boolean firstAlone = (period & 0x40) != 0;
+        held = (period & 0x3f) + (firstAlone
+            ? 1
+            : 0);
+        covered = Math.min(rest, gapsInGroup * in.get());
+        add(firstAlone
+            ? "packed-history:repetition-behind-the-first-gap"
+            : "packed-history:repetition");
+      }
+      if ((head & 0x20) != 0) {
+        add("packed-history:outliers");
+        final int outlierWidth = in.get();
+        final int outliers = in.get();
+        skipLane(in, held, width);
+        skipLane(in, outliers, 5 + outlierWidth);
+      } else {
+        add("packed-history:one-width");
+        skipLane(in, held, width);
+      }
+      rest -= covered;
+    }
+    if (in.position() != end) {
+      throw new IllegalStateException("A packed history ends at " + in.position() + " and not at " + end);
+    }
+  }
+
+  /** An unsigned LEB128 integer of at most 31 bits; the high bits of a longer one are dropped. */
+  private static int varint(final ByteBuffer in) {
+    long value = 0;
+    byte next;
+    int shift = 0;
+    do {
+      next = in.get();
+      value |= (long) (next & 0x7f) << shift;
+      shift += 7;
+    } while (next < 0);
+    return (int) value;
+  }
+
+  private static int bits(final int value) {
+    return Integer.SIZE - Integer.numberOfLeadingZeros(value);
+  }
+
+  private static void skipLane(final ByteBuffer in, final int values, final int width) {
+    in.position(in.position() + Math.ceilDiv(values * width, Byte.SIZE));
+  }
+
+  /** Value {@code index} of a packed lane, one bit after the other. */
+  private static int laneValue(final byte[] image, final int lane, final int width, final int index) {
+    int value = 0;
+    for (int bit = 0; bit < width; bit++) {
+      final int at = index * width + bit;
+      value |= (image[lane + (at >>> 3)] >>> (at & 7) & 1) << bit;
+    }
+    return value;
+  }
+
+  // ------------------------------------------------------------------------- bodies of record pages
 
   /** The body between the prefix and the region table: codec and structural columns. */
   private void body(final byte[] image, final boolean chunked) {
@@ -575,15 +771,7 @@ final class StoredForms {
 
   private void hotLeaf(final byte[] image) throws IOException {
     flags("HOTLeafPage.FLAG_", image[2]);
-    final boolean packed = (image[2] & declared.value("HOTLeafBody.FLAG_BODY_MODE")) != 0;
-    if (packed) {
-      add("HOTLeafBody.FLAG_BODY_MODE");
-      flags("HOTLeafBody.KEY_U8", image[3]);
-      flags("HOTLeafBody.VALUE_U8", image[3]);
-      flags("HOTLeafBody.POSTING_FRAMES", image[3]);
-    } else {
-      add("hot-leaf:plain-body");
-    }
+    sections(image);
     final HOTLeafPage leaf = (HOTLeafPage) decode(image);
     try {
       final IndexType index = leaf.getIndexType();
@@ -613,6 +801,24 @@ final class StoredForms {
             posting(value);
           }
           case PATH, VALIDTIME -> posting(value);
+          case CHANGE_LOG -> {
+            if (key[0] == declared.value("ChangeLogStorage.FLAG_BLOCKS")) {
+              // Part 0 is the directory of the block; rows that do not fit there lie in parts of their own.
+              add(ByteBuffer.wrap(key).getShort(Long.BYTES) == 0
+                  ? "ChangeLogStorage.FLAG_BLOCKS"
+                  : "change-log-flags:rows-outside-the-directory");
+            } else {
+              payload(value);
+            }
+          }
+          case TEMPORAL_AGGREGATE -> {
+            // A part slot: 3, the part id and the chunk number; the first chunk begins with the kind.
+            if (key[0] == 3 && key.length == 3 + key[1] && key[key.length - 1] == 0) {
+              add("aggregate-part:" + value[0]);
+            } else {
+              payload(value);
+            }
+          }
           default -> payload(value);
         }
       }
@@ -621,10 +827,25 @@ final class StoredForms {
     }
   }
 
+  /** The forms byte in front of the sections (FMT-233). */
+  private void sections(final byte[] image) {
+    final BytesIn<?> in = Bytes.wrapForRead(image);
+    in.skip(3);
+    in.readStopBit(); // page key
+    in.readInt(); // revision
+    in.readByte(); // index type
+    in.skip(Short.toUnsignedInt(in.readShort())); // common prefix
+    if ((in.readInt() & Integer.MAX_VALUE) == 0) {
+      add("hot-leaf:no-entry");
+      return;
+    }
+    final int formByte = in.readByte();
+    add(declared.named("HOTLeafBody.KEY_", formByte & 0xf));
+    add(declared.named("HOTLeafBody.VALUE_", formByte >>> 4 & 0xf));
+  }
+
   private void posting(final byte[] value) {
-    add(declared.names().contains("HOTPostingFrame.TAG") && value[0] == declared.value("HOTPostingFrame.TAG")
-        ? "HOTPostingFrame.TAG"
-        : declared.named("NodeReferencesSerializer.", value[0]));
+    add(declared.named("NodeReferencesSerializer.", value[0]));
   }
 
   /** The self-describing blocks of an index: each begins with a magic number of its own. */
@@ -670,6 +891,12 @@ final class StoredForms {
     if (entry < 0) {
       return;
     }
+    // An open row group is described as the reader merges it, and no page holds that body.
+    if (RowGroupDescriptor.rowCount(descriptor) > 0 && !RowGroupDescriptor.isTailed(descriptor)
+        && INTEGER_COLUMNS.contains(kind)) {
+      integerBodies.put(RowGroupDescriptor.entryContentHash(descriptor, entry),
+          RowGroupDescriptor.rowCount(descriptor));
+    }
     final byte flags = RowGroupDescriptor.entryColFlags(descriptor, entry);
     for (final String flag : List.of("UNREPRESENTABLE", "NON_INTEGRAL", "PURE_DOUBLE_SOURCE", "PURE_UTC_TIMESTAMP")) {
       final String form = "ProjectionIndexRowGroupPage.COLUMN_FLAG_" + flag;
@@ -680,6 +907,24 @@ final class StoredForms {
     }
   }
 
+  /**
+   * The selector of every integer lane (FMT-240): behind the flags, the bounds, the presence and the
+   * base.
+   */
+  private void integerLanes() {
+    integerBodies.forEach((checksum, rows) -> {
+      final byte[] body = Objects.requireNonNull(bodies.get(checksum), "A descriptor names a body no page holds");
+      final int presence = (int) declared.value("ProjectionIndexColumnSegmentCodec.BODY_PRESENCE_MARKER_OFFSET");
+      final int presenceWords = body[presence] == 2
+          ? Math.ceilDiv(rows, Long.SIZE)
+          : 0;
+      final int selector = body[presence + 1 + Long.BYTES * (presenceWords + 1)] & 0xFF;
+      add(selector <= Long.SIZE
+          ? "integer-lane:plain"
+          : declared.named("ProjectionIntegerForms.SELECTOR_", selector));
+    });
+  }
+
   private void block(final String magic, final byte[] value, final int at) {
     switch (magic) {
       case "ProjectionIndexColumnSegmentCodec.SEGMENT_MAGIC" -> {
@@ -687,6 +932,10 @@ final class StoredForms {
         add(declared.named("ProjectionIndexColumnSegmentCodec.SEG_KIND_", value[at + 1]));
         if (value[at + 1] == declared.value("ProjectionIndexColumnSegmentCodec.SEG_KIND_DICT")) {
           add(declared.named("ProjectionIndexColumnSegmentCodec.DICT_MODE_", value[at + 2]));
+        }
+        if (value[at + 1] == declared.value("ProjectionIndexColumnSegmentCodec.SEG_KIND_BODY")) {
+          final byte[] body = Arrays.copyOfRange(value, at - Integer.BYTES, value.length);
+          bodies.put(ProjectionIndexColumnSegmentCodec.contentHash(body), body);
         }
         if (value[at + 1] == declared.value("ProjectionIndexColumnSegmentCodec.SEG_KIND_KEYS")) {
           final int marker =
