@@ -794,10 +794,15 @@ public final class PackedGaps {
       if (held == 0) {
         System.arraycopy(list, block, target, position, next - block);
         final int more = splice(target, position, u16(list, entry), changes, removals, change, toChange);
-        if (more != REPACK && (keys + more >= BLOCK / 2 || entry == lastEntry)) {
+        // REPACK is less than any number of keys. One comparison, because the first small block of a list that shrinks
+        // would else be a case that the compiler left out, and it would compile this whole method again.
+        final int fewest = entry == lastEntry
+            ? 1
+            : BLOCK / 2;
+        if (keys + more >= fewest) {
           entry(target, newEntry, u16(list, entry), position - newBlocks);
           newEntry += ENTRY;
-          if (entry == lastEntry && changes[toChange - 1] >= last) {
+          if (entry == lastEntry) {
             last = lastOf(target, position, u16(list, entry));
           }
           position = blockEnd(target, position);
@@ -904,7 +909,7 @@ public final class PackedGaps {
       // Taking 1 from each number borrows from its highest bit only where the number, or one before it, was 0.
       least |= (word - lowest & ~word & highest) != 0;
     }
-    return least && wide;
+    return least & wide;
   }
 
   /** Adds or removes one key and returns the number of gaps then, or -1 if the block has to be packed again. */
