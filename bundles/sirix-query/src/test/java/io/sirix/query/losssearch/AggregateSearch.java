@@ -838,7 +838,11 @@ public final class AggregateSearch {
       }
     }
     answers.addAll(answers(queries));
+    final boolean log = Boolean.getBoolean("loss.flipLog");
     return new BitFlips(directory.toPath().resolve(DATABASE)).run(flips, random, () -> {
+      if (log) {
+        readLog();
+      }
       final List<String> now = answers(queries);
       String reported = null;
       for (int i = 0; i < now.size(); i++) {
@@ -853,6 +857,18 @@ public final class AggregateSearch {
         throw new IOException(reported);
       }
     });
+  }
+
+  /** Reads the whole change log; what this class itself finds wrong in it is a wrong answer. */
+  private void readLog() {
+    try {
+      changeLog();
+    } catch (final IllegalStateException e) {
+      if (e.getStackTrace()[0].getClassName().equals(AggregateSearch.class.getName())) {
+        throw new BitFlips.WrongAnswer(e.getMessage());
+      }
+      throw e;
+    }
   }
 
   private List<String> answers(final List<String> queries) throws IOException {

@@ -17,6 +17,7 @@ import io.sirix.page.pax.RecordOrdinalRegion;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.page.pax.StringRegion;
 import io.sirix.settings.Constants;
+import io.sirix.utils.FSSTCompressor;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -43,6 +44,9 @@ public final class Columns {
   long stored;
   long built;
   long values;
+  /** The columns of texts in pages with a symbol table, and the compressed texts read from them. */
+  long withSymbols;
+  long compressed;
 
   /** Compares all columns of the document pages of a revision. */
   void check(final JsonResourceSession session, final int revision) {
@@ -113,10 +117,11 @@ public final class Columns {
       }
     }
     final StringRegion.Header strings = page.getStringRegionHeader();
-    // Finding 11: a column that is built from compressed texts holds them with a wrong beginning.
-    final boolean misread = Scenario.AVOID && page.getFsstSymbolTableId() != KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID;
-    if (strings != null && !misread) {
-      strings(page.getStringRegionPayload(), strings, fields);
+    if (strings != null) {
+      if (page.getFsstSymbolTableId() != KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID) {
+        withSymbols++;
+      }
+      strings(page.getStringRegionPayload(), strings, fields, page.parsedFsstSymbols());
     }
     final MemorySegment booleans = page.getBooleanRegionPayload();
     if (booleans != null) {
@@ -185,7 +190,8 @@ public final class Columns {
     return groups;
   }
 
-  private void strings(final MemorySegment payload, final StringRegion.Header header, final List<Field> fields) {
+  private void strings(final MemorySegment payload, final StringRegion.Header header, final List<Field> fields,
+      final byte[][] symbols) {
     built++;
     final boolean byPath = header.tagKind == StringRegion.TAG_KIND_PATH_NODE;
     final Map<Long, List<Field>> groups =
@@ -207,7 +213,7 @@ public final class Columns {
         final String other = entries.putIfAbsent(entry, expected);
         final Integer id = ids.putIfAbsent(expected, entry);
         final String found = other == null
-            ? text(payload, header, tag, entry)
+            ? text(payload, header, tag, entry, symbols)
             : other;
         if (other != null && !other.equals(expected) || id != null && id != entry
             || found != null && !found.equals(expected)) {
@@ -234,20 +240,24 @@ public final class Columns {
     return StringRegion.isTagSuppressed(header, (int) tag);
   }
 
-  /** An entry of the dictionary of a page, or null when its bytes are packed or kept elsewhere. */
-  private static String text(final MemorySegment payload, final StringRegion.Header header, final int tag,
-      final int entry) {
+  /** An entry of the dictionary of a page, or null when its bytes are kept elsewhere. */
+  private String text(final MemorySegment payload, final StringRegion.Header header, final int tag, final int entry,
+      final byte[][] symbols) {
     if (header.tagTemporal != null && header.tagTemporal[tag]) {
       final byte[] bytes = new byte[StringRegion.temporalValueLength(header, tag)];
       StringRegion.temporalValueAt(payload, header, tag, entry, bytes, 0);
       return new String(bytes, StandardCharsets.UTF_8);
     }
-    if (!StringRegion.tagStoresInlineBytes(header, tag) || StringRegion.isEntryCompressed(payload, header, tag, entry)) {
+    if (!StringRegion.tagStoresInlineBytes(header, tag)) {
       return null;
     }
     final byte[] bytes = new byte[StringRegion.decodeStringLength(payload, header, tag, entry)];
     MemorySegment.copy(payload, ValueLayout.JAVA_BYTE, StringRegion.decodeStringOffset(payload, header, tag, entry),
         bytes, 0, bytes.length);
+    if (StringRegion.isEntryCompressed(payload, header, tag, entry)) {
+      compressed++;
+      return new String(FSSTCompressor.decode(bytes, symbols), StandardCharsets.UTF_8);
+    }
     return new String(bytes, StandardCharsets.UTF_8);
   }
 

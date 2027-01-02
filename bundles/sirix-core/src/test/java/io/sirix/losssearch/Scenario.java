@@ -30,13 +30,13 @@ final class Scenario {
 
   static final int[] WINDOWS = {1, 2, 3, 8, 32};
 
-  /** Keeps away from the listed findings, so that a history can go on behind them. */
   static final int READERS = Integer.getInteger("loss.readers", 0);
   /** How many histories are written and read in one process at the same time. */
   static final int THREADS = Integer.getInteger("loss.threads", 1);
   /** Whether each resource has a writer thread of its own, all in one database. */
   static final boolean APART = Boolean.getBoolean("loss.apart");
-  static final boolean AVOID = Boolean.parseBoolean(System.getProperty("loss.avoid", "true"));
+  /** Keeps away from the repaired findings, for a search in a state from before their repair. */
+  static final boolean AVOID = Boolean.parseBoolean(System.getProperty("loss.avoid", "false"));
 
   final long seed;
   final boolean json;

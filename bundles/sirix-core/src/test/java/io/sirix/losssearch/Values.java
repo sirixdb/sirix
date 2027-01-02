@@ -21,6 +21,11 @@ final class Values {
   private static final int[] LENGTHS = {1, 7, 8, 63, 64, 65, 127, 128, 235, 237, 255, 256, 257, 900, 1_023, 1_024,
       1_025, 2_048, 4_096, 8_191, 16_384, 40_000, 65_535, 65_536, 70_000};
 
+  /** Words that a symbol table can shorten. */
+  private static final String[] WORDS = {"customer", "order", "shipment", "delivered", "warehouse", "https://www.",
+      ".example/", "invoice", "the", "of", "and", "number", "street", "reference-", "pending", "\u00fe", "0000"};
+  private static final boolean SENTENCES = Boolean.getBoolean("loss.sentences");
+
   private Values() {}
 
   static String name(final Random random, final boolean xml) {
@@ -36,6 +41,15 @@ final class Values {
   }
 
   static String text(final Random random, final boolean big) {
+    if (SENTENCES && random.nextInt(3) > 0) {
+      final StringBuilder text = new StringBuilder();
+      for (int i = 0, n = 2 + random.nextInt(12); i < n; i++) {
+        text.append(WORDS[random.nextInt(WORDS.length)]).append(random.nextInt(9) == 0
+            ? "é "
+            : " ");
+      }
+      return text.append(random.nextInt(1_000)).toString();
+    }
     final int kind = random.nextInt(20);
     if (kind < 7) {
       return TEXTS[random.nextInt(TEXTS.length)];

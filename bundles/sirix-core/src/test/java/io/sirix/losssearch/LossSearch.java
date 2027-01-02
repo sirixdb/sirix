@@ -378,7 +378,8 @@ public final class LossSearch {
     return "revisions=" + checker.comparedRevisions + " records=" + checker.comparedRecords + " indexes="
         + checker.comparedIndexes + " diffs=" + checker.comparedDiffs + " recorded=" + checker.comparedRecordedDiffs + " recordedRefused="
         + checker.refusedRecords + " travels=" + checker.comparedTravels + " columnsStored="
-        + checker.columns.stored + " columns=" + checker.columns.built + " columnValues=" + checker.columns.values
+        + checker.columns.stored + " symbolColumns=" + checker.columns.withSymbols + " compressedTexts="
+        + checker.columns.compressed + " columns=" + checker.columns.built + " columnValues=" + checker.columns.values
         + " xmlTexts="
         + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " projections=" + checker.servedProjections
         + " stale=" + checker.staleProjections;
