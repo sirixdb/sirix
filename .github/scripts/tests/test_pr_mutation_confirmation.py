@@ -86,6 +86,7 @@ class ConfirmationTest(unittest.TestCase):
                     code, results, summary = work.run([mutant(first, 11)], head=head, alone=alone)
                     result = module(results)
                     self.assertEqual((code, result['state']), (1, 'error'))
+                    self.assertEqual(list(result['completion_rejections']), ['unconfirmed'])
                     self.assertIn('a.Foo | run | 11', result['error'])
                     self.assertIn(status or 'no second result', result['error'])
                     self.assertEqual(result['detected'], 0)
@@ -105,6 +106,18 @@ class ConfirmationTest(unittest.TestCase):
             self.assertEqual([value['confirmed'] for value in result['confirmations']], [True, False])
             self.assertEqual(len(result['changed']['failing']), 1)
             self.assertIn('CONV-208', result['changed']['failing'][0]['reason'])
+
+    def test_a_run_stopped_before_it_confirms_lets_no_first_result_decide(self):
+        # PIT has not written its report yet, so the first results come from the result stream.
+        for first, head in (('SURVIVED', None), ('KILLED', entry())):
+            with self.subTest(first=first), lane() as work:
+                code, results, summary = work.run([], head=head, report=False, timed_out=True,
+                                                  stream=[mutant(first, 11)], alone=lambda record: None)
+                result = module(results)
+                self.assertEqual((code, result['state'], result['detected']), (1, 'timed out', 0))
+                self.assertNotIn('contradicted', states(results))
+                self.assertIn('CONV-208', result['changed']['failing'][0]['reason'])
+                self.assertIn(f'| first: {first} | alone: no result\n', summary)
 
     def test_a_second_record_torn_by_the_kill_confirms_nothing(self):
         with lane() as work:
@@ -305,6 +318,12 @@ class RefusedDownloadTest(unittest.TestCase):
             self.assertLessEqual(sum(clock.pauses), 600)
             self.assertEqual(len(left), len(clock.pauses) + 1)
             self.assertTrue(log.exists())
+
+    def test_a_log_that_is_not_text_throughout_still_shows_the_refusal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / 'pitest.log'
+            log.write_bytes(b'\xff\xfe\n' + REFUSED.format(429).encode())
+            self.assertTrue(mutation.download_refused(log))
 
     def test_any_other_failure_fails_at_once(self):
         for text in (REFUSED.format(404), REFUSED.format(403), 'FAILURE: compilation failed\n',

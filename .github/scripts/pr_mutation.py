@@ -1290,7 +1290,7 @@ def confirm_alone(mutations, kinds, second):
                   'first': first, 'first_test': element.findtext('killingTest') or None,
                   'alone': None, 'alone_test': None}
         if alone is not None:
-            record.update(alone=alone.get('status', 'UNKNOWN'),
+            record.update(alone=alone.get('status'),
                           alone_test=alone.findtext('killingTest') or None)
         record['confirmed'] = take_second(element, alone)
         confirmations.append(record)
