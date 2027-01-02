@@ -188,6 +188,9 @@ final class RowComparisonConformanceTest {
     if (after.isEmpty()) {
       after.add(before.getFirst());
     }
+    if (random.nextInt(3) == 0 && before.stream().allMatch(fixture -> fixture.label() != null || fixture.kind() == 5)) {
+      after.replaceAll(fixture -> fixture.withLabel(null)); // a record with a label is not the one without
+    }
     final KeyValueLeafPage oldPage = page(pageKey, before, shapes);
     final KeyValueLeafPage newPage = page(pageKey, after, shapes);
     try {

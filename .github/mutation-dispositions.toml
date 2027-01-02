@@ -3873,32 +3873,6 @@ Working memory is written before it is read by every lane. It is one copy more f
 size."""
 
 [[mutant]]
-class = "io.sirix.page.row.RowSplitter"
-method = "describe"
-descriptor = "(Lio/sirix/page/row/RowRecords;II)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [173]
-description = "Replaced integer addition with subtraction"
-kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
-justification = """ShapeEntry.HEAD is 0: the four longs of an entry are named, and the first of them is the head. Adding 0
-to an index and subtracting it give the same index for every entry, so the same long is read or written
-with one integer operation in both programs."""
-
-[[mutant]]
-class = "io.sirix.page.row.ShapeReader"
-method = "readFields"
-descriptor = "(IIIIII)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [218]
-description = "Replaced integer addition with subtraction"
-kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
-justification = """ShapeEntry.HEAD is 0: the four longs of an entry are named, and the first of them is the head. Adding 0
-to an index and subtracting it give the same index for every entry, so the same long is read or written
-with one integer operation in both programs."""
-
-[[mutant]]
 class = "io.sirix.page.row.ShapeAppender"
 method = "addNew"
 descriptor = "(Lio/sirix/page/row/ShapeBatch;)Z"
@@ -6661,3 +6635,137 @@ kind = "equivalent"
 checked_at = "b64b5a4cac24ead6d434ffea5f86fd949b301015"
 justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
 Adding it and taking it away name the same long of the shape for every record."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowSplitter"
+method = "describe"
+descriptor = "(Lio/sirix/page/row/RowRecords;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [169]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """With | the links and counts of children are also taken for a record of a kind that has no children.
+RowRecords sets both links of such a record to NO_LINK and both counts to 0 when it starts the record,
+for which link() gives NONE and the two counts give 0. These are the values that the variables had before
+the condition. Nothing is listed, so the shape and its list are the same; it takes four reads more for
+each such record."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowSplitter"
+method = "describe"
+descriptor = "(Lio/sirix/page/row/RowRecords;II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [221]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
+Adding it and taking it away name the same long of the shape for every record."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowSplitter"
+method = "describeXml"
+descriptor = "(Lio/sirix/page/row/RowRecords;IIIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [40]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
+Adding it and taking it away name the same long of the shape for every record."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowSplitter"
+method = "describeXml"
+descriptor = "(Lio/sirix/page/row/RowRecords;IIIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [44]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
+Adding it and taking it away name the same long of the shape for every record."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowSplitter"
+method = "describeXml"
+descriptor = "(Lio/sirix/page/row/RowRecords;IIIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [25]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """The two differ only for the first record of a row. Its parent is IN_LANE, a mark more than 32,000 below
+zero, so pathInFront looks in front of the first record and answers 0. The head of this entry has the
+path of the record, which is 0 for a text or a comment, and withPath writes that 0 once more. The shape
+is the same."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowSplitter"
+method = "pathInFront"
+descriptor = "(Lio/sirix/page/row/RowRecords;III)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [13]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """The two differ only for a parent at distance 0. link() gives a distance only if it is not 0, and every
+other answer is a mark far below zero, so no record of a shape has the parent 0. For all others both
+conditions say the same."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDecoder"
+method = "decodeLabel"
+descriptor = "(IIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [57]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """This asks for room for the label of the parent, one byte of the sort and a division: length + 5, and with
+the fault length + 3. RowBytes.reserve always makes eight bytes more, so length + 11 bytes are there.
+What is written is at most length + 8, the whole word with which the byte of the sort is stored behind
+the copied label, and then length + 5. So every write has its room with either sum and the label is the
+same."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDecoder"
+method = "decodeLabel"
+descriptor = "(IIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [133]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """This asks for room for a prefix and a division: length + 4, and with the fault length - 4.
+RowBytes.reserve always makes eight bytes more, so length + 4 bytes are there. The prefix is copied with
+exactly length bytes, and the division behind it is written byte by byte with at most 4. So every write
+has its room with either sum and the label is the same."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageDecoder"
+method = "decodeLabel"
+descriptor = "(IIII)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [223]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """anyLabel is only asked whether it is 0. Of a record with a label both terms are not 0. Of a record
+without one size is equal to start: the difference is 0 and the sum is twice start, which is not 0 only
+if a record in front of this one had a label. Then anyLabel was not 0 already. So it is 0 for the same
+pages."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowComparison"
+method = "hasMore"
+descriptor = "(I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [4]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "578b5f3d9175891300084f171908860322a63bd4"
+justification = """The two differ only for kind 0, which no record has and for which the table of kinds has no field at all.
+So has(0, ONLY_XML) is false, as the condition in front of it was, and hasMore gives the same answer for
+every kind."""
