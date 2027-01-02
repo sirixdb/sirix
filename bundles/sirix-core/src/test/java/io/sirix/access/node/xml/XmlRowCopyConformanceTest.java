@@ -274,6 +274,14 @@ final class XmlRowCopyConformanceTest {
     }
   }
 
+  private static void askForTextOrKeys(final DataRecord copy) {
+    if (copy instanceof ValueNode valued) {
+      valued.getRawValue();
+    } else if (copy instanceof ElementNode element) {
+      element.getAttributeKeys();
+    }
+  }
+
   /** What was not read before the page went is refused, and nothing is answered from memory that belongs to others. */
   @Test
   void aCopySaysThatItsPageWasGivenBackAndGivesNoOtherAnswer() {
@@ -283,11 +291,7 @@ final class XmlRowCopyConformanceTest {
     for (final long key : keys) {
       fresh.add(record(rows, key));
       final DataRecord copy = record(rows, key);
-      if (copy instanceof ValueNode valued) {
-        valued.getRawValue();
-      } else if (copy instanceof ElementNode element) {
-        element.getAttributeKeys();
-      }
+      askForTextOrKeys(copy);
       asked.add(copy);
     }
     giveBackThePages();
@@ -333,7 +337,8 @@ final class XmlRowCopyConformanceTest {
 
   /**
    * Another thread can give the page back while a copy reads it. This gives it back at each place where a question reads the page, one
-   * after the other, once with other bytes in its memory and once with those that it had, so that only the page says that it is gone.
+   * after the other, once with other bytes in its memory and once with those that it had, so that only the page says that it is gone. Both
+   * for a copy that nobody has asked and for one that has given its text or its keys already, which it does not read again.
    */
   @Test
   void aCopySaysThatItsPageWasGivenBackWhileItWasRead() {
@@ -343,9 +348,11 @@ final class XmlRowCopyConformanceTest {
       final Set<String> interrupted = new HashSet<>();
       questions(expected).forEach((name, question) -> {
         final String answer = question.apply(expected(key));
-        for (final boolean overwritten : new boolean[] {false, true}) {
+        for (int way = 0; way < 4; way++) {
+          final boolean overwritten = (way & 1) != 0;
+          final boolean isAskedBefore = way > 1;
           int read = 1;
-          while (isRefusedAtRead(key, read, overwritten, question, answer, expected.getKind() + " " + key + ", " + name)) {
+          while (isRefusedAtRead(key, read, overwritten, isAskedBefore, question, answer, expected.getKind() + " " + key + ", " + name)) {
             interrupted.add(name);
             read++;
           }
@@ -357,10 +364,13 @@ final class XmlRowCopyConformanceTest {
   }
 
   /** @return false if the question has its answer before it reads the page so often */
-  private boolean isRefusedAtRead(final long key, final int read, final boolean overwritten,
+  private boolean isRefusedAtRead(final long key, final int read, final boolean overwritten, final boolean isAskedBefore,
       final Function<DataRecord, String> question, final String answer, final String what) {
-    final String node = what + ", given back at read " + read + ", overwritten " + overwritten;
+    final String node = what + ", given back at read " + read + ", overwritten " + overwritten + ", asked before " + isAskedBefore;
     final DataRecord copy = record(rows, key);
+    if (isAskedBefore) {
+      askForTextOrKeys(copy);
+    }
     record(rows, KEYS + 5);
     final int[] left = {read};
     RowFormDiagnostics.atPageRead(() -> {
