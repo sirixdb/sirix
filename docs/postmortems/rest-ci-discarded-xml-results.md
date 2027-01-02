@@ -11,3 +11,10 @@
 - Private text: the failed PR-body line contains an internal tool name. Prepare sanitized text for the owning delivery phase; no repository allow-list exception is justified.
 - Lesson: choose Unit for effect-only generic callbacks; record evidence only after executable changes settle. See [LESSONS](../LESSONS.md).
 - Vision check: this removes unused intermediate return values without changing REST behavior, defaults, storage or work bounds.
+
+## Verification
+
+- Focused offline HTTP suites: 90 tests passed (16 XML document, 63 multipart, 11 upload cleanup).
+- Focused full-class PIT: 12 mutants, 9 killed, 3 surviving close calls on unchanged lines (109, 154, 156); no uncovered mutants. Both reported null-return mutants are absent. The changed-line CI verdict remains with the outer executor.
+- Mechanical fail-before refresh: head failures/tests versus baseline failures/tests were 0/14 versus 6/14 for refusal status, 0/2 versus 2/2 for multipart format, 0/2 versus 2/2 for XML documents, and 0/1 versus 1/1 for each named query-range and logout regression. All five verdicts are proven.
+- Private-text validation passes for the repository diff and the sanitized PR body prepared in `build/ci-fix/pr-body-sanitized.md`. The delivery owner must apply that body; this CI phase does not edit the remote PR.
