@@ -1714,8 +1714,35 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
           registerColumnPcrAndAncestors(pathNodeKey, column);
         }
       }
+      if (maintenanceTrx instanceof XmlNodeReadOnlyTrx) {
+        registerContentOfMatchingColumns(pathNodeKey);
+      }
     } finally {
       pathSummary.moveTo(savedNodeKey);
+    }
+  }
+
+  /**
+   * An XML field has the value of the one text directly inside its element, so an element or processing
+   * instruction that comes or goes there changes the value although its own path class names no field.
+   * What lies further down, and the attributes of the field, leave the value as it is. A JSON field holds
+   * its value itself. The caller puts the cursor of the path summary back.
+   */
+  private void registerContentOfMatchingColumns(final long pathNodeKey) {
+    pathSummary.moveTo(pathNodeKey);
+    final NodeKind kind = pathSummary.getPathKind();
+    if (kind == NodeKind.ATTRIBUTE || kind == NodeKind.NAMESPACE || !pathSummary.moveToParent()) {
+      return;
+    }
+    final Path<QNm> parentPath = pathSummary.getPath();
+    if (parentPath == null) {
+      return; // directly below the document, where no field is
+    }
+    final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
+    for (int column = 0; column < fieldPaths.size(); column++) {
+      if (fieldPaths.get(column).matches(parentPath)) {
+        registerColumnPcrAndAncestors(pathNodeKey, column);
+      }
     }
   }
 
@@ -3334,6 +3361,11 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     final long[] records = new long[dirtyCount];
     final byte[][] priorKeys = new byte[dirtyCount][];
     final byte[][] currentKeys = new byte[dirtyCount][];
+    if (needsPrior) {
+      // No reader opens the represented revision before it is published, and a move comes here in the
+      // middle of the transaction. Nothing of the sorted view is changed yet. {@code spec: TXN-703}
+      awaitDurablePredecessor();
+    }
     final ProjectionSortedDirectory.Editor editor = new ProjectionSortedDirectory.Editor(storage);
     final int priorRevision = storageEngineWriter.getRevisionToRepresent();
     final var session = maintenanceTrx.getResourceSession();
