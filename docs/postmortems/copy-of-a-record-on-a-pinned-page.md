@@ -21,7 +21,8 @@
   projection index. The loss search found it with a flush after every six changed pages.
 - Cost: one put into a map of primitives for each page a flush pins; nothing per record, nothing on the path of a read.
   Instructions in millions, before and after: loading 185.0 and 184.6 to 186.3 and 184.9, inserts 187.7 and 187.5 to
-  187.5 and 187.5, building a projection index 698.0 to 697.9. Two runs of the same state differ by as much.
+  187.5 and 187.5, building a projection index 698.0 to 697.9, one changed
+  record under it 31.1 to 32.0 on both sides. Two runs of the same state differ by as much.
 - Mutants of the changed lines: no note at all and a note for the pages of other indexes only are killed (4 failures
   each). A note for the pages of every index survives: a copy of a document record then loses its effect when another
   index pins a page of the same number, and the record is read from its page. The answer is the same and only the work

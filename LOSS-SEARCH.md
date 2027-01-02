@@ -28,6 +28,7 @@ another process compares every revision with the model. Product code is not chan
 | 13 | A rename below a projection index reads its record from memory that is no longer its own, and goes on with a foreign name key, path class and neighbours; the transaction breaks off | since the first repair of case 3, repaired | no, case 3 comes first |
 | 14 | A field that leaves its object is counted for the object directly before it: the name gets the mark of a repeated name, which no object has. Answers stay right, queries over the field read more than they must | yes, repaired | no such mark |
 | 15 | A record gets a wrong number of descendants, hash or link: an old copy of it answers after a background flush could not write its page. Needs a projection index and a value that the flush cannot write ahead | yes, repaired | yes |
+| 16 | A transaction that commits by itself in the background ends with "Transaction is terminal after a durable commit cleanup failure"; what was committed is right (seed 59500340, three writers side by side; being examined) | yes | not run yet |
 
 ## Which cases still fail
 
