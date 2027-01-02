@@ -4360,3 +4360,22 @@ differ only for column == count. column is count - 32 + Integer.numberOfLeadingZ
 count only if the number of leading zeros is 32, that is, if difference is 0; the method has returned -1 for
 a difference of 0 in its first statement. So no input reaches the value at which the two differ, and the
 same comparisons are executed."""
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "tryBranchIncremental"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;III[B[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [1560]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "25f4ecdbf4e728b52d29e71ef20d42f6fbc94c79"
+justification = """FMT-311 clause 3. The mutated value is the argument `deepest` of ensurePathChildrenLoaded
+at the pair-leaf handler: pathDepth + 1 instead of pathDepth - 1. That method starts at min(deepest,
+privateDepth - 1), and privateDepth is never above pathDepth: begin sets both to 0, the constructor sets
+both to the same depth, a step of the descent sets pathDepth to depth + 1 and privateDepth to no more, and
+privatizeRoute counts no further than the nodes of the route. So pathDepth - 1 and pathDepth + 1 are both at
+least privateDepth - 1, the minimum is privateDepth - 1 in both programs, and the same nodes are asked and
+the same children loaded. Results, errors, page loads and allocation are equal; one constant differs. The same
+argument as for the calls in splitLeafAndDischargeOverflow and strandDischargeSplitIntegrate. Run 53233188844
+reported this mutant killed and run 53269627532 alive, with the same code: see CONV-208."""
