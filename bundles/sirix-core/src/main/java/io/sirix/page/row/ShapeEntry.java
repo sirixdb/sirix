@@ -12,11 +12,12 @@ package io.sirix.page.row;
  * HEAD       path node key (32)           | value index  | beside (1) | class (7) | kind
  * NAME       right sibling | parent       | name key (32)
  * LINKS      free          | last child   | first child  | left sibling
- * COUNTS     free (32)                    | descendants  | children
+ * COUNTS     extension (32)               | descendants  | children
  * </pre>
  *
  * A link is a distance in node keys or one of the four marks below, which no distance can be: it is
- * at most 1,024, as the slot behind a row is no further away and a link out of the row at most 64.
+ * at most 1,024, as the slot behind a row is no further away and a link out of the row at most 64. What the kinds of XML
+ * have besides, and JSON never has, is in the {@link ShapeExtension} behind the records of the shape.
  */
 public final class ShapeEntry {
 
@@ -124,7 +125,7 @@ public final class ShapeEntry {
     final long name = entries[entry + NAME];
     final long links = entries[entry + LINKS];
     final long counts = entries[entry + COUNTS];
-    return bit(RowRecords.PARENT, parent(name) == LISTED) | bit(RowRecords.RIGHT, rightSibling(name) == LISTED)
+    return ShapeExtension.listed(counts) | bit(RowRecords.PARENT, parent(name) == LISTED) | bit(RowRecords.RIGHT, rightSibling(name) == LISTED)
         | bit(RowRecords.LEFT, leftSibling(links) == LISTED) | bit(RowRecords.FIRST, firstChild(links) == LISTED)
         | bit(RowRecords.LAST, lastChild(links) == LISTED)
         | bit(RowPageLayout.LISTED_CHILDREN, childCount(counts) == COUNT_LISTED)

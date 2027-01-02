@@ -2241,7 +2241,7 @@ are rows, and with chains that have fragments of both forms (FMT-260).
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder, the page checks, the reader (FMT-272), the scans (FMT-279) and the writer (FMT-265) exist. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md). Explained in plain words in [ROW_FORM_EXPLAINED.md](../docs/ROW_FORM_EXPLAINED.md), which decides nothing.
 
-A leaf page of the document index (index type 0) of a JSON resource has one of two forms: the
+A leaf page of the document index (index type 0) of a resource, whether it has JSON or XML, has one of two forms: the
 *slotted form*, which is the record page of kind 1, or the *row form*, a *row page* of kind `22`.
 FMT-265 says which one a writer takes. Both say the same: for each of the 1,024 node keys of the page
 key a record, a removed marker, an overflow page, or nothing. A reader MUST give the same answer from
@@ -2306,7 +2306,7 @@ The records of a page, removed markers included, MUST be divided into rows in as
 record starts a row when one of these holds, and otherwise belongs to the row of the record in front:
 
 1. it is the first of the page, or the slot in front of it holds no record of the page;
-2. it is an object (record kind 24) or a document root (kind 31);
+2. it is an object (record kind 24) or a document root (kind 31 in JSON, 9 in XML);
 3. its previous or its last-modified revision differs from that of the record in front;
 4. it is a removed marker and the record in front is not, or the other way round;
 5. it is not a removed marker, and its parent is neither a record of the row in front nor the parent of
@@ -2314,21 +2314,29 @@ record starts a row when one of these holds, and otherwise belongs to the row of
 6. it is a plain value (kinds 27 to 30) and so are the eight records in the eight slots in front of it;
 7. it is a removed marker and the row in front has its full length. A run of n removed markers is
    divided into rows of 2^k markers: each takes the largest power of two that is at most 64 and at most
-   what is left.
+   what is left;
+8. it is an element (kind 1) with more than one child, or an element with the path node key of four elements
+   that the row in front has already.
 
 Rule 5 makes a row a piece of one subtree, or a run of siblings. Rule 6 keeps long arrays from giving
-each length a shape.
+each length a shape. Rule 8 does for XML what rules 2 and 6 do for JSON: an element with several children is a
+record, one with at most one child is a field of it, and a field that is repeated does not give each number of
+repetitions a shape ([counts](../docs/ROW_FORM_XML.md#3-how-an-xml-record-becomes-a-row)).
 
 The *shape* of a row of n records says of each record:
 
-- its kind, one of 5 (removed), 24, 25, 27 to 31 and 48 to 53;
-- the name key and the path node key, for the kinds that have them;
+- its kind: 5 (removed); in JSON one of 24, 25, 27 to 31 and 48 to 53; in XML one of 1 (element), 2 (attribute),
+  3 (text), 7 (processing instruction), 8 (comment), 9 (document root) and 13 (namespace);
+- the name key and the path node key, for the kinds that have them. For kinds 1, 2, 7 and 13 the name key is that of the
+  local name, and the keys of the prefix and of the URI come with it;
 - the value class, for the kinds that have a value (FMT-263);
 - each link that its kind has: parent, right sibling, left sibling, first child, last child. A link is
   *none*; or a distance d in node keys, not 0, when the target is one of the n records or the slot
   directly behind them, or when d is at most 64 in either direction; or, for the parent only, *as the root*, when it equals the parent of the root;
   or *listed* (FMT-262). The first of these that holds MUST be taken. The parent and the siblings of the
-  root are not part of the shape: they stand in the link lanes of the page;
+  root are not part of the shape: they stand in the link lanes of the page. An attribute and a namespace have a parent and no
+  siblings. A processing instruction has no children;
+- for an element, the keys of its namespaces and then of its attributes, each in the order of the element, as links;
 - the child count, for containers, when the last child is none or a distance and the count is at most
   1,024, and else *listed*;
 - the descendant count, for containers: *absent* in a resource without descendant counts (FMT-501);
@@ -2403,13 +2411,16 @@ width bits(D - 1). The writer MUST take the dictionary when D is at most 64 and 
 included. Rows of removed markers have no revision and code 0; when there are only such rows the
 descriptor and the base are three zero bytes.
 
-*Listed values.* A u16: bits 0–13 the number L, 1 to 7,168; bits 14–15 lg. Then L keys as u16 in
+*Listed values.* A u16: bits 0–13 the number L, 1 to 15,168; bits 14–15 lg. Then L keys as u16 in
 ascending order, each the slot times 8 plus 0 for the parent, 1 right sibling, 2 left sibling, 3 first
-child, 4 last child, 5 child count, 6 descendant count. Then the L values in 2^lg bytes each, lg being
+child, 4 last child, 5 child count, 6 descendant count, 7 the key of a namespace or an attribute. An element can have several entries
+with code 7, which stand in the order of its shape; any other key stands once. Then the L values in 2^lg bytes each, lg being
 the smallest that holds all: a link as the distance from the record's own key, a count as it is. There
 is one entry for each *listed* of a shape and each of its rows, and no other.
 
-*Columns.* The values of the page with the same path node key and the same value class form a *column*.
+*Columns.* The values of the page with the same path node key and the same value class form a *column*. A text and a comment of
+XML have no path node key of their own. They count with that of their parent when it is a record of the row in front of them, and with 0
+otherwise, as the plain values of JSON do.
 A number column has a u16, bits 0–1 lg of the base, bit 2 divisor, bits 8–14 the width, every other bit
 zero; then the base, the smallest value of the column, in 2^lg bytes; then, with a divisor, a u32 from 2
 to 2^27 - 1. The code of a value is the value minus the base, divided by the divisor. Differences are
@@ -2567,10 +2578,12 @@ the smallest one that was measured had 0.42 bytes for each.
 
 | Limit | At the limit |
 |---|---|
-| a resource with XML data, DeweyIDs or stored node hashes; a page of another index | slotted form |
+| a resource with DeweyIDs or stored node hashes; a page of another index | slotted form |
+| more than 8,000 namespaces and attributes that the elements of the page name | slotted form |
+| a processing instruction with a child or a child count other than 0 | slotted form |
 | a page without a record in it. It may name overflow pages that have whole records | slotted form |
 | 65,536 shapes per resource | a page that needs one more: slotted form. Pages of known shapes keep the row form |
-| 1,048,576 records in all shapes of a resource, a removed marker included | the same |
+| 1,048,576 records in all shapes of a resource, a removed marker included. A shape counts for one more for each four, or part of four, of these: its names with a prefix or a URI, and the longs of its keys. An element with k > 0 namespaces and attributes has one long for each four, or part of four, of 2 + k | the same |
 | 1,024 records in a shape, 1,024 rows, 1,024 shapes on a page | cannot be passed: a page has 1,024 slots |
 | a name key or path node key outside the range of a signed 32-bit integer | slotted form |
 | a link to a node key below 0, or a page key above 2^53 - 1 | slotted form |
@@ -2698,20 +2711,23 @@ A shape-table page holds a segment of the table and the references of all older 
 | shape bytes | rest | the shapes, one after the other |
 
 The first shape of the page has the number that the older segments have shapes; all together have at
-most 65,536 shapes and 1,048,576 records. A shape is:
+most 65,536 shapes and 1,048,576 records, counted as FMT-265 says. A shape is:
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
 | records | varint | 1 to 1,024 |
 | for each record: kind | 1 | FMT-261. A removed marker has no further field |
-| value class | 1 | kinds with a value only, and one that the kind can have: 27 and 48 class 2; 28 and 49 classes 1, 8, 9, 11, 13; 30 and 50 classes 3 to 7, 10, 12 |
+| value class | 1 | kinds with a value only, and one that the kind can have: 27 and 48 class 2; 28 and 49 classes 1, 8, 9, 11, 13; 30 and 50, and in XML 2, 3, 7 and 8, classes 3 to 7, 10, 12 |
 | links | varint each | parent, right sibling, left sibling (not for the first record), first child, last child, as far as the kind has them: 0 none, 1 listed, 2 as the root (parent only), otherwise the zigzag form of the distance, plus 2 |
 | name key, path node key | signed varint each | as far as the kind has them |
 | child count | varint | containers: 0 listed, else the count plus 1 |
 | descendant count | varint | containers: 0 listed, 1 absent, else the count plus 2 |
+| prefix key, URI key | signed varint each | kinds 1, 2, 7 and 13 |
+| number of namespaces, number of attributes | varint each | kind 1 |
+| key of each namespace, then of each attribute | varint each | kind 1: 1 listed, otherwise the zigzag form of the distance, plus 2 |
 
 A distance of 0 does not exist, so the smallest value of a distance is 3. No two shapes of a table are
-equal. A record of kind 24 or 31 is the first of its shape. Removed markers stand only with removed
+equal. A record of kind 9, 24 or 31 is the first of its shape. The elements of a shape have at most 8,000 namespaces and attributes together. Removed markers stand only with removed
 markers, 1, 2, 4, 8, 16, 32 or 64 of them. A record whose last child is listed has a listed
 child count, and a descendant count that is listed or absent.
 

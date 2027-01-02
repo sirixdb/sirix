@@ -29,10 +29,12 @@ final class ShapeStore {
   private static final int FIRST_LOADED_RECORDS = 64;
   private static final VarHandle DIRECTORY = MethodHandles.arrayElementVarHandle(long[].class);
 
-  // An entry of the directory: up to 1,024 values, records, and records in which something can be listed.
+  // An entry of the directory: up to 1,024 values, records, and records in which something can be listed, the units behind the records
+  // (ShapeExtension), and the first record, for which 20 bits are left: a table has no more than 2^20 units.
   private static final int RECORDS_SHIFT = 11;
   private static final int LISTED_SHIFT = 22;
-  private static final int FIRST_SHIFT = 33;
+  private static final int BEHIND_SHIFT = 33;
+  private static final int FIRST_SHIFT = 44;
   private static final int COUNT_MASK = (1 << RECORDS_SHIFT) - 1;
 
   /** What {@link #fieldOfValue} has for a value in an overflow page, which is in no column. */
@@ -40,11 +42,11 @@ final class ShapeStore {
   static final int FIELD_SHIFT = 7;
   static final int CLASS_MASK = (1 << FIELD_SHIFT) - 1;
 
-  /** {@link ShapeEntry} records of all shapes, one shape behind the other. */
+  /** {@link ShapeEntry} records of all shapes, one shape behind the other, each with its {@link ShapeExtension}. */
   final long[] entries;
   /**
    * For each shape: its first record, the number of its records up to the last one that has something in the list of a page,
-   * the number of its records, and that of its values. It is 0 for a shape that is not loaded.
+   * the number of its records, that of its values, and what stands behind the records. It is 0 for a shape that is not loaded.
    */
   final long[] directory;
   /**
@@ -60,7 +62,7 @@ final class ShapeStore {
   /** Open addressing by hash: the number of a shape plus 1, 0 for a free slot. */
   final int[] slots;
 
-  /** The shapes and records in the store; guarded by the monitor. */
+  /** The shapes in the store and the units that they take, each the room of a record; guarded by the monitor. */
   int shapes;
   int records;
   private int values;
@@ -186,17 +188,23 @@ final class ShapeStore {
   }
 
   /** Append a shape that is not in the store; the caller holds the monitor and has made room. */
-  void append(final long[] source, final int first, final int shapeRecords, final long hash) {
+  void append(final long[] source, final int first, final int size, final long hash) {
     final int shape = shapes;
-    put(shape, source, first, shapeRecords);
+    put(shape, source, first, size);
     hashes[shape] = hash;
     index(shape);
   }
 
-  /** Take a shape that the store does not have; the caller holds the monitor and has made room. */
-  void put(final int shape, final long[] source, final int first, final int shapeRecords) {
+  /**
+   * Take a shape that the store does not have; the caller holds the monitor and has made room.
+   *
+   * @param size as {@link ShapeExtension#size} gives it
+   */
+  void put(final int shape, final long[] source, final int first, final int size) {
+    final int shapeRecords = ShapeExtension.records(size);
     final int longs = shapeRecords * ShapeEntry.LONGS;
-    System.arraycopy(source, first, entries, records * ShapeEntry.LONGS, longs);
+    final int units = ShapeExtension.units(size);
+    System.arraycopy(source, first, entries, records * ShapeEntry.LONGS, units * ShapeEntry.LONGS);
     int next = values;
     int listed = 0;
     for (int at = first; at < first + longs; at += ShapeEntry.LONGS) {
@@ -211,10 +219,11 @@ final class ShapeStore {
       }
     }
     firstValue[shape] = values;
-    final long found = (long) records << FIRST_SHIFT | (long) listed << LISTED_SHIFT
+    final long found = (long) records << FIRST_SHIFT | (long) ShapeExtension.unitsBehind(size) << BEHIND_SHIFT
+        | (long) listed << LISTED_SHIFT
         | (long) shapeRecords << RECORDS_SHIFT | next - values;
     values = next;
-    records += shapeRecords;
+    records += units;
     shapes++;
     DIRECTORY.setRelease(directory, shape, found);
   }
@@ -271,27 +280,32 @@ final class ShapeStore {
    * The number of a shape among the first {@code visible} ones, or -1. Needs no lock when the caller
    * learned of these shapes through a volatile read.
    */
-  int find(final long[] source, final int first, final int shapeRecords, final long hash, final int visible) {
+  int find(final long[] source, final int first, final int size, final long hash, final int visible) {
     int slot = (int) hash & slots.length - 1;
     for (int stored; (stored = slots[slot]) != 0; slot = slot + 1 & slots.length - 1) {
       final int shape = stored - 1;
-      if (shape < visible && hashes[shape] == hash && isEqual(shape, source, first, shapeRecords)) {
+      if (shape < visible && hashes[shape] == hash && isEqual(shape, source, first, size)) {
         return shape;
       }
     }
     return -1;
   }
 
-  boolean isEqual(final int shape, final long[] source, final int first, final int shapeRecords) {
+  boolean isEqual(final int shape, final long[] source, final int first, final int size) {
     final long found = directory[shape];
     final int at = firstLongOf(found);
-    final int longs = shapeRecords * ShapeEntry.LONGS;
-    return recordsOf(found) == shapeRecords
+    final int longs = ShapeExtension.units(size) * ShapeEntry.LONGS;
+    return sizeOf(found) == size
         && Arrays.equals(entries, at, at + longs, source, first, first + longs);
   }
 
   static int recordsOf(final long directoryEntry) {
     return (int) (directoryEntry >>> RECORDS_SHIFT) & COUNT_MASK;
+  }
+
+  /** The records and what stands behind them, as {@link ShapeExtension#size} has it. */
+  static int sizeOf(final long directoryEntry) {
+    return ShapeExtension.sizeOfUnits(recordsOf(directoryEntry), (int) (directoryEntry >>> BEHIND_SHIFT) & COUNT_MASK);
   }
 
   static int valuesOf(final long directoryEntry) {
@@ -308,6 +322,7 @@ final class ShapeStore {
   }
 
   static int endOf(final long directoryEntry) {
-    return (int) (directoryEntry >>> FIRST_SHIFT) + recordsOf(directoryEntry);
+    return (int) (directoryEntry >>> FIRST_SHIFT) + recordsOf(directoryEntry)
+        + ((int) (directoryEntry >>> BEHIND_SHIFT) & COUNT_MASK);
   }
 }

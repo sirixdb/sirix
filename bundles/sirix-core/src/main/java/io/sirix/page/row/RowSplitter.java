@@ -4,11 +4,14 @@
 package io.sirix.page.row;
 
 import static io.sirix.page.row.RowRecordKinds.CONTAINER;
-import static io.sirix.page.row.RowRecordKinds.DOCUMENT_ROOT;
-import static io.sirix.page.row.RowRecordKinds.OBJECT;
+import static io.sirix.page.row.RowRecordKinds.ELEMENT;
+import static io.sirix.page.row.RowRecordKinds.PARENT_ONLY;
+import static io.sirix.page.row.RowRecordKinds.PATH_OF_PARENT;
 import static io.sirix.page.row.RowRecordKinds.PLAIN;
+import static io.sirix.page.row.RowRecordKinds.QUALIFIED;
 import static io.sirix.page.row.RowRecordKinds.REMOVED;
 import static io.sirix.page.row.RowRecordKinds.SIBLINGS;
+import static io.sirix.page.row.RowRecordKinds.STARTS_ROW;
 import static io.sirix.page.row.RowRecords.FIRST;
 import static io.sirix.page.row.RowRecords.LAST;
 import static io.sirix.page.row.RowRecords.LEFT;
@@ -16,12 +19,16 @@ import static io.sirix.page.row.RowRecords.NO_LINK;
 import static io.sirix.page.row.RowRecords.PARENT;
 import static io.sirix.page.row.RowRecords.RIGHT;
 
+import java.util.Arrays;
+
 /** Divides the records of a page into rows and finds the shape of each (FMT-261). */
 final class RowSplitter {
 
   /** So many plain values in a row, and the next one starts a row of its own. */
   private static final int PLAIN_VALUES_TOGETHER = 8;
   private static final int MAX_REMOVED = 64;
+  /** So many elements of one path in a row, and the next one starts a row of its own. */
+  private static final int ELEMENTS_TOGETHER = 4;
 
   int rows;
   /** The first record of each row, and behind the last row the number of records. */
@@ -32,6 +39,7 @@ final class RowSplitter {
   final int[] rankOfRow = new int[RowPageLayout.MAX_ROWS];
   final int[] rowsOfShape = new int[RowPageLayout.MAX_SHAPES];
   final ShapeBatch shapes = new ShapeBatch();
+  private final PathCounts pathsOfRow = new PathCounts();
 
   /** What the rows have and their shapes do not (FMT-262), in ascending order of the keys. */
   int listed;
@@ -55,8 +63,7 @@ final class RowSplitter {
     final int known = shapes.size;
     final int first = firstRecord[row];
     final int end = firstRecord[row + 1];
-    describe(records, first, end);
-    return shapes.add(end - first) < known;
+    return shapes.add(describe(records, first, end)) < known;
   }
 
   private void start(final RowRecords records) {
@@ -71,8 +78,7 @@ final class RowSplitter {
       final int first = firstRecord[row];
       final int end = firstRecord[row + 1];
       final int known = shapes.size;
-      describe(records, first, end);
-      final int shape = shapes.add(end - first);
+      final int shape = shapes.add(describe(records, first, end));
       if (shape == known) {
         rowsOfShape[shape] = 0;
       }
@@ -107,9 +113,12 @@ final class RowSplitter {
       }
       if (removed) {
         removedLeft--;
+      } else if (kind == ELEMENT) {
+        pathsOfRow.add(rows, records.path[recordIndex]);
       }
     }
     firstRecord[rows] = records.count;
+    pathsOfRow.endPage(rows);
   }
 
   /** Whether a record that directly follows another one starts a row, runs of plain values aside. */
@@ -120,9 +129,13 @@ final class RowSplitter {
       return removedLeft == 0 || !removed || records.kind[front] != REMOVED;
     }
     final int kind = records.kind[recordIndex];
-    if (kind == OBJECT || kind == DOCUMENT_ROOT
+    if (RowRecordKinds.has(kind, STARTS_ROW)
         || records.previousRevision[recordIndex] != records.previousRevision[front]
         || records.lastRevision[recordIndex] != records.lastRevision[front]) {
+      return true;
+    }
+    if (kind == ELEMENT && (records.children[recordIndex] > 1
+        || pathsOfRow.get(rows, records.path[recordIndex]) == ELEMENTS_TOGETHER)) {
       return true;
     }
     final int root = firstRecord[rows - 1];
@@ -140,17 +153,28 @@ final class RowSplitter {
     return end - recordIndex;
   }
 
-  /** Put the shape of a row where the next one of the batch goes, and list what it does not say. */
-  private void describe(final RowRecords records, final int first, final int end) {
+  /**
+   * Put the shape of a row where the next one of the batch goes, and list what it does not say.
+   *
+   * @return its {@link ShapeExtension#size}
+   */
+  private int describe(final RowRecords records, final int first, final int end) {
+    final int behind = shapes.nextLong() + (end - first) * ShapeEntry.LONGS;
+    int next = behind;
+    if (records.qualified != null) {
+      shapes.reserve((end - first) * ShapeEntry.LONGS + longsBehind(records, records.qualified, first, end));
+    }
     final long[] entries = shapes.entries;
     int entry = shapes.nextLong();
     int values = 0;
     for (int recordIndex = first; recordIndex < end; recordIndex++, entry += ShapeEntry.LONGS) {
       final int kind = records.kind[recordIndex];
+      final int fields = RowRecordKinds.fields(kind);
+      int path = records.path[recordIndex];
       int parent = ShapeEntry.NONE;
       int right = ShapeEntry.NONE;
       int left = ShapeEntry.NONE;
-      if (RowRecordKinds.has(kind, SIBLINGS)) {
+      if ((fields & SIBLINGS) != 0) {
         if (recordIndex == first) {
           parent = ShapeEntry.IN_LANE;
           right = ShapeEntry.IN_LANE;
@@ -159,13 +183,20 @@ final class RowSplitter {
           parent = link(records, PARENT, recordIndex, first, end);
           right = link(records, RIGHT, recordIndex, first, end);
           left = link(records, LEFT, recordIndex, first, end);
+          if ((fields & PATH_OF_PARENT) != 0) {
+            path = pathInFront(records, recordIndex, first, parent);
+          }
         }
+      } else if ((fields & PARENT_ONLY) != 0) {
+        parent = recordIndex == first
+            ? ShapeEntry.IN_LANE
+            : link(records, PARENT, recordIndex, first, end);
       }
       int firstChild = ShapeEntry.NONE;
       int lastChild = ShapeEntry.NONE;
       int children = 0;
       int descendants = 0;
-      if (RowRecordKinds.has(kind, CONTAINER)) {
+      if ((fields & CONTAINER) != 0) {
         firstChild = link(records, FIRST, recordIndex, first, end);
         lastChild = link(records, LAST, recordIndex, first, end);
         children = children(records, recordIndex, lastChild);
@@ -174,15 +205,67 @@ final class RowSplitter {
       final int valueClass = records.valueClass[recordIndex];
       entries[entry + ShapeEntry.HEAD] = ShapeEntry.head(kind, valueClass, valueClass == ValueClass.NONE
           ? ShapeEntry.NO_VALUE
-          : values++, records.path[recordIndex]);
+          : values++, path);
       entries[entry + ShapeEntry.NAME] = ShapeEntry.name(records.name[recordIndex], parent, right);
       entries[entry + ShapeEntry.LINKS] = ShapeEntry.links(left, firstChild, lastChild);
       entries[entry + ShapeEntry.COUNTS] = ShapeEntry.counts(children, descendants);
+      if ((fields & QUALIFIED) != 0) {
+        next = describeName(records, records.qualified(), recordIndex, first, end, entry, next);
+      }
     }
+    return ShapeExtension.size(end - first, next - behind);
+  }
+
+  /** The path of the parent of a text if it is a record of the row in front, or 0; the marks of a link lead in front of the first record. */
+  private static int pathInFront(final RowRecords records, final int recordIndex, final int first, final int parent) {
+    final int front = recordIndex + parent;
+    return front < first || parent > 0
+        ? 0
+        : records.path[front];
+  }
+
+  /** How many longs the extension of a row takes at most, with those that are 0 in the last unit. */
+  private static int longsBehind(final RowRecords records, final QualifiedRecords names, final int first, final int end) {
+    int longs = ShapeEntry.LONGS;
+    for (int recordIndex = first; recordIndex < end; recordIndex++) {
+      if (RowRecordKinds.has(records.kind[recordIndex], QUALIFIED)) {
+        longs += ShapeExtension.longs(names.prefix[recordIndex], names.uri[recordIndex], names.keysOf(recordIndex));
+      }
+    }
+    return longs;
+  }
+
+  /**
+   * Write the extension of a record.
+   *
+   * @param next where it goes
+   * @return where that of the next record goes
+   */
+  private int describeName(final RowRecords records, final QualifiedRecords names, final int recordIndex, final int first,
+      final int end, final int entry, final int next) {
+    final long[] entries = shapes.entries;
+    final int namespaces = names.namespaces[recordIndex];
+    final int attributes = names.attributes[recordIndex];
+    final int prefix = names.prefix[recordIndex];
+    final int uri = names.uri[recordIndex];
+    ShapeExtension.write(entries, entry, next, prefix, uri, namespaces, attributes);
+    final int firstKey = names.firstKey[recordIndex];
+    for (int index = 0; index < namespaces + attributes; index++) {
+      ShapeExtension.writeKey(entries, entry, index,
+          link(records, RowPageLayout.LISTED_KEY, names.keys[firstKey + index], recordIndex, first, end));
+    }
+    final int behind = next + ShapeExtension.longs(prefix, uri, namespaces + attributes);
+    // The shape ends with a unit of four longs, in which nothing may be left from another one.
+    Arrays.fill(entries, behind, behind + ShapeEntry.LONGS, 0);
+    return behind;
   }
 
   private int link(final RowRecords records, final int which, final int recordIndex, final int first, final int end) {
-    final long target = records.link[which][recordIndex];
+    return link(records, which, records.link[which][recordIndex], recordIndex, first, end);
+  }
+
+  private int link(final RowRecords records, final int which, final long target, final int recordIndex, final int first,
+      final int end) {
     if (target == NO_LINK) {
       return ShapeEntry.NONE;
     }

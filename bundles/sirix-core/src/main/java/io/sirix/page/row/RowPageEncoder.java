@@ -185,9 +185,11 @@ public final class RowPageEncoder {
       return "its rows are divided in another way than the writer does";
     }
     for (int shape = 0; shape < shapes.size; shape++) {
+      final int first = directory.firstLongOfShape[shape];
+      final int size = ShapeExtension.sizeOf(directory.entries, first, directory.recordsOfShape[shape]);
       if (!Arrays.equals(shapes.entries, shapes.firstRecord[shape] * ShapeEntry.LONGS,
-          shapes.firstRecord[shape + 1] * ShapeEntry.LONGS, directory.entries, directory.firstLongOfShape[shape],
-          directory.firstLongOfShape[shape] + directory.recordsOfShape[shape] * ShapeEntry.LONGS)) {
+          shapes.firstRecord[shape + 1] * ShapeEntry.LONGS, directory.entries, first,
+          first + ShapeExtension.units(size) * ShapeEntry.LONGS)) {
         return "its rows have other shapes than the writer gives them";
       }
       shapes.numbers[shape] = directory.shapeNumber[shape];

@@ -80,6 +80,7 @@ public final class RowPageDecoder {
   private void decode(final MemorySegment memory, final long from, final int length, final long pageKey,
       final ShapeTable table, final byte[] body) {
     records.count = 0;
+    records.clearQualified();
     directory.open(memory, from, length, pageKey, table);
     records.firstKey = directory.firstKey;
     byte[] texts = body;
@@ -157,6 +158,21 @@ public final class RowPageDecoder {
     records.descendants[recordIndex] = ShapeEntry.descendantCount(counts) == ShapeEntry.COUNT_ABSENT
         ? RowRecords.COUNT_ABSENT
         : count(ShapeEntry.descendantCount(counts));
+    if (RowRecordKinds.has(records.kind[recordIndex], RowRecordKinds.QUALIFIED)) {
+      decodeName(recordIndex, entry);
+    }
+  }
+
+  private void decodeName(final int recordIndex, final int entry) {
+    final long[] entries = directory.entries;
+    final QualifiedRecords names = records.qualified();
+    names.start(recordIndex, ShapeExtension.prefixKey(entries, entry), ShapeExtension.uriKey(entries, entry));
+    final int namespaces = ShapeExtension.namespaces(entries, entry);
+    final int attributes = ShapeExtension.attributes(entries, entry);
+    final int first = names.add(recordIndex, namespaces, attributes);
+    for (int index = 0; index < namespaces + attributes; index++) {
+      names.keys[first + index] = link(recordIndex, ShapeExtension.key(entries, entry, index));
+    }
   }
 
   private long link(final int recordIndex, final int stored) {

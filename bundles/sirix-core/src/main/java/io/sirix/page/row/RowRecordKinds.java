@@ -5,13 +5,17 @@ package io.sirix.page.row;
 
 import io.sirix.node.NodeKind;
 
-/** What each record kind of a row has (FMT-261), one bit per field. */
+/**
+ * What each record kind of a row has (FMT-261), one bit per field. This is all that tells a kind of JSON from one of XML:
+ * whoever reads or writes a record asks for its fields and not for its kind.
+ */
 final class RowRecordKinds {
 
   static final int REMOVED = NodeKind.DELETE.getId();
   static final int DOCUMENT_ROOT = NodeKind.JSON_DOCUMENT.getId();
   static final int OBJECT = NodeKind.OBJECT.getId();
   static final int NAMED_ARRAY = NodeKind.OBJECT_NAMED_ARRAY.getId();
+  static final int ELEMENT = NodeKind.ELEMENT.getId();
 
   /** The kind can stand in a row. */
   static final int KNOWN = 1;
@@ -26,6 +30,21 @@ final class RowRecordKinds {
   static final int TEXT = 1 << 7;
   /** A value that is no field of an object: rule 6 of FMT-261 divides long runs of them. */
   static final int PLAIN = 1 << 8;
+  /** The record is always the first one of its row: rule 2 of FMT-261. */
+  static final int STARTS_ROW = 1 << 9;
+
+  /** A parent and no siblings: an attribute, a namespace. */
+  static final int PARENT_ONLY = 1 << 10;
+  /** The name has a prefix and a URI, and the path node key stands in front of it in the slotted form. */
+  static final int QUALIFIED = 1 << 11;
+  /** The keys of the namespaces and attributes: an element, to which rule 8 of FMT-261 applies. */
+  static final int KEYS = 1 << 12;
+  /** The slotted form has the fields of a container, all of them empty: a processing instruction. */
+  static final int NO_CHILDREN = 1 << 13;
+  /** The slotted form has a hash behind everything else: a namespace. */
+  static final int HASH_LAST = 1 << 14;
+  /** A text of XML, whose column is that of the path of its parent. */
+  static final int PATH_OF_PARENT = 1 << 15;
 
   static final int VALUE = BOOLEAN | NUMBER | TEXT;
 
@@ -41,8 +60,8 @@ final class RowRecordKinds {
   static {
     final int leaf = KNOWN | SIBLINGS;
     FIELDS[REMOVED] = KNOWN;
-    FIELDS[DOCUMENT_ROOT] = KNOWN | CONTAINER;
-    FIELDS[OBJECT] = leaf | CONTAINER;
+    FIELDS[DOCUMENT_ROOT] = KNOWN | CONTAINER | STARTS_ROW;
+    FIELDS[OBJECT] = leaf | CONTAINER | STARTS_ROW;
     FIELDS[NodeKind.ARRAY.getId()] = leaf | CONTAINER | PATH;
     FIELDS[NodeKind.STRING_VALUE.getId()] = leaf | TEXT | PLAIN;
     FIELDS[NodeKind.NUMBER_VALUE.getId()] = leaf | NUMBER | PLAIN;
@@ -55,6 +74,13 @@ final class RowRecordKinds {
     FIELDS[NodeKind.OBJECT_NAMED_NULL.getId()] = field;
     FIELDS[NodeKind.OBJECT_NAMED_OBJECT.getId()] = field | CONTAINER;
     FIELDS[NodeKind.OBJECT_NAMED_ARRAY.getId()] = field | CONTAINER;
+    FIELDS[NodeKind.XML_DOCUMENT.getId()] = KNOWN | CONTAINER | STARTS_ROW;
+    FIELDS[ELEMENT] = field | CONTAINER | QUALIFIED | KEYS;
+    FIELDS[NodeKind.ATTRIBUTE.getId()] = KNOWN | PARENT_ONLY | NAME | PATH | QUALIFIED | TEXT;
+    FIELDS[NodeKind.NAMESPACE.getId()] = KNOWN | PARENT_ONLY | NAME | PATH | QUALIFIED | HASH_LAST;
+    FIELDS[NodeKind.TEXT.getId()] = leaf | TEXT | PATH_OF_PARENT;
+    FIELDS[NodeKind.COMMENT.getId()] = leaf | TEXT | PATH_OF_PARENT;
+    FIELDS[NodeKind.PROCESSING_INSTRUCTION.getId()] = field | QUALIFIED | NO_CHILDREN | TEXT;
   }
 
   private static final byte[] FIELD_COUNTS = new byte[256];
@@ -63,9 +89,10 @@ final class RowRecordKinds {
     for (int kind = 0; kind < FIELDS.length; kind++) {
       final int fields = FIELDS[kind];
       if (fields != 0 && kind != REMOVED) {
-        // Two revisions, and what the bits add; a container also has a hash.
+        // Two revisions, and what the bits add; a container also has a hash. Without children there are two links and two counts.
         FIELD_COUNTS[kind] = (byte) (2 + 3 * bit(fields, SIBLINGS) + 5 * bit(fields, CONTAINER) + bit(fields, NAME)
-            + bit(fields, PATH) + bit(fields, VALUE));
+            + bit(fields, PATH) + bit(fields, VALUE) + bit(fields, PARENT_ONLY) + 2 * bit(fields, QUALIFIED)
+            + bit(fields, KEYS) + 4 * bit(fields, NO_CHILDREN) + bit(fields, HASH_LAST));
       }
     }
   }
@@ -79,7 +106,15 @@ final class RowRecordKinds {
       VARINTS_IN_SHAPE[kind] = (byte) (fields == 0
           ? -1
           : 3 * bit(fields, SIBLINGS) + 4 * bit(fields, CONTAINER) + bit(fields, NAME) + bit(fields, PATH)
-              + bit(fields, VALUE));
+              + bit(fields, VALUE) + bit(fields, PARENT_ONLY) + 2 * bit(fields, QUALIFIED));
+    }
+  }
+
+  private static final byte[] LINKS_OF_ROOT = new byte[256];
+
+  static {
+    for (int kind = 0; kind < FIELDS.length; kind++) {
+      LINKS_OF_ROOT[kind] = (byte) (3 * bit(FIELDS[kind], SIBLINGS) + bit(FIELDS[kind], PARENT_ONLY));
     }
   }
 
@@ -107,10 +142,15 @@ final class RowRecordKinds {
 
   /**
    * How many varints a record of the kind has behind its kind in a stored shape (FMT-266), if it is not the first of the shape, its value class
-   * counted as one; -1 for a kind that no row holds.
+   * counted as one; -1 for a kind that no row holds. An element has the numbers of its namespaces and attributes and their keys besides.
    */
   static int varintsInShape(final int kind) {
     return VARINTS_IN_SHAPE[kind];
+  }
+
+  /** How many links the first record of a shape has in the lanes of its page and not in the shape. */
+  static int linksOfRoot(final int kind) {
+    return LINKS_OF_ROOT[kind];
   }
 
   /** Whether a record of the kind, which has a value, can have one of the class, which is a known one. */

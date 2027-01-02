@@ -173,7 +173,7 @@ final class ShapeLoader {
     if (number < shared && owner != null) {
       final ShapeStore theirs = owner.with(number);
       final long found = theirs.directory[number];
-      take(number, theirs.entries, ShapeStore.firstLongOf(found), ShapeStore.recordsOf(found), 0, 0);
+      take(number, theirs.entries, ShapeStore.firstLongOf(found), ShapeStore.sizeOf(found), 0, 0);
       return;
     }
     int segment = parts.length - 1;
@@ -192,12 +192,12 @@ final class ShapeLoader {
       takeNext(part, number, part.reader.next(), part.starts[index]);
     } else {
       readUpTo(part, index);
-      final int records = part.reader.next();
+      final int size = part.reader.next();
       if (index == segments.shapes()[segment] - 1) {
         // Before the shape is taken: a page that names it is refused each time.
         part.reader.requireEnd(segments.shapes()[segment]);
       }
-      takeNext(part, number, records, part.startOfNext);
+      takeNext(part, number, size, part.startOfNext);
       part.advance();
     }
     if (part.missing > 0) {
@@ -219,11 +219,11 @@ final class ShapeLoader {
     }
   }
 
-  private void takeNext(final Part part, final int number, final int records, final int start) {
+  private void takeNext(final Part part, final int number, final int size, final int start) {
     bytesRead += part.reader.position() - start;
-    recordsRead += records;
+    recordsRead += ShapeExtension.units(size);
     shapesRead++;
-    take(number, part.reader.entries(), 0, records, withSpare(recordsRead * Math.max(0, asked) / shapesRead),
+    take(number, part.reader.entries(), 0, size, withSpare(recordsRead * Math.max(0, asked) / shapesRead),
         expectedRecords());
     part.missing--;
   }
@@ -243,15 +243,16 @@ final class ShapeLoader {
    * @param ahead how many records the shapes seem to have that will be loaded behind this one
    * @param expected how many records all shapes seem to have, 0 if that is not known
    */
-  private void take(final int number, final long[] entries, final int first, final int records, final int ahead,
+  private void take(final int number, final long[] entries, final int first, final int size, final int ahead,
       final int expected) {
+    final int records = ShapeExtension.units(size);
     final ShapeStore current = store;
     if (current.records + records > ShapeTable.MAX_RECORDS) {
       throw new IllegalStateException(
           "Damaged shape table: shape " + number + " is one more than the table can have");
     }
     final ShapeStore target = current.withRoomForLoaded(records, records + ahead, expected, isAllWanted);
-    target.put(number, entries, first, records);
+    target.put(number, entries, first, size);
     store = target;
   }
 
@@ -280,13 +281,13 @@ final class ShapeLoader {
       for (int number = 0; number < size; number++) {
         final long found = from.directory[number];
         final int first = ShapeStore.firstLongOf(found);
-        final int records = ShapeStore.recordsOf(found);
-        final long hash = ShapeCodec.hash(from.entries, first, records);
-        if (all.find(from.entries, first, records, hash, number) >= 0) {
+        final int shapeSize = ShapeStore.sizeOf(found);
+        final long hash = ShapeCodec.hash(from.entries, first, ShapeExtension.units(shapeSize));
+        if (all.find(from.entries, first, shapeSize, hash, number) >= 0) {
           throw new IllegalStateException(
               "Damaged shape table: shape " + number + " is an earlier one once more");
         }
-        all.append(from.entries, first, records, hash);
+        all.append(from.entries, first, shapeSize, hash);
       }
       return new ShapeTable(all, size, segments);
     } catch (final RuntimeException damaged) {

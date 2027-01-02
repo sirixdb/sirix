@@ -15,8 +15,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -130,7 +132,7 @@ public final class RowPageModel {
           ? linkLane(rowCount)
           : revisionLane();
     }
-    final Map<Integer, Long> listed = new HashMap<>();
+    final Map<Integer, Deque<Long>> listed = new HashMap<>();
     if ((flags & 4) != 0) {
       sections.add("listed");
       readListed(listed);
@@ -401,19 +403,19 @@ public final class RowPageModel {
     return first;
   }
 
-  private void readListed(final Map<Integer, Long> listed) {
+  private void readListed(final Map<Integer, Deque<Long>> listed) {
     final int head = unsigned(2);
     final int count = head & 0x3FFF;
     final int[] keys = new int[count];
     for (int i = 0; i < count; i++) {
       keys[i] = unsigned(2);
-      assertTrue(i == 0 || keys[i] > keys[i - 1], "listed keys do not ascend");
+      assertTrue(i == 0 || keys[i] > keys[i - 1] || keys[i] == keys[i - 1] && (keys[i] & 7) == 7, "listed keys do not ascend");
     }
     int needed = 0;
     for (final int listedKey : keys) {
       final long value = signed(1 << (head >>> 14));
       needed = Math.max(needed, log(value));
-      listed.put(listedKey, value);
+      listed.computeIfAbsent(listedKey, _ -> new ArrayDeque<>()).add(value);
     }
     assertEquals(needed, head >>> 14, "the size of listed values");
   }
@@ -852,13 +854,24 @@ public final class RowPageModel {
     return form;
   }
 
-  private static long take(final Map<Integer, Long> listed, final int slot, final int what) {
-    return Objects.requireNonNull(listed.remove(slot * 8 + what), "not listed");
+  private static long take(final Map<Integer, Deque<Long>> listed, final int slot, final int what) {
+    final Deque<Long> values = Objects.requireNonNull(listed.get(slot * 8 + what), "not listed");
+    final long value = values.remove();
+    if (values.isEmpty()) {
+      listed.remove(slot * 8 + what);
+    }
+    return value;
+  }
+
+  private static long[] keys(final List<Integer> stored, final int slot, final long own, final Map<Integer, Deque<Long>> listed) {
+    return stored.stream().mapToLong(key -> own + (key == ShapeFixture.LISTED
+        ? take(listed, slot, 7)
+        : key)).toArray();
   }
 
   /** The record image, in the field order of the slotted form. */
   private static byte[] image(final Entry entry, final int slot, final long key, final long[] rootLinks,
-      final boolean root, final int previous, final int last, final Map<Integer, Long> listed, final byte @Nullable [] value) {
+      final boolean root, final int previous, final int last, final Map<Integer, Deque<Long>> listed, final byte @Nullable [] value) {
     final long own = key + slot;
     final long[] links = new long[5];
     final int[] stored = {entry.parent(), entry.right(), entry.left(), entry.first(), entry.last()};
@@ -890,6 +903,8 @@ public final class RowPageModel {
       default -> value;
     };
     return new RowRecordFixture(slot, entry.kind(), links, children, descendants, entry.name(), entry.path(), previous,
-        last, stated).image(key);
+        last, stated, new RowRecordFixture.Xml(entry.qualified().prefix(), entry.qualified().uri(),
+            keys(entry.qualified().namespaces(), slot, own, listed),
+            keys(entry.qualified().attributes(), slot, own, listed))).image(key);
   }
 }

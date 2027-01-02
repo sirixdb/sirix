@@ -17,6 +17,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
@@ -34,9 +35,31 @@ public final class ShapeFixture {
 
   private ShapeFixture() {}
 
+  private static final int[] XML_KINDS = {1, 1, 1, 2, 2, 3, 3, 7, 8, 13};
+
+  /**
+   * What a record of XML has besides: the rest of its name, and the links of an element to its namespaces and attributes. The path of a text is not
+   * stored: it is that of its parent in the shape.
+   */
+  public record Qualified(int prefix, int uri, List<Integer> namespaces, List<Integer> attributes) {
+
+    static final Qualified NONE = new Qualified(-1, -1, List.of(), List.of());
+
+    List<Integer> keys() {
+      final List<Integer> keys = new ArrayList<>(namespaces);
+      keys.addAll(attributes);
+      return keys;
+    }
+  }
+
   /** One record of a shape; a link is a distance or one of the marks. */
   public record Entry(int kind, int valueClass, int parent, int right, int left, int first, int last, int name,
-      int path, int children, int descendants) {
+      int path, int children, int descendants, Qualified qualified) {
+
+    Entry(final int kind, final int valueClass, final int parent, final int right, final int left, final int first,
+        final int last, final int name, final int path, final int children, final int descendants) {
+      this(kind, valueClass, parent, right, left, first, last, name, path, children, descendants, Qualified.NONE);
+    }
 
     static Entry leaf(final int kind, final int valueClass, final int parent, final int right, final int left,
         final int name, final int path) {
@@ -58,20 +81,29 @@ public final class ShapeFixture {
 
   /** How many bytes a shape takes in the table of a resource. */
   public static int storedBytes(final ShapeTable table, final int shape) {
-    final int records = table.records(shape);
-    return ShapeCodec.write(table.entries(), table.firstLong(shape), records, new byte[ShapeCodec.maxBytes(records)], 0);
+    final long[] entries = table.entries();
+    final int size = ShapeExtension.sizeOf(entries, table.firstLong(shape), table.records(shape));
+    return ShapeCodec.write(entries, table.firstLong(shape), size, new byte[ShapeCodec.maxBytes(size)], 0);
   }
 
   private static boolean isContainer(final int kind) {
-    return kind == 24 || kind == 25 || kind == 31 || kind == 52 || kind == 53;
+    return kind == 1 || kind == 9 || kind == 24 || kind == 25 || kind == 31 || kind == 52 || kind == 53;
   }
 
   private static boolean hasName(final int kind) {
-    return kind >= 48;
+    return kind >= 48 || isQualified(kind);
   }
 
   private static boolean hasPath(final int kind) {
-    return kind == 25 || kind >= 48;
+    return kind == 25 || kind >= 48 || isQualified(kind);
+  }
+
+  private static boolean isQualified(final int kind) {
+    return kind == 1 || kind == 2 || kind == 7 || kind == 13;
+  }
+
+  private static boolean hasSiblings(final int kind) {
+    return kind != 2 && kind != 5 && kind != 9 && kind != 13 && kind != 31;
   }
 
   /** The classes of FMT-266 that a kind can have, empty for a kind without a value. */
@@ -79,7 +111,7 @@ public final class ShapeFixture {
     return switch (kind) {
       case 27, 48 -> new int[] {2};
       case 28, 49 -> new int[] {1, 8, 9, 11, 13};
-      case 30, 50 -> new int[] {3, 4, 5, 6, 7, 10, 12};
+      case 2, 3, 7, 8, 30, 50 -> new int[] {3, 4, 5, 6, 7, 10, 12};
       default -> new int[0];
     };
   }
@@ -99,6 +131,8 @@ public final class ShapeFixture {
         }
         if (i > 0 && entry.kind != 5) {
           link(out, entry.parent);
+        }
+        if (i > 0 && hasSiblings(entry.kind)) {
           link(out, entry.right);
           link(out, entry.left);
         }
@@ -120,13 +154,22 @@ public final class ShapeFixture {
                   ? 1
                   : entry.descendants + 2L);
         }
+        if (isQualified(entry.kind)) {
+          varint(out, zigZag(entry.qualified.prefix));
+          varint(out, zigZag(entry.qualified.uri));
+        }
+        if (entry.kind == 1) {
+          varint(out, entry.qualified.namespaces.size());
+          varint(out, entry.qualified.attributes.size());
+          entry.qualified.keys().forEach(key -> link(out, key));
+        }
       }
       return out.toByteArray();
     }
 
     /** The records as they are kept in memory. */
     long[] longs() {
-      final long[] longs = new long[entries.size() * ShapeEntry.LONGS];
+      long[] longs = new long[entries.size() * ShapeEntry.LONGS];
       int values = 0;
       for (int i = 0; i < entries.size(); i++) {
         final Entry entry = entries.get(i);
@@ -134,7 +177,25 @@ public final class ShapeFixture {
             ? ShapeEntry.NO_VALUE
             : values++), 0, longs, i * ShapeEntry.LONGS, ShapeEntry.LONGS);
       }
-      return longs;
+      int end = longs.length;
+      for (int i = 0; i < entries.size(); i++) {
+        final Qualified qualified = entries.get(i).qualified;
+        final List<Integer> keys = qualified.keys();
+        final int start = end;
+        end += ShapeExtension.longs(qualified.prefix, qualified.uri, keys.size());
+        longs = Arrays.copyOf(longs, end);
+        ShapeExtension.write(longs, i * ShapeEntry.LONGS, start, qualified.prefix, qualified.uri,
+            qualified.namespaces.size(), qualified.attributes.size());
+        for (int key = 0; key < keys.size(); key++) {
+          ShapeExtension.writeKey(longs, i * ShapeEntry.LONGS, key, keys.get(key));
+        }
+      }
+      return Arrays.copyOf(longs, (end + 3) / 4 * 4);
+    }
+
+    /** The records and what stands behind them. */
+    int size() {
+      return ShapeExtension.size(entries.size(), longs().length - entries.size() * ShapeEntry.LONGS);
     }
   }
 
@@ -232,6 +293,83 @@ public final class ShapeFixture {
     return new Shape(entries);
   }
 
+  /** Any shape of XML that the rules allow. */
+  static Shape randomXml(final Random random, final int maxRecords) {
+    final int records = 1 + random.nextInt(maxRecords);
+    final boolean isDocument = random.nextInt(8) == 0;
+    final List<Entry> entries = new ArrayList<>();
+    for (int i = 0; i < records; i++) {
+      final int kind = i == 0 && isDocument
+          ? 9
+          : XML_KINDS[random.nextInt(XML_KINDS.length)];
+      final int[] classes = classes(kind);
+      final int parent = kind == 9
+          ? NONE
+          : i == 0
+              ? LANE
+              : link(random, i, records, true);
+      final int last = isContainer(kind)
+          ? link(random, i, records, false)
+          : NONE;
+      final int path = isQualified(kind)
+          ? integer(random)
+          : (kind == 3 || kind == 8) && parent < 0 && i + parent >= 0
+              ? entries.get(i + parent).path
+              : 0;
+      entries.add(new Entry(kind, classes.length == 0
+          ? 0
+          : classes[random.nextInt(classes.length)], parent, sibling(random, kind, i, records),
+          sibling(random, kind, i, records), isContainer(kind)
+              ? link(random, i, records, false)
+              : NONE,
+          last, isQualified(kind)
+              ? integer(random)
+              : 0,
+          path, !isContainer(kind)
+              ? 0
+              : last == LISTED || random.nextInt(5) == 0
+                  ? ShapeEntry.COUNT_LISTED
+                  : random.nextInt(5),
+          !isContainer(kind)
+              ? 0
+              : last == LISTED
+                  ? -1 - random.nextInt(2)
+                  : random.nextInt(Math.max(64, records - 1 - i) + 3) - 2,
+          new Qualified(isQualified(kind) && random.nextBoolean()
+              ? integer(random)
+              : -1, isQualified(kind) && random.nextBoolean()
+                  ? integer(random)
+                  : -1, keys(random, kind, i, records, entries), keys(random, kind, i, records, entries))));
+    }
+    return new Shape(entries);
+  }
+
+  private static int sibling(final Random random, final int kind, final int recordIndex, final int records) {
+    return !hasSiblings(kind)
+        ? NONE
+        : recordIndex == 0
+            ? LANE
+            : link(random, recordIndex, records, false);
+  }
+
+  private static List<Integer> keys(final Random random, final int kind, final int recordIndex, final int records,
+      final List<Entry> entries) {
+    // Two long lists for this record are always within the limit of 8,000.
+    final boolean hasRoom = entries.stream().mapToInt(entry -> entry.qualified.keys().size()).sum() < 5_000;
+    final List<Integer> keys = new ArrayList<>();
+    for (int left = kind != 1
+        ? 0
+        : hasRoom && random.nextInt(30) == 0
+            ? random.nextInt(900)
+            : random.nextInt(4); left > 0; left--) {
+      final int key = link(random, recordIndex, records, false);
+      keys.add(key == NONE
+          ? LISTED
+          : key);
+    }
+    return keys;
+  }
+
   private static int integer(final Random random) {
     return switch (random.nextInt(8)) {
       case 0 -> Integer.MIN_VALUE;
@@ -286,12 +424,22 @@ public final class ShapeFixture {
           ShapeEntry.rightSibling(longs[at + 1]), ShapeEntry.leftSibling(longs[at + 2]),
           ShapeEntry.firstChild(longs[at + 2]), ShapeEntry.lastChild(longs[at + 2]),
           ShapeEntry.nameKey(longs[at + 1]), ShapeEntry.pathNodeKey(longs[at]),
-          ShapeEntry.childCount(longs[at + 3]), ShapeEntry.descendantCount(longs[at + 3])));
+          ShapeEntry.childCount(longs[at + 3]), ShapeEntry.descendantCount(longs[at + 3]), qualified(longs, at)));
     }
     if (table.values(number) != values) {
       throw new AssertionError("shape " + number + ": " + table.values(number) + " values, not " + values);
     }
     return new Shape(entries);
+  }
+
+  private static Qualified qualified(final long[] longs, final int entry) {
+    final int namespaces = ShapeExtension.namespaces(longs, entry);
+    final List<Integer> keys = new ArrayList<>();
+    for (int index = 0; index < namespaces + ShapeExtension.attributes(longs, entry); index++) {
+      keys.add(ShapeExtension.key(longs, entry, index));
+    }
+    return new Qualified(ShapeExtension.prefixKey(longs, entry), ShapeExtension.uriKey(longs, entry),
+        List.copyOf(keys.subList(0, namespaces)), List.copyOf(keys.subList(namespaces, keys.size())));
   }
 
   /** Every shape of a table. */
@@ -318,8 +466,9 @@ public final class ShapeFixture {
   /** Put a shape into a batch. */
   static int batch(final ShapeBatch batch, final Shape shape) {
     final long[] longs = shape.longs();
+    batch.reserve(longs.length);
     System.arraycopy(longs, 0, batch.entries, batch.nextLong(), longs.length);
-    return batch.add(shape.entries().size());
+    return batch.add(shape.size());
   }
 
   /** Read a table with all of its shapes, as a writer does that adds some. */

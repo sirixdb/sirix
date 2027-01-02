@@ -16,10 +16,13 @@ import java.util.Arrays;
 
 import static io.sirix.page.row.RowRecordKinds.BOOLEAN;
 import static io.sirix.page.row.RowRecordKinds.CONTAINER;
-import static io.sirix.page.row.RowRecordKinds.DOCUMENT_ROOT;
+import static io.sirix.page.row.RowRecordKinds.KEYS;
 import static io.sirix.page.row.RowRecordKinds.NAME;
+import static io.sirix.page.row.RowRecordKinds.NO_CHILDREN;
 import static io.sirix.page.row.RowRecordKinds.NUMBER;
+import static io.sirix.page.row.RowRecordKinds.PARENT_ONLY;
 import static io.sirix.page.row.RowRecordKinds.PATH;
+import static io.sirix.page.row.RowRecordKinds.QUALIFIED;
 import static io.sirix.page.row.RowRecordKinds.REMOVED;
 import static io.sirix.page.row.RowRecordKinds.SIBLINGS;
 import static io.sirix.page.row.RowRecordKinds.VALUE;
@@ -47,8 +50,11 @@ final class RowRecords {
   /** The resource has no descendant counts. */
   static final long COUNT_ABSENT = -1;
 
-  /** The most bytes of a record image without its text. */
-  static final int MAX_FIXED_BYTES = 128;
+  /** The most bytes of a record image without its text and without the keys of an element. */
+  static final int MAX_FIXED_BYTES = 192;
+
+  /** The most bytes of the key of a namespace or an attribute in a record image. */
+  private static final int MAX_KEY_BYTES = 10;
 
   private static final int HASH_BYTES = Long.BYTES;
 
@@ -80,6 +86,8 @@ final class RowRecords {
   final long[][] link = new long[LINKS][SLOTS];
   final long[] children = new long[SLOTS];
   final long[] descendants = new long[SLOTS];
+  /** The names, namespaces and attributes of a page of XML; {@code null} as long as there was no such record. */
+  @Nullable QualifiedRecords qualified;
   final long[] previousRevision = new long[SLOTS];
   final long[] lastRevision = new long[SLOTS];
   /** The value of a number class. */
@@ -129,6 +137,7 @@ final class RowRecords {
     plainTexts.size = 0;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
     count = 0;
+    clearQualified();
     word = 0;
     slotsLeft = PageLayout.getBitmapWord(page, 0);
   }
@@ -170,6 +179,23 @@ final class RowRecords {
     return true;
   }
 
+  /** The place for the names, namespaces and attributes of records of XML. */
+  QualifiedRecords qualified() {
+    QualifiedRecords names = qualified;
+    if (names == null) {
+      names = new QualifiedRecords();
+      qualified = names;
+    }
+    return names;
+  }
+
+  /** Another page begins. */
+  void clearQualified() {
+    if (qualified != null) {
+      qualified.clear();
+    }
+  }
+
   /** Whether the page has records that are not read yet. */
   boolean hasMore() {
     long slots = slotsLeft;
@@ -197,6 +223,7 @@ final class RowRecords {
     texts = page;
     source = page;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
+    clearQualified();
     final long entry = PageLayout.getDirEntry(page, only);
     count = parse(0, only, PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry)),
         PageLayout.dirEntryDataLength(entry), firstKey + only)
@@ -223,6 +250,7 @@ final class RowRecords {
     source = images;
     firstKey = others.firstKey;
     count = others.count;
+    clearQualified();
     boolean all = true;
     for (int recordIndex = 0; recordIndex < count && all; recordIndex++) {
       all = parse(recordIndex, others.slot[recordIndex], starts[recordIndex],
@@ -256,6 +284,9 @@ final class RowRecords {
     final long table = image + 1;
     final long data = table + fieldCount;
     at = data;
+    if ((fields & QUALIFIED) != 0) {
+      return parseQualified(recordIndex, fields, table, data, key);
+    }
     int field = 0;
     if ((fields & SIBLINGS) != 0) {
       for (int which = PARENT; which <= LEFT; which++) {
@@ -268,16 +299,10 @@ final class RowRecords {
         requireField(table, data, field++);
         link[which][recordIndex] = readLink(key);
       }
-      if (recordKind == DOCUMENT_ROOT) {
+      if ((fields & SIBLINGS) == 0) {
         requireField(table, data, field++);
         children[recordIndex] = readCount();
-        requireField(table, data, field);
-        // The field is empty in a resource without descendant counts: the next one starts there too.
-        final int next = source.get(ValueLayout.JAVA_BYTE, table + field + 1);
-        descendants[recordIndex] = next == (byte) (at - data)
-            ? COUNT_ABSENT
-            : readUnsigned();
-        field++;
+        readDescendants(recordIndex, table, data, field++);
       }
     }
     if ((fields & NAME) != 0) {
@@ -297,7 +322,7 @@ final class RowRecords {
     if ((fields & CONTAINER) != 0) {
       requireField(table, data, field++);
       readHash();
-      if (recordKind != DOCUMENT_ROOT) {
+      if ((fields & SIBLINGS) != 0) {
         requireField(table, data, field++);
         children[recordIndex] = readCount();
         requireField(table, data, field);
@@ -312,6 +337,99 @@ final class RowRecords {
       readValue(recordIndex, fields);
     }
     return exact && at == end;
+  }
+
+  /** A descendant count that is not the last field. It is empty in a resource without them: the next field starts there too. */
+  private void readDescendants(final int recordIndex, final long table, final long data, final int field) {
+    requireField(table, data, field);
+    final int next = source.get(ValueLayout.JAVA_BYTE, table + field + 1);
+    descendants[recordIndex] = next == (byte) (at - data)
+        ? COUNT_ABSENT
+        : readUnsigned();
+    exact &= descendants[recordIndex] >= COUNT_ABSENT;
+  }
+
+  /** Read the fields of a record image of XML whose name has a prefix and a URI, after {@link #reset}. */
+  private boolean parseQualified(final int recordIndex, final int fields, final long table, final long data, final long key) {
+    int field = 0;
+    final int links = (fields & PARENT_ONLY) != 0
+        ? PARENT + 1
+        : LINKS;
+    for (int which = PARENT; which < links; which++) {
+      requireField(table, data, field++);
+      link[which][recordIndex] = readLink(key);
+    }
+    requireField(table, data, field++);
+    final long target = readLink(key);
+    exact &= target <= Integer.MAX_VALUE;
+    path[recordIndex] = (int) target;
+    requireField(table, data, field++);
+    final int prefix = readInteger();
+    requireField(table, data, field++);
+    name[recordIndex] = readInteger();
+    requireField(table, data, field++);
+    final QualifiedRecords names = qualified();
+    names.start(recordIndex, prefix, readInteger());
+    requireField(table, data, field++);
+    previousRevision[recordIndex] = readInteger();
+    requireField(table, data, field++);
+    lastRevision[recordIndex] = readInteger();
+    if ((fields & NO_CHILDREN) != 0) {
+      exact &= link[FIRST][recordIndex] == NO_LINK && link[LAST][recordIndex] == NO_LINK;
+      requireField(table, data, field++);
+      exact &= readCount() == 0;
+      // The descendant count of a leaf has no bytes: the value starts where it does.
+      requireField(table, data, field++);
+    }
+    if ((fields & VALUE) != 0) {
+      requireField(table, data, field);
+      readValue(recordIndex, fields);
+      return exact && at == end;
+    }
+    requireField(table, data, field++);
+    readHash();
+    if ((fields & KEYS) != 0) {
+      requireField(table, data, field++);
+      children[recordIndex] = readCount();
+      readDescendants(recordIndex, table, data, field++);
+      requireField(table, data, field);
+      readKeys(recordIndex, names, key);
+    }
+    return exact && at == end;
+  }
+
+  /** Read the keys of an element: in the slotted form the attributes come first. */
+  private void readKeys(final int recordIndex, final QualifiedRecords names, final long key) {
+    final long attributes = readCount();
+    final long keysAt = at;
+    if (attributes > end - at) {
+      exact = false;
+      return;
+    }
+    for (long i = 0; i < attributes; i++) {
+      readLink(key);
+    }
+    final long namespaces = readCount();
+    if (!exact || namespaces > end - at || names.keysOfAll() + attributes + namespaces > ShapeExtension.MAX_KEYS) {
+      exact = false;
+      return;
+    }
+    int place = names.add(recordIndex, (int) namespaces, (int) attributes);
+    place = readKeys(names, place, (int) namespaces, key);
+    final long behind = at;
+    at = keysAt;
+    readKeys(names, place, (int) attributes, key);
+    at = behind;
+  }
+
+  private int readKeys(final QualifiedRecords names, final int first, final int many, final long key) {
+    int place = first;
+    for (int i = 0; i < many; i++) {
+      final long target = readLink(key);
+      exact &= target != NO_LINK; // a shape has no entry without a key
+      names.keys[place++] = target;
+    }
+    return place;
   }
 
   private void reset(final int recordIndex, final int recordSlot, final int recordKind) {
@@ -555,7 +673,9 @@ final class RowRecords {
   int maxBytes(final int recordIndex) {
     return MAX_FIXED_BYTES + (ValueClass.isBytes(valueClass[recordIndex])
         ? textLength[recordIndex]
-        : 0);
+        : 0) + (RowRecordKinds.has(kind[recordIndex], KEYS)
+            ? MAX_KEY_BYTES * qualified().keysOf(recordIndex)
+            : 0);
   }
 
   /**
@@ -573,6 +693,9 @@ final class RowRecords {
     }
     final int fields = RowRecordKinds.fields(recordKind);
     final int data = 1 + RowRecordKinds.fieldCount(recordKind);
+    if ((fields & QUALIFIED) != 0) {
+      return writeQualified(recordIndex, fields, target, key, data);
+    }
     int field = 1;
     int to = data;
     if ((fields & SIBLINGS) != 0) {
@@ -586,7 +709,7 @@ final class RowRecords {
         target[field++] = (byte) (to - data);
         to = writeLink(target, to, link[which][recordIndex], key);
       }
-      if (recordKind == DOCUMENT_ROOT) {
+      if ((fields & SIBLINGS) == 0) {
         target[field++] = (byte) (to - data);
         to = VarInt.writeSigned(target, to, children[recordIndex]);
         target[field++] = (byte) (to - data);
@@ -609,7 +732,7 @@ final class RowRecords {
       target[field++] = (byte) (to - data);
       Arrays.fill(target, to, to + HASH_BYTES, (byte) 0);
       to += HASH_BYTES;
-      if (recordKind != DOCUMENT_ROOT) {
+      if ((fields & SIBLINGS) != 0) {
         target[field++] = (byte) (to - data);
         to = VarInt.writeSigned(target, to, children[recordIndex]);
         target[field] = (byte) (to - data);
@@ -619,6 +742,64 @@ final class RowRecords {
     if ((fields & VALUE) != 0) {
       target[field] = (byte) (to - data);
       to = writeValue(target, to, recordIndex);
+    }
+    return to;
+  }
+
+  /** Write the fields of a record image of XML whose name has a prefix and a URI: what {@link #parseQualified} reads. */
+  private int writeQualified(final int recordIndex, final int fields, final byte[] target, final long key, final int data) {
+    final QualifiedRecords names = qualified();
+    int field = 1;
+    int to = data;
+    final int links = (fields & PARENT_ONLY) != 0
+        ? PARENT + 1
+        : LINKS;
+    for (int which = PARENT; which < links; which++) {
+      target[field++] = (byte) (to - data);
+      to = writeLink(target, to, link[which][recordIndex], key);
+    }
+    target[field++] = (byte) (to - data);
+    to = writeLink(target, to, path[recordIndex], key);
+    target[field++] = (byte) (to - data);
+    to = VarInt.writeSigned(target, to, names.prefix[recordIndex]);
+    target[field++] = (byte) (to - data);
+    to = VarInt.writeSigned(target, to, name[recordIndex]);
+    target[field++] = (byte) (to - data);
+    to = VarInt.writeSigned(target, to, names.uri[recordIndex]);
+    target[field++] = (byte) (to - data);
+    to = VarInt.writeSigned(target, to, previousRevision[recordIndex]);
+    target[field++] = (byte) (to - data);
+    to = VarInt.writeSigned(target, to, lastRevision[recordIndex]);
+    if ((fields & NO_CHILDREN) != 0) {
+      target[field++] = (byte) (to - data);
+      to = VarInt.writeSigned(target, to, 0);
+      target[field++] = (byte) (to - data);
+    }
+    target[field++] = (byte) (to - data);
+    if ((fields & VALUE) != 0) {
+      return writeValue(target, to, recordIndex);
+    }
+    Arrays.fill(target, to, to + HASH_BYTES, (byte) 0);
+    to += HASH_BYTES;
+    if ((fields & KEYS) != 0) {
+      target[field++] = (byte) (to - data);
+      to = VarInt.writeSigned(target, to, children[recordIndex]);
+      target[field++] = (byte) (to - data);
+      to = writeDescendants(target, to, recordIndex);
+      target[field] = (byte) (to - data);
+      final int firstNamespace = names.firstKey[recordIndex];
+      final int namespaces = names.namespaces[recordIndex];
+      to = writeKeys(target, to, names.keys, firstNamespace + namespaces, names.attributes[recordIndex], key);
+      to = writeKeys(target, to, names.keys, firstNamespace, namespaces, key);
+    }
+    return to;
+  }
+
+  private static int writeKeys(final byte[] target, final int offset, final long[] keys, final int first, final int many,
+      final long key) {
+    int to = VarInt.writeSigned(target, offset, many);
+    for (int place = first; place < first + many; place++) {
+      to = writeLink(target, to, keys[place], key);
     }
     return to;
   }

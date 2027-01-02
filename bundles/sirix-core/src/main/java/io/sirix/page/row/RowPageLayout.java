@@ -11,7 +11,7 @@ final class RowPageLayout {
   static final int MAX_ROWS = RowRecords.SLOTS;
   /** Shapes on one page, and also values and columns: a page has no more records. */
   static final int MAX_SHAPES = RowRecords.SLOTS;
-  static final int MAX_LISTED = 7 * RowRecords.SLOTS;
+  static final int MAX_LISTED = 7 * RowRecords.SLOTS + ShapeExtension.MAX_KEYS;
 
   static final int HEADER_BYTES = Long.BYTES;
   static final int SHAPE_NUMBER_BYTES = 3;
@@ -59,6 +59,8 @@ final class RowPageLayout {
   /** What a listed value belongs to, behind the five links of {@link RowRecords}. */
   static final int LISTED_CHILDREN = 5;
   static final int LISTED_DESCENDANTS = 6;
+  /** The key of a namespace or an attribute; an element can have several. */
+  static final int LISTED_KEY = 7;
   static final int LISTED_SLOT_SHIFT = 3;
 
   // Descriptors of columns.

@@ -77,7 +77,7 @@ public final class ShapeAppender {
     final int known = visible;
     final ShapeStore theirs = other.store;
     final long found = theirs.directory[shape];
-    return store.find(theirs.entries, ShapeStore.firstLongOf(found), ShapeStore.recordsOf(found), theirs.hashes[shape],
+    return store.find(theirs.entries, ShapeStore.firstLongOf(found), ShapeStore.sizeOf(found), theirs.hashes[shape],
         known);
   }
 
@@ -91,7 +91,7 @@ public final class ShapeAppender {
   }
 
   private static int find(final ShapeStore current, final ShapeBatch batch, final int shape, final int known) {
-    return current.find(batch.entries, batch.firstRecord[shape] * ShapeEntry.LONGS, batch.records(shape),
+    return current.find(batch.entries, batch.firstRecord[shape] * ShapeEntry.LONGS, batch.sizes[shape],
         batch.hashes[shape], known);
   }
 
@@ -137,9 +137,9 @@ public final class ShapeAppender {
     for (int shape = 0; shape < batch.size; shape++) {
       if (batch.numbers[shape] == ShapeBatch.NEW) {
         scratch.size = 0;
-        scratch.reserve(ShapeCodec.maxBytes(batch.records(shape)));
+        scratch.reserve(ShapeCodec.maxBytes(batch.sizes[shape]));
         final int bytes = ShapeCodec.write(batch.entries, batch.firstRecord[shape] * ShapeEntry.LONGS,
-            batch.records(shape), scratch.bytes, 0);
+            batch.sizes[shape], scratch.bytes, 0);
         batch.missing[shape] = credits.missing(batch.hashes[shape], bytes);
         missing += batch.missing[shape];
       }
@@ -161,7 +161,7 @@ public final class ShapeAppender {
         batch.numbers[shape] = find(store, batch, shape, visible);
         if (batch.numbers[shape] == ShapeBatch.NEW) {
           newShapes++;
-          newRecords += batch.records(shape);
+          newRecords += ShapeExtension.units(batch.sizes[shape]);
         }
       }
     }
@@ -177,7 +177,7 @@ public final class ShapeAppender {
       for (int shape = 0; shape < batch.size; shape++) {
         if (batch.numbers[shape] == ShapeBatch.NEW) {
           batch.numbers[shape] = target.shapes;
-          target.append(batch.entries, batch.firstRecord[shape] * ShapeEntry.LONGS, batch.records(shape),
+          target.append(batch.entries, batch.firstRecord[shape] * ShapeEntry.LONGS, batch.sizes[shape],
               batch.hashes[shape]);
         }
       }
@@ -189,20 +189,22 @@ public final class ShapeAppender {
   /**
    * Add one shape.
    *
+   * @param size as {@link ShapeExtension#size} gives it
    * @return {@code false} if the table has an equal one, or no room for it; it is unchanged then
    */
-  synchronized boolean append(final long[] entries, final int records) {
-    final long hash = ShapeCodec.hash(entries, 0, records);
+  synchronized boolean append(final long[] entries, final int size) {
+    final int units = ShapeExtension.units(size);
+    final long hash = ShapeCodec.hash(entries, 0, units);
     final ShapeStore current = store;
-    if (current.find(entries, 0, records, hash, visible) >= 0) {
+    if (current.find(entries, 0, size, hash, visible) >= 0) {
       return false;
     }
     synchronized (current) {
-      final ShapeStore target = withRoom(current, 1, records);
+      final ShapeStore target = withRoom(current, 1, units);
       if (target == null) {
         return false;
       }
-      target.append(entries, 0, records, hash);
+      target.append(entries, 0, size, hash);
       publish(target);
     }
     return true;
@@ -277,7 +279,7 @@ public final class ShapeAppender {
   private int maxBytes(final int from, final int to) {
     long bytes = 0;
     for (int shape = from; shape < to; shape++) {
-      bytes += ShapeCodec.maxBytes(ShapeStore.recordsOf(store.directory[shape]));
+      bytes += ShapeCodec.maxBytes(ShapeStore.sizeOf(store.directory[shape]));
     }
     return Math.toIntExact(bytes);
   }
@@ -286,7 +288,7 @@ public final class ShapeAppender {
     int at = offset;
     for (int shape = from; shape < to; shape++) {
       final long found = store.directory[shape];
-      at = ShapeCodec.write(store.entries, ShapeStore.firstLongOf(found), ShapeStore.recordsOf(found), target, at);
+      at = ShapeCodec.write(store.entries, ShapeStore.firstLongOf(found), ShapeStore.sizeOf(found), target, at);
     }
     return at;
   }

@@ -440,8 +440,11 @@ final class RowPageDirectory {
         for (; missing != 0; missing &= missing - 1) {
           final int what = Integer.numberOfTrailingZeros(missing);
           final int key = slotOfRow[row] + recordIndex << RowPageLayout.LISTED_SLOT_SHIFT | what;
-          require(next < listed && unsigned(listedAt + next * Short.BYTES, Short.BYTES) == key,
-              "its list of values does not fit its shapes");
+          if (what == RowPageLayout.LISTED_KEY) {
+            next = readListedKeys(firstLongOfShape[shape] + recordIndex * ShapeEntry.LONGS, key, next);
+            continue;
+          }
+          requireListed(next, key);
           if (what < RowPageLayout.LISTED_CHILDREN) {
             requireKey(firstKey + slotOfRow[row] + recordIndex + listedValue(next));
           } else {
@@ -452,6 +455,25 @@ final class RowPageDirectory {
       }
     }
     require(next == listed, "its list of values does not fit its shapes");
+  }
+
+  private void requireListed(final int place, final int key) {
+    require(place < listed && unsigned(listedAt + place * Short.BYTES, Short.BYTES) == key,
+        "its list of values does not fit its shapes");
+  }
+
+  /** The entries for the namespaces and attributes of an element that its shape does not have; they all have one key. */
+  private int readListedKeys(final int entry, final int key, final int first) {
+    int next = first;
+    final int keys = ShapeExtension.namespaces(entries, entry) + ShapeExtension.attributes(entries, entry);
+    for (int index = 0; index < keys; index++) {
+      if (ShapeExtension.key(entries, entry, index) == ShapeEntry.LISTED) {
+        requireListed(next, key);
+        requireKey(firstKey + (key >>> RowPageLayout.LISTED_SLOT_SHIFT) + listedValue(next));
+        next++;
+      }
+    }
+    return next;
   }
 
   /** A value of the list, by its place. */
@@ -796,11 +818,14 @@ final class RowPageDirectory {
   private void checkLinks() {
     for (int lane = 0; lane < LINK_LANES; lane++) {
       final boolean leadsToKeys = leadsToKeys(lane);
+      final int withLink = lane == RowRecords.PARENT
+          ? RowRecordKinds.SIBLINGS | RowRecordKinds.PARENT_ONLY
+          : RowRecordKinds.SIBLINGS;
       int next = 0;
       for (int row = 0; row < rows; row++) {
         final long code = laneCode(lane, row);
         final int kind = ShapeEntry.kind(entries[firstLongOfShape[shapeOfRow[row]]]);
-        require(code == nullCode[lane] || RowRecordKinds.has(kind, RowRecordKinds.SIBLINGS),
+        require(code == nullCode[lane] || RowRecordKinds.has(kind, withLink),
             "a row has a link that its root cannot have");
         if (code == outlierCode[lane]) {
           require(next < outliers[lane] && outlierRow(lane, next) == row, "its list of outliers does not fit its rows");
@@ -856,6 +881,10 @@ final class RowPageDirectory {
         requireKeyInFront(slot, ShapeEntry.leftSibling(links));
         requireKeyInFront(slot, ShapeEntry.firstChild(links));
         requireKeyInFront(slot, ShapeEntry.lastChild(links));
+        final int keys = ShapeExtension.namespaces(entries, entry) + ShapeExtension.attributes(entries, entry);
+        for (int index = 0; index < keys; index++) {
+          requireKeyInFront(slot, ShapeExtension.key(entries, entry, index));
+        }
       }
     }
   }

@@ -7,6 +7,7 @@ import io.sirix.page.pax.VarInt;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.Arrays;
 
 /**
  * Reads the shapes of a segment of the shape table one after the other and refuses what no writer
@@ -21,9 +22,10 @@ public final class ShapeReader {
   private static final long MAX_INT_CODE = 0xFFFF_FFFFL;
   private static final int MAX_REMOVED = 64;
 
-  /** Parent, right and left sibling, which the first record of a shape does not have in it. */
-  private static final int SIBLING_LINKS = 3;
-  /** A record has less: its kind, its class and nine numbers of five bytes. */
+  private static final String NAMESPACES = "number of namespaces";
+  private static final String ATTRIBUTES = "number of attributes";
+
+  /** A record has less: its kind, its class and at most eleven numbers of five bytes. The keys of an element are not counted. */
   private static final int RECORD_BYTES = 64;
 
   /** Five groups of seven bits hold every number of a shape. */
@@ -41,6 +43,9 @@ public final class ShapeReader {
   private int pieces;
 
   private long[] entries = {};
+  /** The next free long behind the records, and how many namespaces and attributes the shape has. */
+  private int endOfLongs;
+  private int keys;
 
   ShapeReader(final MemorySegment bytes) {
     this.bytes = bytes;
@@ -75,7 +80,7 @@ public final class ShapeReader {
   /**
    * Read the next shape.
    *
-   * @return its records
+   * @return its records and what stands behind them, as {@link ShapeExtension#size} gives it
    * @throws IllegalStateException if the bytes are no shape
    */
   int next() {
@@ -87,6 +92,8 @@ public final class ShapeReader {
           : 2 * records;
       entries = new long[Math.min(ShapeEntry.MAX_COUNT, room) * ShapeEntry.LONGS];
     }
+    endOfLongs = records * ShapeEntry.LONGS;
+    keys = 0;
     int values = 0;
     for (int recordIndex = 0; recordIndex < records; recordIndex++) {
       final int kind = octet();
@@ -104,7 +111,7 @@ public final class ShapeReader {
           ? ShapeEntry.NO_VALUE
           : values++);
     }
-    return records;
+    return ShapeExtension.size(records, endOfLongs - records * ShapeEntry.LONGS);
   }
 
   private int records() {
@@ -136,8 +143,8 @@ public final class ShapeReader {
       if (varints < 0) {
         throw damage(RECORD_OF_KIND + kind);
       }
-      if (recordIndex == 0 && RowRecordKinds.has(kind, RowRecordKinds.SIBLINGS)) {
-        varints -= SIBLING_LINKS;
+      if (recordIndex == 0) {
+        varints -= RowRecordKinds.linksOfRoot(kind);
       }
       while (varints > 0) {
         if (at == end) {
@@ -147,6 +154,18 @@ public final class ShapeReader {
         varints -= ~window[at++] >>> Integer.SIZE - 1;
       }
       position = windowAt + at;
+      if (kind == RowRecordKinds.ELEMENT) {
+        readOverKeys();
+      }
+    }
+  }
+
+  private void readOverKeys() {
+    int left = (int) (unsigned(NAMESPACES, ShapeExtension.MAX_KEYS) + unsigned(ATTRIBUTES, ShapeExtension.MAX_KEYS));
+    while (left > 0) {
+      left -= octet() < 0x80
+          ? 1
+          : 0;
     }
   }
 
@@ -154,7 +173,7 @@ public final class ShapeReader {
     if (fields == 0) {
       throw damage(RECORD_OF_KIND + kind);
     }
-    if (recordIndex > 0 && (kind == RowRecordKinds.OBJECT || kind == RowRecordKinds.DOCUMENT_ROOT)) {
+    if (recordIndex > 0 && (fields & RowRecordKinds.STARTS_ROW) != 0) {
       throw damage(RECORD_OF_KIND + kind + " that does not start its row");
     }
     final boolean removed = kind == RowRecordKinds.REMOVED;
@@ -189,6 +208,10 @@ public final class ShapeReader {
         right = link(recordIndex, records, false);
         left = link(recordIndex, records, false);
       }
+    } else if ((fields & RowRecordKinds.PARENT_ONLY) != 0) {
+      parent = recordIndex == 0
+          ? ShapeEntry.IN_LANE
+          : link(recordIndex, records, true);
     }
     int first = ShapeEntry.NONE;
     int last = ShapeEntry.NONE;
@@ -202,7 +225,9 @@ public final class ShapeReader {
         : 0;
     final int path = (fields & RowRecordKinds.PATH) != 0
         ? integer("path node key")
-        : 0;
+        : (fields & RowRecordKinds.PATH_OF_PARENT) != 0
+            ? pathInFront(recordIndex, parent)
+            : 0;
     int children = 0;
     int descendants = 0;
     if (container) {
@@ -221,6 +246,47 @@ public final class ShapeReader {
     entries[at + ShapeEntry.NAME] = ShapeEntry.name(name, parent, right);
     entries[at + ShapeEntry.LINKS] = ShapeEntry.links(left, first, last);
     entries[at + ShapeEntry.COUNTS] = ShapeEntry.counts(children, descendants);
+    if ((fields & RowRecordKinds.QUALIFIED) != 0) {
+      readExtension(recordIndex, records, fields);
+    }
+  }
+
+  /** The path of the parent if it is a record of the shape in front, or 0. The marks of a link lead in front of the first record. */
+  private int pathInFront(final int recordIndex, final int parent) {
+    final int front = recordIndex + parent;
+    return front < 0 || parent > 0
+        ? 0
+        : ShapeEntry.pathNodeKey(entries[front * ShapeEntry.LONGS + ShapeEntry.HEAD]);
+  }
+
+  private void readExtension(final int recordIndex, final int records, final int fields) {
+    final int prefixKey = integer("prefix key");
+    final int uriKey = integer("URI key");
+    int namespaces = 0;
+    int attributes = 0;
+    if ((fields & RowRecordKinds.KEYS) != 0) {
+      namespaces = (int) unsigned(NAMESPACES, ShapeExtension.MAX_KEYS - keys);
+      keys += namespaces;
+      attributes = (int) unsigned(ATTRIBUTES, ShapeExtension.MAX_KEYS - keys);
+      keys += attributes;
+    }
+    final int end = endOfLongs + ShapeExtension.longs(prefixKey, uriKey, namespaces + attributes);
+    // The longs up to the end of the last unit are part of the shape, and 0.
+    final int room = end + ShapeEntry.LONGS;
+    if (room > entries.length) {
+      entries = Arrays.copyOf(entries, Math.max(room, 2 * entries.length));
+    }
+    Arrays.fill(entries, end, room, 0);
+    final int entry = recordIndex * ShapeEntry.LONGS;
+    ShapeExtension.write(entries, entry, endOfLongs, prefixKey, uriKey, namespaces, attributes);
+    endOfLongs = end;
+    for (int index = 0; index < namespaces + attributes; index++) {
+      final int key = link(recordIndex, records, false);
+      if (key == ShapeEntry.NONE) {
+        throw damage("a namespace or an attribute without a key");
+      }
+      ShapeExtension.writeKey(entries, entry, index, key);
+    }
   }
 
   private int descendants(final int most) {

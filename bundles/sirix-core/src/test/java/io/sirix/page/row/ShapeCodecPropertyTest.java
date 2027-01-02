@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,9 +32,13 @@ final class ShapeCodecPropertyTest {
   }
 
   static List<Shape> different(final Random random, final int count, final int maxRecords) {
+    return different(count, () -> ShapeFixture.random(random, maxRecords));
+  }
+
+  private static List<Shape> different(final int count, final Supplier<Shape> any) {
     final List<Shape> shapes = new ArrayList<>();
     while (shapes.size() < count) {
-      final Shape shape = ShapeFixture.random(random, maxRecords);
+      final Shape shape = any.get();
       if (!shapes.contains(shape)) {
         shapes.add(shape);
       }
@@ -44,9 +49,25 @@ final class ShapeCodecPropertyTest {
   @Property(tries = 300)
   void shapesHaveTheBytesOfTheSpecificationAndComeBack(@ForAll final long seed) {
     final Random random = new Random(seed);
-    final List<Shape> shapes = different(random, 1 + random.nextInt(12), random.nextInt(20) == 0
+    final int records = records(random);
+    requireBytesAndBack(different(random, 1 + random.nextInt(12), records));
+  }
+
+  /** The same for the kinds of XML, with names, namespaces and attributes. */
+  @Property(tries = 300)
+  void shapesOfXmlHaveTheBytesOfTheSpecificationAndComeBack(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final int records = records(random);
+    requireBytesAndBack(different(1 + random.nextInt(12), () -> ShapeFixture.randomXml(random, records)));
+  }
+
+  private static int records(final Random random) {
+    return random.nextInt(20) == 0
         ? 1_024
-        : 30);
+        : 30;
+  }
+
+  private static void requireBytesAndBack(final List<Shape> shapes) {
     final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
     for (int number = 0; number < shapes.size(); number++) {
       assertEquals(number, ShapeFixture.add(appender, shapes.get(number)));
@@ -68,7 +89,16 @@ final class ShapeCodecPropertyTest {
   @Property(tries = 60)
   void aChangedOrCutShapeIsRefusedOrIsAnotherShape(@ForAll final long seed) {
     final Random random = new Random(seed);
-    final List<Shape> shapes = different(random, 1 + random.nextInt(4), 12);
+    requireRefusedOrAnother(random, different(random, 1 + random.nextInt(4), 12));
+  }
+
+  @Property(tries = 60)
+  void aChangedOrCutShapeOfXmlIsRefusedOrIsAnotherShape(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    requireRefusedOrAnother(random, different(1 + random.nextInt(4), () -> ShapeFixture.randomXml(random, 6)));
+  }
+
+  private static void requireRefusedOrAnother(final Random random, final List<Shape> shapes) {
     final byte[] bytes = ShapeFixture.concat(shapes);
     for (int at = 0; at < bytes.length; at++) {
       for (final int change : new int[] {1, 2, 0x80, 0xFF, 1 + random.nextInt(255)}) {
