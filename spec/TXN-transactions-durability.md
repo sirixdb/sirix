@@ -2036,6 +2036,66 @@ the transaction's lock, and returns before the lock is released. The kind is kep
 mutation sequence is the same before and after it was read, so that a timed commit on another thread
 neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
 
+### TXN-916 — Rows and cells of an XML projection
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java)
+- **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The open cases are listed in `OPEN_AFTER_LOAD` and `OPEN_BEFORE_LOAD` of the test and in [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
+
+An XML projection is declared by a record path, and by field paths that each begin with the record
+path and end at an element or an attribute. Two names are equal when their namespace URI and their
+local name are equal; the prefix does not count, and a name without a prefix in the declaration has
+no namespace unless the declaration was made where a default element namespace is in scope.
+
+1. **Rows.** In every revision the projection MUST hold precisely one row for each element that the
+   record path selects, in document order. A record inside another record has its own row, after
+   the row of the outer one. No record gives an empty projection, not an error.
+2. **Fields.** The field of a record is what the rest of the field path, after the record path,
+   selects when it starts at that record. With the record path `//r`, the field `//r/n` is the child
+   `n` of that record and not one of a record inside it, and the field `//r//n` is every `n` below it.
+3. **Cells.** A cell is in one of three states.
+
+   | The field selects | Cell |
+   |---|---|
+   | nothing | absent |
+   | one attribute, or one element without element children | present, with its text; the text of an element is all its text nodes put together, and comments and processing instructions do not count |
+   | one empty attribute or element | present, with the empty text |
+   | one element with element children, also in mixed content | present, without a value |
+   | more than one node | present, without a value |
+
+4. **Values.** The declared type decides which texts a present cell can hold. Any other text MUST give
+   a cell that is present without a value. It MUST NOT give a wrong value, and MUST NOT fail the
+   edit, the build or the commit.
+
+   | Declared type | Texts with a value | Value |
+   |---|---|---|
+   | string | every text | the text, unchanged |
+   | long, integer, int | a number as below, integral, at most 2^53 in magnitude, and not negative zero | the integer |
+   | double, decimal, float | a number as below whose value is finite | the `xs:double` that the text casts to |
+   | boolean | `true`, `false` | the boolean |
+   | date, dateTime | the canonical text of FMT for the column kind | the instant |
+
+   A number is, after white space (space, tab, line feed, carriage return) is removed at both ends, an
+   optional sign, ASCII digits with at most one decimal point and at least one digit, and an optional
+   exponent. `INF`, `NaN`, hexadecimal forms, type suffixes and other digits are not numbers here.
+5. **The text of a number.** A numeric column MUST record whether the text of each of its cells is the
+   plain form of the number ([FMT-312](FMT-disk-format.md#fmt-312--column-flags-of-an-xml-projection)).
+   Where it is not, as in ` 3 `, `007`, `1e2` or `1.50`, the value answers numeric
+   questions only, and everything that depends on the text MUST read the document.
+6. **Maintenance.** Items 1 to 5 MUST hold in every committed revision, whatever edits led to it: new
+   and removed nodes, changed text and attribute values, moves and renames of records, fields and the
+   elements above or below them, replaced subtrees, and texts that merge. This is independent of the
+   versioning type, of whether the index was created before or after the load, and of other indexes.
+   An index MUST NOT make an edit or a commit fail. If correct maintenance cannot be
+   established, the projection becomes unavailable from that revision onward, as in TXN-914.
+7. **Queries.** A query answered from the projection MUST give the result, or the error, of the
+   document. A cell present without a value, a cell whose type does not fit the question, and
+   anything else the rows do not decide MUST be read from the document.
+
 ## Conditional write preconditions (TXN-311)
 
 `R` is the token revision, `head` the head revision the writer is based on, and
@@ -2231,3 +2291,4 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
 | TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
 | TXN-914 | See [TXN-914 verification](#txn-914--json-array-projection-membership-and-maintenance). | partial |
+| TXN-916 | See [TXN-916](#txn-916--rows-and-cells-of-an-xml-projection) for tests and open cases. | partial |
