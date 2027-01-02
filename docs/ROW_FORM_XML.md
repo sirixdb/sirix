@@ -338,7 +338,9 @@ and not the same ones in each run. Its stored bytes are the same.
 ## 7. What can be chosen differently
 
 - **In 1.0 or not:** decided on 2 January 2027. The ten values are reserved, the function comes later. Without this branch labels and hashes also keep JSON resources slotted.
-- **Labels on by default in queries.** They cost 3.7 to 7.1 bytes a node in slotted pages. Rows take that down to a few tenths; switching them off where no query needs them would do it at once.
-- **Coded texts.** For documents of text they are worth more than the rest of this design without labels. They would serve JSON as well, and no byte has to be decided for them now.
+- **Labels on by default in queries:** decided on 2 January 2027, they stay on. They cost 3.7 to 7.1 bytes a node in slotted pages, and rows take that down to a few tenths.
+- **Coded texts:** decided on 2 January 2027, not now. For documents of text they are worth more than the rest of this design without labels, and they would serve JSON as well. Bit 0 of the text descriptor stays reserved, a reader of 1.0
+  refuses it (FMT-269), and the question comes up again after the week of searching.
+- **The sibling distance of a resource** is stored and no insert uses it: every label is given with the distance 16. Decided on 2 January 2027: the field stays and no stored byte changes. To use it is a repair of its own, later.
 - **The label of a record that is in an overflow page as a whole** is stored as it is. It could name a prefix as the labels of rows do and save some 10 bytes of it, beside an overflow page of more than 1,000.
 - **The limit 4** of elements with one path: 2 gives fewer shapes, 8 longer rows; between them lie 3 % of the bytes.
