@@ -14,6 +14,7 @@ import io.sirix.page.DocumentPageForms.Guess;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.RowRecordFixture.Xml;
 import io.sirix.page.row.RowSizeBound;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
@@ -21,6 +22,7 @@ import io.sirix.page.row.ShapeTable;
 import io.sirix.settings.Constants;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.FSSTCompressor;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -332,7 +334,12 @@ final class RowFormChoiceConformanceTest {
         new RowRecordFixture(5, 31, new long[] {-1, -1, -1, 6, 8}, 2, 3, 0, 0, -1, 1, null),
         new RowRecordFixture(5, 24, new long[] {Long.MAX_VALUE, Long.MAX_VALUE - 9, -1, 6, 8}, Long.MAX_VALUE, 1L << 62, 0,
             0, Integer.MIN_VALUE, Integer.MAX_VALUE, null),
-        field(5, 4, 49, RowRecordFixture.number(3, Long.MIN_VALUE)), RowRecordFixture.removed(5))) {
+        field(5, 4, 49, RowRecordFixture.number(3, Long.MIN_VALUE)), RowRecordFixture.removed(5),
+        element(new Xml(3, 4, new long[] {6, 7}, new long[] {8, 300})), element(new Xml(-1, -1, new long[0], new long[0])),
+        ofXml(2, -1, -1, RowRecordFixture.text("value")), ofXml(13, -1, -1, null), ofXml(7, 9, -1, RowRecordFixture.text("data")),
+        new RowRecordFixture(5, 3, new long[] {4, 9, -1, -1, -1}, 0, 0, 0, 0, -1, 1, RowRecordFixture.text("text")),
+        new RowRecordFixture(5, 8, new long[] {4, 9, -1, -1, -1}, 0, 0, 0, 0, -1, 1, RowRecordFixture.text("comment")),
+        new RowRecordFixture(5, 9, new long[] {-1, -1, -1, 6, 8}, 2, 3, 0, 0, -1, 1, null))) {
       final byte[] image = fixture.image(0);
       int exact = 0;
       for (int at = 1; at < image.length; at++) {
@@ -373,6 +380,15 @@ final class RowFormChoiceConformanceTest {
           ? 0
           : fixture.kind())), fixture + " with a byte more");
     }
+  }
+
+  private static RowRecordFixture element(final Xml xml) {
+    return new RowRecordFixture(5, 1, new long[] {4, 9, -1, 6, 8}, 2, 3, 7, 1, -1, 1, null, xml, 0x0102_0304_0506_0708L, null);
+  }
+
+  private static RowRecordFixture ofXml(final int kind, final long right, final long left, final byte @Nullable [] value) {
+    return new RowRecordFixture(5, kind, new long[] {4, right, left, -1, -1}, 0, 0, 7, 1, -1, 1, value,
+        new Xml(3, 4, new long[0], new long[0]), 0, null);
   }
 
   /** The length of the digits of a large number is a varint of up to five bytes, which ends in the record. */

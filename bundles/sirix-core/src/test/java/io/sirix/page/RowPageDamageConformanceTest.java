@@ -17,6 +17,7 @@ import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.function.Executable;
@@ -291,9 +292,24 @@ final class RowPageDamageConformanceTest {
       }
       case "float" -> records.add(new RowRecordFixture(0, 49, ALONE, 0, 0, 1, 1, -1, 1, new byte[] {1, 0, 0, -128, 63}));
       case "labels" -> records.addAll(labelled());
+      case "3 prefixes" -> {
+        final int[] prefixes = {17, 49, 81, 17};
+        for (int row = 0; row < prefixes.length; row++) {
+          records.add(object(2 * row, prefixes[row], 33));
+        }
+      }
+      case "divided" -> {
+        for (int row = 0; row < 16; row++) {
+          records.add(object(2 * row, 17, 17 + 1_600 * row));
+        }
+      }
       default -> throw new IllegalArgumentException(page);
     }
     return records;
+  }
+
+  private static RowRecordFixture object(final int slot, final int... label) {
+    return new RowRecordFixture(slot, 24, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1, null).withLabel(label);
   }
 
   private static String refusal(final byte[] body, final ShapeTable shapes) {
@@ -339,6 +355,8 @@ final class RowPageDamageConformanceTest {
       labels       | 0200030008210000>0200030021210000 | its labels have an impossible width
       labels       | 08011293097f>09011293097f        | the prefixes of its labels do not fit their offsets
       labels       | 08011293097f>28011293097f        | the prefixes of its labels do not fit their offsets
+      labels       | 08011293097f>30011293097f        | the prefixes of its labels do not fit their offsets
+      labels       | 10000000020003>10000000020004,08011293097f>10041293097f | the prefixes of its labels do not fit their offsets
       labels       | 08011293097f>10011293097f        | a label has a division that no row page has
       labels       | 08011293097f>08010093097f        | a label has a division that no row page has
       labels       | 08011293097f>0801f093097f        | a label has a division that no row page has
@@ -353,6 +371,7 @@ final class RowPageDamageConformanceTest {
       labels       | 0008210000>0208d83f20100000      | no label follows for a record of a row
       labels       | 7f02000300>7f00040300            | it has more labels beside its rows than slots
       labels       | 7f02000300>7fff030300            | it ends in the labels beside its rows
+      labels       | 7f02000300>7f1e000300            | it ends in the labels beside its rows
       labels       | 030002001232>0c0002001232        | the slots of the labels beside its rows do not ascend
       labels       | 030002001232>0e0002001232        | the slots of the labels beside its rows do not ascend
       labels       | 0c0002009309>000402009309        | the slots of the labels beside its rows do not ascend
@@ -360,6 +379,9 @@ final class RowPageDamageConformanceTest {
       labels       | 030002001232>0300020012f0        | a label has a division that no row page has
       labels       | 0c0002009309>0c0001009309        | a label has a division that no row page has
       labels       | 0c0002009309>0c00ffff9309        | its labels
+      3 prefixes   | 24e412325200>e4e412325200        | the prefixes of its labels are not in the order of their first use
+      3 prefixes   | 24e412325200>24e412323200        | two prefixes of its labels are equal
+      divided      | 1140060000>11ffffff07            | no label follows for a record of a row
       """)
   void openingAPageFindsWhatNoReaderMayFollow(final String page, final String changes, final String reason) {
     final List<RowRecordFixture> records = records(page);
@@ -488,6 +510,72 @@ final class RowPageDamageConformanceTest {
     } else {
       assertEquals("Damaged row page 0: no label follows for a record of a row", assertThrows(SirixIOException.class,
           () -> RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, changed, shapes.table())).getMessage());
+    }
+  }
+
+  /**
+   * FMT-262: the step counts for a record behind the root of its row alone. Behind the root 17, 17 of a row stands nothing, a sibling or a
+   * child. The one has the step added to the last division of the root, and the other the step and 1 behind the label of the root.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "nothing, 2147483646, ", "sibling, 200000000, 200000017", "sibling, 270549100, 270549117", "sibling, 270549102, ",
+      "child, 270549116, 270549117", "child, 270549118, ", "child, 2147483646, "})
+  void aStepIsAsLargeAsTheLabelsThatFollowAllow(final String behind, final int step, final @Nullable Integer last) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    if (!"child".equals(behind)) {
+      for (int slot = 5; slot <= ("sibling".equals(behind)
+          ? 6
+          : 5); slot++) {
+        records.add(new RowRecordFixture(slot, 51, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null).withLabel(17,
+            17 + 16 * (slot - 5)));
+      }
+    } else {
+      records.add(new RowRecordFixture(5, 24, new long[] {9_000, -1, -1, 6, 6}, 1, 1, 0, 0, -1, 1, null).withLabel(17, 17));
+      records.add(new RowRecordFixture(6, 51, new long[] {5, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null).withLabel(17, 17, 17));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final String whole = HexFormat.of().formatHex(image(0, records, shapes));
+    final String labels = "100000000100010000"; // the step, a prefix, offsets of 1 bit
+    assertEquals(whole.indexOf(labels), whole.lastIndexOf(labels));
+    final String changed = HexFormat.of().formatHex(ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(step).array());
+    final byte[] image = HexFormat.of().parseHex(whole.replace(labels, changed + labels.substring(8)));
+    if (last == null && records.size() > 1) {
+      assertEquals("Damaged row page 0: no label follows for a record of a row", assertThrows(SirixIOException.class,
+          () -> RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, shapes.table())).getMessage());
+      return;
+    }
+    try (KeyValueLeafPage page = RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, shapes.table())) {
+      assertArrayEquals(records.get(0).labelBytes(), page.getDeweyIdAsByteArray(5));
+      if (last != null) {
+        final RowRecordFixture second = "child".equals(behind)
+            ? records.get(1).withLabel(17, 17, last)
+            : records.get(1).withLabel(17, last);
+        assertArrayEquals(second.labelBytes(), page.getDeweyIdAsByteArray(6));
+      }
+    }
+  }
+
+  /** FMT-262: the labels beside the rows can be the last bytes of a body, and the shortest label has one byte. */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3, 200})
+  void theShortestLabelsBesideTheRowsAreRead(final int labels) {
+    final KeyValueLeafPage written = RowPageFixture.page(0, 9, List.of(object(0, 17, 33)));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image;
+    try {
+      for (int index = 0; index < labels; index++) {
+        RowPageFixture.addRecordInOverflowPage(written, 20 + index, 520 + 8L * index, new int[] {index % 126});
+      }
+      image = RowPageRoundTrip.encode(written, shapes);
+    } finally {
+      written.close();
+    }
+    assertEquals((labels - 1) % 126 + 1, image[image.length - 1], "the page ends in a label");
+    try (KeyValueLeafPage page = RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, shapes.table())) {
+      for (int index = 0; index < labels; index++) {
+        assertArrayEquals(new byte[] {(byte) (index % 126 + 1)}, page.getDeweyIdAsByteArray(20 + index));
+      }
     }
   }
 

@@ -342,8 +342,8 @@ and not the same ones in each run. Its stored bytes are the same.
 | Run | What is random | What is compared | Seeds | Histories | Row pages |
 |---|---|---|---:|---:|---:|
 | `XmlRowPowerLossTest` | the changes of three commits; a power loss at each write and each force of the last commit, with none, all or some of the writes in flight applied, some of these in part | each node of each revision with the state that was recorded, then one more commit, and all once more | 320 | 1,280 | 81,390 |
-| `XmlRowHistoryPropertyTest` | nine commits with inserts, removals, moves, changed names and values, a return to an older revision, large values, flushes within a transaction | each node of each revision with the same store in slotted pages, over each way to get to it | 690 | 2,760 | 78,535 |
-| `HistoryMain` with `-Dxml=true -Drows=true` | 150 steps with commits, rollbacks, older revisions and new sessions | the store with a model in memory that shares no code with it | 22,000 | 22,000 | 160,387 |
+| `XmlRowHistoryPropertyTest` | nine commits with inserts, removals, moves, changed names and values, a return to an older revision, large values, flushes within a transaction | each node of each revision with the same store in slotted pages, over each way to get to it | 900 | 3,600 | 102,413 |
+| `HistoryMain` with `-Dxml=true -Drows=true` | 150 steps with commits, rollbacks, older revisions and new sessions | the store with a model in memory that shares no code with it | 36,000 | 36,000 | 261,436 |
 
 The first two run each seed with all four versioning types and count that as four histories; the third takes one of them by its seed. In all three the seeds run through the forms of the pages (all rows, by turns, rows
 on slotted fragments, slotted fragments on rows, each page at random), labels and hashes on and off, and 1 to 4 revisions to restore (up to 5 in the third).
