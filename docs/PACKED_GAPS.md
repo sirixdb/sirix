@@ -173,10 +173,10 @@ It is packed again when its least gap is gone or its width is more than one bit 
 |---|---:|---:|---:|
 | add to 1,000, gaps 1 to 15 | 12,227 → 11,282 | 1,397 → 489 | 79.9 → 22.0 |
 | add to 1,000, gaps to 1,000 | 32,647 → 27,912 | 2,462 → 781 | 118 → 83.8 |
-| add to 100,000, gaps 1 to 15 | 34,809 → 30,417 | 5,203 → 834 | 383 → 246 |
+| add to 100,000, gaps 1 to 15 | 34,809 → 30,343 | 5,203 → 812 | 383 → 246 |
 | remove from 1,000, gaps 1 to 15 | 11,577 → 10,992 | 1,048 → 488 | 72.1 → 21.7 |
 | remove from 1,000, gaps to 1,000 | 33,542 → 28,866 | 2,435 → 768 | 131 → 102 |
-| remove from 100,000, gaps 1 to 15 | 40,707 → 36,092 | 5,524 → 903 | 446 → 300 |
+| remove from 100,000, gaps 1 to 15 | 40,707 → 35,999 | 5,524 → 881 | 446 → 303 |
 
 What is allocated belongs to the pages that the writer changes; the change of the list itself allocates nothing. The rows for 100,000 are counted after 430,000 changes.
 
@@ -262,7 +262,7 @@ The cases of the [harness](#the-measurement-that-decides) on a store of 200,000 
 | valid at an instant | 16.35 M → 12.93 M | −20.9 % | 16,343 → 5,549 | 695,355 → 146,562 | 274.09 → 274.09 | 0 |
 | open, then a list of 1,000 | 7.74 M → 7.58 M | −2.2 % | 55,200 → 56,618 | 429,969 → 407,592 | 22.75 → 22.75 | 0 |
 | open, then a range | 79.98 M → 72.89 M | −8.9 % | 245,595 → 228,672 | 8.28 M → 6.94 M | 339 → 339 | 0 |
-| commit that changes one key | 14.72 M → 12.82 M | −12.9 % | 101,915 → 77,630 | 945,075 → 849,004 | 31.55 → 29.55 | 76,122 → 61,199 |
+| commit that changes one key | 12.60 M → 12.56 M | −0.4 % | 87,174 → 78,383 | 944,245 → 848,433 | 31.44 → 29.44 | 75,871 → 60,875 |
 | commit that changes 100 keys | 640.56 M → 635.00 M | −0.9 % | 2.50 M → 2.10 M | 16.84 M → 8.19 M | 458.85 → 442.67 | 625,928 → 419,637 |
 | load with four indexes | 5,016 M → 4,045 M | −19.4 % | 99.12 M → 38.99 M | 2,094 M → 203.06 M | 31 → 31 | 582,400 → 484,240 |
 | indexes built afterwards | 2,873 M → 2,610 M | −9.2 % | 19.14 M → 15.42 M | 202.61 M → 103.17 M | 107 → 107 | 254,117 → 152,149 |
