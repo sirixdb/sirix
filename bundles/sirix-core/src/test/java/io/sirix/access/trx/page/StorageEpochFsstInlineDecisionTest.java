@@ -240,6 +240,9 @@ final class StorageEpochFsstInlineDecisionTest {
   void anAsyncFlushEncodesPendingStringsBeforeJudgingTheirSize(final HashType hash) throws IOException {
     final long encodedBefore = BulkAdoptionDiagnostics.pendingStringsEncodedBeforeMaterialization();
     final Path path = directory.resolve("async");
+    // Records 600 to 635 are on the second document page. An epoch leaves the two newest document pages open
+    // (TXN-701): the last two edits open the first and the third page, so that it writes the second.
+    final int[] edited = {600, 607, 614, 621, 628, 635, 10, 1_050};
     createResource(path, hash, StorageType.FILE_CHANNEL);
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path, USER);
         final JsonResourceSession session = database.beginResourceSession("resource")) {
@@ -249,7 +252,7 @@ final class StorageEpochFsstInlineDecisionTest {
         writer.commit(null, Instant.parse("2019-01-01T00:00:00Z"));
       }
       try (final JsonNodeTrx writer = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
-        for (int i = 600; i < 640; i += 7) {
+        for (final int i : edited) {
           assertTrue(writer.moveTo(keys.get(i)) && writer.moveToFirstChild());
           writer.setStringValue(oversizedCompressible(i, 1));
         }
@@ -260,7 +263,7 @@ final class StorageEpochFsstInlineDecisionTest {
     }
     final Decisions decisions = decisions(path);
     assertEquals(new TreeSet<Long>(), decisions.carriers(), "values that fit once encoded stay inline");
-    for (int i = 600; i < 640; i += 7) {
+    for (final int i : edited) {
       assertEquals(oversizedCompressible(i, 1), decisions.values().get(i));
     }
     // Asserted last so that, against an engine without the fix, the failure names the decision.
