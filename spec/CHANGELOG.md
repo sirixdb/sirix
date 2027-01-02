@@ -6,7 +6,11 @@
   Clause 1.4 says in words what it required already: the first key of the first child of a node and the last key
   of the last one are judged like every other key of a child that is read. The writer read the edges between
   children only, so a last child whose last key the node led elsewhere was taken. Clause 4 now says what the
-  refusal of such a child names.
+  refusal of such a child names. Six more sentences say what the writer did already and no test asked: a child
+  without a key says nothing and an edge is judged once (clause 1.2), the published reference is one of the route
+  and holds a page (clause 1.3), the part is judged by the rules of a stored trie after the log (clause 2), no
+  check follows a part deeper than a route goes (clause 4), and the scratch space holds no page after the put
+  (clause 6).
 - Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
   the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
   writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact
