@@ -3,6 +3,7 @@ package io.sirix.query;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.node.parser.DocumentParser;
+import io.sirix.index.projection.ProjectionIndexBuilder;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.scan.XmlProjectionReader;
@@ -400,6 +401,8 @@ final class XmlProjectionQueryTest {
 
   private final long failed = XmlProjectionReader.failedCount();
 
+  private static final String SHARED_DICTIONARIES = "sirix.projection.globalDict";
+
   private record Resource(String name, String xml, List<String> indexes) {
   }
 
@@ -409,7 +412,8 @@ final class XmlProjectionQueryTest {
           new Resource("odd", ODD, List.of(TYPED)), new Resource("odd-both", ODD, List.of(BELOW, TEXT, TYPED)),
           new Resource("padded", PADDED, List.of(TYPED)), new Resource("padded-text", PADDED, List.of(TEXT, BELOW)),
           new Resource("nested", NESTED, List.of(TYPED, BELOW)), new Resource("nested-below", NESTED, List.of(BELOW)),
-          new Resource("ordered", ORDERED, List.of(BELOW)));
+          new Resource("ordered", ORDERED, List.of(BELOW)), new Resource("clean-shared", CLEAN, List.of(TYPED)),
+          new Resource("odd-shared", ODD, List.of(TEXT, BELOW)));
 
   @BeforeAll
   void load() {
@@ -420,10 +424,31 @@ final class XmlProjectionQueryTest {
     for (final Resource resource : RESOURCES) {
       store.create(resource.name, "r", new DocumentParser(resource.xml));
       store.create(resource.name + "-plain", "r", new DocumentParser(resource.xml));
-      for (final String index : resource.indexes) {
-        new Query(chain, "declare namespace o = 'urn:o'; let $doc := xn:doc('" + resource.name + "','r') let $i := "
-            + index + " return sdb:commit($doc)").evaluate(ctx);
+      // A text column of many different texts has one dictionary for all row groups; here each has.
+      final boolean shared = resource.name.endsWith("-shared");
+      final String before = System.getProperty(SHARED_DICTIONARIES);
+      if (shared) {
+        System.setProperty(SHARED_DICTIONARIES, "always");
       }
+      try {
+        createIndexes(resource);
+      } finally {
+        if (shared && before == null) {
+          System.clearProperty(SHARED_DICTIONARIES);
+        } else if (shared) {
+          System.setProperty(SHARED_DICTIONARIES, before);
+        }
+      }
+      if (shared) {
+        assertTrue(ProjectionIndexBuilder.globalDictionaryColumnsBuilt() > 0, resource.name);
+      }
+    }
+  }
+
+  private void createIndexes(final Resource resource) {
+    for (final String index : resource.indexes) {
+      new Query(chain, "declare namespace o = 'urn:o'; let $doc := xn:doc('" + resource.name + "','r') let $i := "
+          + index + " return sdb:commit($doc)").evaluate(ctx);
     }
   }
 
