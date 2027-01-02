@@ -1493,7 +1493,7 @@ tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.crud.SmallFa
 # REST-231 and REST-503: the path summary refuses absent targets through the shared read boundary.
 [[association]]
 class = "io.sirix.rest.crud.PathSummaryHandler"
-tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.RestOpenApiConformance"]
+tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.RestOpenApiConformance", "io.sirix.rest.crud.ReadAnswerParityTest"]
 
 # REST-231: JSON revert bodies obey the same syntax as query bodies.
 [[association]]

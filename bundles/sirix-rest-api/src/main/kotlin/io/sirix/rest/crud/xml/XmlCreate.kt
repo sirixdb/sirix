@@ -5,7 +5,6 @@ import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.access.DatabaseType
 import io.sirix.rest.crud.openDatabaseOrRefuse
 import io.sirix.rest.crud.readingBody
-import io.sirix.rest.crud.requireDocumentEnd
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.file.OpenOptions
 import io.vertx.ext.auth.User as VertxUser
@@ -113,7 +112,6 @@ class XmlCreate(
                 try {
                     readingBody {
                         wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
-                        requireDocumentEnd(eventStream)
                     }
                 } finally {
                     eventStream.close()
@@ -159,7 +157,6 @@ class XmlCreate(
                 val eventStream = readingBody { eventStream(inputStream, dropsWhitespaceOnlyText(ctx)) }
                 readingBody {
                     wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
-                    requireDocumentEnd(eventStream)
                 }
                 eventStream.close()
                 wtx.commit(commitMessage, commitTimestamp)

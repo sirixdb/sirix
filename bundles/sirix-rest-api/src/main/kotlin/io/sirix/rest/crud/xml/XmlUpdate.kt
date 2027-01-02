@@ -15,7 +15,6 @@ import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.beginSessionOrNotFound
 import io.sirix.rest.crud.openDatabaseOrRefuse
 import io.sirix.rest.crud.readingBody
-import io.sirix.rest.crud.requireDocumentEnd
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.rest.crud.getCommitTimestamp
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -28,8 +27,8 @@ import javax.xml.stream.XMLEventReader
 import io.sirix.rest.crud.moveToOrNotFound
 
 /**
- * The insertion modes of an XML update. A mode only stages its change: the handler reads the rest of the
- * body (REST-231) and commits with the metadata of the request (REST-223).
+ * The insertion modes of an XML update. A mode stages the whole document through the shredder
+ * (REST-231); the handler commits with the metadata of the request (REST-223).
  */
 enum class XmlInsertionMode {
     ASFIRSTCHILD {
@@ -109,7 +108,6 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                             val content = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes))
                             val xmlReader = if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
                             mode.stage(wtx, xmlReader)
-                            requireDocumentEnd(xmlReader)
                         }
                         wtx.commit(commitMessage, commitTimestamp)
 

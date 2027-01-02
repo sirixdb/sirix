@@ -11,7 +11,6 @@ import io.vertx.core.json.jackson.JacksonCodec
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 import java.io.EOFException
-import javax.xml.stream.XMLEventReader
 import javax.xml.stream.XMLStreamException
 
 /**
@@ -37,16 +36,6 @@ private fun isSyntaxError(failure: Throwable): Boolean =
     failure is DecodeException || failure is JsonProcessingException || failure is MalformedJsonException ||
         failure is XMLStreamException ||
         failure is EOFException && failure.stackTrace.firstOrNull()?.className == JsonReader::class.java.name
-
-/**
- * Reads any [events] still left by the import, which may already have consumed END_DOCUMENT.
- * A second root or other illegal trailing content must be reported by the parser.
- */
-internal fun requireDocumentEnd(events: XMLEventReader) {
-    while (events.peek() != null && !events.nextEvent().isEndDocument) {
-        // Comments, processing instructions and white space may follow the root element.
-    }
-}
 
 private const val REQUEST_JSON_OBJECT = "sirix.requestJsonObject"
 
