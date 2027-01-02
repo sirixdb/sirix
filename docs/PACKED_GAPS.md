@@ -10,6 +10,7 @@ this document says what was compared, what was measured and what was rejected.
 - [Bytes](#bytes)
 - [Reads](#reads)
 - [The writer](#the-writer)
+- [The whole engine](#the-whole-engine)
 - [Time](#time)
 - [The measurement that decides](#the-measurement-that-decides)
 - [Proof that nothing is lost](#proof-that-nothing-is-lost)
@@ -195,6 +196,46 @@ The mean of 288 commits after 240 others, each with one key for every list; the 
 
 Writing the keys of 20, 200 and 2,000 live names takes 2,638, 36,568 and 603,890 instructions instead of 8,733, 103,463 and 1,338,385, and 200, 1,640 and 16,072
 bytes instead of 1,976, 16,400 and 165,416.
+
+## The whole engine
+
+The cases of the [harness](#the-measurement-that-decides) on a store of 200,000 records with four indexes, "before → after", each for one operation:
+
+| Case | Instructions | Change | Cache misses | Allocated, bytes | Page reads | Bytes written |
+|---|---:|---:|---:|---:|---:|---:|
+| point lookup, list of 100 | 100,098 → 100,141 | +0.0 % | 392 → 390 | 22,536 → 21,894 | 0 | 0 |
+| point lookup, list of 1,000 | 1,100,360 → 1,000,735 | −9.1 % | 2,983 → 2,681 | 166,303 → 149,766 | 4.78 → 4.78 | 0 |
+| point lookup, a fifth of all | 29.31 M → 28.30 M | −3.4 % | 79,332 → 83,896 | 5.35 M → 4.25 M | 13 → 13 | 0 |
+| range, three tenths of all | 73.74 M → 65.88 M | −10.7 % | 178,952 → 144,962 | 9.37 M → 8.25 M | 287 → 287 | 0 |
+| whole CAS index | 196.80 M → 192.21 M | −2.3 % | 465,214 → 514,854 | 31.84 M → 29.63 M | 300 → 300 | 0 |
+| whole PATH index | 146.87 M → 131.25 M | −10.6 % | 329,223 → 322,694 | 24.90 M → 19.87 M | 0 | 0 |
+| one name of the NAME index | 147.31 M → 131.67 M | −10.6 % | 330,191 → 323,664 | 24.90 M → 19.87 M | 0 | 0 |
+| valid at an instant | 16.39 M → 12.97 M | −20.9 % | 15,069 → 5,883 | 1,028,752 → 291,315 | 274.09 → 274.09 | 0 |
+| open, then a list of 1,000 | 7.75 M → 7.69 M | −0.8 % | 55,515 → 57,329 | 475,466 → 456,790 | 22.75 → 22.75 | 0 |
+| open, then a range | 80.93 M → 74.26 M | −8.2 % | 257,927 → 237,216 | 9.77 M → 8.65 M | 339 → 339 | 0 |
+| commit that changes one key | 12.60 M → 12.55 M | −0.4 % | 87,174 → 78,397 | 753,419 → 642,206 | 31.44 → 29.44 | 75,871 → 60,875 |
+| commit that changes 100 keys | 643.55 M → 635.35 M | −1.3 % | 2.54 M → 2.11 M | 16.74 M → 7.74 M | 458.86 → 442.65 | 625,928 → 419,637 |
+| load with four indexes | 5,017 M → 4,019 M | −19.9 % | 99.49 M → 38.49 M | 485.07 M → 52.78 M | 31 → 31 | 582,400 → 484,240 |
+| indexes built afterwards | 2,881 M → 2,627 M | −8.8 % | 18.86 M → 15.70 M | 53.15 M → 31.59 M | 107 → 107 | 254,117 → 152,149 |
+
+Instructions and misses are those of Valgrind's cachegrind, which counts like callgrind: one process for each case and side, after it was compiled, the mean of two runs where a single one was not
+enough to trust. The allocated bytes are those that the code writes, counted without escape analysis. There the two cases at the end load 5,000 records, elsewhere 20,000.
+
+No case takes 0.1 % more instructions, allocates more or reads more pages. Three have more cache misses: a list of a fifth of all keys 6 %, the whole CAS index 11 % and a list behind an open 3 %. Each list is
+unpacked into a buffer first; its instructions become fewer all the same.
+
+A commit has to be counted long after its start. After 800 commits the one for a single key took 14.3 to 14.8 M instructions before and 16.0 M after, because the compiler still worked on a few
+methods while it was counted; after 3,000 commits the two sides are equal. Twelve processes in turn, six a side, gave 2.81 ms before and 2.67 ms after for it.
+
+| Bytes of the lists of one value in this store | Keys | Chunks | Before → after |
+|---|---:|---:|---:|
+| of about 100 | 95 | 13 | 786 → 786 |
+| of about 1,000 | 1,025 | 13 | 2,904 → 1,852 |
+| a fifth of all | 39,914 | 13 | 80,595 → 37,341 |
+| all lists of the CAS index | 200,000 | 13,632 | 1,082,719 → 979,351 |
+| the one list of the path index | 200,000 | 13 | 105,855 → 11,006 |
+
+A list of 95 keys over 13 chunks has no chunk with more than 64 keys, so it keeps its form. All pages of the store together have 5,725,438 bytes before and 5,037,736 after.
 
 ## Time
 
