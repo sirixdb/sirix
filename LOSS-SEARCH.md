@@ -25,6 +25,7 @@ another process compares every revision with the model. Product code is not chan
 | 10 | A bulk import that is not the first commit writes a change file that says nothing changed | yes | yes |
 | 11 | With FSST text compression, grouping and distinct values count texts twice: the column reader puts a wrong beginning before each compressed text | yes | yes |
 | 12 | A bulk import with more than 511 different field names counts one occurrence of a name for another; later a field loses its name, or the import is refused | yes | yes |
+| 13 | A rename below a projection index reads its record from memory that is no longer its own, and goes on with a foreign name key, path class and neighbours (found on 2 January; being examined) | yes | not run yet |
 
 ## Which cases still fail
 

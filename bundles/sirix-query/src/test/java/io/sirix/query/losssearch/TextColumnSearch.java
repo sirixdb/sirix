@@ -365,9 +365,12 @@ public final class TextColumnSearch {
     final String grouped = each + " let $g :=" + value + " group by $g return {\"g\":$g,";
     final Map<String, LongSummaryStatistics> groups = records.stream().collect(
         Collectors.groupingBy(row -> row.text(field), Collectors.summarizingLong(Row::n)));
-    switch (random.nextInt(12)) {
+    switch (random.nextInt(13)) {
+      case 12 -> groups(answers, grouped + "\"v\":count($r)}", groups, LongSummaryStatistics::getCount);
       case 0 -> same(answers, "count(distinct-values(" + each + " return" + value + "))", groups.size());
-      case 1 -> groups(answers, grouped + "\"v\":count($r)}", groups, LongSummaryStatistics::getCount);
+      // With these names, and only with them, the store groups from the columns of the record pages.
+      case 1 -> groups(answers, each + " let $g :=" + value + " group by $g return {\"" + field
+          + "\":$g,\"count\":count($r)}", groups, LongSummaryStatistics::getCount);
       case 2 -> groups(answers, grouped + "\"v\":sum($r.n)}", groups, LongSummaryStatistics::getSum);
       case 3 -> groups(answers, grouped + "\"v\":max($r.n)}", groups, LongSummaryStatistics::getMax);
       case 4 -> {
@@ -452,8 +455,10 @@ public final class TextColumnSearch {
     final JsonStreamParser stream = new JsonStreamParser(answers.apply(query));
     while (stream.hasNext()) {
       final JsonObject group = stream.next().getAsJsonObject();
-      if (found.put(group.get("g").getAsString(), group.get("v").getAsLong()) != null) {
-        throw new IllegalStateException(query + "\n  two groups for " + brief(group.get("g").getAsString()));
+      final String[] members = group.keySet().toArray(String[]::new);
+      final String key = group.get(members[0]).getAsString();
+      if (found.put(key, group.get(members[1]).getAsLong()) != null) {
+        throw new IllegalStateException(query + "\n  two groups for " + brief(key));
       }
     }
     if (!right.equals(found)) {
