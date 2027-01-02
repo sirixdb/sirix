@@ -3,19 +3,27 @@
  */
 package io.sirix.losssearch;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.Database;
+import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceCreation;
 import io.sirix.api.ResourceReplacement;
+import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.io.StorageType;
+import io.sirix.page.ForcedForms;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.xml.shredder.XmlShredder;
 
 import java.io.IOException;
 import java.io.StringWriter;
@@ -32,11 +40,13 @@ import java.util.stream.Stream;
  * Random histories of whole resources: replaced, created several at once, given up half way, removed,
  * and written to in between. {@code write <dir> <seed>} runs one below the recorder, {@code power <dir>
  * <seed>} builds states that a power loss may leave of it ({@link PowerLoss}), {@code both} runs it
- * alone. What a call did has to be there once it returned. Of a call in which the power failed all or
+ * alone. {@code -Dloss.json=false} makes the resources XML, {@code -Dloss.rows} sets the form of their pages
+ * ({@link PageForms}). What a call did has to be there once it returned. Of a call in which the power failed all or
  * nothing has to be there (TXN-405, TXN-407), no internal resource may be left, and a writer goes on.
  */
 public final class ResourceLossSearch {
   private static final String[] NAMES = {"a", "b", "c", "d e", "\u00e4"};
+  private static final boolean JSON = Boolean.parseBoolean(System.getProperty("loss.json", "true"));
   private static final int STEPS = Integer.getInteger("loss.steps", 12);
 
   /** The revisions of each resource, as their texts. */
@@ -67,14 +77,19 @@ public final class ResourceLossSearch {
     for (int i = 2; i < args.length; i++) {
       final long seed = Long.parseLong(args[i]);
       final Path store = directory.resolve("s" + seed);
-      try {
+      try (ForcedForms _ = PageForms.of(seed).force(seed)) {
         final String counts;
         if (args[0].equals("power")) {
           counts = power(directory, store, seed);
         } else {
           LossSearch.delete(store);
           Files.createDirectories(store);
-          Databases.createJsonDatabase(new DatabaseConfiguration(store.resolve("db")));
+          final DatabaseConfiguration database = new DatabaseConfiguration(store.resolve("db"));
+          if (JSON) {
+            Databases.createJsonDatabase(database);
+          } else {
+            Databases.createXmlDatabase(database);
+          }
           Files.createFile(store.resolve("created"));
           final ResourceLossSearch search = new ResourceLossSearch(store, seed);
           search.live(STEPS);
@@ -140,7 +155,7 @@ public final class ResourceLossSearch {
     final boolean done = planned == 0 || Files.exists(store.resolve("d" + planned + ".model"));
     final Map<String, List<List<String>>> after = read(planned);
     final Map<String, List<List<String>>> found = new TreeMap<>();
-    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store.resolve("db"))) {
+    try (Database<?> database = open()) {
       found.putAll(stored(database));
     }
     if (!found.equals(after) && (done || !found.equals(read(planned - 1)))) {
@@ -197,19 +212,47 @@ public final class ResourceLossSearch {
     return resources;
   }
 
+  private Database<?> open() {
+    final Path path = store.resolve("db");
+    return JSON
+        ? Databases.openJsonDatabase(path)
+        : Databases.openXmlDatabase(path);
+  }
+
+  /** The items of a revision of a JSON resource, newest first. */
+  private static List<String> items(final JsonResourceSession session, final int revision) {
+    final StringWriter out = new StringWriter();
+    new JsonSerializer.Builder(session, out, revision).build().call();
+    final String text = out.toString();
+    return List.of(text.substring(1, text.length() - 1).split(",(?=[\"{\\d])(?!\"hi\")"));
+  }
+
+  /** The same of an XML resource, whose root has an element for each. */
+  private static List<String> items(final XmlResourceSession session, final int revision) {
+    final List<String> items = new ArrayList<>();
+    try (XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+      reader.moveToFirstChild();
+      for (boolean more = reader.moveToFirstChild(); more; more = reader.moveToRightSibling()) {
+        reader.moveToFirstChild();
+        items.add(reader.getValue());
+        reader.moveToParent();
+      }
+    }
+    return items;
+  }
+
   /** Every revision of every resource, and nothing that only the store may see. */
-  private Map<String, List<List<String>>> stored(final Database<JsonResourceSession> database) throws IOException {
+  private Map<String, List<List<String>>> stored(final Database<?> database) throws IOException {
     final Map<String, List<List<String>>> resources = new TreeMap<>();
     for (final Path path : database.listResources()) {
       final String name = path.getFileName().toString();
       final List<List<String>> revisions = new ArrayList<>();
-      try (JsonResourceSession session = database.beginResourceSession(name)) {
+      try (ResourceSession<?, ?> session = database.beginResourceSession(name)) {
         final int last = session.getMostRecentRevisionNumber();
         for (int revision = 1; revision <= last; revision++) {
-          final StringWriter out = new StringWriter();
-          new JsonSerializer.Builder(session, out, revision).build().call();
-          final String text = out.toString();
-          revisions.add(List.of(text.substring(1, text.length() - 1).split(",(?=[\"{\\d])(?!\"hi\")")));
+          revisions.add(session instanceof final XmlResourceSession xml
+              ? items(xml, revision)
+              : items((JsonResourceSession) session, revision));
         }
       }
       resources.put(name, revisions);
@@ -235,7 +278,7 @@ public final class ResourceLossSearch {
   }
 
   private void live(final int steps) throws IOException {
-    Database<JsonResourceSession> database = Databases.openJsonDatabase(store.resolve("db"));
+    Database<?> database = open();
     try {
       for (int step = 0; step < steps; step++) {
         step(database);
@@ -245,7 +288,7 @@ public final class ResourceLossSearch {
         if (random.nextInt(4) == 0) {
           database.close();
           Databases.clearGlobalCaches();
-          database = Databases.openJsonDatabase(store.resolve("db"));
+          database = open();
         }
       }
       check(database);
@@ -254,14 +297,14 @@ public final class ResourceLossSearch {
     }
   }
 
-  private void check(final Database<JsonResourceSession> database) throws IOException {
+  private void check(final Database<?> database) throws IOException {
     final Map<String, List<List<String>>> found = stored(database);
     if (!found.equals(model)) {
       throw new IllegalStateException("there is " + shape(found) + " instead of " + shape(model));
     }
   }
 
-  private void step(final Database<JsonResourceSession> database) throws IOException {
+  private void step(final Database<?> database) throws IOException {
     final Map<String, List<List<String>>> next = new TreeMap<>(model);
     final String some = model.isEmpty()
         ? null
@@ -298,7 +341,7 @@ public final class ResourceLossSearch {
       plan("create " + fresh.keySet() + ' ' + publish, next);
       try (ResourceCreation creation = database.beginResourceCreation()) {
         for (final Map.Entry<String, List<List<String>>> resource : fresh.entrySet()) {
-          final boolean companion = random.nextBoolean();
+          final boolean companion = JSON && random.nextBoolean();
           write(database, creation.stage(resource.getKey(), name -> configuration(name, companion)), resource.getValue(),
               false);
         }
@@ -322,7 +365,7 @@ public final class ResourceLossSearch {
       revisions.add(revision);
       next.put(some, revisions);
       plan("write " + some, next);
-      try (JsonResourceSession session = database.beginResourceSession(some); JsonNodeTrx writer = session.beginNodeTrx()) {
+      try (ResourceSession<?, ?> session = database.beginResourceSession(some); NodeTrx writer = session.beginNodeTrx()) {
         insert(writer, number);
       }
     } else {
@@ -341,15 +384,20 @@ public final class ResourceLossSearch {
         : builder.build();
   }
 
-  private void write(final Database<JsonResourceSession> database, final String name, final List<List<String>> content,
+  private void write(final Database<?> database, final String name, final List<List<String>> content,
       final boolean create) {
     if (create) {
-      database.createResource(configuration(name, random.nextBoolean()));
+      database.createResource(configuration(name, JSON && random.nextBoolean()));
     }
-    try (JsonResourceSession session = database.beginResourceSession(name)) {
-      try (JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(
-            JsonShredder.createStringReader('[' + String.join(",", content.getFirst()) + ']'));
+    try (ResourceSession<?, ?> session = database.beginResourceSession(name)) {
+      try (NodeTrx writer = session.beginNodeTrx()) {
+        if (writer instanceof final XmlNodeTrx xml) {
+          xml.insertSubtreeAsFirstChild(
+              XmlShredder.createStringReader("<r><v>" + String.join("</v><v>", content.getFirst()) + "</v></r>"));
+        } else {
+          ((JsonNodeTrx) writer).insertSubtreeAsFirstChild(
+              JsonShredder.createStringReader('[' + String.join(",", content.getFirst()) + ']'));
+        }
         for (int revision = 1; revision < content.size(); revision++) {
           insert(writer, Integer.parseInt(content.get(revision).getFirst()));
         }
@@ -360,10 +408,18 @@ public final class ResourceLossSearch {
     }
   }
 
-  private static void insert(final JsonNodeTrx writer, final int number) {
-    writer.moveToDocumentRoot();
-    writer.moveToFirstChild();
-    writer.insertNumberValueAsFirstChild(number);
+  private static void insert(final NodeTrx writer, final int number) {
+    if (writer instanceof final XmlNodeTrx xml) {
+      xml.moveToDocumentRoot();
+      xml.moveToFirstChild();
+      xml.insertElementAsFirstChild(new QNm("v"));
+      xml.insertTextAsFirstChild(Integer.toString(number));
+    } else {
+      final JsonNodeTrx json = (JsonNodeTrx) writer;
+      json.moveToDocumentRoot();
+      json.moveToFirstChild();
+      json.insertNumberValueAsFirstChild(number);
+    }
     writer.commit();
   }
 
