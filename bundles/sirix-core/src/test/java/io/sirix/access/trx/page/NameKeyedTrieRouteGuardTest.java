@@ -65,9 +65,19 @@ final class NameKeyedTrieRouteGuardTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = IndexType.class, names = {"PATH", "CAS", "PROJECTION", "VALIDTIME"})
+  @EnumSource(value = IndexType.class,
+      names = {"PATH", "CAS", "PROJECTION", "VALIDTIME", "TEMPORAL_AGGREGATE", "CHANGE_LOG"})
   void genericKeyedTrieRouteRejectsEveryHotOnlyFamily(final IndexType indexType) {
     assertThrows(IllegalArgumentException.class,
+        () -> NodeStorageEngineReader.validateKeyedTrieRoute(mock(StorageEngineReader.class), indexType, 0));
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = IndexType.class,
+      names = {"PATH", "CAS", "PROJECTION", "VALIDTIME", "TEMPORAL_AGGREGATE", "CHANGE_LOG", "NAME"},
+      mode = EnumSource.Mode.EXCLUDE)
+  void everyOtherFamilyHasTheGenericKeyedTrieRoute(final IndexType indexType) {
+    assertDoesNotThrow(
         () -> NodeStorageEngineReader.validateKeyedTrieRoute(mock(StorageEngineReader.class), indexType, 0));
   }
 

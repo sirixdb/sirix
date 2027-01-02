@@ -689,20 +689,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final int index) {
     requireNonNull(storageEngineReader);
     requireNonNull(indexType);
-    if (indexType == IndexType.DOCUMENT) { // before the others, because it is asked for each page
+    // HFT: each access to a record asks this, and nearly all of them are for the first two types.
+    if (indexType == IndexType.DOCUMENT || indexType == IndexType.PATH_SUMMARY
+        || indexType == IndexType.RECORD_TO_REVISIONS || indexType == IndexType.VECTOR
+        || indexType == IndexType.REVISIONS || indexType == IndexType.DEWEYID_TO_RECORDID) {
       return;
-    }
-    if (indexType == IndexType.PATH || indexType == IndexType.CAS || indexType == IndexType.PROJECTION
-        || indexType == IndexType.VALIDTIME || indexType == IndexType.TEMPORAL_AGGREGATE
-        || indexType == IndexType.CHANGE_LOG) {
-      throw new IllegalArgumentException(indexType + " indexes use HOT storage");
     }
     if (indexType == IndexType.VALUE) {
       ValuePage.requireSubTrie(index);
       return;
     }
     if (indexType != IndexType.NAME) {
-      return;
+      throw new IllegalArgumentException(indexType + " indexes use HOT storage");
     }
 
     final ResourceSession<?, ?> resourceSession = storageEngineReader.getResourceSession();
