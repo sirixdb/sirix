@@ -5,6 +5,8 @@ package io.sirix.page.row;
 
 import static io.sirix.page.row.RowRecordKinds.CONTAINER;
 import static io.sirix.page.row.RowRecordKinds.ELEMENT;
+import static io.sirix.page.row.RowRecordKinds.KEYS;
+import static io.sirix.page.row.RowRecordKinds.ONLY_XML;
 import static io.sirix.page.row.RowRecordKinds.PARENT_ONLY;
 import static io.sirix.page.row.RowRecordKinds.PATH_OF_PARENT;
 import static io.sirix.page.row.RowRecordKinds.PLAIN;
@@ -128,13 +130,13 @@ final class RowSplitter {
     if (removed || records.kind[front] == REMOVED) {
       return removedLeft == 0 || !removed || records.kind[front] != REMOVED;
     }
-    final int kind = records.kind[recordIndex];
-    if (RowRecordKinds.has(kind, STARTS_ROW)
+    final int fields = RowRecordKinds.fields(records.kind[recordIndex]);
+    if ((fields & STARTS_ROW) != 0
         || records.previousRevision[recordIndex] != records.previousRevision[front]
         || records.lastRevision[recordIndex] != records.lastRevision[front]) {
       return true;
     }
-    if (kind == ELEMENT && (records.children[recordIndex] > 1
+    if ((fields & KEYS) != 0 && (records.children[recordIndex] > 1
         || pathsOfRow.get(rows, records.path[recordIndex]) == ELEMENTS_TOGETHER)) {
       return true;
     }
@@ -170,7 +172,6 @@ final class RowSplitter {
     for (int recordIndex = first; recordIndex < end; recordIndex++, entry += ShapeEntry.LONGS) {
       final int kind = records.kind[recordIndex];
       final int fields = RowRecordKinds.fields(kind);
-      int path = records.path[recordIndex];
       int parent = ShapeEntry.NONE;
       int right = ShapeEntry.NONE;
       int left = ShapeEntry.NONE;
@@ -183,14 +184,7 @@ final class RowSplitter {
           parent = link(records, PARENT, recordIndex, first, end);
           right = link(records, RIGHT, recordIndex, first, end);
           left = link(records, LEFT, recordIndex, first, end);
-          if ((fields & PATH_OF_PARENT) != 0) {
-            path = pathInFront(records, recordIndex, first, parent);
-          }
         }
-      } else if ((fields & PARENT_ONLY) != 0) {
-        parent = recordIndex == first
-            ? ShapeEntry.IN_LANE
-            : link(records, PARENT, recordIndex, first, end);
       }
       int firstChild = ShapeEntry.NONE;
       int lastChild = ShapeEntry.NONE;
@@ -205,15 +199,41 @@ final class RowSplitter {
       final int valueClass = records.valueClass[recordIndex];
       entries[entry + ShapeEntry.HEAD] = ShapeEntry.head(kind, valueClass, valueClass == ValueClass.NONE
           ? ShapeEntry.NO_VALUE
-          : values++, path);
+          : values++, records.path[recordIndex]);
       entries[entry + ShapeEntry.NAME] = ShapeEntry.name(records.name[recordIndex], parent, right);
       entries[entry + ShapeEntry.LINKS] = ShapeEntry.links(left, firstChild, lastChild);
       entries[entry + ShapeEntry.COUNTS] = ShapeEntry.counts(children, descendants);
-      if ((fields & QUALIFIED) != 0) {
-        next = describeName(records, records.qualified(), recordIndex, first, end, entry, next);
+      if ((fields & ONLY_XML) != 0) {
+        next = describeXml(records, recordIndex, first, end, entry, next);
       }
     }
     return ShapeExtension.size(end - first, next - behind);
+  }
+
+  /**
+   * Put what only kinds of XML have into an entry of a shape.
+   *
+   * @param next where the extension of the record goes
+   * @return where that of the next record goes
+   */
+  private int describeXml(final RowRecords records, final int recordIndex, final int first, final int end, final int entry,
+      final int next) {
+    final long[] entries = shapes.entries;
+    final int fields = RowRecordKinds.fields(records.kind[recordIndex]);
+    if ((fields & PATH_OF_PARENT) != 0) {
+      if (recordIndex > first) {
+        final int parent = ShapeEntry.parent(entries[entry + ShapeEntry.NAME]);
+        entries[entry + ShapeEntry.HEAD] =
+            ShapeEntry.withPath(entries[entry + ShapeEntry.HEAD], pathInFront(records, recordIndex, first, parent));
+      }
+      return next;
+    }
+    if ((fields & PARENT_ONLY) != 0) {
+      entries[entry + ShapeEntry.NAME] = ShapeEntry.name(records.name[recordIndex], recordIndex == first
+          ? ShapeEntry.IN_LANE
+          : link(records, PARENT, recordIndex, first, end), ShapeEntry.NONE);
+    }
+    return describeName(records, records.qualified(), recordIndex, first, end, entry, next);
   }
 
   /** The path of the parent of a text if it is a record of the row in front, or 0; the marks of a link lead in front of the first record. */

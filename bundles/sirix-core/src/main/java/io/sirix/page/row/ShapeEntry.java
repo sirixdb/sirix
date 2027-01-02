@@ -68,6 +68,11 @@ public final class ShapeEntry {
     return kind | beside | (long) valueClass << 8 | (long) valueIndex << 16 | (long) pathNodeKey << 32;
   }
 
+  /** The same first long with another path node key. */
+  static long withPath(final long head, final int pathNodeKey) {
+    return head & 0xFFFF_FFFFL | (long) pathNodeKey << 32;
+  }
+
   static long name(final int nameKey, final int parent, final int rightSibling) {
     return nameKey & 0xFFFF_FFFFL | (parent & 0xFFFFL) << 32 | (long) rightSibling << 48;
   }

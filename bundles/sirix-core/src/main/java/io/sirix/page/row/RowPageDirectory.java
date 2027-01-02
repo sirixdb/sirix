@@ -881,11 +881,17 @@ final class RowPageDirectory {
         requireKeyInFront(slot, ShapeEntry.leftSibling(links));
         requireKeyInFront(slot, ShapeEntry.firstChild(links));
         requireKeyInFront(slot, ShapeEntry.lastChild(links));
-        final int keys = ShapeExtension.namespaces(entries, entry) + ShapeExtension.attributes(entries, entry);
-        for (int index = 0; index < keys; index++) {
-          requireKeyInFront(slot, ShapeExtension.key(entries, entry, index));
+        if (ShapeExtension.isThere(entries[entry + ShapeEntry.COUNTS])) {
+          checkKeysOfElement(slot, entry);
         }
       }
+    }
+  }
+
+  private void checkKeysOfElement(final int slot, final int entry) {
+    final int keys = ShapeExtension.namespaces(entries, entry) + ShapeExtension.attributes(entries, entry);
+    for (int index = 0; index < keys; index++) {
+      requireKeyInFront(slot, ShapeExtension.key(entries, entry, index));
     }
   }
 

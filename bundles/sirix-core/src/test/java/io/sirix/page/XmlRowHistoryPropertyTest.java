@@ -3,13 +3,26 @@
  */
 package io.sirix.page;
 
+import io.brackit.query.jdm.Type;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.axis.temporal.AllTimeAxis;
+import io.sirix.diff.DiffDepth;
+import io.sirix.diff.DiffFactory.DiffOptimized;
+import io.sirix.diff.DiffFactory.DiffType;
+import io.sirix.diff.DiffFactory;
+import io.sirix.diff.DiffObserver;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.index.cas.CASFilter;
+import io.sirix.index.name.NameFilter;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.NodeKind;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -19,13 +32,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.roaringbitmap.longlong.LongIterator;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -40,6 +57,8 @@ final class XmlRowHistoryPropertyTest {
 
   private static final int SEEDS = Integer.getInteger("sirix.xmlrows.seeds", 6);
   private static final int COMMITS = 9;
+  private static final int REVERT_AT = 6;
+  private static final int CHANGES_OF_A_FLUSH = 5;
 
   @TempDir
   Path directory;
@@ -70,6 +89,8 @@ final class XmlRowHistoryPropertyTest {
       Databases.clearGlobalCaches();
       requireSame(slotted, rows, written, "seed " + seed + ", " + form + ", window " + window);
       Databases.clearGlobalCaches();
+      requireSameOperations(slotted, rows, form, seed, "seed " + seed + ", " + form + ", window " + window);
+      Databases.clearGlobalCaches();
     }
   }
 
@@ -83,11 +104,18 @@ final class XmlRowHistoryPropertyTest {
                                                    .versioningApproach(versioning)
                                                    .maxNumberOfRevisionsToRestore(window)
                                                    .build());
-      try (XmlResourceSession session = database.beginResourceSession("resource"); XmlNodeTrx writer = session.beginNodeTrx()) {
+      try (XmlResourceSession session = database.beginResourceSession("resource");
+          XmlNodeTrx writer = seed % 3 == 2
+              ? session.beginNodeTrx(CHANGES_OF_A_FLUSH, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
+              : session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(history.document(150)));
         documents.add(text(session, 1));
         for (int commit = 0; commit < COMMITS; commit++) {
           for (int change = 0; change < 1 + commit * 2; change++) {
+            history.change(writer);
+          }
+          if (commit == REVERT_AT) {
+            writer.revertTo(2);
             history.change(writer);
           }
           writer.commit();
@@ -192,5 +220,130 @@ final class XmlRowHistoryPropertyTest {
       text.append(' ').append(cursor.getNodeKey()).append(cursor.getName()).append(cursor.getNamespaceURI());
       cursor.moveTo(key);
     }
+  }
+
+  // ----- Operations on the stored documents
+
+  /** The history of nodes, the differences of revisions, indexes that are built from the stored pages and kept, and a truncation. */
+  private static void requireSameOperations(final Path slotted, final Path rows, final FragmentForms form, final long seed,
+      final String history) {
+    final List<String> expected;
+    try (ForcedForms _ = ForcedForms.slotted()) {
+      expected = operations(slotted, seed);
+    }
+    try (ForcedForms _ = form.force()) {
+      final List<String> found = operations(rows, seed);
+      for (int i = 0; i < Math.min(expected.size(), found.size()); i++) {
+        assertEquals(expected.get(i), found.get(i), history);
+      }
+      assertEquals(expected.size(), found.size(), history);
+    }
+  }
+
+  private static List<String> operations(final Path file, final long seed) {
+    final List<String> results = new ArrayList<>();
+    try (Database<XmlResourceSession> database = Databases.openXmlDatabase(file);
+        XmlResourceSession session = database.beginResourceSession("resource")) {
+      final int newest = session.getMostRecentRevisionNumber();
+      for (int older = 1; older < newest; older++) {
+        results.add(differences(session, older + 1, older));
+      }
+      results.add(differences(session, newest, 1));
+      final Random random = new Random(seed);
+      for (int node = 0; node < 60; node++) {
+        final int revision = 1 + random.nextInt(newest);
+        try (XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+          if (reader.moveTo(random.nextLong(reader.getMaxNodeKey() + 1))) {
+            results.add(history(session, reader));
+          }
+        }
+      }
+      try (XmlNodeTrx writer = session.beginNodeTrx()) {
+        final Set<IndexDef> definitions = Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.XML),
+            IndexDefs.createPathIdxDef(Set.of(), 1, IndexDef.DbType.XML),
+            IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 2, IndexDef.DbType.XML));
+        session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(definitions, writer);
+        writer.commit();
+        results.add(indexes(session, writer.getRevisionNumber() - 1));
+        final XmlHistory changes = new XmlHistory(seed + 1_000, false);
+        for (int commit = 0; commit < 3; commit++) {
+          for (int change = 0; change < 6; change++) {
+            changes.change(writer);
+          }
+          writer.commit();
+          results.add(indexes(session, writer.getRevisionNumber() - 1));
+        }
+      }
+      try (XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.truncateTo(newest - 1);
+      }
+      try (XmlNodeTrx writer = session.beginNodeTrx()) {
+        final XmlHistory changes = new XmlHistory(seed + 2_000, false);
+        for (int change = 0; change < 6; change++) {
+          changes.change(writer);
+        }
+        writer.commit();
+      }
+      for (int revision = 1; revision <= session.getMostRecentRevisionNumber(); revision++) {
+        results.add(text(session, revision));
+      }
+    }
+    return results;
+  }
+
+  private static String differences(final XmlResourceSession session, final int newer, final int older) {
+    final StringBuilder differences = new StringBuilder("differences of " + older + " and " + newer + ":");
+    DiffFactory.invokeFullXmlDiff(new DiffFactory.Builder<>(session, newer, older, DiffOptimized.NO, Set.of(new DiffObserver() {
+      @Override
+      public void diffListener(final DiffType type, final long newKey, final long oldKey, final DiffDepth depth) {
+        differences.append(' ').append(type).append(' ').append(newKey).append('/').append(oldKey);
+      }
+
+      @Override
+      public void diffDone() {
+        // The text is complete when the call returns.
+      }
+    })));
+    return differences.toString();
+  }
+
+  /** The node in all revisions that have it. */
+  private static String history(final XmlResourceSession session, final XmlNodeReadOnlyTrx node) {
+    final long key = node.getNodeKey();
+    final StringBuilder history = new StringBuilder("history:");
+    final AllTimeAxis<XmlNodeReadOnlyTrx, XmlNodeTrx> axis = new AllTimeAxis<>(session, node);
+    while (axis.hasNext()) {
+      try (XmlNodeReadOnlyTrx reader = axis.next()) {
+        history.append("\n  ").append(reader.getRevisionNumber()).append(": ").append(describe(reader, key));
+      }
+    }
+    return history.toString();
+  }
+
+  private static String indexes(final XmlResourceSession session, final int revision) {
+    final StringBuilder entries = new StringBuilder("indexes of " + revision);
+    try (XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+      final var controller = session.getRtxIndexController(revision);
+      final List<IndexDef> definitions = new ArrayList<>(controller.getIndexes().getIndexDefs());
+      definitions.sort(Comparator.comparing(IndexDef::getID));
+      for (final IndexDef definition : definitions) {
+        final Iterator<NodeReferences> found = switch (definition.getType()) {
+          case PATH -> controller.openPathIndex(reader.getStorageEngineReader(), definition, null);
+          case NAME -> controller.openNameIndex(reader.getStorageEngineReader(), definition, new NameFilter(Set.of(), Set.of()));
+          case CAS -> controller.openCASIndex(reader.getStorageEngineReader(), definition, (CASFilter) null);
+          default -> throw new IllegalStateException("no such index was made: " + definition);
+        };
+        assertTrue(found.hasNext(), () -> "nothing in " + definition);
+        entries.append("\n  ").append(definition.getType()).append(':');
+        while (found.hasNext()) {
+          final LongIterator nodes = found.next().nodeKeyIterator();
+          while (nodes.hasNext()) {
+            entries.append(' ').append(nodes.next());
+          }
+          entries.append(';');
+        }
+      }
+    }
+    return entries.toString();
   }
 }

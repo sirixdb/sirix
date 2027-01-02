@@ -174,6 +174,11 @@ public final class ShapeExtension {
     return (int) (counts >>> LISTED_SHIFT) << RowPageLayout.LISTED_KEY;
   }
 
+  /** Whether a record has an extension; {@code counts} is its fourth long. */
+  static boolean isThere(final long counts) {
+    return counts >>> WHERE_SHIFT != 0;
+  }
+
   private static int where(final long counts) {
     return (int) (counts >>> WHERE_SHIFT) & WHERE_MASK;
   }

@@ -673,9 +673,15 @@ final class RowRecords {
   int maxBytes(final int recordIndex) {
     return MAX_FIXED_BYTES + (ValueClass.isBytes(valueClass[recordIndex])
         ? textLength[recordIndex]
-        : 0) + (RowRecordKinds.has(kind[recordIndex], KEYS)
-            ? MAX_KEY_BYTES * qualified().keysOf(recordIndex)
-            : 0);
+        : 0) + (qualified == null
+            ? 0
+            : maxKeyBytes(qualified, recordIndex));
+  }
+
+  private int maxKeyBytes(final QualifiedRecords names, final int recordIndex) {
+    return RowRecordKinds.has(kind[recordIndex], KEYS)
+        ? MAX_KEY_BYTES * names.keysOf(recordIndex)
+        : 0;
   }
 
   /**

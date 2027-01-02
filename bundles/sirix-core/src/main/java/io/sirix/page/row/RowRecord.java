@@ -339,7 +339,7 @@ public final class RowRecord {
   /** Add the node keys of the namespaces or of the attributes of an element to a list. */
   public void addKeys(final boolean attributes, final LongList target) {
     final RowPage current = pageWithPlaces();
-    current.addKeys(entry, body << 32 | lanes, nodeKey, attributes, target);
+    current.addKeys(entry, (long) body << Integer.SIZE | lanes, nodeKey, attributes, target);
   }
 
   /** The previous revision. */

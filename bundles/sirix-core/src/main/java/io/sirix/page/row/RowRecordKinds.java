@@ -47,6 +47,8 @@ final class RowRecordKinds {
   static final int PATH_OF_PARENT = 1 << 15;
 
   static final int VALUE = BOOLEAN | NUMBER | TEXT;
+  /** What a shape has of a kind of XML and of no kind of JSON, which answers all of that with one look. */
+  static final int ONLY_XML = PARENT_ONLY | QUALIFIED | PATH_OF_PARENT;
 
   private static final int BOOLEAN_CLASSES = 1 << ValueClass.BOOLEAN;
   private static final int NUMBER_CLASSES = 1 << ValueClass.INTEGER | 1 << ValueClass.LONG
