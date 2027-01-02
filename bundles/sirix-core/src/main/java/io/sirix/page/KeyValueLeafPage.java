@@ -3554,8 +3554,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /**
    * Which of 64 neighbouring slots have their record in {@link #getSlottedPage()}. A reader of many
-   * records takes this once for all of them, and can then read them there, each one after
-   * {@link #expandRecord} if {@link #hasCompressedRecords}.
+   * records takes this once for all of them, and can then read them there if the page
+   * {@link #isFullyMaterialized}.
    *
    * @param word the slots from {@code 64 * word} on, 0-15
    * @return a bit for each slot, the lowest one for the first slot
@@ -3570,24 +3570,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /** Whether this page holds no record as an object, which would be newer than its bytes. */
   public boolean hasNoRecordObjects() {
     return records == null;
-  }
-
-  /** Whether records of this page may still have to be expanded before they can be read. */
-  public boolean hasCompressedRecords() {
-    final LazyChunkedBody lazy = lazyChunkedBody;
-    return lazy != null && !lazy.isAllMaterialized();
-  }
-
-  /**
-   * Expand the record of a slot, and the ones that are stored with it, unless that was done already.
-   *
-   * @param slotNumber the slot index (0-1023)
-   */
-  public void expandRecord(final int slotNumber) {
-    final LazyChunkedBody lazy = lazyChunkedBody;
-    if (lazy != null) {
-      lazy.ensureChunkFor(this, slotNumber);
-    }
   }
 
   /**

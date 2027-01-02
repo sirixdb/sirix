@@ -28,9 +28,10 @@
 
 package io.sirix.index.hot;
 
+import io.sirix.node.LE;
+
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.nio.ByteOrder;
 import java.util.Objects;
 
 
@@ -61,13 +62,6 @@ import java.util.Objects;
  * @see <a href="https://github.com/speedskater/hot">Reference HOT Implementation</a>
  */
 public final class DiscriminativeBitComputer {
-
-  /**
-   * Cached big-endian, byte-aligned long layout. Re-using a single instance avoids the per-call
-   * {@code withOrder(...)} layout construction that the convenience overloads incur.
-   */
-  private static final ValueLayout.OfLong JAVA_LONG_BE_UNALIGNED =
-      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
 
   /** Private constructor to prevent instantiation. */
   private DiscriminativeBitComputer() {
@@ -161,8 +155,8 @@ public final class DiscriminativeBitComputer {
     // Process 8 bytes at a time
     long i = 0;
     for (; i + 8 <= minLen; i += 8) {
-      final long left = key1.get(ValueLayout.JAVA_LONG_UNALIGNED.withOrder(java.nio.ByteOrder.BIG_ENDIAN), i);
-      final long right = key2.get(ValueLayout.JAVA_LONG_UNALIGNED.withOrder(java.nio.ByteOrder.BIG_ENDIAN), i);
+      final long left = Long.reverseBytes(key1.get(LE.LONG, i));
+      final long right = Long.reverseBytes(key2.get(LE.LONG, i));
       if (left != right) {
         return (int) (i * 8) + Long.numberOfLeadingZeros(left ^ right);
       }
@@ -217,8 +211,8 @@ public final class DiscriminativeBitComputer {
 
     int i = 0;
     for (; i + 8 <= minLen; i += 8) {
-      final long left = seg.get(JAVA_LONG_BE_UNALIGNED, off1 + i);
-      final long right = seg.get(JAVA_LONG_BE_UNALIGNED, off2 + i);
+      final long left = Long.reverseBytes(seg.get(LE.LONG, off1 + i));
+      final long right = Long.reverseBytes(seg.get(LE.LONG, off2 + i));
       if (left != right) {
         return i * 8 + Long.numberOfLeadingZeros(left ^ right);
       }
@@ -264,7 +258,7 @@ public final class DiscriminativeBitComputer {
 
     long i = 0;
     for (; i + 8 <= minLen; i += 8) {
-      final long left = seg.get(ValueLayout.JAVA_LONG_UNALIGNED.withOrder(java.nio.ByteOrder.BIG_ENDIAN), i);
+      final long left = Long.reverseBytes(seg.get(LE.LONG, i));
       final long right = getLongBE(key, (int) i);
       if (left != right) {
         return (int) (i * 8) + Long.numberOfLeadingZeros(left ^ right);

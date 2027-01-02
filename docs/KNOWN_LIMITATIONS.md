@@ -67,6 +67,15 @@ still serves its aggregates, filters and groups: `sum(for $r in D[] return $r.a)
 The default is a path summary. Leaving every such resource to the scan would take the fast path from documents that have no
 repeated name ([REPEATED_NAMES.md](REPEATED_NAMES.md#a-resource-without-a-path-summary)).
 
+### Memory of a replacement
+
+- **Replacing a resource with 2 GB of JSON needs more than 512 MB of heap.** With that heap the process ends
+  with an `OutOfMemoryError`; the old content stays. An import into a new or an existing resource has no such
+  limit. A replacement fills its copy in a plain transaction, whose bound is a number of pages that does not
+  regard the heap ([TXN-407](../spec/TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all),
+  gap note). REST `PUT`, the command line and the MCP server use plain transactions as well. That is read in
+  the code; what they need was not measured. Give such a process a larger heap.
+
 ## Platform
 
 - **Windows + MEMORY_MAPPED storage: interrupted-first-commit recovery cannot re-initialize in

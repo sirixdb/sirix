@@ -24,11 +24,13 @@ import io.sirix.page.PageReference;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.VersioningType;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -335,6 +337,19 @@ final class HOTRawTrie implements AutoCloseable {
         transaction.getStorageEngineWriter().getRevisionNumber(), kind, this::nextPageKey);
   }
 
+  /**
+   * An empty leaf of the open transaction which no log holds, as a handler makes one; what it gets is
+   * not in the map.
+   */
+  HOTLeafPage assembleLeaf() {
+    return new HOTLeafPage(nextPageKey(), transaction.getStorageEngineWriter().getRevisionNumber(), kind);
+  }
+
+  /** The page of {@code reference} as the open transaction resolves it, read if it has to be. */
+  Page page(final PageReference reference) {
+    return transaction.getStorageEngineWriter().loadHOTPage(reference);
+  }
+
   /** A put which the map does not take: one the writer is expected to refuse. */
   void putUnrecorded(final byte[] key, final byte[] value) {
     writer.put(key, value);
@@ -353,6 +368,39 @@ final class HOTRawTrie implements AutoCloseable {
         AbstractHOTIndexWriter.class.getDeclaredMethod("nodeStructurallyMalformed", HOTIndirectPage.class);
     check.setAccessible(true);
     return (boolean) check.invoke(writer, transaction.getStorageEngineWriter().loadHOTPage(node));
+  }
+
+  /**
+   * What the one private method {@code function} of the writer answers to {@code arguments}, asked as
+   * {@link #refusedByTheWriter} asks the check of a node. A refusal of the method is thrown as it is.
+   */
+  @Nullable
+  Object asked(final String function, final Object... arguments) throws ReflectiveOperationException {
+    for (final Method method : AbstractHOTIndexWriter.class.getDeclaredMethods()) {
+      if (method.getName().equals(function) && method.getParameterCount() == arguments.length) {
+        method.setAccessible(true);
+        try {
+          return method.invoke(writer, arguments);
+        } catch (final InvocationTargetException refused) {
+          if (refused.getCause() instanceof RuntimeException failure) {
+            throw failure;
+          }
+          throw refused;
+        }
+      }
+    }
+    throw new NoSuchMethodException(function);
+  }
+
+  /**
+   * What the writer holds in its private field {@code field}: scratch space of its comparison, or the
+   * route a part of which an insert is replacing.
+   */
+  @Nullable
+  Object held(final String field) throws ReflectiveOperationException {
+    final Field held = AbstractHOTIndexWriter.class.getDeclaredField(field);
+    held.setAccessible(true);
+    return held.get(writer);
   }
 
   /**

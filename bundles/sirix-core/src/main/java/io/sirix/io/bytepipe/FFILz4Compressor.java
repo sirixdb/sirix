@@ -8,6 +8,7 @@ import io.sirix.cache.ScratchLease;
 import io.sirix.cache.ScratchUse;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.LE;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,14 +19,11 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
-import java.lang.foreign.ValueLayout.OfInt;
 import java.lang.invoke.MethodHandle;
-import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED;
 
 /**
  * FFI-based LZ4 compression/decompression using Foreign Function API. Provides zero-copy
@@ -111,12 +109,6 @@ public final class FFILz4Compressor implements ByteHandler {
    * Minimum size to attempt compression. Smaller data has too much overhead.
    */
   private static final int MIN_COMPRESSION_SIZE = 64;
-
-  /**
-   * The 4-byte decompressed-size frame header is on-disk format — pinned little-endian like every
-   * other persisted scalar (the native-order accessors made it host-defined).
-   */
-  private static final OfInt LE_HEADER_INT = JAVA_INT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
 
   /**
    * The compression mode for this instance.
@@ -427,7 +419,7 @@ public final class FFILz4Compressor implements ByteHandler {
     if (srcSize < MIN_COMPRESSION_SIZE || !NATIVE_LZ4_AVAILABLE) {
       // Return uncompressed with header (negative size indicates uncompressed)
       MemorySegment result = Arena.ofAuto().allocate(srcSize + 4);
-      result.set(LE_HEADER_INT, 0, -srcSize); // Negative size = uncompressed
+      result.set(LE.INT, 0, -srcSize); // Negative size = uncompressed
       MemorySegment.copy(source, 0, result, 4, srcSize);
       return result;
     }
@@ -453,7 +445,7 @@ public final class FFILz4Compressor implements ByteHandler {
       final MemorySegment tempCompressed = outputLease.segment().asSlice(0, maxDstSize + 4L);
 
       // Write decompressed size header (for decompression)
-      tempCompressed.set(LE_HEADER_INT, 0, srcSize);
+      tempCompressed.set(LE.INT, 0, srcSize);
 
       // Choose compression based on configured mode
       int compressedSize;
@@ -485,7 +477,7 @@ public final class FFILz4Compressor implements ByteHandler {
       if (totalCompressedSize >= srcSize * 0.95) {
         // Compression not beneficial, store uncompressed
         MemorySegment result = Arena.ofAuto().allocate(srcSize + 4);
-        result.set(LE_HEADER_INT, 0, -srcSize); // Negative size = uncompressed
+        result.set(LE.INT, 0, -srcSize); // Negative size = uncompressed
         MemorySegment.copy(nativeSource, 0, result, 4, srcSize);
         return result;
       }
@@ -545,7 +537,8 @@ public final class FFILz4Compressor implements ByteHandler {
       throw new SirixIOException(
           "Corrupt compressed page: payload shorter than its size header (" + compressed.byteSize() + " bytes)");
     }
-    int sizeHeader = compressed.get(LE_HEADER_INT, 0);
+    // The frame header is on-disk format, so its layout is pinned little-endian
+    int sizeHeader = compressed.get(LE.INT, 0);
     // abs over the WIDENED long is total (Integer.MIN_VALUE becomes +2^31, which the cap rejects).
     final long declaredSize = Math.abs((long) sizeHeader);
     if (declaredSize > MAX_DECOMPRESSED_SIZE) {

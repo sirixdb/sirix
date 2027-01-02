@@ -116,6 +116,13 @@
   1.0 demands of a processor that does not validate; nothing outside the document is read; what is not
   supported is refused by name; expansion is bounded. The option `ignoreExternalDefinitions` loads a
   document without the definitions it names outside itself. No stored byte changes its form.
+- Extend [TXN-701](TXN-transactions-durability.md#txn-701--async-flush-semantics): an import writes at most a fixed
+  number of record pages more than it makes, by the rule of TXN-314. No stored byte changes its form.
+- Extend [OPS-101](OPS-operations.md#ops-101--supported-platforms) and
+  [NATIVE-503](NATIVE-embedded-c-api.md#native-503--pinned-toolchain-dependencies-and-cpu-target).
+  The native x64 binaries and the shared library require CLMUL beside x86-64-v3, run CRC32C on the
+  processor's instruction, and are checked for it on the built file. arm64 is unchanged.
+
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.
@@ -168,6 +175,18 @@
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and FMT-228 to FMT-230. The
   checksums of the older fragments of a page stand once, in the page that follows them, behind envelope flag
   `0x40`, and no longer in every parent page. Hash form 3 of a reference block replaces form 1.
+- Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
+  Clause 1.4 says in words what it required already: the first key of the first child of a node and the last key
+  of the last one are judged like every other key of a child that is read. The writer read the edges between
+  children only, so a last child whose last key the node led elsewhere was taken. Clause 4 now says what the
+  refusal of such a child names. Six more sentences say what the writer did already and no test asked: a child
+  without a key says nothing and an edge is judged once (clause 1.2), the published reference is one of the route
+  and holds a page (clause 1.3), the part is judged by the rules of a stored trie after the log (clause 2), no
+  check follows a part deeper than a route goes (clause 4), and the scratch space holds no page after the put
+  (clause 6).
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). The note records the part
+  which ran out of 9,000 seconds on lines no test judged directly, and that a line of `AbstractHOTIndexWriter`
+  counts 8 from now on. The requirement itself is unchanged.
 - Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
   the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
   writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact
