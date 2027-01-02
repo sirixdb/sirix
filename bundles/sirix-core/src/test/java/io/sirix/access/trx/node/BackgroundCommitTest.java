@@ -135,8 +135,8 @@ final class BackgroundCommitTest {
   }
 
   /**
-   * The part finishes while a call looks at it, and its slot comes back only after the call has looked
-   * once more. The commit is durable and its thread lives, so that the transaction goes on.
+   * The part finishes while a call looks at it, and its slot comes back only after the call has
+   * looked once more. The commit is durable and its thread lives, so that the transaction goes on.
    */
   @ParameterizedTest
   @EnumSource(Flavor.class)

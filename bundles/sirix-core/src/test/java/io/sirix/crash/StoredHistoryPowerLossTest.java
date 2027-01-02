@@ -229,7 +229,9 @@ final class StoredHistoryPowerLossTest {
         RepeatedNamesHistory.STEPS, true);
   }
 
-  /** A projection whose build and first edits are one transaction is there as a whole, or not at all. */
+  /**
+   * A projection whose build and first edits are one transaction is there as a whole, or not at all.
+   */
   @ParameterizedTest
   @MethodSource("buildThenEditHistories")
   @Verifies("TXN-914")

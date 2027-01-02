@@ -37,8 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-314: the samples for the symbol table that a flush takes leave the pages as they are. A long value
- * keeps the overflow page it has, and the page names it when it is written.
+ * TXN-314: the samples for the symbol table that a flush takes leave the pages as they are. A long
+ * value keeps the overflow page it has, and the page names it when it is written.
  */
 @Verifies("TXN-314")
 final class SymbolTableSampleOfLongValuesTest {
@@ -87,8 +87,8 @@ final class SymbolTableSampleOfLongValuesTest {
   }
 
   /**
-   * A flush writes the long values of the pages it takes. Those of a page that it holds back or that changes
-   * again are not written anew because samples were taken.
+   * A flush writes the long values of the pages it takes. Those of a page that it holds back or that
+   * changes again are not written anew because samples were taken.
    */
   @Test
   void samplesDoNotWriteLongValuesAgain() {
@@ -97,7 +97,10 @@ final class SymbolTableSampleOfLongValuesTest {
     assertEquals(raw, longValuesWritten(StringCompressionType.FSST));
   }
 
-  /** A later revision that changes a page names its long values where they are; these fit into no page. */
+  /**
+   * A later revision that changes a page names its long values where they are; these fit into no
+   * page.
+   */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void aLaterRevisionNamesTheLongValuesThatAreStored(final boolean flushed) {
@@ -125,9 +128,10 @@ final class SymbolTableSampleOfLongValuesTest {
   /** Where the long values of the first record page lie, by their node keys. */
   private static Map<Long, Long> placesOfLongValues(final JsonResourceSession session, final int revision) {
     try (JsonNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx(revision)) {
-      final KeyValueLeafPage page = (KeyValueLeafPage) trx.getStorageEngineReader()
-                                             .getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision))
-                                             .page();
+      final KeyValueLeafPage page =
+          (KeyValueLeafPage) trx.getStorageEngineReader()
+                                .getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision))
+                                .page();
       final Map<Long, Long> places = new TreeMap<>();
       page.getReferencesMap().forEach((key, reference) -> places.put(key, reference.getKey()));
       return places;
@@ -135,8 +139,8 @@ final class SymbolTableSampleOfLongValuesTest {
   }
 
   private static void moveToShortValueOfThirdRecord(final JsonNodeTrx trx) {
-    assertTrue(trx.moveToDocumentRoot() && trx.moveToFirstChild() && trx.moveToFirstChild()
-        && trx.moveToRightSibling() && trx.moveToRightSibling() && trx.moveToFirstChild());
+    assertTrue(trx.moveToDocumentRoot() && trx.moveToFirstChild() && trx.moveToFirstChild() && trx.moveToRightSibling()
+        && trx.moveToRightSibling() && trx.moveToFirstChild());
   }
 
   private long longValuesWritten(final StringCompressionType compression) {
@@ -159,7 +163,10 @@ final class SymbolTableSampleOfLongValuesTest {
     return written;
   }
 
-  /** Short texts a symbol table pays for, and at every {@code distance}-th place one of {@code length}. */
+  /**
+   * Short texts a symbol table pays for, and at every {@code distance}-th place one of
+   * {@code length}.
+   */
   private static List<String> values(final int length, final int distance) {
     final List<String> values = new ArrayList<>(RECORDS);
     for (int i = 0; i < RECORDS; i++) {

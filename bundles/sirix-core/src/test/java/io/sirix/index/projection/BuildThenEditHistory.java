@@ -30,10 +30,10 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * TXN-914: the second revision of a store builds a projection whose columns need side pages and edits
- * the document, so that the edit replaces pages that the append batch of the build still owns. The
- * steps after it edit the committed projection. An ordinary writer spills the batch beside the data file,
- * one that flushes in the background writes it into the data file.
+ * TXN-914: the second revision of a store builds a projection whose columns need side pages and
+ * edits the document, so that the edit replaces pages that the append batch of the build still
+ * owns. The steps after it edit the committed projection. An ordinary writer spills the batch
+ * beside the data file, one that flushes in the background writes it into the data file.
  */
 public final class BuildThenEditHistory implements ModelledHistory {
 

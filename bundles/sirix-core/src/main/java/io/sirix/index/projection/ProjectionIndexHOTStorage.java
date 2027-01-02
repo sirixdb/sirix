@@ -1062,8 +1062,10 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
       final byte[] value = new byte[1 + bytes.length];
       value[0] = SEG_KIND_INLINE;
       System.arraycopy(bytes, 0, value, 1, bytes.length);
-      // Remove first: a failure of the removal must come before the inline value replaces the owner marker
-      // of the side page. The value is fully allocated above, so OOME cannot strand a resolved ref between
+      // Remove first: a failure of the removal must come before the inline value replaces the owner
+      // marker
+      // of the side page. The value is fully allocated above, so OOME cannot strand a resolved ref
+      // between
       // removal and the owner-slot update.
       boolean sideReferenceRemoved = false;
       try {
@@ -5221,7 +5223,8 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
           + " attaching its segments, or the reference cannot follow it across splits.");
     }
     final PageReference previousReference = leaf.getPageReference(refKey);
-    // The append batch may still own the previous reference. It completes that object, which the leaf no
+    // The append batch may still own the previous reference. It completes that object, which the leaf
+    // no
     // longer holds then; waiting for it here would end a flush in the middle of an operation (TXN-914).
     final PageReference ref = new PageReference();
     ref.setPage(OverflowPage.forProjectionPayload(bytes));

@@ -1135,7 +1135,9 @@ final class ProjectionIndexDescriptorStorageTest {
     }
   }
 
-  /** TXN-914: a page that the append batch still owns is replaced and removed by its reference alone. */
+  /**
+   * TXN-914: a page that the append batch still owns is replaced and removed by its reference alone.
+   */
   @Test
   @Verifies("TXN-914")
   void aSidePageThatTheAppendBatchStillOwnsIsReplacedAndRemoved() {
@@ -1156,8 +1158,9 @@ final class ProjectionIndexDescriptorStorageTest {
         storage.writeSlotValue(removedOwner, new byte[] {1});
         storage.putSegmentPage(removedOwner, segmentId, original);
         for (final long owner : new long[] {replacedOwner, removedOwner}) {
-          assertEquals(Constants.NULL_ID_LONG, ProjectionIndexHOTStorage.segmentPageOffset(
-              wtx.getStorageEngineWriter(), INDEX_NUMBER, owner, segmentId), "the batch still owns the page");
+          assertEquals(Constants.NULL_ID_LONG,
+              ProjectionIndexHOTStorage.segmentPageOffset(wtx.getStorageEngineWriter(), INDEX_NUMBER, owner, segmentId),
+              "the batch still owns the page");
         }
 
         storage.putBlob(0, replacement);
@@ -1180,8 +1183,7 @@ final class ProjectionIndexDescriptorStorageTest {
       try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         final StorageEngineReader reader = rtx.getStorageEngineReader();
         assertArrayEquals(replacement, ProjectionIndexHOTStorage.readBlob(reader, INDEX_NUMBER, 0));
-        assertTrue(
-            ProjectionIndexHOTStorage.segmentPageOffset(reader, INDEX_NUMBER, replacedOwner, segmentId) >= 0);
+        assertTrue(ProjectionIndexHOTStorage.segmentPageOffset(reader, INDEX_NUMBER, replacedOwner, segmentId) >= 0);
         assertEquals(Constants.NULL_ID_LONG,
             ProjectionIndexHOTStorage.segmentPageOffset(reader, INDEX_NUMBER, removedOwner, segmentId));
       }
@@ -1202,7 +1204,9 @@ final class ProjectionIndexDescriptorStorageTest {
     }
   }
 
-  /** The shrink tombstones the segments of the columns that are gone, then replaces the descriptor. */
+  /**
+   * The shrink tombstones the segments of the columns that are gone, then replaces the descriptor.
+   */
   @Test
   @Verifies("TXN-914")
   void aReplacedRowGroupOfTheSameBuildIsCommittedWholeOrNotAtAll() {
@@ -1270,8 +1274,8 @@ final class ProjectionIndexDescriptorStorageTest {
   private static final int MOST_FAILURES = 24;
 
   /**
-   * Builds and changes in one transaction, once without a failure, then with one in the calls that the
-   * change makes to the engine. A caller that catches the failure and commits gets it back as the
+   * Builds and changes in one transaction, once without a failure, then with one in the calls that
+   * the change makes to the engine. A caller that catches the failure and commits gets it back as the
    * cause of a refusal, or the change had written nothing yet and what the build left is committed.
    */
   private static void assertWholeOrRefused(final Consumer<ProjectionIndexHOTStorage> build,
