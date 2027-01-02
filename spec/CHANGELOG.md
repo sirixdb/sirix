@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A query and an update give the same in a
+  resource without a path summary.
 - Add [TXN-924](TXN-transactions-durability.md#txn-924--what-the-cursor-of-a-writer-reads). The cursor of a writer never reads
   memory that its page has given back or that the flush writes over. The stored form is unchanged.
 - Amend [TXN-703](TXN-transactions-durability.md#txn-703--depth-one-async-commit-pipeline). An operation that reads the state

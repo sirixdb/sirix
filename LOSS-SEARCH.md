@@ -36,7 +36,7 @@ another process compares every revision with the model. Product code is not chan
 | 21 | With a projection index, the element around the records of an XML resource cannot be renamed: the change fails and the transaction has to be rolled back. An element that becomes a field by its new name keeps its old value in the index when its text is changed later in the same transaction | yes | yes |
 | 22 | A bulk import into a resource without child counts, with a projection index that is built while the document is loaded, reads pages that the flush in the background has overwritten: the import fails. A program that reads in the importing transaction before its commit gets wrong nodes | yes | yes |
 | 23 | An XML element that is moved or renamed, when its page grows at that moment: its attributes keep the path class of the old place, which is then removed. Path and CAS indexes miss them, without an error | yes | yes |
-| 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes | no |
+| 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes | yes |
 
 ## Which cases still fail
 
@@ -454,7 +454,8 @@ Smallest example: a store with `buildPathSummary(false)`, the document `{"a":[1,
 `jn:doc('db','r')[].c`, for `append json 1 into $d.a[1].b` and for every other update of such a place.
 
 Why: the optimizer asks the path summary whether a name occurs in the document at all, also in a resource that has none.
-Nothing is lost. A resource has a path summary unless the store is made without one.
+Nothing is lost. A resource has a path summary unless the store is made without one. Repaired by QRY-940
+([write-up](docs/postmortems/query-without-path-summary.md)).
 
 ## Seen, and not a fault by the specification
 
