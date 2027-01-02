@@ -145,7 +145,7 @@ MODULE_PART_LINES = {'sirix-rest-api': 200}
 SOURCE_LINE_WEIGHT = {'sirix-core': {
     'src/main/java/io/sirix/index/changelog/ChangeLogStorage.java': 2,
     'src/main/java/io/sirix/index/hot/AbstractHOTIndexReader.java': 2,
-    'src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java': 2,
+    'src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java': 8,
     'src/main/java/io/sirix/index/hot/page/HOTLeafBody.java': 8,
     'src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java': 2,
     'src/main/java/io/sirix/index/hot/page/HOTLeafPage.java': 2,

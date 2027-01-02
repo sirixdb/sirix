@@ -11,6 +11,9 @@
   and holds a page (clause 1.3), the part is judged by the rules of a stored trie after the log (clause 2), no
   check follows a part deeper than a route goes (clause 4), and the scratch space holds no page after the put
   (clause 6).
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). The note records the part
+  which ran out of 9,000 seconds on lines no test judged directly, and that a line of `AbstractHOTIndexWriter`
+  counts 8 from now on. The requirement itself is unchanged.
 - Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
   the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
   writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact
