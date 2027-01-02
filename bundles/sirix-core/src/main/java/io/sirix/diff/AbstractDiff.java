@@ -33,7 +33,11 @@ import io.sirix.exception.SirixException;
 import io.sirix.diff.DiffFactory.Builder;
 import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffFactory.DiffType;
+import io.sirix.index.name.NameHash;
+import io.sirix.page.NamePage;
 import io.sirix.service.json.serialize.DiffReadWork;
+
+import java.util.Arrays;
 
 import static java.util.Objects.requireNonNull;
 
@@ -44,6 +48,16 @@ import static java.util.Objects.requireNonNull;
  */
 abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor>
     extends AbstractDiffObservable {
+
+  /** The key of a record without a name, or of a part that its name does not have. */
+  private static final int NO_NAME_KEY = -1;
+
+  /**
+   * Pairs of name keys, the new revision's in the upper half, whose texts were found to be equal,
+   * with {@link NameHash#PLACES} places for each dictionary. A document has few names and many nodes,
+   * so most nodes take one read here and none of a dictionary.
+   */
+  private final long[] sameNames = new long[NamePage.DICTIONARIES * NameHash.PLACES];
 
   /**
    * The old maximum depth.
@@ -163,6 +177,8 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    * @throws SirixException if setting up transactions failes
    */
   AbstractDiff(final Builder<R, W> builder) throws SirixException {
+    // A pair of two "no name" keys is never looked up, so it marks a free place.
+    Arrays.fill(sameNames, -1L);
     skipSubtrees = builder.skipSubtrees;
     diffKind = requireNonNull(builder).kind;
     oldMaxDepth = builder.oldMaxDepth;
@@ -572,6 +588,35 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     }
 
     return diff;
+  }
+
+  /**
+   * Whether two name keys of the two revisions stand for the same text (TXN-909 clause 9). A key says
+   * nothing in another revision: it can belong to another name there, and a name can have another
+   * key.
+   *
+   * @param newRtx read-only transaction on new revision
+   * @param newKey the key in the new revision, -1 for no name
+   * @param oldRtx read-only transaction on old revision
+   * @param oldKey the key in the old revision, -1 for no name
+   * @param kind the kind of both records, which selects the dictionary
+   * @return {@code true} if both have the same text or both have none
+   */
+  final boolean isSameName(final R newRtx, final int newKey, final R oldRtx, final int oldKey, final NodeKind kind) {
+    if (newKey == NO_NAME_KEY || oldKey == NO_NAME_KEY) {
+      return newKey == oldKey;
+    }
+    final int slot = NamePage.dictionaryOffset(kind) * NameHash.PLACES + NameHash.place(newKey);
+    final long pair = (long) newKey << Integer.SIZE | Integer.toUnsignedLong(oldKey);
+    if (sameNames[slot] == pair) {
+      return true;
+    }
+    if (!Arrays.equals(newRtx.getStorageEngineReader().getRawName(newKey, kind),
+        oldRtx.getStorageEngineReader().getRawName(oldKey, kind))) {
+      return false;
+    }
+    sameNames[slot] = pair;
+    return true;
   }
 
   /**

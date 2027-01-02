@@ -177,7 +177,6 @@ final class ParallelBulkBoundaryMergeOverflowTest {
                .writeLong(PARENT_KEY)
                .writeByte(NodeKind.OBJECT_NAMED_BOOLEAN.getId())
                .writeLong(LEFT_SIBLING_KEY)
-               .writeInt(NAME_KEY)
                .writeBoolean(true);
       assertEquals(hashInput.hashDirect(HASH_FUNCTION), node.getHash());
     }

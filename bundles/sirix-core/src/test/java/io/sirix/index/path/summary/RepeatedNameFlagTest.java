@@ -742,6 +742,24 @@ final class RepeatedNameFlagTest {
     }
   }
 
+  /**
+   * The objects stand one after the other in the file. One gets the name and loses it again; the ones
+   * beside it get it after that. Nobody has it twice, and a second member of the name is noticed
+   * still.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2, 3})
+  void aMemberThatLeftDoesNotCountForTheObjectsBeside(final int beside) {
+    try (final JsonNodeTrx wtx = stored("[{},{},{},{},{\"a\":1}]")) {
+      insert(wtx, 2, "a");
+      remove(wtx, 2, "a");
+      insert(wtx, beside, "a");
+      assertEquals(Set.of(), flags(wtx));
+      insert(wtx, beside, "a");
+      assertEquals(Set.of("/[]/a"), flags(wtx));
+    }
+  }
+
   @Test
   void aNameLookedUpInTheLastRevisionMayHaveComeSince() {
     try (final JsonNodeTrx wtx = stored("[{\"z\":1},{\"a\":1,\"b\":1}]")) {

@@ -837,7 +837,7 @@ final class FusedSliceAndScan implements AutoCloseable {
       if (predicted >= 0) {
         final byte[] existing = nameBytes[predicted];
         if (existing != null && matches(existing, source, start, len)) {
-          useName(predicted);
+          useName(nameIdBySlot[predicted]);
           return;
         }
       }
@@ -847,13 +847,16 @@ final class FusedSliceAndScan implements AutoCloseable {
       hash = (hash ^ source[i]) * 0x100000001b3L;
     }
     int slot = (int) hash & nameMask;
+    final int nameId;
     while (true) {
       final byte[] existing = nameBytes[slot];
       if (existing == null) {
-        insertName(slot, source, start, len);
+        // The table may grow here, and then the name has another slot. Only its id stays.
+        nameId = insertName(slot, source, start, len);
         break;
       }
       if (matches(existing, source, start, len)) {
+        nameId = nameIdBySlot[slot];
         break;
       }
       slot = (slot + 1) & nameMask;
@@ -861,12 +864,11 @@ final class FusedSliceAndScan implements AutoCloseable {
     if (ordinal < predictedSlotByOrdinal.length) {
       predictedSlotByOrdinal[ordinal] = slot; // what to guess at this position next time
     }
-    useName(slot);
+    useName(nameId);
   }
 
-  /** Everything resolveName does once it knows the slot, whether it guessed or hashed. */
-  private void useName(final int slot) {
-    final int nameId = nameIdBySlot[slot];
+  /** Everything resolveName does once it knows the name, whether it guessed or hashed. */
+  private void useName(final int nameId) {
     if (nameChunkOccurrencesById[nameId]++ == 0) {
       rememberTouched(nameId);
     }
@@ -954,7 +956,11 @@ final class FusedSliceAndScan implements AutoCloseable {
     return existing.length == len && Arrays.equals(existing, 0, len, source, start, start + len);
   }
 
-  private void insertName(final int slot, final byte[] source, final int start, final int len) {
+  /**
+   * Put a new name into the free {@code slot}, which is its slot only until the table grows; return
+   * its id.
+   */
+  private int insertName(final int slot, final byte[] source, final int start, final int len) {
     final byte[] copy = Arrays.copyOfRange(source, start, start + len);
     final String decoded = decodeName(copy);
     final int nameId = nameCount++;
@@ -972,6 +978,7 @@ final class FusedSliceAndScan implements AutoCloseable {
     if (nameCount * 2 > nameMask) {
       growNameTable();
     }
+    return nameId;
   }
 
   private void rememberTouched(final int slot) {

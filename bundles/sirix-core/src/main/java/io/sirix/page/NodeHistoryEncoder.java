@@ -210,6 +210,7 @@ final class NodeHistoryEncoder {
   }
 
   private void addSlots(final KeyValueLeafPage page, final MemorySegment frame) {
+    final boolean labels = PageLayout.areDeweyIDsStored(frame);
     int previous = NOTHING;
     int other = NOTHING;
     for (int wordIndex = 0; wordIndex < PageLayout.BITMAP_WORDS; wordIndex++) {
@@ -218,7 +219,10 @@ final class NodeHistoryEncoder {
       while (word != 0) {
         final int slot = (wordIndex << 6) + Long.numberOfTrailingZeros(word);
         word &= word - 1;
-        final int entry = addRecordImage(page, frame, slot, previous, other);
+        final long stored = PageLayout.getDirEntry(frame, slot);
+        final int entry = addRecordImage(page, frame, slot, PageLayout.dirEntryHeapOffset(stored), labels
+            ? PageLayout.getRecordOnlyLength(frame, slot)
+            : PageLayout.dirEntryDataLength(stored), previous, other);
         if (entry != previous) {
           other = previous;
           previous = entry;
@@ -229,14 +233,14 @@ final class NodeHistoryEncoder {
   }
 
   /**
+   * @param length the bytes of the record image, without a label
    * @param previous what the slot in front says; neighbours often say the same
    * @param other what was said before that; in a list of like records every second node often says it
    * @return what the record image of {@code slot} says
    */
-  private int addRecordImage(final KeyValueLeafPage page, final MemorySegment frame, final int slot, final int previous,
-      final int other) {
-    final long at = PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(frame, slot));
-    final int length = PageLayout.getRecordOnlyLength(frame, slot);
+  private int addRecordImage(final KeyValueLeafPage page, final MemorySegment frame, final int slot, final int heapOffset,
+      final int length, final int previous, final int other) {
+    final long at = PageLayout.heapAbsoluteOffset(heapOffset);
     final byte kind = frame.get(ValueLayout.JAVA_BYTE, at);
     if (kind == REMOVED_KIND && length == 1) {
       return REMOVED;

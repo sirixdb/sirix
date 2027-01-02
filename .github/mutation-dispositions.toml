@@ -6049,10 +6049,10 @@ class = "io.sirix.index.projection.ProjectionIndexChangeListener"
 method = "resolveRecordKey"
 descriptor = "(JLio/sirix/node/NodeKind;JJ)J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [313]
+indexes = [287]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "0f706c73808319d725f0bb785a6a561d7fcca47b"
+checked_at = "8a76f61eca8df23664ec664e1c76761fce6e96de"
 justification = "TXN-914. The raw parent has no path key (-1) or a positive path key; rootPcrs contains only matching root paths. A path key is -1 or positive and 0 is the document root, never a root path. The changed boundary differs only at zero, so results, errors, persisted bytes, work and allocation are identical."
 
 [[mutant]]
@@ -6984,3 +6984,19 @@ the mutant begins to read, but label looks again before each step that leads on 
 array, whatever it throws goes through failure, which looks too, and a label that comes back is followed
 by the second check. A page is never opened again, so each of these says the same: that the page was
 given back."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLabelEncoder"
+method = "mostBytes"
+descriptor = "(ILio/sirix/page/row/LabelsBesideRows;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [14]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "e9709b90f676169c78a6279fc724fad707911e41"
+justification = """This is the room for the number of labels beside the rows, two bytes. The mutant asks for four bytes
+less. The sum is only used to make room in a buffer. It has 12 bytes for one row more than the page has,
+of which the row form writes at most the 4 of the last offset, so the 8 bytes that are left cover the
+difference, and the buffer keeps 272,574 bytes for everything beside the texts and 8 more on top. The
+body is written inside the buffer with either sum, and its bytes are the same, also where labels beside
+the rows take a megabyte."""

@@ -4194,6 +4194,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return exact required/copied length, or {@code -1} when the slot has no payload
    */
   int copyFusedObjectNamedStringStoredBytes(final int slotNumber, final byte[] destination) {
+    final int stored = copyStoredText(slotNumber, destination);
+    return stored < 0
+        ? -1
+        : stored >>> 1;
+  }
+
+  /**
+   * As {@link #copyFusedObjectNamedStringStoredBytes}, and whether the bytes are encoded with FSST, for the encoder of a page,
+   * which needs both of every text.
+   *
+   * @return twice the length, and 1 more if they are encoded; {@code -1} when the slot has no payload
+   */
+  int copyStoredText(final int slotNumber, final byte[] destination) {
     if (destination == null) {
       throw new NullPointerException("destination");
     }
@@ -4205,12 +4218,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       final RowLeaf rows = rowsAsSlots();
       return rows == null
           ? -1
-          : rows.copyStoredBytes(slotNumber, destination);
+          : storedText(rows.copyStoredBytes(slotNumber, destination), rows.isCompressed(slotNumber));
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT + fieldOff;
-    if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) == ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW) {
+    final byte form = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
+    if (form == ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW) {
       return -1;
     }
     final long lenOff = payloadStart + 1;
@@ -4218,14 +4232,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (length < 0) {
       return -1;
     }
-    if (length > destination.length) {
-      return length;
-    }
-    if (length > 0) {
+    if (length > 0 && length <= destination.length) {
       final int lenBytes = DeltaVarIntCodec.readSignedVarintWidth(sp, lenOff);
       MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, lenOff + lenBytes, destination, 0, length);
     }
-    return length;
+    return storedText(length, form == ObjectNamedStringNode.PAYLOAD_FLAG_FSST);
+  }
+
+  private static int storedText(final int length, final boolean isEncoded) {
+    return length < 0
+        ? -1
+        : length << 1 | (isEncoded
+            ? 1
+            : 0);
   }
 
   /**
@@ -9350,6 +9369,16 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         || record instanceof ObjectNamedStringNode fusedStringNode && fusedStringNode.isCompressed();
   }
 
+  /** The state of a record this page holds unwritten, or else the one read from an overflow page. */
+  private @Nullable DataRecord recordToSample(final DataRecord @Nullable [] overflowRecords, final int slot) {
+    final DataRecord held = records == null
+        ? null
+        : records[slot];
+    return held != null || overflowRecords == null
+        ? held
+        : overflowRecords[slot];
+  }
+
   /**
    * Append this page's raw string values to {@code samples}, stopping once {@code cap} samples have
    * been gathered in total.
@@ -9368,8 +9397,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *
    * @param samples the list to append to; not cleared first
    * @param cap the total size {@code samples} may reach, bounding the cost of a commit-wide sweep
+   * @param overflowRecords records of this page that the caller has read from overflow pages, by
+   *        their slots, or {@code null}; sampled like records the page holds, and not kept
    */
-  public void collectFsstStringSamples(final java.util.List<byte[]> samples, final int cap) {
+  public void collectFsstStringSamples(final List<byte[]> samples, final int cap,
+      final DataRecord @Nullable [] overflowRecords) {
     final int stringValueId = NodeKind.STRING_VALUE.getId();
 
     // Collect string values from StringNode (the only on-disk string carrier
@@ -9377,11 +9409,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // their FSST integration is handled by the fused write path itself.
 
     // Scan records[] for non-FlyweightNode string records (legacy path)
-    if (records != null) {
-      for (final DataRecord record : records) {
+    if (records != null || overflowRecords != null) {
+      for (int i = 0; i < Constants.NDP_NODE_COUNT; i++) {
         if (samples.size() >= cap) {
           return;
         }
+        final DataRecord record = recordToSample(overflowRecords, i);
         if (record == null) {
           continue;
         }
@@ -9413,7 +9446,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         if (samples.size() >= cap) {
           return;
         }
-        if (records != null && records[i] != null)
+        if (recordToSample(overflowRecords, i) != null)
           continue; // Already scanned above
         if (!PageLayout.isSlotPopulated(slottedPage, i))
           continue;

@@ -10,6 +10,7 @@ import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.service.xml.shredder.XmlShredder;
 import org.junit.jupiter.api.Test;
@@ -58,8 +59,10 @@ final class XmlHashFoldAllocationBudgetTest {
             MethodType.methodType(long.class, StructNode.class));
         final var relink = lookup.findVirtual(XmlNodeHashing.class, "relinkLeft",
             MethodType.methodType(long.class, StructNode.class, long.class));
-        final var removed =
-            lookup.findVirtual(XmlNodeHashing.class, "removedHash", MethodType.methodType(long.class, long.class));
+        final var removed = lookup.findVirtual(XmlNodeHashing.class, "removedHash",
+            MethodType.methodType(long.class, long.class, long.class));
+        final var namePart = lookup.findVirtual(XmlNodeHashing.class, "namePartOfRemoved",
+            MethodType.methodType(long.class, Node.class));
         final var insert = lookup.findVirtual(XmlNodeHashing.class, "inserted",
             MethodType.methodType(void.class, long.class, NodeKind.class, long.class, long.class, long.class));
         final var finish = lookup.findVirtual(XmlNodeHashing.class, "finishImport", MethodType.methodType(void.class));
@@ -74,7 +77,8 @@ final class XmlHashFoldAllocationBudgetTest {
               long matching = 0;
               for (int i = 0; i < operations; i++) {
                 try {
-                  final long subtree = (long) removed.invokeExact(hashing, element);
+                  final long subtree = (long) removed.invokeExact(hashing, element, (long) namePart.invokeExact(hashing,
+                      (Node) records.prepareRecordForModification(element, IndexType.DOCUMENT, -1)));
                   final StructNode right = records.prepareRecordForModification(neighbour, IndexType.DOCUMENT, -1);
                   final long detached = (long) relink.invokeExact(hashing, right, -1L);
                   final StructNode parent = records.prepareRecordForModification(root, IndexType.DOCUMENT, -1);

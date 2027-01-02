@@ -132,6 +132,17 @@ final class BackgroundCommit implements Runnable {
   }
 
   /**
+   * Whether the thread that started the part has ended without finishing it, so that nobody else goes
+   * on with it. That is no negation of {@link #isRunning()}: a part that has just finished does not
+   * run any more, and its thread is about to give the slot back. {@code spec: TXN-707} clause 3
+   */
+  boolean isAbandoned() {
+    final Thread thread = runner;
+    // In this order: what a thread did is visible to whoever sees that it has ended.
+    return thread != null && !thread.isAlive() && !finished;
+  }
+
+  /**
    * Goes on to the hardening.
    *
    * @return {@code false} if the part was given up; it then must not harden
@@ -164,13 +175,18 @@ final class BackgroundCommit implements Runnable {
   }
 
   /**
-   * Stops waiting for the part. It goes on to no further step.
+   * Stops waiting for the part if it is still in the step whose time has run out. It then goes on to
+   * no further step. {@code spec: TXN-707} clause 3
    *
-   * @return the step it is in
+   * @param stalled the step the caller has waited for
+   * @return {@code false} if the part has finished or gone on meanwhile; nothing has changed then
    */
-  synchronized Step giveUp() {
+  synchronized boolean giveUp(final Step stalled) {
+    if (finished || step != stalled) {
+      return false;
+    }
     givenUp = true;
-    return step;
+    return true;
   }
 
   synchronized boolean isGivenUp() {
@@ -185,7 +201,10 @@ final class BackgroundCommit implements Runnable {
     pendingUberPage = null;
     publishUpdateDiffs = null;
     hooks = null;
-    finished = true;
+    synchronized (this) {
+      // Against giveUp: a part is given up or finished first, never both at once.
+      finished = true;
+    }
   }
 
   /**

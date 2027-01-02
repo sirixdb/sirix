@@ -10,9 +10,11 @@ import io.sirix.access.trx.node.json.BulkJsonTreeAssembler;
 import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.ForceFaults;
+import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.spec.Verifies;
@@ -35,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -256,6 +259,50 @@ final class SuccessorOfHardeningCommitTest {
         writer.awaitPendingAsyncCommit();
         assertTrue(writer.getStorageEngineWriter().stageUncommittedOverflowPage(page()), "taken when N is durable");
         writer.rollback();
+      }
+    }
+  }
+
+  /**
+   * The hardening of the revision before failed. A beacon may name it all the same, and a reopen
+   * finds it then, so its pages stay as they are (TXN-705).
+   */
+  @Test
+  @Verifies("TXN-703")
+  void aPageHandedOverAfterAFailedHardeningStaysInMemory(@TempDir final Path root) throws Exception {
+    final Path store = root.toRealPath().resolve("store");
+    Databases.createJsonDatabase(new DatabaseConfiguration(store));
+    try (final ForceFaults files = ForceFaults.install(store); final var database = Databases.openJsonDatabase(store)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .hashType(HashType.NONE)
+                                                   .build());
+      final CountDownLatch ended = new CountDownLatch(1);
+      AbstractNodeTrxImpl.asyncCommitTestHook = stage -> {
+        if ("before-harden".equals(stage)) {
+          awaitUninterrupted();
+          files.arm(1, Loss.KEPT);
+        } else if ("part-finished".equals(stage)) {
+          ended.countDown();
+        }
+      };
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        final JsonNodeTrx writer = session.beginNodeTrx(NODES_PER_COMMIT, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
+        final long array = writer.insertArrayAsFirstChild().getNodeKey();
+        for (int value = 0; value < NODES_PER_COMMIT + 1; value++) {
+          writer.moveTo(array);
+          writer.insertNumberValueAsFirstChild(value);
+        }
+        goOn.countDown();
+        assertTrue(ended.await(30, TimeUnit.SECONDS));
+        assertTrue(files.fired());
+        final int before = files.modifications();
+        final PageReference early = page();
+        assertFalse(writer.getStorageEngineWriter().stageUncommittedOverflowPage(early), "taken after N has failed");
+        assertInstanceOf(OverflowPage.class, early.getPage());
+        assertEquals(before, files.modifications());
+        assertThrows(CommitOutcomeUnknownException.class, writer::awaitPendingAsyncCommit);
+        writer.close();
       }
     }
   }

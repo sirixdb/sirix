@@ -1,0 +1,627 @@
+# Search for lost or wrong data in the joined format
+
+An independent search, made before the format is fixed. Random histories run against the store and
+against a model in plain Java collections, which is written from the specification. After a history
+another process compares every revision with the model. Product code is not changed here.
+
+- Base: `4284b979b5`, from the first history on together with `1853261e43`.
+- Compared with main: `aa29328a93`.
+- Code: `bundles/sirix-core/src/test/java/io/sirix/losssearch`. `LossSearch` is the program, its class
+  comment says how to run it; `LossSearchFindingsTest` holds the shortest histories.
+
+## Findings
+
+| No. | What is lost or wrong | This branch | main |
+| --- | --- | --- | --- |
+| 1 | A commit without a message stores the message of an older commit | yes | no, repaired by `aa29328a93` |
+| 2 | A compressed XML text, comment or processing instruction that is too long for its page cannot be read after the commit | yes | yes |
+| 3 | A transaction that creates a projection index over long strings and then inserts a record cannot commit | yes | yes |
+| 4 | A text that is merged into its left neighbour keeps its entry in the value index | yes | no, repaired by `aa29328a93` |
+| 5 | After a truncation, the path summary of a removed revision answers for the next revision with its number | yes | yes, and names of the document as well |
+| 6 | An array put among the records of a projection index gets no row; one that is removed keeps its row, or cannot be removed at all | yes | yes |
+| 7 | After a truncation, a pooled reader of a removed revision makes the writer unusable once its number is reached again | yes | yes |
+| 8 | A rename between two names with the same Java hash code changes neither the stored hash nor the diff | yes | yes |
+| 9 | Two writers at the same time store compressed XML texts with the content of the other resource, or cut off; readers get wrong texts | yes | yes |
+| 10 | A bulk import that is not the first commit writes a change file that says nothing changed | yes | yes |
+| 11 | With FSST text compression, grouping and distinct values count texts twice: the column reader puts a wrong beginning before each compressed text | yes | yes |
+| 12 | A bulk import with more than 511 different field names counts one occurrence of a name for another; later a field loses its name, or the import is refused | yes | yes |
+| 13 | A rename below a projection index reads its record from memory that is no longer its own, and goes on with a foreign name key, path class and neighbours; the transaction breaks off | since the first repair of case 3, repaired | no, case 3 comes first |
+| 14 | A field that leaves its object is counted for the object directly before it: the name gets the mark of a repeated name, which no object has. Answers stay right, queries over the field read more than they must | yes, repaired | no such mark |
+| 15 | A record gets a wrong number of descendants, hash or link: an old copy of it answers after a background flush could not write its page. Needs a projection index and a value that the flush cannot write ahead | yes, repaired | yes |
+| 16 | A transaction that commits in the background refuses everything but its close, because a commit that has just finished is taken for one whose thread has died. What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
+| 17 | A bulk load into a resource with FSST text, large enough to be flushed before its commit, loses long values: the samples for the symbol table give them new overflow pages that the flushed page does not name. The commit fails here with "invalid overflow page frame number 0" | yes, repaired | yes: **the commit succeeds and the values are gone** |
+| 18 | A transaction that commits in the background refuses everything but its close, because a commit goes on or finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
+| 19 | An XML projection index keeps the value of a field after an element was put beside the text of that field, and does not get it back when the element goes. Only programs that read such an index themselves see it: no query reads the projection index of an XML resource | yes, repaired | yes |
+| 20 | A transaction that commits in the background cannot move a record, or rename a field in XML, while the commit before is hardened, if a projection index has a sorted view: the change fails, and everything since that commit has to be rolled back | yes, repaired | no such code |
+| 21 | With a projection index, the element around the records of an XML resource cannot be renamed: the change fails and the transaction has to be rolled back. An element that becomes a field by its new name keeps its old value in the index when its text is changed later in the same transaction | yes, repaired | yes |
+
+## Which cases still fail
+
+Every test of `LossSearchFindingsTest` is enabled. Run on the joined format with the repairs collected so far
+(`f67ba023`) and on main (`622ca44054`), on 1 January 2027:
+
+| No. | Case | Joined state | main |
+| --- | --- | --- | --- |
+| 1 | commit message of an older commit | passes | passes |
+| 2 | long compressed XML text cannot be read | passes | **fails** |
+| 3 | new projection index, then an insert, cannot commit | **fails**, repaired since | **fails** |
+| 4 | merged text stays in the value index | passes | passes |
+| 5 | path summary of a truncated revision answers | passes | **fails** |
+| 6 | arrays among the records of a projection index (three tests) | passes | passes |
+| 7 | writer unusable after a truncation | passes | **fails** |
+| 8 | rename between names with the same hash code, directly | passes | **fails** |
+| 8 | the same with a third name in between | **fails**, repaired since | **fails** |
+| 9 | compressed XML texts of two writers mixed up | passes | **fails** |
+| 10 | change file of a bulk import that is not the first commit | **fails**, repaired since | **fails** |
+| 11 | FSST texts read wrong by a column scan | passes | **fails** |
+| 12 | bulk import with more than 511 field names (found on 2 January) | **fails**, repaired since | **fails** |
+| 15 | old copy of a record on a page that stays in the log (`CapturedRecordOfPinnedPageTest`, found on 2 January) | **fails**, repaired since | **fails** |
+| 17 | flushed bulk load with FSST text and long values (`SymbolTableSampleOfLongValuesTest`, found on 2 January) | **fails**: the commit is refused; repaired since | **fails**: the values are lost |
+
+Case 8 passes for the direct rename only because FMT-504 gives the new name its key before the old name is
+released. When the old name goes first, the new one gets its key, and neither hash nor diff changes. The test
+`aNameThatGetsTheKeyOfARemovedOneIsADifference` was added for it. Cases 8, 10 and 3 were repaired here; the other cases came repaired with the joined format.
+
+### 1. A commit without a message stores the message of an older commit
+
+- Wrong: `RevisionInfo.getCommitMessage` of a revision that was committed without a message returns
+  the message of the revision before it. After a revert it is the message of the revision reverted to.
+  The wrong text is stored in the revision root page.
+- History: `aCommitWithoutAMessageHasNone`. Insert, `commit("first")`, insert, `commit()`.
+- Cause: the copy constructor of `RevisionRootPage` takes the message over
+  (`page/RevisionRootPage.java#commitMessage`), and
+  `NodeStorageEngineWriter.setCommitMessageAndTimestampIfRequired`
+  (`access/trx/page/NodeStorageEngineWriter.java`) replaces it only when a message is given.
+- main: `aa29328a93` writes the message of every commit, also none. The joined format does not hold
+  that commit yet, so its three newest commits still have to come in.
+- Specification: no rule names this case; the interface offers an `Optional` for a revision without a
+  message.
+
+### 2. A long compressed XML text cannot be read after the commit
+
+- Lost: on an XML resource with `useTextCompression(true)`, a text whose compressed form does not
+  fit into its page (2,000 random letters are enough, 1,000 are not) makes every read of the value fail with
+  `DataFormatException: incorrect header check`. Insert and import are both affected.
+- History: `aLongCompressedXmlTextIsReadable`. One element, one text, one commit.
+- Cause: `node/NodeKind.java#serialize` writes the flag "compressed" and then calls `getRawValue()`
+  (line 314), which decompresses the value. The stored record says "compressed" and holds plain
+  bytes. Lines 381 and 426 do the same for processing instructions and comments. The bytes are in the
+  store, so a repaired reader could tell the two cases apart by the header of the compressed form.
+
+### 3. A projection index over long strings makes the commit fail
+
+- Lost: everything the transaction wrote. `commit()` throws `IllegalStateException: Cannot replace
+  pending projection side page ... bulk-staged side keys are append-only until foreground
+  publication; abort the transaction instead`. The transaction can only be rolled back.
+- History: `aTransactionThatCreatesAProjectionAndThenInsertsCanCommit`. In one transaction: import an
+  array with one record that has a string of 600 letters, create a projection index on it, insert a
+  second record, commit. With a string of 300 letters the commit succeeds.
+- Cause: building the index stages the side page of the column. The insert makes
+  `ProjectionIndexChangeListener.beforeCommit` write the same row group again, and
+  `index/projection/ProjectionIndexHOTStorage.java` refuses to replace a side page that is staged
+  and not yet published. Nothing is wrong on disk; a commit between the two steps avoids it.
+- Repaired: the storage replaces the reference and leaves the staged page to the batch (TXN-914,
+  [write-up](docs/postmortems/projection-build-then-edit.md)). The stored form does not change.
+
+### 4. A merged text keeps its entry in the value index
+
+- Wrong: when a node between two texts is removed, the right text is merged into the left one and its
+  record is removed. A value index (CAS) still holds the value and the key of the removed text, so a
+  full scan returns a node that the document no longer has. The entry stays in all later revisions.
+- History: `aTextMergedAwayLeavesTheValueIndex`. Import `<a>x<b/>y</a>`, create a value index on
+  strings, remove `b`, commit: the index holds keys 2 and 4, the document only 2.
+- Cause: `access/trx/node/xml/XmlNodeTrxImpl.java#adaptForRemove` removes the record of the right text without
+  telling the indexes. Moving the element instead of removing it is right.
+- main: `aa29328a93` calls `removeValue()` in `mergeAdjacentTexts`. It is one of the commits that the
+  joined format does not hold yet.
+
+### 5. After a truncation, the path summary of a removed revision answers for a new one
+
+- Wrong: `truncateTo` frees revision numbers and the next commits take them again. Until the process
+  ends, `openPathSummary` of such a revision returns the paths of the removed revision that had the
+  number before. TXN-404 forbids exactly this. The files are right: after a restart, or after the
+  caches are cleared, the same call returns the right paths.
+- History: `aRevisionNumberGivenOutAgainHasItsOwnPathSummary`. Commit an object, commit a member
+  `old`, truncate to revision 1, commit a member `new`: the path summary of revision 2 has `/old`.
+  Only resources with `storeDiffs(true)`, the default, are affected, because the commit reads the path
+  summary to write the change file. Without it a reader that opens the summary before the truncation
+  has the same effect.
+- Cause: `BufferManagerImpl.clearCachesForResource` (`cache/BufferManagerImpl.java#clearCachesForResource`) removes the
+  names of the resource (line 1266) and its pages, and leaves `pathSummaryCache` alone, which is keyed
+  by resource and revision number (`index/path/summary/PathSummaryReader.java#PathSummaryReader`).
+- main: the same. There the document is read wrongly as well, `{"":1}` in place of `{"new":1}`, because
+  the names are not removed either.
+
+### 6. Arrays among the records of a projection index: no row when put in, a row left when removed
+
+- Wrong: a projection index over `/[]` has a row for every item of the array. An item that is itself
+  an array has one when the index is built, and none when it is inserted after that. The index stays
+  in use and holds fewer rows than there are records.
+- History: `everyItemOfTheRecordArrayHasARow`. Import `[{"id":1},[1]]`, create the index, commit,
+  insert `[2]` at the end, commit: 3 items, 2 rows.
+- Cause: `index/projection/ProjectionIndexChangeListener.java#onChangeInternal` drops a change whose path class is
+  not a column and not the root. The class of the new item is `/[]/[]`, which is neither, although its
+  parent is the record array.
+- Effect on queries: with 3,000 more records `{"id":...}` in the array,
+  `for $u in jn:doc('db','r')[] let $k := $u.id group by $k return {"k":$k,"n":count($u)}` answers
+  `{"k":null,"n":1}`. Without the index it answers 2, which is right: `[1]` and `[2]` have no `id`.
+  Simple counts and sums over the same records were right.
+- Effect on writing: moving such an array inside the record array throws
+  `IllegalStateException: Projection index 0 cannot locate moved record`, or later
+  `incremental maintenance found inconsistent persistent units`, and the transaction has to be rolled
+  back.
+- The same when such an array is removed, by the same line. The removal is not noticed as the end of a
+  record.
+  - `aRemovedItemOfTheRecordArrayHasNoRow`: import `[{"id":1},[1]]`, create the index, commit, remove
+    `[1]`, commit. The commit succeeds and the index keeps the row: 1 item, 2 rows. With 3,000 records
+    `{"id":...}` in place of one, the grouping query above still answers `{"k":null,"n":1}` for the
+    removed item. Without the index it has no such line, which is right.
+  - `anItemWithAnObjectInItCanBeRemoved`: the same with `[{"id":5}]`. The objects in it have no path
+    class of their own, so they are traced to the record, which is then marked as changed but not as
+    removed. The commit throws `incremental maintenance found inconsistent persistent units`. The item
+    cannot be removed as long as the index exists.
+  - Removing `[1,2]` or `[]` and putting an object in its place in the same transaction throws
+    `projection Dewey order labels are not strictly increasing`.
+
+### 7. After a truncation, a pooled reader of a removed revision ends the writer
+
+- Wrong: the commit that takes a freed revision number logs `Revision 3 is durably committed, but
+  post-commit cleanup failed` with `Corrupt page reference: declared data length ... is out of
+  bounds`. It returns normally, and the next operation of the writer throws `Transaction is terminal
+  after a durable commit cleanup failure`. The committed data are right; what the caller wrote after
+  that commit is lost, and the change file of the revision is missing.
+- History: `aWriterGoesOnAfterItReachesATruncatedRevisionNumber`. Three revisions, close and reopen the
+  resource, open the path summary of revision 2, truncate to revision 1, three commits.
+- Cause: a session opened on a stored resource has a pool of readers. `openPathSummary`
+  (`access/trx/node/AbstractResourceSession.java#openPathSummary`) takes a reader from it when its revision number
+  is the one asked for. A truncation does not empty the pool, so a reader made for the removed
+  revision 3 serves the new revision 3: its root page points to offsets that now hold other pages.
+  Here the bytes at the old offset happen to be no page; a page of the right kind there would be taken
+  for the path summary.
+- This is a second cause beside finding 5: clearing all caches does not help.
+
+### 8. A rename between two names with the same hash code is not seen by hash and diff
+
+**This one touches the format:** the hash is stored, and so are the name keys.
+
+- Wrong: a member `AaBB` is renamed to `BBBB` and committed. The new name is stored and read correctly,
+  but the hash of the member, and with it of all its ancestors, stays as it was, and the diff of the two
+  revisions is empty. The same happens to an XML element with the full comparison (`SAME`) and with the
+  hashed one (`SAMEHASH`). The change file of the commit comes from the change log and was not looked at.
+- Specification: TXN-909 clause 4 says that a change of a name MUST change the hash up to a 64-bit
+  collision, and that the hashed diff MUST report what the full comparison reports. Clause 2 only asks
+  that the hash covers the *name keys*. These agree only if one key never means two names, but FMT-503
+  takes the entry of a name away with its last use and gives the key to the next name of that chain.
+- History: `aRenameToANameWithTheSameHashCodeIsADifference`; one member, one rename. Names with equal
+  hash codes are not rare in real data: `Aa`/`BB` at the same place of two otherwise equal names is enough.
+  The name that comes second has to come when the first has no use left in the resource.
+- Cause: the key is the hash code of the name or the next free number (`index/name/Names.java#setName`), and
+  `releaseUnusedEntries` (line 249) frees it. Every record hashes the key, not the name, for example
+  `node/json/ObjectNamedNumberNode.java#computeHash` and `node/xml/ElementNode.java#computeHash`. The comparisons look
+  at the keys only: `diff/JsonDiff.java#checkNamesForEquality`, `diff/XmlFullDiff.java#checkNamesForEquality`, `diff/XmlStructuralDiff.java#checkNamesForEquality`.
+- Repaired: the hash of a named record covers the text of its name, and the comparisons compare names
+  (TXN-909 clauses 7 to 9, [write-up](docs/postmortems/name-key-in-node-hash.md)). FMT-504 gives a name
+  another key only while the first name is still there, so the key was not enough as an input. Stored
+  hashes of named records change.
+
+### 9. Compressed XML texts are mixed up when two threads use them at the same time
+
+**Data are lost for good, across resources, and every commit succeeds.**
+
+- Wrong when writing: two threads, each with its own resource and its own transaction, insert 3,000 texts
+  and commit. Both commits return. In each of six runs 3 to 51 of the 6,000 texts are stored with another
+  content: the text of the *other* resource (`one 1827` holds `two 1862 ...`), the beginning of their own
+  only, or bytes that are no compressed text. This was read from the store in a new process, by one
+  thread and with a decoder of its own.
+- Wrong when reading: readers of committed revisions get an empty text, the text of another node, or two
+  texts in one, without an error. A reader beside a writer is enough. This is how it was found
+  (`-Dloss.readers=2`, seed 5100025, every time).
+- A text that is cut off makes each later read of it an endless loop: `while (!mDecompressor.finished())`
+  has no end when the input is used up.
+- When: a resource with `useTextCompression(true)`, and another thread of the same process that reads or
+  writes compressed texts, comments or processing instructions of *any* resource at that moment.
+  Compression is off unless it is asked for; JSON texts are not affected.
+- History: `compressedTextsOfTwoResourcesAreWrittenSideBySide` and `compressedTextsAreReadSideBySide`.
+- Cause: `utils/Compression.java#compress` and `decompress`. One static `Deflater` and one static `Inflater` serve the
+  whole process without a lock. Calls: `access/trx/node/xml/XmlNodeFactoryImpl.java#createTextNode`, `createPINode` and `createCommentNode`,
+  `node/xml/TextNode.java#getRawValue`, `CommentNode.java#getRawValue`, `PINode.java#getRawValue`,
+  `node/delegates/ValueNodeDelegate.java#getRawValue` and `setRawValue`.
+- The page checksums do not help, because the wrong bytes are checksummed as they are.
+
+### 10. A bulk import after the first commit is recorded as "nothing changed"
+
+- Wrong: the change file of the commit (`update-operations/diffFromRev1toRev2.json`) is valid, carries
+  the right identity and holds no operation. `JsonNodeReadOnlyTrx.getUpdateOperations` then answers that
+  the revision changed nothing, although the whole document is new in it. The REST diff of two revisions
+  next to each other answers from the same file (read in the code, not run here). The records are right,
+  and so is the computed diff.
+- When: a JSON resource with `storeDiffs` (the default), an empty document that already has a commit,
+  for example one that only declared an index, and then `ParallelBulkJsonImporter.assemble`. An import
+  into a new resource (`createParallel`) is the first revision, for which no file is written.
+- History: `aBulkImportIntoAnEmptyDocumentIsInTheChangesOfItsRevision`.
+- Cause: the importer writes its records past the transaction's list of operations
+  (`ParallelBulkJsonImporter.java#assembleBytes` and `BulkJsonTreeAssembler.java#assemble`; neither touches
+  `updateOperationsUnordered` or `suppressUpdateDiffs`), and
+  `JsonNodeTrxImpl.serializeUpdateDiffsWithIngestPositions` writes a file
+  for the empty list. A commit that wrote no file would be answered by the computed diff.
+- Repaired: `JsonNodeTrxImpl.runBulkLoad` enters the loaded document as one insertion (FMT-218,
+  `JsonBulkLoadSidecarTest`). The bytes of the store do not change, only the change file.
+- Specification: JAPI-306, clause 4. FMT-218 protects against a file of another resource life and
+  against damage, not against one that was written incomplete.
+
+### 11. With FSST text compression, a column scan reads every compressed text wrong
+
+- Wrong: a resource with `stringCompressionType(FSST)` (the default is `NONE`). The record of a
+  compressed text is stored right and reads right through a transaction. The reader for column scans
+  returns the same text with a symbol of the table before it, here `cataloguhttps://www...`.
+- Cause: `page/KeyValueLeafPage.java#decodeFsstInto`. A compressed value begins with a
+  header byte, `0x01` (`FSSTCompressor.HEADER_COMPRESSED`). `FSSTCompressor.decode` skips it;
+  `decodeFsstInto` decodes it as the symbol with the number 1. It is used by
+  `readFusedObjectNamedStringBytes`, and by that for the string column a page builds when it is
+  put together from several fragments, and in `SirixVectorizedExecutor.java` at two places.
+- History: `aCompressedTextReadsTheSameForAColumnScan`. Import 200 records with one long text each,
+  commit, read one of them in both ways.
+- Effect on queries: 2,000 records `{"city":<one of 40 texts>,"n":...}`, commit, set 6 of the numbers,
+  commit. Pages with one fragment and pages with two are then beside each other.
+  - `count(distinct-values(for $u in jn:doc('db','r')[] return $u.city))` answers 80, without FSST 40.
+  - `for $u in jn:doc('db','r')[] let $c := $u.city group by $c return ...` gives 80 groups, without FSST
+    40. No error is raised.
+  - Equality, `ne`, `lt`, `contains`, `starts-with`, `min`, `max` and grouping by two fields were right,
+    and everything was right after the first commit alone.
+- Found by seed 8300017, in the comparison of the columns with the records. That comparison now leaves out
+  the text columns of pages with a symbol table, as long as known findings are avoided.
+- The records in the file are right, so a repair needs no change of the format.
+
+### 12. A bulk import counts one occurrence of a name for another name
+
+- Wrong: the stored count of one name and of its path class is one too low, and that of the document's first name
+  one too high. When all uses but one are then removed, the count is 0: the dictionary drops the name and the path
+  summary its path. The field that is left is stored, but has no name any more.
+- Or: when the name occurs once in its chunk, the import ends with `path (1779, 'v61') was not pre-resolved for this
+  build chunk` and stores nothing.
+- When: `ParallelBulkJsonImporter`, a top-level array, and the 512th different field name, then the 1,024th, the
+  2,048th and so on. About half of all sets of names are not hit, because the name keeps its place by chance.
+- History: `BulkAssemblyEquivalenceOracleTest`, `aNameOfAnImportStaysAsLongAsOneFieldHasIt` (1,100 names with two
+  records each; remove the first of each pair) and `parallelMatchesCursorForAnyNumberOfNames`.
+- Cause: `FusedSliceAndScan.resolveName`. `insertName` puts the new name into the table and then lets the table grow,
+  which gives every name a new place. The caller goes on with the old place, where there is now another name or none;
+  an empty place reads as the first name.
+- Found by seed 20000110 of the second search, as the refusal. The wrong counts were found while that was traced.
+- Repaired: the caller goes on with the id of the name, which stays (FMT-502). The form of the bytes does not change;
+  an import now stores the counts that the ordinary load stores.
+
+### 13. A rename during a background flush goes on with a record whose page was given back
+
+- Wrong: a rename reads the name, the path class and the neighbours of the field from memory that is given back and
+  may hold another page. It ended with `Name dictionary 0 has no name with the key 42` or `The member's path class does
+  not exist: -1`, and the transaction can only be rolled back. No wrong data was seen in a file.
+- History: `ProjectionBuildThenEditTest.aRenameDuringABackgroundFlushKeepsItsRecord`. Commit an array of records, build
+  a projection index, change a record, let the background flush start, rename a field.
+- Cause: the first repair of case 3. Index maintenance inside the rename waited for the flush, and the end of a flush
+  gives back the record pages.
+- Found by seed 38000011. Repaired: the index does not wait (TXN-914,
+  [write-up](docs/postmortems/rename-during-background-flush.md)). The stored form does not change.
+
+### 14. A removed field marks its name as repeated for the object before it
+
+- Wrong: a name has the flag of a repeated name (FMT-506) and no object has it twice. Answers stay right; queries over
+  the field look at every member and read more.
+- History: `RepeatedNameFlagTest.aMemberThatLeftDoesNotCountForTheObjectsBeside`. Of two empty objects one after the
+  other, put a field into the second, remove it, put it into the first, all in one transaction.
+- Cause: `RepeatedNames.memberRemoved` stored the key of the object minus one, which is the key of its neighbour.
+- Found by `RepeatedNameFlagPropertyTest` with a seed that no run before had. Repaired (TXN-915,
+  [write-up](docs/postmortems/repeated-name-flag-of-the-neighbour.md)). Of the stored bytes only that flag differs.
+
+### 15. An old copy of a record answers for a page that stays in the log
+
+- Wrong: the stored number of descendants, the hash or the links of a record. In the found history record 34741 has 6
+  descendants and stores 5, from revision 83 on.
+- History: seed 38900003 with a flush after every 6 changed pages (`-Dloss.flush=true
+  -Dsirix.asyncFlush.maxLogEntries=6`); `CapturedRecordOfPinnedPageTest` needs one record, one long value beside it and
+  a projection index. All of its four kinds of change fail before the repair.
+- Cause: the projection index copies records before a flush. The copy counts until the page is put into the log again. A
+  page the flush cannot write stays in the log and is changed without another put, so the next change starts from the
+  copy. Repaired (TXN-314, [write-up](docs/postmortems/copy-of-a-record-on-a-pinned-page.md)). The form of the
+  stored bytes is the same.
+
+### 16. A finished background commit is taken for one whose thread has died
+
+- Wrong: no stored data. The transaction ends with "Transaction is terminal after a durable commit cleanup failure"
+  although its commit is durable and nothing failed.
+- History: seed 59500340, `KEEP_OPEN_ASYNC_COMMIT` with a commit after every 2 changes, three writers side by side, once.
+  `BackgroundCommitTest.aPartThatFinishesDuringALookIsNotGivenUp` brings it about every time.
+- Cause: the part finishes between two reads of the call that waits for it. Repaired (TXN-707,
+  [write-up](docs/postmortems/finished-part-taken-for-a-dead-thread.md)).
+
+### 17. A flushed bulk load with FSST text loses its long values
+
+- Wrong: on main the commit succeeds, and the long values of pages that were written before it cannot be reached any more:
+  4 of 30 in a load of 9,000 records. Here the commit fails, and the load is lost with an error.
+- History: seeds 62000051 and 62000099. Shortest: a resource with FSST text, a plain transaction, one
+  `ParallelBulkJsonImporter.assemble` with more pages than the log holds, every 300th value with 1,023 bytes or more.
+  The log of a plain transaction holds an eighth of the memory budget, so in practice this needs a large load.
+- Cause: before a flush, samples for the symbol table are taken. That put the long values back into their pages as records
+  not written yet. A page of a bulk load had been checked already, got new references without a place while it was encoded,
+  and was written like that. Other pages wrote their long values again at every flush.
+- Repaired (TXN-314, [write-up](docs/postmortems/sample-of-long-values-changes-the-page.md),
+  `SymbolTableSampleOfLongValuesTest`).
+- The search found it only after about six hours, because it needs FSST text, a large document of records, a bulk load and
+  a flush at once.
+
+### 18. A background commit that finishes as its time runs out is given up all the same
+
+Found on 2 January by the model of the commit pipeline, after the end of a part, the return of its slot, the look of a
+waiting call and the giving up had become steps of their own (`docs/model-checking/pipeline`), not by a random history.
+
+Smallest example: a commit runs in the background and stands still behind its commit point for the stall time, which is
+120 seconds unless it is set. A call that waits reads that the part is not finished. The part goes on, finishes, and is
+about to give its slot back. The call now sees that the time is up and gives the part up. The revision is durable and
+published, but the transaction accepts nothing but its close: "Transaction is terminal after a durable commit cleanup
+failure". The changes behind that commit are lost, with this error. Specified is (TXN-707 clause 3): a part that is
+finished must not be given up.
+
+Repaired: the call gives up the step whose time has run out, and nothing if the part has left that step. The same held for a
+part that goes on to its next step at that moment; then the resource could even be fenced although the commit succeeded. Tests:
+`BackgroundCommitTest.aPartThatGoesOnAsItsTimeRunsOutIsNotGivenUp` and
+[the write-up](docs/postmortems/part-given-up-as-it-goes-on.md).
+
+### 19. An XML projection index does not notice an element inside a field
+
+Found on 2 January by the first histories with XML projection indexes and sorted views (`-Dloss.forms=true -Dloss.json=false`,
+seed 70000106, shortened from 112 steps to 11).
+
+Smallest example: `<r><e><s>plain</s></e></r>` with a projection index over `/r/e` and its field `/r/e/s`. Insert an empty
+element `x` behind the text, so that there is `<s>plain<x/></s>`, and commit. The value of a field is the one text directly
+inside its element; a field with anything else has no value, and its column has to say so. An index that is built now
+does: the field is there, without a value. The index that was there before still has the row `plain`, in the sorted view
+as well, and does not say that it cannot hold the value. The other way round, when `x` is removed again, the row stays
+without its value.
+
+Why: the index looks up by the path class of a changed node whether it is concerned. The path class `/r/e/s/x` names none
+of its fields, and lies below one; such a change was passed over. Changes that have no path class of their own, such as a
+comment, and moves of subtrees were right.
+
+Who sees it: a program that reads the index by the classes of `io.sirix.index.projection`. No query does, because
+`create-projection-index` and the readers of the query engine exist for JSON only, where a field holds its value itself.
+
+Repaired: a node directly inside the element of a field belongs to that field. Test: `XmlFieldContentProjectionTest`;
+[write-up](docs/postmortems/xml-projection-field-content.md).
+
+### 20. A record cannot be moved while the commit before is hardened
+
+Found on 2 January by the same histories (seed 70000146, `KEEP_OPEN_ASYNC_COMMIT`).
+
+Smallest example: the array `[{"a":1},{"a":2}]` with a projection index over its records and the field `a`, sorted by `a`.
+A transaction with `KEEP_OPEN_ASYNC_COMMIT` sets the first `a` to 7. The next change makes the commit due, which is handed to
+the background; the change is a move of the first record behind the second. It fails with "Revision must not be bigger
+than 1!", because the sorted view looks for the old place of the record in the revision that is not published yet. The
+index then asks for a rollback. What was committed is right; the changes after that commit are lost, with this error. In
+XML the same happens when an element becomes a field by its new name. It depends on the time that the hardening takes, and
+no versioning type is spared. A commit waits for the one before, so ordinary changes do not show it.
+
+Repaired: the sorted view waits for the commit before, if it needs the old place of a record. Test:
+`SortedViewBehindPipelinedCommitTest`; [write-up](docs/postmortems/sorted-view-behind-background-commit.md).
+
+### 21. An XML rename does not tell the projection index that the paths are others
+
+Found on 2 January by a history of the third search (seed 81000113, shortened from 363 steps to 5).
+
+Smallest example: `<r><e><s>a</s></e></r>` with a projection index over `/r/e` and its field `/r/e/s`. Rename `r` to `v`. The
+change fails: "XML projection record 2 at path class 2 is not at a record-set root path". Specified is (TXN-914) that the
+index has no rows then, and gets them back when `v` is named `r` again. The changes since the last commit are lost, with
+this error.
+
+The same cause without an error: a transaction changes the text of `<q>`, which is no field, names the element `s`, which
+is one, and changes the text again. The row keeps the value of before the last change.
+
+Why: a path class whose only node is renamed keeps its number and gets a new name. The index remembers by number which
+classes are records and fields. A rename in JSON makes it look them up again, one in XML did not.
+
+Repaired: a rename in XML makes the index look them up again, as XML projections do here since `6dbdbc2d8`. Test: `XmlRenameProjectionTest`;
+[write-up](docs/postmortems/xml-rename-with-projection.md).
+
+## Seen, and not a fault by the specification
+
+- An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
+  there gives candidates outside of it when the index is read directly. Queries look at the values again
+  and were right in 15 of 15 comparisons with and without the index.
+- A bulk import (`ParallelBulkJsonImporter`, `BasicJsonDBStore.createParallel`) ends with a
+  `NullPointerException` when the transaction commits by itself in the middle: a transaction with
+  `KEEP_OPEN` or `KEEP_OPEN_ASYNC_COMMIT` and fewer nodes to the next auto-commit than the import has,
+  or the store with `-Dsirix.import.asyncFlush=false`. The import goes on with the writer, or the pages,
+  of the epoch that was closed (`NodeStorageEngineWriter.java#prepareRecordPageViaKeyedTrie`, `PageLayout.java#getBitmapWord`). The caller
+  gets the exception, and the revision of the auto-commit stays, with an empty document. The store
+  removes the new database. `KEEP_OPEN_ASYNC_FLUSH`, which the store uses by default, is right. main
+  fails in the same way. An import that cannot go on after an auto-commit should refuse such a
+  transaction at the start, as it refuses hashes and Dewey ids.
+- A truncation while the derived index has not yet been told of every commit is refused with
+  `retry after delivery`.
+- A script of `xn:diff` cannot be run when it writes an element, attribute or processing instruction
+  whose name holds a dot (`<k.l/>`): the query parser of Brackit refuses it with `XPST0003` or
+  `XQDY0041`. QRY-901 is not kept there, but nothing is changed without notice.
+- The change file of a commit can be missing or damaged after a power loss. It is then refused and the
+  diff is computed, as FMT-218 says.
+- A bulk import into a document that is empty because its content was removed or reverted is refused with
+  `bulk adoption requires unwritten territory` when the resource has already given out more than 1,023
+  node keys. Nothing is stored, and after a rollback the transaction goes on correctly. main does the same.
+
+## What was done in the first search
+
+### Method
+
+- **Model**: the complete document of every revision in plain Java collections, and from it the expected
+  content of each index, the hashes, the counts, the change file and the diffs.
+- **Histories**: random, each from one seed that is printed with its settings. JSON and XML; insert, replace,
+  rename, move and removal of subtrees; texts from empty to several hundred KB; arrays with thousands of
+  members; commits without a change; revert, truncation, rollback; commits in the middle (auto-commit);
+  close and reopen; several resources in one database; indexes made and removed on the way.
+- **Check**: in a new process, every revision completely (order, axes, keys, values, hashes, counts, path
+  summary), every index by full scan, point and range reads, change files, diffs between random pairs, travel
+  through time, and since 14:30 UTC also the columns in the pages and the XML text as another parser reads it.
+- **Interrupted writing**: the writer is a child process that is ended with SIGKILL at a random moment and goes
+  on afterwards. For a power loss, the writes that were not yet forced are dropped or torn.
+- **Damage**: one random bit of a stored page is turned, then everything is read.
+- **Small memory**: page caches of a few pages, pages written out in the middle of a transaction.
+- **Queries**: aggregates in the past with and without the temporal index, filters, groups and sums over
+  columns, and `xn:diff` scripts that are run against the old revision.
+
+### Numbers
+
+Searched from 11:14 to 15:55 UTC, 4.7 hours, with several processes side by side on four cores. The
+numbers hold what ended without a failure. A seed that was run again counts again.
+
+| | |
+| --- | --- |
+| Histories | 3,597 |
+| Commits | 399,001 |
+| Edits | 832,137 |
+| Revisions compared completely | 352,089, with 97.6 million nodes |
+| Revisions read while the writer was at work | 388,127 |
+| Index checks | 364,467 |
+| Diffs between two revisions | 61,579 |
+| Change files applied | 15,819; 7,558 more were refused, all of them after a power loss |
+| Travels through time | 32,936 |
+| Kills | 1,098, in 5,225 lives of a writer |
+| Interrupted commits | 1,474 there completely, 2,984 not there at all |
+| States after a power loss | 4,072 |
+| Aggregate queries | 71,088; 54,548 answered by the index, 14,638 refused |
+| Column values compared with their records | 7.7 million in 100,781 columns |
+| Queries over columns | 4,223 |
+| Scripts of `xn:diff` run | 3,798 in 346 histories; 936 refused, none wrong |
+| Bulk imports | 156 |
+
+No acknowledged commit was lost by a kill or a power loss, and no commit was there in part.
+
+Histories by versioning type and window, those of the query search counted as well:
+
+| | 1 | 2 | 3 | 8 | 32 |
+| --- | --- | --- | --- | --- | --- |
+| Full | 205 | 173 | 199 | 174 | 191 |
+| Incremental | 204 | 213 | 182 | 200 | 205 |
+| Differential | 184 | 197 | 192 | 225 | 250 |
+| Sliding snapshot | 205 | 199 | 145 | 164 | 184 |
+
+Histories by back end: `FILE_CHANNEL` 2,693, `MEMORY_MAPPED` 1,033, `IN_MEMORY` 163. What needs a second
+process, a kill, a power loss or a turned bit cannot be done with `IN_MEMORY`.
+
+### Turned bits
+
+28,960 bits, one at a time: 17,611 were reported, after 11,349 every answer was right, and no answer was
+wrong. In 81 cases the report was an exception that does not name a damaged page.
+
+"No need" counts turned bits whose whole page could be destroyed as well without changing an answer: no read
+needed it, or a copy or a second way gave the answer. This was looked at only in the later runs, so the
+number is a lower bound.
+
+| Place | Turned | Reported | Right | of these no need | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| beacon 1 | 368 | 0 | 368 | 132 | 0 |
+| beacon 2 | 344 | 0 | 344 | 110 | 0 |
+| data superblock | 345 | 345 | 0 | 0 | 0 |
+| index definitions | 295 | 292 | 3 | 0 | 0 |
+| settings of the database | 354 | 354 | 0 | 0 | 0 |
+| change file | 175 | 0 | 175 | 65 | 0 |
+| settings of the resource | 396 | 396 | 0 | 0 | 0 |
+| page `changeLog` | 483 | 0 | 483 | 108 | 0 |
+| page `deweyId` | 2,173 | 0 | 2,173 | 726 | 0 |
+| page `hotIndirect` | 553 | 275 | 278 | 65 | 0 |
+| page `hotLeaf` | 2,308 | 1,728 | 580 | 173 | 0 |
+| page `indirect` | 695 | 644 | 51 | 8 | 0 |
+| page `names` | 2,659 | 2,305 | 354 | 102 | 0 |
+| page `nodeHistory` | 1,456 | 480 | 976 | 281 | 0 |
+| page `overflow` | 1,835 | 1,282 | 553 | 177 | 0 |
+| page `pathIndex` | 2,328 | 734 | 1,594 | 577 | 0 |
+| page `pathSummary` | 2,263 | 2,009 | 254 | 85 | 0 |
+| page `projection` | 719 | 258 | 461 | 104 | 0 |
+| page `records` | 2,736 | 2,156 | 580 | 153 | 0 |
+| page `revisionRoot` | 2,262 | 2,068 | 194 | 10 | 0 |
+| page `temporalAggregate` | 479 | 0 | 479 | 111 | 0 |
+| page `validTime` | 664 | 353 | 311 | 73 | 0 |
+| page `valueIndex` | 2,297 | 1,345 | 952 | 352 | 0 |
+| revision record, older than the last 16 | 43 | 43 | 0 | 0 | 0 |
+| revision record, one of the last 16 | 126 | 27 | 99 | 99 | 0 |
+| revision records, earlier runs | 242 | 155 | 87 | 2 | 0 |
+| revisions superblock | 362 | 362 | 0 | 0 | 0 |
+| all | 28,960 | 17,611 | 11,349 | 3,513 | 0 |
+
+- **Noticed when the page is destroyed, but not when one bit is turned**: 62 times a revision root at
+  the beginning of the file. The 23 that were looked at are the root of revision 0, of which other revisions
+  read only the envelope. Read as revision 0, each of 167 damaged bytes was
+  reported. Once an overflow page of a projection index: all 8,600 bits of three such pages were then turned,
+  8,275 were reported and after 325 the content was the same, probably because the compressed form then
+  points to another copy of the same bytes.
+- **`temporalAggregate`, `changeLog`, `validTime`: these numbers say little.** Most turned bits lie in old
+  versions that no query reads. Aimed at the two youngest pages, the index either answered rightly or
+  stopped answering and the query found the right answer without it. A page whose damage is not reported is
+  only known to have given no wrong answer here.
+- **`deweyId`**: every read had a second way to the answer, so no damage was ever reported.
+- **Change files** are refused when damaged, and the diff is computed.
+- **Revision records**: the last 16 are mended from their copy in the beacons, older ones are reported.
+
+## The second search
+
+Run on the repaired state, on 2 January 2027, about 5 hours, with up to ten processes on four cores and
+new seeds from 20,000,000 on. Nothing that the first search left out was left out here (`-Dloss.avoid=false`): long
+compressed XML texts, compressed texts of several threads, arrays among the records of a projection index, names with the
+same hash code, and the text columns with a symbol table. It found cases 12 and 13. Both are repaired, and their
+histories run to the end. Case 14 came from a property test that ran beside it.
+
+What was added, because the first search was short there:
+
+- **Text columns**: `TextColumnSearch`, random histories with and without FSST compression and with and without a
+  projection index, queried in every revision: groups, distinct values, filters, order. 1,395 histories and
+  131,402 queries, besides 390 histories and 14,524 queries of `ColumnSearch`.
+  With the fault of case 11 put back, 2 of 20 histories found it.
+- **Change log and valid time in the turned bits**: the bits are aimed at the youngest pages, which queries read.
+- **Bulk imports with kills and power losses**: two of five writers import again and again and are killed meanwhile.
+- **Two writers on two resources at the same time**: 160 histories in which every resource has a thread of
+  its own, 176 with several databases in one process, and a part of the kills and power losses.
+- **Names**: 51 histories with up to 1,500 field names (case 12).
+- **Released memory** is overwritten in every second history since case 13, and transactions flush in the background after a
+  few changed pages instead of several hundred. With the fault of case 13 put back, the fourth history found it.
+
+| | |
+| --- | --- |
+| Histories | 5,236 |
+| Commits | 266,589 |
+| Edits | 989,288 |
+| Revisions compared completely | 204,610, with 88.2 million nodes |
+| Revisions read while the writer was at work | 350,781 |
+| Index checks | 207,297 |
+| Diffs between two revisions | 38,279 |
+| Change files applied | 24,549; 9,667 more were refused, after a power loss |
+| Kills | 855, in 1,876 lives of a writer |
+| Interrupted commits | 687 there completely, 1,289 not there at all |
+| Aggregate queries | 20,472; 39,940 answers by the index, 3,814 refused |
+| Column values compared with their records | 54.8 million in 455,445 columns |
+| Scripts of `xn:diff` run | 5,301 in 480 histories; 1,174 refused, none wrong |
+| Bulk imports | 421 |
+
+No acknowledged commit was lost, and no commit was there in part. Histories by back end: `FILE_CHANNEL`
+2,101, `MEMORY_MAPPED` 544, `IN_MEMORY` 78.
+
+Turned bits, no answer was wrong:
+
+| Place | Turned | Reported | Right |
+| --- | --- | --- | --- |
+| page `changeLog` | 724 | 668 | 56 |
+| page `projection` | 2,540 | 1,683 | 857 |
+| page `temporalAggregate` | 711 | 20 | 691 |
+| page `validTime` | 2,128 | 1,433 | 695 |
+| everything else | 7,663 | 5,079 | 2,584 |
+| all | 13,766 | 8,883 | 4,883 |
+
+## What was not covered
+
+- **Back ends**: `IO_URING` and `S3`, which need modules that are not in this repository. `FILE` no longer
+  exists.
+- **Not verified**: seed 6300075, a history of 4,111 commits. The writer ended without a failure, the
+  comparison ran out of memory and time.
+- **Groups of a projection index after a split**: the comparison of the first search took the groups for numbered from 1
+  without a gap and skipped the others. The second search asks the index for their numbers. `CorpusReader` of the
+  frozen corpus takes them in the same way, but fails when a row is missing.
+- **Not touched**: vector index, encryption, history copy, backup, pruning of old revisions, the REST
+  server, `LevelOrderAxis`, and `xn:diff` with names that hold a dot.
+- **Power loss** was simulated from the recorded writes, not with a real disk.
+- **Format check**: the formatter of the project could not be loaded, so the style of the new test code was
+  not checked with it. Some lines are longer than 120 characters.

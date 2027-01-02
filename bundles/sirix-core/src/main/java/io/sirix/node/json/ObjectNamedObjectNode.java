@@ -618,9 +618,8 @@ public final class ObjectNamedObjectNode extends AbstractTrailingCountFlyweightN
    * <li>{@code childCount, descendantCount} (structural counters from {@link ObjectNode})</li>
    * <li>{@code leftSib, rightSib, firstChild} (siblings + descent — common to both)</li>
    * <li>{@code lastChild} (only if not the INVALID sentinel — same conditional as ObjectNode)</li>
-   * <li>{@code nameKey} (suffix — matches the legacy {@code ObjectKeyNode.computeHash}'s
-   * nameKey-last)</li>
    * </ol>
+   * The name is no part of this hash and is added by its text, not by its key (TXN-909 clause 7).
    * Note: {@code pathNodeKey} is intentionally excluded — it's a derived index entry, not a
    * structural property of the node, and including it would double-count with the path-summary tree.
    */
@@ -637,8 +636,6 @@ public final class ObjectNamedObjectNode extends AbstractTrailingCountFlyweightN
     if (getLastChildKey() != Fixed.INVALID_KEY_FOR_TYPE_CHECK.getStandardProperty()) {
       bytes.writeLong(getLastChildKey());
     }
-
-    bytes.writeInt(getNameKey());
 
     return bytes.hashDirect(hashFunction);
   }

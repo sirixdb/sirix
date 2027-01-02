@@ -77,7 +77,9 @@ public final class RepeatedNames {
   private final long firstNewPath;
 
   /**
-   * Path class to the highest key of an object that got a member of it; 0, the document, if none did.
+   * Path class to the {@link #mark} of the highest object that got a member of it; 0, the document,
+   * if none did. One less than the mark of an object says that it lost its member again: it and every
+   * object above it have none, and nothing is said about the one below it.
    */
   private final Long2LongOpenHashMap highestObject = new Long2LongOpenHashMap();
 
@@ -145,7 +147,7 @@ public final class RepeatedNames {
     final long highest = highestObject.get(pathKey);
     final boolean repeated = path.getReferences() > 1 && lookup != MemberLookup.ABSENT_NOW
         && isRepeated(pathKey, objectKey, memberKey, highest, lookup == MemberLookup.ABSENT_BEFORE);
-    highestObject.put(pathKey, Math.max(highest, objectKey));
+    highestObject.put(pathKey, Math.max(highest, mark(objectKey)));
     if (takenClass == pathKey && takenFrom == objectKey) {
       takenClass = NULL_KEY;
     }
@@ -160,10 +162,11 @@ public final class RepeatedNames {
 
   private boolean isRepeated(final long pathKey, final long objectKey, final long memberKey, final long highest,
       final boolean lookedUp) {
-    if (highest == objectKey) {
+    final long mark = mark(objectKey);
+    if (highest == mark) {
       return true;
     }
-    if (highest < objectKey && (objectKey >= firstNewNode || pathKey >= firstNewPath || lookedUp)) {
+    if (highest < mark && (objectKey >= firstNewNode || pathKey >= firstNewPath || lookedUp)) {
       return false;
     }
     if (takenClass == pathKey && takenFrom == objectKey) {
@@ -179,7 +182,13 @@ public final class RepeatedNames {
    * @return whether the object had a member of this class already
    */
   boolean memberOfNewObject(final long pathKey, final long objectKey) {
-    return highestObject.put(pathKey, objectKey) == objectKey;
+    final long mark = mark(objectKey);
+    return highestObject.put(pathKey, mark) == mark;
+  }
+
+  /** Two numbers for each object, so that the one below it is none of another object. */
+  private static long mark(final long objectKey) {
+    return objectKey << 1;
   }
 
   /**
@@ -192,8 +201,9 @@ public final class RepeatedNames {
     final long pathKey = path.getNodeKey();
     takenClass = pathKey;
     takenFrom = objectKey;
-    if (highestObject.get(pathKey) == objectKey) {
-      highestObject.put(pathKey, objectKey - 1);
+    final long mark = mark(objectKey);
+    if (highestObject.get(pathKey) == mark) {
+      highestObject.put(pathKey, mark - 1);
     }
     for (int i = 0; i < readCount; i++) {
       final LongOpenHashSet classes = readClasses[i];
@@ -209,7 +219,7 @@ public final class RepeatedNames {
    * which the caller takes over from the old class; what is remembered here are the new names.
    */
   void memberReclassified(final long pathKey, final long objectKey) {
-    highestObject.put(pathKey, Math.max(highestObject.get(pathKey), objectKey));
+    highestObject.put(pathKey, Math.max(highestObject.get(pathKey), mark(objectKey)));
     readCount = 0;
   }
 

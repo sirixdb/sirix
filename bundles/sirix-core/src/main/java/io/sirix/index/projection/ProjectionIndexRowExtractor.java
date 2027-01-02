@@ -56,9 +56,9 @@ public final class ProjectionIndexRowExtractor {
    * MULTIPLE pathNodeKeys (same shape under different roots) contributes one pair per eligible PCR —
    * {@link #nextFieldMapping(long, long[], int)} matches all of them. A field whose path resolves to
    * nothing contributes no pair: such records carry only {@code present == false} for that column.
-   * For array-element roots, eligibility follows TXN-914 in
-   * {@code spec/TXN-transactions-durability.md}; {@link #underArrayElement} filters descendant PCRs
-   * during mapping refresh rather than during each row's extraction.
+   * For JSON, eligibility follows TXN-914 in {@code spec/TXN-transactions-durability.md};
+   * {@link #underArrayElement} filters descendant PCRs during mapping refresh rather than during each
+   * row's extraction.
    *
    * <p>
    * Non-final because an INCREMENTAL (load-time) build resolves them against a path summary that is
@@ -71,14 +71,19 @@ public final class ProjectionIndexRowExtractor {
   private long[] fieldPcrKeys;
   private int[] fieldPcrColumns;
 
+  /**
+   * Of an XML projection: the field classes of each record class. {@link #extractAt} installs those
+   * of the record it reads as the mapping above. {@code null} for JSON.
+   */
+  private final @Nullable XmlProjectionFields xmlFields;
+
+  private final @Nullable XmlNumberText xmlNumber;
+
   /** PCRs that currently match the declared record-root path. */
   private long[] rootPcrKeys;
 
   /** The declared field paths, kept for {@link #refresh}. */
   private final List<Path<QNm>> fieldPaths;
-
-  /** Declared source type per column; XML lexical conversion must retain this provenance. */
-  private final Type[] fieldTypes;
 
   /** The declared record-root path, kept for membership refresh as the path summary changes. */
   private final Path<QNm> rootPath;
@@ -149,8 +154,14 @@ public final class ProjectionIndexRowExtractor {
     final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
     final List<Type> fieldTypes = indexDef.getProjectionFieldTypes();
     this.fieldPaths = fieldPaths;
-    this.fieldTypes = fieldTypes.toArray(Type[]::new);
     this.rootPath = indexDef.getProjectionRootPath();
+    final boolean xml = indexDef.getDbType() == IndexDef.DbType.XML;
+    this.xmlFields = xml
+        ? new XmlProjectionFields(rootPath, fieldPaths)
+        : null;
+    this.xmlNumber = xml
+        ? new XmlNumberText()
+        : null;
     this.columnKinds = new byte[fieldPaths.size()];
     this.numericColumnSawNonIntegral = new boolean[fieldPaths.size()];
     for (int i = 0; i < fieldPaths.size(); i++) {
@@ -191,8 +202,12 @@ public final class ProjectionIndexRowExtractor {
   }
 
   private void resolveFieldPcrs(final PathSummaryReader pathSummary) {
+    if (xmlFields != null) {
+      xmlFields.resolve(pathSummary);
+      return;
+    }
     this.rootPcrKeys = pathSummary.getPCRsForPath(rootPath).toLongArray();
-    final boolean arrayElementRoot = ProjectionIndexBuilder.isArrayLayerPath(rootPath);
+    final boolean json = ProjectionIndexBuilder.isArrayLayerPath(rootPath);
     final LongArrayList pcrKeys = new LongArrayList();
     final IntArrayList pcrCols = new IntArrayList();
     for (int i = 0; i < fieldPaths.size(); i++) {
@@ -202,7 +217,7 @@ public final class ProjectionIndexRowExtractor {
       for (final LongIterator it = fieldPcrs.iterator(); it.hasNext();) {
         final long pcr = it.nextLong();
         final PathNode field = pathSummary.getPathNodeForPathNodeKey(pcr);
-        if (arrayElementRoot && underArrayElement(pathSummary, field)) {
+        if (json && underArrayElement(pathSummary, field)) {
           continue;
         }
         pcrKeys.add(pcr);
@@ -451,7 +466,7 @@ public final class ProjectionIndexRowExtractor {
       throw new IllegalStateException(
           "XML projection record roots must be elements; node " + recordKey + " has kind " + rtx.getKind());
     }
-    if (!isRecordRoot(rtx.getPathNodeKey())) {
+    if (!xmlFields.isRecord(rtx.getPathNodeKey())) {
       // Attribution said this key roots a record; the path class disagreeing is an invariant
       // break, not a vanished record. It must be loud: unlike the JSON load path, XML record
       // sets have no end-of-load row-count assertion, so a silent false here would persist a
@@ -584,6 +599,8 @@ public final class ProjectionIndexRowExtractor {
   }
 
   private static final byte[] EMPTY_UTF8 = new byte[0];
+  private static final byte[] TRUE_UTF8 = {'t', 'r', 'u', 'e'};
+  private static final byte[] FALSE_UTF8 = {'f', 'a', 'l', 's', 'e'};
   private static final String[] EMPTY_SET = new String[0];
 
   /**
@@ -785,6 +802,13 @@ public final class ProjectionIndexRowExtractor {
     if (!rtx.moveTo(recordKey) || rtx.getKind() != NodeKind.ELEMENT) {
       throw new IllegalStateException("XML projection record root is not an element: " + recordKey);
     }
+    final XmlProjectionFields.Classes classes = xmlFields.of(rtx.getPathNodeKey());
+    fieldPcrKeys = classes.keys();
+    fieldPcrColumns = classes.columns();
+    if (fieldPcrKeys.length == 0) {
+      recordKind = NodeKind.ELEMENT.getId();
+      return;
+    }
     extractXmlAttributes(rtx, recordKey, selectedColumns);
     pushFirstChild(rtx, recordKey);
     while (workListSize > 0) {
@@ -823,7 +847,7 @@ public final class ProjectionIndexRowExtractor {
       for (int mapping = nextFieldMapping(pathNodeKey, selectedColumns, 0); mapping >= 0; mapping =
           nextFieldMapping(pathNodeKey, selectedColumns, mapping + 1)) {
         final int column = fieldPcrColumns[mapping];
-        readXmlScalarIntoRow(rtx.getValue(), column);
+        readXmlScalarIntoRow(rtx.getRawValue(), column);
       }
       rtx.moveTo(elementKey);
     }
@@ -836,100 +860,96 @@ public final class ProjectionIndexRowExtractor {
       // one element. A scalar projection has no sequence semantics, so retaining either the first
       // or last value would be a wrong answer. Poison the cell and force value consumers to the
       // generic XML pipeline.
-      rowUnrepresentable[column] = true;
-      rowNonDoubleSource[column] |= columnKinds[column] == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP;
+      poisonXmlCell(column);
       return;
     }
-    if (!rtx.moveToFirstChild()) {
-      readXmlScalarIntoRow("", column);
+    byte[] text = EMPTY_UTF8;
+    boolean plain = true;
+    if (rtx.moveToFirstChild()) {
+      do {
+        final NodeKind kind = rtx.getKind();
+        if (kind == NodeKind.ELEMENT) {
+          plain = false;
+        } else if (kind == NodeKind.TEXT) {
+          final byte[] part = rtx.getRawValue();
+          // Two text nodes are only possible around a comment or an instruction, which do not count.
+          text = text.length == 0
+              ? part
+              : joined(text, part);
+        }
+      } while (plain && rtx.moveToRightSibling());
       rtx.moveTo(elementKey);
-      return;
     }
-    if (rtx.getKind() != NodeKind.TEXT || rtx.hasRightSibling()) {
-      rowPresent[column] = true;
-      rowUnrepresentable[column] = true;
-      rtx.moveTo(elementKey);
-      return;
+    if (plain) {
+      readXmlScalarIntoRow(text, column);
+    } else {
+      poisonXmlCell(column);
     }
-    readXmlScalarIntoRow(rtx.getValue(), column);
-    rtx.moveTo(elementKey);
   }
 
-  private void readXmlScalarIntoRow(final String value, final int column) {
+  private static byte[] joined(final byte[] first, final byte[] second) {
+    final byte[] whole = Arrays.copyOf(first, Math.addExact(first.length, second.length));
+    System.arraycopy(second, 0, whole, first.length, second.length);
+    return whole;
+  }
+
+  /** The field is there, but not as one value of the declared type: the document decides. */
+  private void poisonXmlCell(final int column) {
+    rowPresent[column] = true;
+    rowUnrepresentable[column] = true;
+    rowNonDoubleSource[column] = columnKinds[column] == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP;
+  }
+
+  /** Give one cell the value of an untyped text (TXN-916, items 3 to 5). */
+  private void readXmlScalarIntoRow(final byte[] utf8, final int column) {
     final byte columnKind = columnKinds[column];
     if (columnKind == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SET) {
       rowPresent[column] = true;
-      if (value == null) {
-        rowUnrepresentable[column] = true;
-      } else {
-        appendXmlSetValue(column, value);
-      }
+      appendXmlSetValue(column, new String(utf8, StandardCharsets.UTF_8));
       return;
     }
     if (rowPresent[column]) {
-      rowUnrepresentable[column] = true;
-      rowNonDoubleSource[column] |= columnKinds[column] == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP;
+      poisonXmlCell(column);
       return;
     }
     rowPresent[column] = true;
-    if (value == null) {
-      rowUnrepresentable[column] = true;
-      rowNonDoubleSource[column] |= columnKinds[column] == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP;
-      return;
-    }
-    try {
-      if (columnKind == ProjectionIndexRowGroupPage.COLUMN_KIND_BOOLEAN) {
-        if ("true".equals(value) || "1".equals(value)) {
-          rowBools[column] = true;
-        } else if ("false".equals(value) || "0".equals(value)) {
-          rowBools[column] = false;
-        } else {
-          rowUnrepresentable[column] = true;
-        }
-      } else if (columnKind == ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG) {
-        rowLongs[column] = new BigDecimal(value.trim()).longValueExact();
-      } else if (columnKind == ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_DOUBLE) {
-        final String lexical = value.trim();
-        final Type sourceType = fieldTypes[column];
-        final double number;
-        if (sourceType == Type.DBL) {
-          number = Double.parseDouble(lexical);
-        } else if (sourceType == Type.FLO) {
-          number = Float.parseFloat(lexical);
-          rowNonDoubleSource[column] = true;
-        } else if (sourceType == Type.DEC) {
-          final BigDecimal decimal = new BigDecimal(lexical);
-          number = decimal.doubleValue();
-          rowNonDoubleSource[column] = true;
-          if (!Double.isFinite(number) || isLossyDoubleConversion(decimal, number)) {
-            rowUnrepresentable[column] = true;
-          }
-        } else {
-          rowUnrepresentable[column] = true;
-          return;
-        }
-        if (!Double.isFinite(number)) {
+    switch (columnKind) {
+      case ProjectionIndexRowGroupPage.COLUMN_KIND_BOOLEAN -> {
+        rowBools[column] = Arrays.equals(utf8, TRUE_UTF8);
+        rowUnrepresentable[column] = !rowBools[column] && !Arrays.equals(utf8, FALSE_UTF8);
+      }
+      case ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG -> {
+        if (!xmlNumber.read(utf8, utf8.length) || !xmlNumber.isExactInteger()) {
           rowUnrepresentable[column] = true;
         } else {
-          rowLongs[column] = ProjectionDoubleEncoding.encode(number);
+          rowLongs[column] = (long) xmlNumber.value();
+          rowNonIntegral[column] = !xmlNumber.isPlainInteger();
         }
-      } else if (ProjectionIndexRowGroupPage.isTemporalKind(columnKind)) {
-        final long epoch = ProjectionTemporalCodec.parse(columnKind, value);
+      }
+      case ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_DOUBLE -> {
+        if (!xmlNumber.read(utf8, utf8.length) || xmlNumber.isNegativeZero()) {
+          rowUnrepresentable[column] = true;
+        } else {
+          rowLongs[column] = ProjectionDoubleEncoding.encode(xmlNumber.value());
+          rowNonIntegral[column] = !xmlNumber.isPlainDouble();
+        }
+      }
+      case ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP, ProjectionIndexRowGroupPage.COLUMN_KIND_DATE -> {
+        final long epoch = ProjectionTemporalCodec.parse(columnKind, utf8, 0, utf8.length);
         if (epoch == ProjectionTemporalCodec.NOT_CANONICAL) {
-          throw ProjectionTemporalCodec.notCanonical(columnKind, column, value);
+          poisonXmlCell(column);
+          return;
         }
         rowLongs[column] = epoch;
         rowNonDoubleSource[column] = columnKind == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP
-            && !ProjectionTemporalCodec.isUtcTimestampSource(epoch, value.length());
+            && !ProjectionTemporalCodec.isUtcTimestampSource(epoch, utf8.length);
         rowUnrepresentable[column] =
-            columnKind == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP && value.length() == 20;
-      } else {
-        final byte[] utf8 = value.getBytes(StandardCharsets.UTF_8);
+            columnKind == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP && utf8.length == 20;
+      }
+      default -> {
         rowStringUtf8[column] = utf8;
         rowStringUtf8Lengths[column] = utf8.length;
       }
-    } catch (final ArithmeticException | NumberFormatException malformed) {
-      rowUnrepresentable[column] = true;
     }
   }
 

@@ -13,6 +13,7 @@ import io.sirix.access.trx.node.RollingHashOracle;
 import io.sirix.access.trx.node.xml.XmlStoredDeweyIds;
 import io.sirix.api.Database;
 import io.sirix.api.Movement;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -20,7 +21,6 @@ import io.sirix.axis.DescendantAxis;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
-import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
 import io.sirix.index.cas.CASFilter;
 import io.sirix.index.name.NameFilter;
@@ -30,7 +30,6 @@ import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.path.xml.XmlPCRCollector;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.NodeKind;
-import io.sirix.node.interfaces.DataRecord;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
@@ -45,7 +44,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -940,8 +938,7 @@ public final class XmlTopLevelHistory {
     XmlStoredDeweyIds.assertFollowDocument(rtx, when);
     // A document that never had a node has no hash yet.
     if (storage.hashes() == HashType.ROLLING && !document.children.isEmpty()) {
-      final LongFunction<DataRecord> records =
-          key -> rtx.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+      final StorageEngineReader records = rtx.getStorageEngineReader();
       RollingHashOracle.assertStoredHashesEqualFullRehash(records, when);
     }
     return places;

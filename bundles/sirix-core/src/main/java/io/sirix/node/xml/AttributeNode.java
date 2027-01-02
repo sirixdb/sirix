@@ -996,7 +996,6 @@ public final class AttributeNode extends AbstractFlyweightNode
       return 0L;
     bytes.clear();
     bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId());
-    bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
     final byte[] rawValue = getRawValue();
     if (rawValue != null) {
       bytes.write(rawValue);

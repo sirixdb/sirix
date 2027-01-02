@@ -4389,6 +4389,7 @@ public enum PageKind {
       final int[] okNameKeys = OBJECT_KEY_NAMEKEY_SCRATCH.get();
       final int[] okSlots = OBJECT_KEY_SLOT_SCRATCH.get();
       final long[] okParentKeys = OBJECT_KEY_PARENT_KEY_SCRATCH.get();
+      final int[] okPaths = OBJECT_KEY_PATH_SCRATCH.get();
       final int[] numberSlots = NUMBER_REGION_SLOT_SCRATCH.get();
       final int[] stringSlots = STRING_REGION_SLOT_SCRATCH.get();
       final int[] stringNameTags = STRING_REGION_NAME_TAG_SCRATCH.get();
@@ -4493,13 +4494,12 @@ public enum PageKind {
           // Fused OBJECT_NAMED_* plays the OBJECT_KEY role; add to the nameKey region so the
           // SIMD scan in ObjectKeyNameKeyRegion.findMatchingSlots sees fused slots natively,
           // then feed NUMBER/STRING/BOOLEAN regions from the inline value (no parent indirection).
-          okNameKeys[okCount] = page.getFusedObjectNamedNameKeyFromSlot(slot);
+          FieldKeys.read(slottedPage, slot, kindId, pageKeyBase + slot, okCount, okNameKeys, okParentKeys, okPaths);
           okSlots[okCount] = slot;
-          // Enclosing object's node key, raw. Read here because the writer already has the
+          // The parent is the enclosing object's node key, raw. Read here because the writer already has the
           // record in hand; a scan resolving it later would be reconstructing the very record
           // the columns exist to avoid touching. Classification — on-page parent, the spanning
           // record's skip prefix, or a refusal — is RecordOrdinalRegion.encode's own contract.
-          okParentKeys[okCount] = page.getObjectKeyParentKeyFromSlot(slot, pageKeyBase + slot);
           okCount++;
           if (kindId == KeyValueLeafPage.FUSED_OBJECT_NAMED_NUMBER_KIND_ID) {
             final int numericOrdinal = DoubleRegion.nextFieldOrdinal(fieldOrdinal, okNameKeys[okCount - 1]);
@@ -4508,11 +4508,8 @@ public enum PageKind {
               final int fusedNameKey = okNameKeys[okCount - 1];
               int fusedPathNodeKeyInt = -1;
               if (numberAllPathNodeKeysValid) {
-                final long fusedNodeKey = pageKeyBase + slot;
-                final long pnk = page.getObjectKeyPathNodeKeyFromSlot(slot, fusedNodeKey);
-                if (pnk > 0L && pnk <= (long) Integer.MAX_VALUE) {
-                  fusedPathNodeKeyInt = (int) pnk;
-                } else {
+                fusedPathNodeKeyInt = okPaths[okCount - 1];
+                if (fusedPathNodeKeyInt == FieldKeys.NO_PATH) {
                   numberAllPathNodeKeysValid = false;
                 }
               }
@@ -4552,11 +4549,8 @@ public enum PageKind {
                 final int fusedNameKey = okNameKeys[okCount - 1];
                 int fusedPathNodeKeyInt = -1;
                 if (doubleAllPathNodeKeysValid) {
-                  final long fusedNodeKey = pageKeyBase + slot;
-                  final long pnk = page.getObjectKeyPathNodeKeyFromSlot(slot, fusedNodeKey);
-                  if (pnk > 0L && pnk <= (long) Integer.MAX_VALUE) {
-                    fusedPathNodeKeyInt = (int) pnk;
-                  } else {
+                  fusedPathNodeKeyInt = okPaths[okCount - 1];
+                  if (fusedPathNodeKeyInt == FieldKeys.NO_PATH) {
                     doubleAllPathNodeKeysValid = false;
                   }
                 }
@@ -4576,21 +4570,19 @@ public enum PageKind {
             if (stringValueScratch == null) {
               stringValueScratch = STRING_REGION_VALUE_SCRATCH.get();
             }
-            int valueLength = page.copyFusedObjectNamedStringStoredBytes(slot, stringValueScratch);
-            while (valueLength > stringValueScratch.length) {
-              stringValueScratch = growStringRegionValueScratch(stringValueScratch, valueLength);
-              valueLength = page.copyFusedObjectNamedStringStoredBytes(slot, stringValueScratch);
+            int storedText = page.copyStoredText(slot, stringValueScratch);
+            while (storedText >> 1 > stringValueScratch.length) {
+              stringValueScratch = growStringRegionValueScratch(stringValueScratch, storedText >> 1);
+              storedText = page.copyStoredText(slot, stringValueScratch);
             }
-            final boolean valueCompressed = valueLength >= 0 && page.isFusedObjectNamedStringValueCompressed(slot);
+            final int valueLength = storedText >> 1;
+            final boolean valueCompressed = (storedText & 1) != 0;
             if (valueLength >= 0) {
               final int fusedNameKey = okNameKeys[okCount - 1];
               int fusedPathNodeKeyInt = -1;
               if (stringAllPathNodeKeysValid) {
-                final long fusedNodeKey = pageKeyBase + slot;
-                final long pnk = page.getObjectKeyPathNodeKeyFromSlot(slot, fusedNodeKey);
-                if (pnk > 0L && pnk <= (long) Integer.MAX_VALUE) {
-                  fusedPathNodeKeyInt = (int) pnk;
-                } else {
+                fusedPathNodeKeyInt = okPaths[okCount - 1];
+                if (fusedPathNodeKeyInt == FieldKeys.NO_PATH) {
                   stringAllPathNodeKeysValid = false;
                 }
               }
@@ -4621,11 +4613,8 @@ public enum PageKind {
                 // would leave a path-tagged region claiming a completeness it does not have.
                 int fusedPathNodeKeyInt = -1;
                 if (stringAllPathNodeKeysValid) {
-                  final long fusedNodeKey = pageKeyBase + slot;
-                  final long pnk = page.getObjectKeyPathNodeKeyFromSlot(slot, fusedNodeKey);
-                  if (pnk > 0L && pnk <= (long) Integer.MAX_VALUE) {
-                    fusedPathNodeKeyInt = (int) pnk;
-                  } else {
+                  fusedPathNodeKeyInt = okPaths[okCount - 1];
+                  if (fusedPathNodeKeyInt == FieldKeys.NO_PATH) {
                     stringAllPathNodeKeysValid = false;
                   }
                 }
@@ -4648,11 +4637,8 @@ public enum PageKind {
             final int fusedNameKey = okNameKeys[okCount - 1];
             int fusedPathNodeKeyInt = -1;
             if (booleanAllPathNodeKeysValid) {
-              final long fusedNodeKey = pageKeyBase + slot;
-              final long pnk = page.getObjectKeyPathNodeKeyFromSlot(slot, fusedNodeKey);
-              if (pnk > 0L && pnk <= (long) Integer.MAX_VALUE) {
-                fusedPathNodeKeyInt = (int) pnk;
-              } else {
+              fusedPathNodeKeyInt = okPaths[okCount - 1];
+              if (fusedPathNodeKeyInt == FieldKeys.NO_PATH) {
                 booleanAllPathNodeKeysValid = false;
               }
             }
@@ -4748,9 +4734,8 @@ public enum PageKind {
           // NAME_KEY at index 5 against the primitive-fused layout with it at index 3,
           // which is why widening isFusedObjectNamedKindId would decode them wrongly rather than
           // include them.
-          okNameKeys[okCount] = page.getFusedStructuralNameKeyFromSlot(slot);
+          FieldKeys.read(slottedPage, slot, kindId, pageKeyBase + slot, okCount, okNameKeys, okParentKeys, okPaths);
           okSlots[okCount] = slot;
-          okParentKeys[okCount] = page.getObjectKeyParentKeyFromSlot(slot, pageKeyBase + slot);
           okCount++;
         }
       }
@@ -7513,6 +7498,10 @@ public enum PageKind {
    */
   private static final ThreadLocal<long[]> OBJECT_KEY_PARENT_KEY_SCRATCH =
       ThreadLocal.withInitial(() -> new long[PageLayout.SLOT_COUNT]);
+
+  /** Per-thread buffer for the path of each OBJECT_KEY slot, or {@link FieldKeys#NO_PATH}. */
+  private static final ThreadLocal<int[]> OBJECT_KEY_PATH_SCRATCH =
+      ThreadLocal.withInitial(() -> new int[PageLayout.SLOT_COUNT]);
 
   /**
    * Shared sequential output for the small page regions. {@link RegionTable#set(byte, byte[], int)}

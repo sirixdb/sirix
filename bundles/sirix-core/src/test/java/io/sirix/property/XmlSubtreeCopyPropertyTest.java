@@ -6,11 +6,10 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Movement;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.index.IndexType;
-import io.sirix.node.interfaces.DataRecord;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.Combinators;
@@ -24,7 +23,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.function.LongFunction;
 
 import static io.sirix.access.node.xml.XmlSubtreeDescription.describe;
 import static io.sirix.access.trx.node.RollingHashOracle.assertStoredHashesEqualFullRehash;
@@ -108,8 +106,7 @@ class XmlSubtreeCopyPropertyTest {
       writer.commit();
       try (final XmlNodeReadOnlyTrx committed = target.beginNodeReadOnlyTrx()) {
         assertEquals(expected, describe(committed, copy));
-        final LongFunction<DataRecord> records =
-            key -> committed.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+        final StorageEngineReader records = committed.getStorageEngineReader();
         assertStoredHashesEqualFullRehash(records, "after the copy");
       }
     }

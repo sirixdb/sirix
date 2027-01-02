@@ -620,8 +620,6 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
       bytes.writeLong(getLastChildKey());
     }
 
-    bytes.writeInt(getNameKey());
-
     return bytes.hashDirect(hashFunction);
   }
 
