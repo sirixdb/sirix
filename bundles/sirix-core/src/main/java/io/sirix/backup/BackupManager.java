@@ -428,7 +428,7 @@ public final class BackupManager {
 
       // TXN-614: the settings make the target a database, so they enter it last.
       progress.completing();
-      totalBytes += copyTree(source, target, rel -> !rel.equals(SETTINGS_FILE), rel -> false);
+      totalBytes += publishSettings(settingsOfCopy(source, target), target);
 
       // Verify derived stores without installing their owners first: opening a source session
       // could rebuild a damaged sibling and hide the corruption this pass must report.

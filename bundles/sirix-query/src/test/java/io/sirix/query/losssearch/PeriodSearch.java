@@ -4,6 +4,7 @@
 package io.sirix.query.losssearch;
 
 import io.brackit.query.Query;
+import io.sirix.backup.BackupManager;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -22,6 +23,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
@@ -58,6 +60,9 @@ public final class PeriodSearch {
   private record Revision(List<Row> rows, boolean indexed, String time) {
   }
 
+  /** One of so many steps starts a backup beside the changes; 0 for none. */
+  private static final int COPIES = Integer.getInteger("loss.copies", 0);
+
   private final Random random;
   private final boolean json;
   private final SirixCompileChain chain;
@@ -70,6 +75,12 @@ public final class PeriodSearch {
   private boolean aggregated;
   private int ids;
   private int asked;
+  private Path directory;
+  private int copies;
+  /** The revisions that there were when each backup was asked for. */
+  private final List<Integer> atLeast = new ArrayList<>();
+  private final AtomicReference<Throwable> backupFailure = new AtomicReference<>();
+  private Thread backup;
 
   private PeriodSearch(final Random random, final boolean json, final SirixCompileChain chain, final SirixQueryContext context) {
     this.random = random;
@@ -97,7 +108,11 @@ public final class PeriodSearch {
               var context = SirixQueryContext.createWithJsonStore(store);
               var chain = SirixCompileChain.createWithJsonStore(store)) {
             search[0] = new PeriodSearch(random, true, chain, context);
+            search[0].directory = directory;
             search[0].live(Integer.getInteger("loss.steps", 60));
+          }
+          for (int copy = 0; copy < search[0].copies; copy++) {
+            search[0].restored(copy, versioning);
           }
         } else {
           try (var store = BasicXmlDBStore.newBuilder().location(directory).versioningType(versioning).build();
@@ -108,7 +123,7 @@ public final class PeriodSearch {
           }
         }
         System.out.println("OK periods histories=1 commits=" + search[0].revisions.size() + " queries=" + search[0].queries.size()
-            + " asked=" + search[0].asked + " | " + plan + " indexed " + search[0].indexed);
+ + " asked=" + search[0].asked + " copies=" + search[0].copies + " | " + plan + " indexed " + search[0].indexed);
       } catch (final Exception | AssertionError e) {
         failed = true;
         final StringWriter text = new StringWriter();
@@ -125,6 +140,66 @@ public final class PeriodSearch {
         : 0);
   }
 
+  /** Starts a backup, and the changes go on while it copies. */
+  private void backup() {
+    awaitBackup();
+    atLeast.add(revisions.size());
+    final Path target = directory.resolve("b" + copies++);
+    backup = Thread.ofPlatform().name("backup").start(() -> {
+      try {
+        BackupManager.backupDatabase(directory.resolve("db"), target);
+      } catch (final Throwable e) {
+        backupFailure.compareAndSet(null, e);
+      }
+    });
+  }
+
+  private void awaitBackup() {
+    if (backup != null) {
+      try {
+        backup.join();
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      backup = null;
+    }
+    if (backupFailure.get() != null) {
+      throw new AssertionError("backup " + copies + " beside the changes failed", backupFailure.get());
+    }
+  }
+
+  /** What was restored from a backup answers as its source did, and its history goes on. */
+  private void restored(final int copy, final VersioningType versioning) throws Exception {
+    final Path place = Files.createDirectories(directory.resolve("c" + copy));
+    BackupManager.restoreDatabase(directory.resolve("b" + copy), place.resolve("db"));
+    try (var store = BasicJsonDBStore.newBuilder().location(place).versioningType(versioning).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      final PeriodSearch search = new PeriodSearch(random, true, chain, context);
+      final int head = Integer.parseInt(search.run("sdb:most-recent-revision(" + document() + ")"));
+      if (head < atLeast.get(copy) || head > revisions.size()) {
+        throw new AssertionError("backup " + copy + " ends at revision " + head + ", at its start there were "
+            + atLeast.get(copy));
+      }
+      search.revisions.addAll(revisions.subList(0, head));
+      search.rows = new ArrayList<>(revisions.get(head - 1).rows);
+      search.indexed = revisions.get(head - 1).indexed;
+      search.ids = ids;
+      try {
+        for (int i = 0; i < 20; i++) {
+          search.ask();
+          if (i % 4 == 3) {
+            search.change();
+            search.committed();
+          }
+        }
+      } catch (final Exception | AssertionError e) {
+        throw new AssertionError("in backup " + copy + " after " + search.queries.getLast(), e);
+      }
+      asked += search.asked;
+    }
+  }
+
   private void live(final int steps) throws Exception {
     for (int i = random.nextInt(random.nextInt(5) == 0
         ? 2_000
@@ -139,6 +214,9 @@ public final class PeriodSearch {
             + ",{\"validFromPath\":\"@validFrom\",\"validToPath\":\"@validTo\"})");
     committed();
     for (int i = 0; i < steps; i++) {
+      if (COPIES > 0 && json && random.nextInt(COPIES) == 0) {
+        backup();
+      }
       final int kind = random.nextInt(10);
       if (kind == 0 && json) {
         declare();
@@ -152,6 +230,7 @@ public final class PeriodSearch {
     for (int i = 0; i < 10; i++) {
       ask();
     }
+    awaitBackup();
   }
 
   private void committed() throws Exception {

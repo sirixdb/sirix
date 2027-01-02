@@ -360,7 +360,7 @@ tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.b
 # TXN-613 backup/restore exercises isolated readers and derived-store acceptance end to end.
 [[association]]
 class = "io.sirix.backup.BackupManager"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.backup.BackupRestoreTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.backup.BackupManagerInMemoryResourcesTest", "io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.access.trx.node.WriterAdmissionWaitTest"]
+tests = ["io.sirix.backup.UnfinishedRestoreTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.backup.BackupRestoreTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.backup.BackupManagerInMemoryResourcesTest", "io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.access.trx.node.WriterAdmissionWaitTest"]
 
 [[association]]
 class = "io.sirix.access.DatabaseConfiguration"

@@ -1121,7 +1121,7 @@ For resources included under TXN-615 clause 10, backup MUST copy hidden `$derive
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`backupDatabase`; [BackupSnapshot.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupSnapshot.java):`start`; [BackupPins.java](../bundles/sirix-core/src/main/java/io/sirix/access/BackupPins.java):`pinCurrentResources`; [BackupPinRegistry.java](../bundles/sirix-core/src/main/java/io/sirix/access/BackupPinRegistry.java):`isPinned`, `beginDatabaseRemoval`; [PinnedRevisionFiles.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/PinnedRevisionFiles.java):`capture`, `copyTo`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`pinPersistentResources`, `removeResource`, `beginResourceReplacement`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`removeDatabase`
-- **Verified by:** [BackupStartSnapshotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupStartSnapshotConformanceTest.java); [BackupStartSnapshotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupStartSnapshotPropertyTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [BackupOfHistoriesTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupOfHistoriesTest.java) (every index kind, the value page and the derived resource, under commits); [KilledBackupTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/KilledBackupTest.java) (the process is killed)
+- **Verified by:** [UnfinishedRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/UnfinishedRestoreTest.java) (clause 7); [BackupStartSnapshotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupStartSnapshotConformanceTest.java); [BackupStartSnapshotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupStartSnapshotPropertyTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [BackupOfHistoriesTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupOfHistoriesTest.java) (every index kind, the value page and the derived resource, under commits); [KilledBackupTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/KilledBackupTest.java) (the process is killed)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** The pins and the refusals are process-local, as clause 6 says. An idle or slow backup keeps truncation below its pins refused for as long as it runs.
 
@@ -1171,7 +1171,8 @@ At backup start, subject to TXN-615 clause 10, backup MUST pin the set of resour
    Its target MUST NOT pass for a database, because resources could be missing from it without a
    sign: the database settings, without which a directory is refused as a database, enter the target
    last, once everything else in it is durable, with the final resource-id counter and, for a
-   restore, after every resource has its fresh incarnation id (FMT-209).
+   restore, after every resource has its fresh incarnation id (FMT-209). Both write them durably under
+   another name and rename them, since a power loss may leave a new name without its contents.
 
 ### TXN-615 — In-memory state lives with the open database
 

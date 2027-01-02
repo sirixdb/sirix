@@ -130,7 +130,8 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     w = plan.autoCommit > 0
         ? session.beginNodeTrx(plan.autoCommit, plan.after)
         : session.beginNodeTrx();
-    if (Scenario.CALLS) {
+    // A handle that closes, as that of a backup does, may refuse a commit that has a hook (TXN-801).
+    if (Scenario.CALLS && Copies.RATE == 0) {
       w.addPreCommitHook(_ -> {
         if (veto != null) {
           throw veto;
@@ -293,7 +294,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
         });
     if (Scenario.CALLS) {
       conditions(random);
-      if (random.nextInt(5) == 0) {
+      if (random.nextInt(5) == 0 && Copies.RATE == 0) {
         vetoed(message);
       }
     }

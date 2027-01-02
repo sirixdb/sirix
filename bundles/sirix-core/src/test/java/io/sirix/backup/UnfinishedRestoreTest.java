@@ -78,7 +78,8 @@ final class UnfinishedRestoreTest {
       public void afterForce(final Path file) {
         if (file.startsWith(target)) {
           forced.add(file);
-          if (Databases.existsDatabase(target)) {
+          // What opening the finished target writes goes through a file of another name as well.
+          if (Databases.existsDatabase(target) && !file.toString().endsWith(".tmp")) {
             tooEarly.add(file);
           }
         }

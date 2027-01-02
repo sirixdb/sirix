@@ -45,7 +45,7 @@ another process compares every revision with the model. Product code is not chan
 | 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, repaired | the companion stays there too; storing as one step does not exist there |
 | 31 | A backup that starts right after the database was opened fails now and then with "Revision ... was removed ... while it was copied", if a resource has a hidden companion for temporal aggregates | yes, since a backup copies without holding its resources (30 December); repaired | no: the companion is locked there during the copy |
 | 32 | An index stores a wrong number: a column of whole numbers over XML holds 9007199254740992 for the text `9007199254740993`, and says that this is the text. The document is right | yes, since XML projections came with the joined branch; repaired | no: it has no such rule |
-| 33 | A power loss during a restore leaves a directory that counts as a database and cannot be opened | yes; open | yes, and there the settings are not even the last file |
+| 33 | A power loss during a restore leaves a directory that counts as a database and cannot be opened | yes; repaired | yes, and there the settings are not even the last file |
 
 ## Which cases still fail
 
@@ -654,8 +654,13 @@ there before the contents.
 
 What is lost: nothing. The backup is whole, and the target is refused before anything of it is read.
 
+Repaired: the restore writes its settings with the method of the backup ([write-up](docs/postmortems/restore-settings-in-place.md)).
+
 ## Seen, and not a fault by the specification
 
+- A commit of a transaction with a pre-commit hook may fail with "Database notification admission is temporarily stopped for retirement"
+  while another handle of the same database closes, and a backup that ends closes one. TXN-801 allows it. The transaction keeps its changes
+  and can commit again. An application that does not know this takes it for a failed commit, so waiting a short time would be kinder.
 - An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
   there gives candidates outside of it when the index is read directly. Queries look at the values again
   and were right in 15 of 15 comparisons with and without the index.
@@ -885,7 +890,8 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 - `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is
   compared, and scans of the value, path and name index are compared with a count in the tree.
 - `PeriodSearch`: JSON and XML records with a period of validity. The functions for an instant, in the newest and in old
-  revisions, with and without the index, and the temporal aggregates have to say what a plain list says.
+  revisions, with and without the index, and the temporal aggregates have to say what a plain list says. With `-Dloss.copies=N`
+  backups run beside the changes, and what was restored from each has to give the same answers and take more changes.
 - A second power loss: `lose` leaves one state of a power loss behind, a new writer goes on with it, and `power` with `-Dloss.base`
   builds the states of the second loss on top of it.
 

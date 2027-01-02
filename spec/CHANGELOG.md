@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify [TXN-614](TXN-transactions-durability.md#txn-614--backup-start-snapshot-and-fail-fast-resource-drop), clause 7. A backup and a restore rename the finished settings into the target. A
+  restore wrote them in place, and a power loss could leave an empty file that made the target count as a database.
 - Clarify [TXN-916](TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection), item 4. Whether a text is an
   integer within 2^53 is decided by the number that it denotes, not by the double next to it. `9007199254740993` was stored as
   `9007199254740992`. The layout is unchanged; for such texts the cell now has no value.
