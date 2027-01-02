@@ -60,7 +60,8 @@ import javax.management.ObjectName;
  * {@code PAGE} to the nodes of a page in the order of their keys. {@code OPEN} reads one node of each page
  * with empty caches; its unit is the page and its rounds are WARMUP and BATCHES. {@code callgrind} has to run under
  * {@code valgrind --tool=callgrind --instr-atstart=no} and writes a dump for each operation;
- * {@code allocation} prints the bytes that the thread allocates.
+ * {@code allocation} prints the bytes that the thread allocates. Two runs of one build differ by up to 5 % with the optimizing compiler, which
+ * decides by what it has seen. With {@code -XX:TieredStopAtLevel=1} a count repeats to a few instructions, which compares two builds.
  */
 public final class RowReadCounts {
 
@@ -68,7 +69,8 @@ public final class RowReadCounts {
   private static final int MOST_ATTEMPTS = 30;
   private static final int ROUNDS_ALONE = 10;
   /** What the diagnostic command says when no compilation runs and none waits. */
-  private static final Pattern QUIET = Pattern.compile("Current compiles:\\s+C1 compile queue:\\s+Empty\\s+C2 compile queue:\\s+Empty");
+  private static final Pattern QUIET =
+      Pattern.compile("Current compiles:\\s+C1 compile queue:\\s+Empty(\\s+C2 compile queue:\\s+Empty)?\\s*");
 
   /** Operations of a batch. */
   static final int OPERATIONS = 2_048;
@@ -422,7 +424,7 @@ public final class RowReadCounts {
                                                     .invoke(
                                                         new ObjectName("com.sun.management:type=DiagnosticCommand"),
                                                         "compilerQueue", null, null);
-    return !QUIET.matcher(queues).find();
+    return !QUIET.matcher(queues.substring(Math.max(0, queues.indexOf("Current compiles:")))).matches();
   }
 
   /** Time that the compiler has used. When a count changes it, the count has a part in other code. */
