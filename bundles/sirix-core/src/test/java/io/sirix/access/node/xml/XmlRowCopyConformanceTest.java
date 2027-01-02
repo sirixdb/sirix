@@ -482,9 +482,11 @@ final class XmlRowCopyConformanceTest {
       }
       final Object value = type == int.class
           ? (Object) 77
-          : Long.valueOf(node.getNodeKey() + (method.getName().startsWith("remove")
-              ? 1
-              : 3));
+          : Long.valueOf(switch (method.getName()) {
+            case "removeAttribute" -> ((ElementNode) node).getAttributeKey(0); // one that it has, or none
+            case "removeNamespace" -> ((ElementNode) node).getNamespaceKey(0);
+            default -> node.getNodeKey() + 3;
+          });
       changes.put(method.getName(), changed -> {
         try {
           method.invoke(changed, value);
