@@ -805,7 +805,16 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       // TXN-615 clause 8: an IN_MEMORY resource's state and footprint go the retirement way.
       retireInMemoryResource(resourceFile, canonicalName);
       return this;
-    } else if (Files.exists(resourceFile) && (DerivedIndexMaintainer.isDerivedResourceName(canonicalName)
+    }
+
+    // spec: TXN-616 -- the companion goes first. What ends in between leaves the resource, which makes
+    // its companion anew; a companion without its resource would hold the name for ever.
+    final Path companion = derivedCompanion(resourceFile);
+    if (!DerivedIndexMaintainer.isDerivedResourceName(canonicalName) && Files.exists(companion)) {
+      removeResourceInternal(companion.getFileName().toString());
+    }
+
+    if (Files.exists(resourceFile) && (DerivedIndexMaintainer.isDerivedResourceName(canonicalName)
         || ResourceConfiguration.ResourcePaths.compareStructure(resourceFile) == 0)) {
       // If file is existing and folder is a Sirix-dataplace, delete it.
       // CRITICAL FIX: Clear BufferManager caches for this resource BEFORE deletion
@@ -841,12 +850,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       AbstractResourceSession.forgetCommitRecovery(resourceFile);
       DurabilityFence.discardUnder(resourceFile);
       forgetResource(resourceFile, canonicalName);
-    }
-
-    final String derivedName = resourceFile.getFileName() + DerivedIndexMaintainer.SUFFIX;
-    if (!DerivedIndexMaintainer.isDerivedResourceName(canonicalName)
-        && Files.exists(resourceFile.resolveSibling(derivedName))) {
-      removeResourceInternal(derivedName);
     }
     return this;
   }

@@ -9,12 +9,17 @@ import io.sirix.api.Database;
 import io.sirix.api.ResourceCreation;
 import io.sirix.api.ResourceSession;
 import io.sirix.crash.DirectoryCrashModel;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
+import io.sirix.io.DurableFiles;
 import io.sirix.io.StorageType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -24,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -35,8 +41,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 /** TXN-616: a resource and its companion are removed so that a crash leaves no companion alone. */
 @Verifies("TXN-616")
@@ -112,6 +122,32 @@ final class ResourceRemovalCrashTest {
         assertTrue(found.isEmpty() || found.equals(Set.of(REMOVED, COMPANION)), found::toString);
       }
     }
+  }
+
+  /** Whichever of the two renames fails, the resource is complete, and the same call removes it then. */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void aRemovalThatFailsLeavesTheResourceAndCanBeRepeated(final int failing) throws IOException {
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, root.resolve("db"))) {
+      final AtomicInteger renames = new AtomicInteger();
+      try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+        files.when(() -> DurableFiles.rename(any(Path.class), any(Path.class))).thenAnswer(call -> {
+          if (renames.incrementAndGet() == failing) {
+            throw new IOException("injected rename failure");
+          }
+          return call.callRealMethod();
+        });
+        assertThrows(SirixIOException.class, () -> database.removeResource(REMOVED));
+      }
+      assertEquals(failing, renames.get());
+      try (ResourceSession<?, ?> session = database.beginResourceSession(REMOVED)) {
+        assertEquals("old", valueAt(session, Model.JSON, 1, 2));
+        companion(session);
+      }
+      database.removeResource(REMOVED);
+      assertFalse(database.existsResource(REMOVED));
+    }
+    assertEquals(Set.of(), directories(root.resolve("db")));
   }
 
   private List<Path> crashesOfTheRemoval() throws IOException {

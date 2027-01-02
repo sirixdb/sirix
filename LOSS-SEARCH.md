@@ -42,7 +42,7 @@ another process compares every revision with the model. Product code is not chan
 | 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes, repaired | the same code, not run there |
 | 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 | 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
-| 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, open | the companion stays there too; storing as one step does not exist there |
+| 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, repaired | the companion stays there too; storing as one step does not exist there |
 
 ## Which cases still fail
 
@@ -589,6 +589,9 @@ the REST server declare them only later. They take the old companion over, and n
 held against the time and the identity of the new one before it answers. So for them only space stays in use, and sums of removed records
 stay on the disk.
 
+Repaired: the companion goes first. What a crash leaves in between is the complete resource, which makes its companion again. The count of renames and
+barriers is the same ([write-up](docs/postmortems/companion-left-alone-by-a-removal.md)).
+
 ## Seen, and not a fault by the specification
 
 - An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
@@ -809,7 +812,8 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 - `ResourceLossSearch`: whole resources are replaced, created several at once, given up half way, removed and written to, some with the hidden
   companion that keeps the temporal aggregates. The writer runs below the recorder, and each state that a power loss may leave is
   opened, compared and written to again. What a call did has to be there once it returned; of a call in which the power failed, all or
-  nothing (TXN-405, TXN-407). The model of the power loss now moves a directory with all that is in it. One state in
+  nothing (TXN-405, TXN-407). The model of the power loss now moves a directory with all that is in it. One state in Between the calls the database
+  is backed up and the backup restored: both are complete once the calls returned, and what a power loss leaves of them is refused or complete (TXN-614).
   three lies right after a call returned. With the barriers on directories taken out, each of three histories failed within 40 states.
 - In every JSON history, one step in ten tries to give a node the key that a node of a committed revision has or had. The call has to
   be refused, and cursor, keys and revision stay as they were (case 27).
@@ -857,7 +861,7 @@ and commits that a hook refuses.
 
 | No. | Not reached | Why a loss is likely there | Random tests | Proposal for the week from 10 January |
 | --- | --- | --- | --- | --- |
-| 1 | **Whole resources that change, with a power loss in it**: an import in partitions, a backup that is restored, an export that is imported, and a commit of an old reader beside them | Replacing, creating and removing are searched since the evening (`ResourceLossSearch`), without a loss so far. The others move whole directories too, and are searched without a power loss only | 1 to 5 each, none for the creation | Must. The same search with these calls, and with a second loss while the next opening cleans up |
+| 1 | **Whole resources that change, with a power loss in it**: an import in partitions, a backup that is restored, an export that is imported, and a commit of an old reader beside them | Replacing, creating and removing are searched since the evening (`ResourceLossSearch`), and that found case 30 within some 25 histories. The others move whole directories too, and are searched without a power loss only | 1 to 5 each, none for the creation | Must. The same search with these calls, and with a second loss while the next opening cleans up |
 | 2 | **Rare shapes of an index tree**: several full nodes above each other, one child alone on its side, a tree of four levels | Cases 28 and 29. `HOTTrieSearch` builds such trees on purpose. It found case 29 after some 1,100 histories, but not case 28 again when that repair was taken out | 13 | Must. One process for the whole week, with more weight on full nodes, until it finds case 28 by itself |
 | 3 | **Queries that use an index** in old revisions, in XML beside the scans, and through each function that scans one | The search compares the indexes themselves, and answers only through a few kinds of queries. An XML projection index is read by no query at all | many, with fixed documents | Must. Random queries with and without the index, the answers compared |
 | 4 | **Many writers in one process for hours**: several databases, small caches and a small memory limit, each thread checked by its own model | Case 9 came from two threads. The longest run with several threads lasted minutes | 8 | Must. One process does nothing else |

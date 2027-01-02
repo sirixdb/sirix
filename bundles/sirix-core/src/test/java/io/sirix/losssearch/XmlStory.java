@@ -202,6 +202,10 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
   // ----------------------------------------------------------------------------------- the changes
 
   /** An element with the fields that a projection index reads, as attributes and as elements with a text. */
+  /** Numbers in another form than the plain one, and texts that only look like numbers (TXN-916, FMT-312). */
+  private static final String[] NUMBER_TEXTS = {" 3 ", "007", "1e2", "1.50", "-0", "0.0", "+5", ".5", "5.", "1d", "0x1p3", "INF",
+      "NaN", "1 2", "9007199254740992", "9007199254740993", "123456789012345.6", "1e400", "-1e-400", "\u0663", "\t8\n", "-7"};
+
   private Node row(final Random random) {
     final Node row = new Node(Model.ELEMENT, plain("e"), null);
     for (final String name : new String[] {"id", "s"}) {
@@ -224,8 +228,12 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
         if (random.nextInt(20) != 0) {
           add(field, new Node(Model.TEXT, null, switch (name) {
             case "b" -> new String[] {"true", "false", "1", "0", "no"}[random.nextInt(5)];
-            case "n" -> String.valueOf(Values.number(random));
-            case "d", "c" -> String.valueOf(random.nextInt(4_000) * 0.25);
+            case "n" -> random.nextInt(8) == 0
+                ? NUMBER_TEXTS[random.nextInt(NUMBER_TEXTS.length)]
+                : String.valueOf(Values.number(random));
+            case "d", "c" -> random.nextInt(8) == 0
+                ? NUMBER_TEXTS[random.nextInt(NUMBER_TEXTS.length)]
+                : String.valueOf(random.nextInt(4_000) * 0.25);
             default -> shortText(random);
           }));
         }

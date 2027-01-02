@@ -12,6 +12,7 @@ import io.sirix.api.ResourceCreation;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.backup.BackupManager;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.serialize.JsonSerializer;
@@ -30,7 +31,7 @@ import java.util.stream.Stream;
 
 /**
  * Random histories of whole resources: replaced, created several at once, given up half way, removed,
- * and written to in between. {@code write <dir> <seed>} runs one below the recorder, {@code power <dir>
+ * and written to in between, with backups that are restored. {@code write <dir> <seed>} runs one below the recorder, {@code power <dir>
  * <seed>} builds states that a power loss may leave of it ({@link PowerLoss}), {@code both} runs it
  * alone. What a call did has to be there once it returned. Of a call in which the power failed all or
  * nothing has to be there (TXN-405, TXN-407), no internal resource may be left, and a writer goes on.
@@ -38,6 +39,7 @@ import java.util.stream.Stream;
 public final class ResourceLossSearch {
   private static final String[] NAMES = {"a", "b", "c", "d e", "\u00e4"};
   private static final int STEPS = Integer.getInteger("loss.steps", 12);
+  private static final int BACKUP_RATE = Integer.getInteger("loss.backups", 6);
 
   /** The revisions of each resource, as their texts. */
   private final Map<String, List<List<String>>> model = new TreeMap<>();
@@ -48,8 +50,8 @@ public final class ResourceLossSearch {
   private int created;
   private int removed;
   private int givenUp;
-  /** Companions seen without their resource: a power loss in a removal leaves one, and nothing looks at it. */
-  private int alone;
+  private int backups;
+  private int unfinished;
 
   private ResourceLossSearch(final Path store, final long seed) {
     this.store = store;
@@ -93,7 +95,7 @@ public final class ResourceLossSearch {
   }
 
   private String counts() {
-    return "replaced=" + replaced + " created=" + created + " removed=" + removed + " givenUp=" + givenUp + " steps="
+    return "replaced=" + replaced + " created=" + created + " removed=" + removed + " givenUp=" + givenUp + " backups=" + backups + " steps="
         + planned;
   }
 
@@ -102,7 +104,7 @@ public final class ResourceLossSearch {
     final int states = Integer.getInteger("loss.states", 40);
     int before = 0;
     int between = 0;
-    int alone = 0;
+    int unfinished = 0;
     for (int state = Math.max(0, Integer.getInteger("loss.state", 0)); state < states; state++) {
       final Random random = new Random(seed * 1_000_003 + state);
       if (state % 3 == 0) {
@@ -118,10 +120,8 @@ public final class ResourceLossSearch {
         } else {
           before++;
         }
+        unfinished += search.unfinished;
         search.live(5);
-        alone += search.alone > 0
-            ? 1
-            : 0;
       } catch (final Exception | Error failure) {
         throw new IllegalStateException("state " + state + ' ' + losses.last, failure);
       }
@@ -129,7 +129,7 @@ public final class ResourceLossSearch {
         break;
       }
     }
-    return "states=" + states + " afterACall=" + before + " inACall=" + between + " companionAlone=" + alone;
+    return "states=" + states + " afterACall=" + before + " inACall=" + between + " unfinishedBackups=" + unfinished;
   }
 
   /** Finds out which of the two possible states is there, and whether the power failed in a call. */
@@ -141,8 +141,9 @@ public final class ResourceLossSearch {
     final Map<String, List<List<String>>> after = read(planned);
     final Map<String, List<List<String>>> found = new TreeMap<>();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store.resolve("db"))) {
-      found.putAll(stored(database));
+      found.putAll(stored(database, store.resolve("db")));
     }
+    copies(done);
     if (!found.equals(after) && (done || !found.equals(read(planned - 1)))) {
       throw new IllegalStateException((done
           ? "after call "
@@ -153,6 +154,58 @@ public final class ResourceLossSearch {
     }
     model.putAll(found);
     return !done;
+  }
+
+  /**
+   * A backup and what was restored from it are complete once the call returned. What a power loss left of an
+   * unfinished one is refused, or complete (TXN-614 clause 7).
+   */
+  private void copies(final boolean done) throws IOException {
+    for (int number = 1; number <= planned; number++) {
+      final Path backup = store.resolve("b" + number);
+      final Path restored = store.resolve("r" + number);
+      if (!Files.readString(store.resolve("p" + number + ".model")).startsWith("backup")) {
+        continue;
+      }
+      final boolean finished = number < planned || done;
+      final Map<String, List<List<String>>> expected = read(number);
+      if (finished || Databases.existsDatabase(restored)) {
+        same(number, restored, expected);
+      }
+      final Path again = store.resolve("x" + number);
+      LossSearch.delete(again);
+      try {
+        BackupManager.restoreDatabase(backup, again);
+      } catch (final RuntimeException refused) {
+        if (finished) {
+          throw refused;
+        }
+        unfinished++;
+        continue;
+      }
+      same(number, again, expected);
+      LossSearch.delete(again);
+    }
+  }
+
+  private static void same(final int number, final Path database, final Map<String, List<List<String>>> expected)
+      throws IOException {
+    try (Database<JsonResourceSession> opened = Databases.openJsonDatabase(database)) {
+      final Map<String, List<List<String>>> found = stored(opened, database);
+      if (!found.equals(expected)) {
+        throw new IllegalStateException("backup " + number + ' ' + database.getFileName() + " has " + shape(found)
+            + " instead of " + shape(expected));
+      }
+    }
+  }
+
+  private void backup() throws IOException {
+    plan("backup", model);
+    final Path backup = store.resolve("b" + planned);
+    BackupManager.backupDatabase(store.resolve("db"), backup);
+    BackupManager.restoreDatabase(backup, store.resolve("r" + planned));
+    done();
+    backups++;
   }
 
   private static String shape(final Map<String, List<List<String>>> resources) {
@@ -198,10 +251,11 @@ public final class ResourceLossSearch {
   }
 
   /** Every revision of every resource, and nothing that only the store may see. */
-  private Map<String, List<List<String>>> stored(final Database<JsonResourceSession> database) throws IOException {
+  private static Map<String, List<List<String>>> stored(final Database<JsonResourceSession> database, final Path path)
+      throws IOException {
     final Map<String, List<List<String>>> resources = new TreeMap<>();
-    for (final Path path : database.listResources()) {
-      final String name = path.getFileName().toString();
+    for (final Path resource : database.listResources()) {
+      final String name = resource.getFileName().toString();
       final List<List<String>> revisions = new ArrayList<>();
       try (JsonResourceSession session = database.beginResourceSession(name)) {
         final int last = session.getMostRecentRevisionNumber();
@@ -214,7 +268,7 @@ public final class ResourceLossSearch {
       }
       resources.put(name, revisions);
     }
-    try (Stream<Path> directories = Files.list(store.resolve("db").resolve("resources"))) {
+    try (Stream<Path> directories = Files.list(path.resolve("resources"))) {
       for (final Path directory : directories.toList()) {
         final String name = directory.getFileName().toString();
         if (resources.containsKey(name)) {
@@ -223,11 +277,8 @@ public final class ResourceLossSearch {
         final String source = name.endsWith(DerivedIndexMaintainer.SUFFIX)
             ? name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length())
             : "";
-        if (source.isEmpty() || source.startsWith("$")) {
-          throw new IllegalStateException("left behind: " + name);
-        }
         if (!resources.containsKey(source)) {
-          alone++;
+          throw new IllegalStateException("left behind: " + name);
         }
       }
     }
@@ -247,6 +298,9 @@ public final class ResourceLossSearch {
           Databases.clearGlobalCaches();
           database = Databases.openJsonDatabase(store.resolve("db"));
         }
+        if (random.nextInt(BACKUP_RATE) == 0) {
+          backup();
+        }
       }
       check(database);
     } finally {
@@ -255,7 +309,7 @@ public final class ResourceLossSearch {
   }
 
   private void check(final Database<JsonResourceSession> database) throws IOException {
-    final Map<String, List<List<String>>> found = stored(database);
+    final Map<String, List<List<String>>> found = stored(database, store.resolve("db"));
     if (!found.equals(model)) {
       throw new IllegalStateException("there is " + shape(found) + " instead of " + shape(model));
     }

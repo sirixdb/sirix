@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
@@ -53,6 +55,14 @@ final class Projections {
   /** A text in a dictionary of a segment, which is not resolved here. */
   private static final Object ELSEWHERE = new Object();
   /** A time that names its zone, which a view does not order. */
+  /** A number whose text is not its plain form, so that only the document has the text. */
+  private record Written(Object value) {
+  }
+
+  private static final Pattern NUMBER = Pattern.compile("[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?");
+  private static final Pattern PLAIN = Pattern.compile("-?(0|[1-9][0-9]*)([.][0-9]*[1-9])?");
+  private static final BigDecimal MOST_EXACT = BigDecimal.TWO.pow(53);
+
   private record Zoned(long seconds) {
   }
 
@@ -106,7 +116,7 @@ final class Projections {
         }
         for (int column = 0; column < types.length; column++) {
           final String at = what + ": " + paths.get(column + 1) + " in row " + key;
-          cell(reader, metadata, page, column, row, elements, expected[column], at);
+          cell(reader, metadata, page, column, row, elements, expected[column], json, at);
         }
         if (!found.add(key)) {
           throw new Wrong(what + ": two rows for " + key);
@@ -134,7 +144,7 @@ final class Projections {
 
   private void cell(final StorageEngineReader reader, final ProjectionIndexMetadata metadata,
       final ProjectionIndexRowGroupPage page, final int column, final int row, final int[] elements,
-      final Object expected, final String what) {
+      final Object expected, final boolean json, final String what) {
     cells++;
     final boolean present = (page.presenceColumnBits(column)[row >>> 6] & 1L << (row & 63)) != 0;
     final Object cell = value(reader, metadata, page, column, row, elements);
@@ -144,7 +154,7 @@ final class Projections {
     }
     if (expected == UNHELD) {
       // The column has to say so, and then no reader uses the cell.
-      if (!page.columnUnrepresentable(column) && !page.columnNumericNonIntegral(column)) {
+      if (!page.columnUnrepresentable(column) && (!json || !page.columnNumericNonIntegral(column))) {
         throw new Wrong(what + ": the column does not say that it cannot hold this value, it has " + Model.brief(cell));
       }
       return;
@@ -153,9 +163,14 @@ final class Projections {
       segmentCells++;
       return;
     }
-    Checker.same(expected instanceof Zoned zoned
-        ? zoned.seconds
-        : expected, cell, what);
+    if (expected instanceof Written && !page.columnNumericNonIntegral(column)) {
+      throw new Wrong(what + ": the column does not say that the text of a number is another one than that of " + cell);
+    }
+    Checker.same(switch (expected) {
+      case Zoned zoned -> zoned.seconds;
+      case Written written -> written.value;
+      case null, default -> expected;
+    }, cell, what);
   }
 
   private static Object value(final StorageEngineReader reader, final ProjectionIndexMetadata metadata,
@@ -306,15 +321,13 @@ final class Projections {
           } else if (child.kind() == Model.ATTRIBUTE) {
             row[column] = xml(types[column], (String) child.value());
           } else {
-            final List<Rec> inside = children.getOrDefault(child.key(), List.of())
-                                             .stream()
-                                             .filter(one -> one.kind() < Model.ATTRIBUTE)
-                                             .toList();
-            row[column] = inside.isEmpty()
-                ? xml(types[column], "")
-                : inside.size() == 1 && inside.getFirst().kind() == Model.TEXT
-                    ? xml(types[column], (String) inside.getFirst().value())
-                    : UNHELD;
+            final List<Rec> inside = children.getOrDefault(child.key(), List.of());
+            row[column] = inside.stream().anyMatch(one -> one.kind() == Model.ELEMENT)
+                ? UNHELD
+                : xml(types[column], inside.stream()
+                                           .filter(one -> one.kind() == Model.TEXT)
+                                           .map(one -> (String) one.value())
+                                           .collect(Collectors.joining()));
           }
         }
       }
@@ -327,29 +340,41 @@ final class Projections {
     return rec.kind() == kind && ("{}:" + name).equals(rec.name());
   }
 
+  /** TXN-916, item 4, and the plain form of a number in FMT-312. */
   private static Object xml(final String type, final String text) {
-    try {
-      return switch (type) {
-        case "LON" -> new BigDecimal(text.trim()).longValueExact();
-        case "DBL" -> finite(Double.parseDouble(text.trim()));
-        case "DEC" -> real(new BigDecimal(text.trim()));
-        case "BOOL" -> text.equals("true") || text.equals("1")
-            ? (Object) true
-            : text.equals("false") || text.equals("0")
-                ? false
-                : UNHELD;
-        case "STR" -> text;
-        default -> throw new IllegalStateException(type);
-      };
-    } catch (final ArithmeticException | NumberFormatException e) {
-      return UNHELD;
+    switch (type) {
+      case "STR" -> {
+        return text;
+      }
+      case "BOOL" -> {
+        return text.equals("true") || text.equals("false")
+            ? (Object) text.equals("true")
+            : UNHELD;
+      }
+      default -> {
+        final String number = text.replaceAll("^[ \\t\\n\\r]+|[ \\t\\n\\r]+$", "");
+        if (!NUMBER.matcher(number).matches()) {
+          return UNHELD;
+        }
+        final double value = Double.parseDouble(number);
+        if (Double.isInfinite(value) || value == 0 && 1 / value < 0) {
+          return UNHELD;
+        }
+        final boolean plain = PLAIN.matcher(text).matches();
+        if (type.equals("LON")) {
+          final BigDecimal exact = new BigDecimal(number);
+          if (exact.stripTrailingZeros().scale() > 0 || exact.abs().compareTo(MOST_EXACT) > 0) {
+            return UNHELD;
+          }
+          return plain
+              ? (Object) exact.longValueExact()
+              : new Written(exact.longValueExact());
+        }
+        return plain && new BigDecimal(text).stripTrailingZeros().precision() <= 15
+            ? (Object) value
+            : new Written(value);
+      }
     }
-  }
-
-  private static Object finite(final double value) {
-    return Double.isFinite(value)
-        ? (Object) value
-        : UNHELD;
   }
 
   // ------------------------------------------------------------------------------- the sorted view
@@ -399,10 +424,13 @@ final class Projections {
     final ByteArrayOutputStream key = new ByteArrayOutputStream();
     final byte[] last = number(record);
     for (final int column : keyColumns) {
-      final Object value = row[column];
-      if (value == UNHELD || value instanceof Zoned) {
+      final Object held = row[column];
+      if (held == UNHELD || held instanceof Zoned || held instanceof Written(Long _)) {
         return unordered(last);
       }
+      final Object value = held instanceof Written(Object number)
+          ? number
+          : held;
       if (value == null) {
         key.write(0);
         continue;
