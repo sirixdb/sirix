@@ -1,5 +1,6 @@
 package io.sirix.api;
 
+import io.sirix.access.User;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.TransactionIntentLog;
@@ -13,6 +14,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.interfaces.Page;
 import org.jspecify.annotations.Nullable;
 
@@ -64,7 +66,8 @@ public interface StorageEngineWriter extends StorageEngineReader {
    *
    * @param revision the given revision
    * @return this storage engine writer instance
-   * @see NodeTrx#truncateTo(int) for worker fences, notification admission and pruned-target behavior
+   * @see NodeTrx#truncateTo(int) for blocking readers, worker fences, notification admission and
+   *      pruned-target behavior
    */
   StorageEngineWriter truncateTo(int revision);
 
@@ -347,6 +350,31 @@ public interface StorageEngineWriter extends StorageEngineReader {
   int createNameKey(String name, NodeKind kind);
 
   /**
+   * Enter a name that belongs to the resource as the first one of a dictionary, with one occurrence
+   * (FMT-505). A dictionary that has held a name before is left alone, and nothing is written then.
+   *
+   * @param name the name
+   * @param kind kind of node, selecting the dictionary
+   * @throws SirixIOException if the new entry cannot be stored
+   * @throws NullPointerException if {@code name} or {@code kind} is {@code null}
+   */
+  void enterFirstName(String name, NodeKind kind);
+
+  /**
+   * The key of a name, for a record that carries it without being an occurrence of it: a path class
+   * (FMT-504). A name that is not in the dictionary enters it with the count 0. Its key is taken from
+   * then on, and the first node with the name counts it. The caller creates that node before the
+   * transaction commits.
+   *
+   * @param name the name
+   * @param kind kind of node, selecting the dictionary
+   * @return the key of the name
+   * @throws SirixIOException if the new entry cannot be stored
+   * @throws NullPointerException if {@code name} or {@code kind} is {@code null}
+   */
+  int reserveNameKey(String name, NodeKind kind);
+
+  /**
    * Resolve the name key {@code name} owns in the dictionary for {@code kind}, WITHOUT storing it or
    * counting an occurrence.
    *
@@ -356,15 +384,27 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * that lost a hash collision resolves to its own slot rather than to the colliding name's.
    *
    * <p>
-   * Exists for the path summary, whose nodes carry a name key but are not records and must not
-   * inflate the per-name occurrence count that {@code getNameCount} reports.
+   * For the path class of a JSON field, which has one name and no record between this call and the
+   * one that counts the name; a path class with several names needs {@link #reserveNameKey}.
    *
    * @param name the name to resolve
    * @param kind kind of node, selecting the dictionary
    * @return the key for the name
    * @throws NullPointerException if {@code kind} is {@code null}
    */
+  @Override
   int keyForName(String name, NodeKind kind);
+
+  /**
+   * Take the author and message of the next commit from an imported one instead of from the session
+   * and the committer (FMT-703). The commit itself checks whether this writer can still commit.
+   *
+   * @param author the author the source recorded, or {@code null} if it recorded none
+   * @param message the message the source recorded, or {@code null} if it recorded none
+   */
+  default void adoptCommitCredentials(final @Nullable User author, final @Nullable String message) {
+    throw new UnsupportedOperationException("imported commits are not supported by this writer");
+  }
 
   /**
    * Commit the transaction, that is persist changes if any and create a new revision.
@@ -527,18 +567,26 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * The first call for an exact revision-root slot fully copies the persisted page before it is
    * published to the transaction-intent log. Later calls return that same modified page. This is the
    * only supported mutation gateway for the PATH, CAS, NAME, PROJECTION, VALIDTIME,
-   * TEMPORAL_AGGREGATE, CHANGE_LOG and VECTOR container pages; callers must never mutate a page
-   * obtained from the underlying reader.
+   * TEMPORAL_AGGREGATE, CHANGE_LOG, VECTOR and VALUE container pages; callers must never mutate a
+   * page obtained from the underlying reader.
    * </p>
    *
-   * @param indexType one of PATH, CAS, NAME, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG or
-   *        VECTOR
+   * @param indexType one of PATH, CAS, NAME, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG,
+   *        VECTOR or VALUE
    * @param <P> the concrete container-page type selected by {@code indexType}
    * @return the transaction-private page which may be mutated by this writer
    * @throws IllegalArgumentException if {@code indexType} is not a secondary index type
    * @throws IllegalStateException if the revision-root slot or TIL entry has the wrong page type
    */
   <P extends Page> P prepareSecondaryIndexPage(IndexType indexType);
+
+  /**
+   * This transaction's private copy of the value page, or a new page if the resource has none. The
+   * commit writes it, so this is only for a caller that adds a symbol table or a value.
+   *
+   * @return the page, which may be changed
+   */
+  ValuePage prepareValuePage();
 
   /**
    * Allocate a record key and resolve the KVL page for direct-to-heap creation. After this call, read
@@ -740,6 +788,17 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * @return the current writer page, or {@code null} when the committed reader can resolve it
    */
   default @Nullable KeyValueLeafPage getModifiedPageForRead(long recordPageKey, IndexType indexType, int index) {
+    return null;
+  }
+
+  /**
+   * The document record page if this transaction has changed it and holds it in memory. Never reads a
+   * record page from disk, and the caller gives nothing back.
+   *
+   * @param recordPageKey the record page key
+   * @return both halves of the page, or {@code null}
+   */
+  default @Nullable PageContainer getChangedDocumentPage(long recordPageKey) {
     return null;
   }
 

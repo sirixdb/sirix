@@ -56,6 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
@@ -151,11 +152,7 @@ final class XmlQueryContentTest {
   @Verifies("JAPI-318")
   void aReferenceTheParserLeavesOutIsRefused() throws IOException {
     run(OTHER);
-    final Path declarations = Files.writeString(directory.resolve("p.dtd"), "<!ELEMENT p ANY><!ENTITY e 'x'>");
-    final String type = "<!DOCTYPE p SYSTEM '" + declarations.toUri() + "'>";
-    run("xn:load('db','r','" + source(type + "<p>a&e;b</p>") + "')");
-    assertEquals(XmlContent.of("<p>axb</p>"), stored("db", "r"));
-    final String source = source(type + "<p>a&unknown;b</p>");
+    final String source = source("<!DOCTYPE p [<!ENTITY % e ''>%e;]><p>a&unknown;b</p>");
     final QueryException refused =
         assertThrows(QueryException.class, () -> run("xn:load('db','lost','" + source + "')"));
     assertTrue(causes(refused).contains("unknown"), causes(refused));
@@ -359,6 +356,10 @@ final class XmlQueryContentTest {
       "xn:load('db','r','$',{'dropWhitespaceOnlyText':'true'})", "xn:load('db','r','$',{'dropWhitespaceOnlyText':()})",
       "xn:replace-resource-from('db','other','$',{'dropWhitespaceOnlyText':1})",
       "xn:import('db','other','$',{'dropWhitespaceOnlyText':'false'})",
+      "xn:load('db','r','$',{'ignoreExternalDefinitions':'true'})",
+      "xn:replace-resource-from('db','other','$',{'ignoreExternalDefinitions':()})",
+      "xn:import('db','other','$',{'ignoreExternalDefinitions':1})",
+      "xn:store('db','r',<a/>,{'ignoreExternalDefinitions':true()})",
       // a member the function does not have
       "xn:store('db','r',<a/>,{'dropWhitespaceOnlyText':true()})",
       "xn:replace-resource-from('db','other','$',{'hashType':'NONE'})",
@@ -372,7 +373,7 @@ final class XmlQueryContentTest {
     // The source does not exist, so a call that had opened it would fail for that reason.
     final QueryException refused =
         assertThrows(QueryException.class, () -> run(query.replace("$", directory.resolve("absent").toString())));
-    assertTrue(Stream.of("dropWhitespaceOnlyText", "hashType", "commitMessage", "argument")
+    assertTrue(Stream.of("dropWhitespaceOnlyText", "ignoreExternalDefinitions", "hashType", "commitMessage", "argument")
                      .anyMatch(String.valueOf(refused.getMessage())::contains),
         refused.getMessage());
     assertEquals(XmlContent.of("<o/>"), stored("db", "other"));
@@ -389,7 +390,7 @@ final class XmlQueryContentTest {
     final AtomicInteger opened = new AtomicInteger();
     final AtomicInteger closed = new AtomicInteger();
     try (final MockedStatic<XmlShredder> shredder = mockStatic(XmlShredder.class, CALLS_REAL_METHODS)) {
-      shredder.when(() -> XmlShredder.createStringReader(anyString())).thenAnswer(call -> {
+      shredder.when(() -> XmlShredder.createStringReader(anyString(), any())).thenAnswer(call -> {
         opened.incrementAndGet();
         return new EventReaderDelegate((XMLEventReader) call.callRealMethod()) {
           @Override
@@ -408,9 +409,9 @@ final class XmlQueryContentTest {
   /** The refusal of a member says which ones there are. */
   @ParameterizedTest
   @CsvSource(delimiter = '|', value = {
-      "xn:import('db','other','$',{'x':1})|Unknown option x of xn:import: the only option is dropWhitespaceOnlyText",
+      "xn:import('db','other','$',{'x':1})|Unknown option x of xn:import: the options are dropWhitespaceOnlyText and ignoreExternalDefinitions",
       "xn:replace-resource-from('db','other','$',{'x':1})"
-          + "|Unknown option x of xn:replace-resource-from: the options are dropWhitespaceOnlyText, commitMessage and commitTimestamp"})
+          + "|Unknown option x of xn:replace-resource-from: the options are dropWhitespaceOnlyText, ignoreExternalDefinitions, commitMessage and commitTimestamp"})
   void theRefusalOfAMemberNamesThePossibleOnes(final String query, final String message) {
     run(OTHER);
     final QueryException refused = assertThrows(QueryException.class, () -> run(query));

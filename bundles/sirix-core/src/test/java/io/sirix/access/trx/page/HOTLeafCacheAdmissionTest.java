@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.PathParser;
+import io.sirix.ClosingExtension;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -40,12 +41,16 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /** FMT-236: a leaf that one stored image describes is cached and read as it is stored. */
 final class HOTLeafCacheAdmissionTest {
+
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
   private static final String RESOURCE = "resource";
 
   @TempDir
@@ -68,7 +73,7 @@ final class HOTLeafCacheAdmissionTest {
     }
     final byte[] image =
         HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 1, entries, true, new long[0], KeyForm.CHOSEN);
-    final HOTLeafPage stored = Reader.HEAP.read(image);
+    final HOTLeafPage stored = OWNED.own(Reader.HEAP.read(image));
     final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
     final PageReference key = new PageReference().setKey(4711).setDatabaseId(1).setResourceId(2);
 

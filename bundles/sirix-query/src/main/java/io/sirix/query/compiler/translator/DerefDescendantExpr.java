@@ -1,5 +1,6 @@
 package io.sirix.query.compiler.translator;
 
+import io.sirix.query.RevisionOrigin;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import io.sirix.api.Axis;
@@ -189,8 +190,8 @@ class DerefDescendantExpr implements Expr {
             }
             // Match at a level below the child level.
             final Deque<PathSegment> pathSegments = getPathSegments(matchLevel, startLevel, reader);
-            return getLazySequence(new SirixJsonStream(
-                buildQuery(pathSegments, resourceSession, revisionNumber, nodeKey), jsonDBItem.getCollection()));
+            return getLazySequence(
+                new SirixJsonStream(buildQuery(pathSegments, rtx, nodeKey), jsonDBItem.getCollection()));
           }
           // More than one match.
           boolean onSameLevel = true;
@@ -212,7 +213,7 @@ class DerefDescendantExpr implements Expr {
             // Matches on same level.
             for (int j = level; (j > startLevel && nodeKind == NodeKind.OBJECT)
                 || (j >= startLevel && nodeKind == NodeKind.ARRAY); j--) {
-              final var newRtx = resourceSession.beginNodeReadOnlyTrx(rtx.getRevisionNumber());
+              final var newRtx = RevisionOrigin.openLike(rtx);
               newRtx.moveTo(nodeKey);
 
               // Build a set and turn it into a list for sorting.
@@ -270,7 +271,7 @@ class DerefDescendantExpr implements Expr {
             Axis axis = axisQueue.pop();
             for (int k = 0, size = axisQueue.size(); k < size; k++) {
               if (doParallelExecution && k == size - 1) {
-                final var newRtx2 = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
+                final var newRtx2 = RevisionOrigin.openLike(rtx);
                 axis = new NestedAxis(new ConcurrentAxis<>(newRtx2, axis), axisQueue.pop());
               } else {
                 axis = new NestedAxis(axis, axisQueue.pop());
@@ -291,9 +292,9 @@ class DerefDescendantExpr implements Expr {
               }
               // Match at the next level (single child-path).
               if (matchLevel == level + 1) {
-                final var newConcurrentRtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
+                final var newConcurrentRtx = RevisionOrigin.openLike(rtx);
                 newConcurrentRtx.moveTo(nodeKey);
-                final var newConcurrentRtx1 = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
+                final var newConcurrentRtx1 = RevisionOrigin.openLike(rtx);
 
                 if (reader.getPathNode().getPathKind() == NodeKind.ARRAY) {
                   axisQueue.addLast(new ConcurrentAxis<>(newConcurrentRtx1, new ChildAxis(rtx)));
@@ -321,15 +322,15 @@ class DerefDescendantExpr implements Expr {
               // Match at a level below the child level.
               else {
                 final Deque<PathSegment> pathSegments = getPathSegments(matchLevel, level, reader);
-                axisQueue.addLast(buildQuery(pathSegments, resourceSession, revisionNumber, nodeKey));
+                axisQueue.addLast(buildQuery(pathSegments, rtx, nodeKey));
               }
             }
 
-            var newRtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
+            var newRtx = RevisionOrigin.openLike(rtx);
             Axis axis = new ConcurrentUnionAxis<>(newRtx, axisQueue.pollFirst(), axisQueue.pollFirst());
             final int size = axisQueue.size();
             for (i = 0; i < size; i++) {
-              newRtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
+              newRtx = RevisionOrigin.openLike(rtx);
               axis = new ConcurrentUnionAxis<>(newRtx, axis, axisQueue.pollFirst());
             }
             return getLazySequence(new SirixJsonStream(axis, jsonDBItem.getCollection()));
@@ -366,12 +367,11 @@ class DerefDescendantExpr implements Expr {
   }
 
   // Build the query.
-  private static Axis buildQuery(final Deque<PathSegment> pathSegments,
-      final ResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx> resourceSession, final int revisionNumber,
+  private static Axis buildQuery(final Deque<PathSegment> pathSegments, final JsonNodeReadOnlyTrx source,
       final long nodeKey) {
-    final var concurrentRtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
+    final var concurrentRtx = RevisionOrigin.openLike(source);
     concurrentRtx.moveTo(nodeKey);
-    final var concurrentRtx1 = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
+    final var concurrentRtx1 = RevisionOrigin.openLike(source);
     // a JsonDBArray cursor can sit on either a plain {@link NodeKind#ARRAY}
     // (legacy or anonymous nested arrays) or a fused {@link NodeKind#OBJECT_NAMED_ARRAY} (which
     // simultaneously plays the OBJECT_KEY name role and the ARRAY structural role). Both share
@@ -488,7 +488,7 @@ class DerefDescendantExpr implements Expr {
 
               final var recordFieldAsString = getRecordFieldAsString(itemField);
               final var jsonDBItem = (JsonDBItem) item;
-              final var rtx = jsonDBItem.getTrx();
+              final var rtx = jsonDBItem.getTrxUnpositioned();
               rtx.moveTo(jsonDBItem.getNodeKey());
 
               if (lazySequence == null || nodeKindToLazySequence.get(rtx.getKind()) == null) {

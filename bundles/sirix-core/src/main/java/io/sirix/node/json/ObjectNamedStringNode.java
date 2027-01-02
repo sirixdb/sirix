@@ -267,6 +267,12 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
   }
 
   @Override
+  public void moveToFrame(final MemorySegment frame) {
+    assert page != null : "not bound";
+    this.page = frame;
+  }
+
+  @Override
   public int getSlotIndex() {
     return slotIndex;
   }
@@ -741,11 +747,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
   @Override
   public long computeHash(BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey())
-         .writeLong(getParentKey())
-         .writeByte(getKind().getId())
-         .writeLong(getLeftSiblingKey())
-         .writeInt(getNameKey());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
     // Hash uncompressed page-backed UTF-8 directly, without materializing a value array.
     if (page != null) {
       final int payloadOffset =

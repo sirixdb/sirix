@@ -309,7 +309,7 @@ final class StructuralPageNativeWireTest {
     for (int index = 0; index < count; index++) {
       references[index] = new PageReference().setKey(keyBase + index);
     }
-    references[0].addPageFragment(new PageFragmentKeyImpl(2, keyBase - 1, 0L, 0L));
+    references[0].addPageFragment(new PageFragmentKeyImpl(2, keyBase - 1));
     return references;
   }
 

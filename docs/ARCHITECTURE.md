@@ -1073,6 +1073,13 @@ The storage engine is deceptively simple: pages go in, pages come out. The compl
 - `sirix.revisions` - Index mapping revision numbers to file offsets
 - `ressetting.obj` - Serialized `ResourceConfiguration` (versioning type, compression, etc.)
 
+While a store, a replacement or a removal runs, and after a crash until the next open, `resources/` also holds
+directories with internal names (`$create-…`, `$replace-…`, `$replaced-…`, `$retired-…`). No listing shows them. What the next open
+does with each is in
+[TXN-407](../spec/TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all),
+[TXN-405](../spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement) and
+[TXN-616](../spec/TXN-transactions-durability.md#txn-616--directory-entry-durability).
+
 ### Index Catalogues
 
 The catalogue for a committed revision is the newest `indexes/<revision>.xml` at or below
@@ -1139,6 +1146,9 @@ their numbers are reused. Work bounds are specified by
 │  ├──► PathSummaryPage ──► IndirectPages ──► KeyValueLeafPage (Paths)    │
 │  │                                                                      │
 │  ├──► NamePage ─────────► IndirectPages ──► KeyValueLeafPage (names)    │
+│  │                                                                      │
+│  ├──► ValuePage ────────► IndirectPages ──► KeyValueLeafPage            │
+│  │    (if used)           (symbol tables, whole texts of projections)   │
 │  │                                                                      │
 │  │   Secondary Indexes (canonical HOT storage):                         │
 │  │   ──────────────────────────────────────────                         │
@@ -1224,7 +1234,8 @@ CAS/VALIDTIME base slots, deltas and referenced payloads are specified in
 | **RevisionRootPage** | Root of a revision's page tree | Commit timestamp, max node key |
 | **IndirectPage** | Trie node for 64-bit keys | Up to 1024 child references |
 | **KeyValueLeafPage** | Stores actual node records | Off-heap MemorySegment storage |
-| **NamePage** | String table for names | Element/attribute/key names |
+| **NamePage** | String table for names | Element/attribute/key names, and the roots of secondary name indexes |
+| **ValuePage** | Dictionaries of values | FSST symbol tables and whole text values of projections; a resource that uses neither has none ([value page](VALUE_PAGE.md)) |
 | **PathPage** | Path index roots | References to path index trees |
 | **CASPage** | Content-and-Structure index | Combined value+path indexing |
 
@@ -2096,7 +2107,7 @@ epochs. Storage epochs release flushed record pages without publishing a revisio
 | Sync auto-commit (`maxNodeCount`/timer, `KEEP_OPEN`) | yes | yes | full commit protocol, transaction stays open |
 | [Plain-transaction storage epoch](#storage-only-epochs-in-plain-transactions) | **no** | **no** | spills record pages while deferring incremental projection maintenance |
 | Async pre-flush (`KEEP_OPEN_ASYNC_FLUSH`) | **no** | **no** | shadow-writes leaf pages ahead of the next real commit |
-| Async durable commit (`KEEP_OPEN_ASYNC_COMMIT`) | yes | yes | page writes on the writer thread, durability barriers in the background (`docs/ASYNC_COMMIT_DESIGN.md`) |
+| Async durable commit (`KEEP_OPEN_ASYNC_COMMIT`) | yes | yes | page writes on the writer thread, durability barriers in the background (`docs/ASYNC_COMMIT_DESIGN.md`); inside a mutation that must not be split, such as a bulk load, it pre-flushes instead |
 
 **The async pre-flush is a durability optimization, not a transactional
 event.** When triggered, the TIL takes an O(1) snapshot (an array swap that
@@ -2124,6 +2135,13 @@ resulting snapshot can contain that operation's overshoot. These are
 storage-epoch thresholds only. They neither create revisions nor change the
 versioning or page format.
 
+Who uses it: the JSON store for every import (`useAsyncFlushForImports`), and both stores for an
+import into a resource that exists. That one must publish one revision or none
+([TXN-407](../spec/TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all)
+clauses 3 and 10), so neither intermediate commits nor the much larger budget of a plain
+transaction will do: a plain transaction counts pages, and the heap each of them needs grows
+with the input long before the off-heap budget is reached.
+
 At the next real commit, each pre-flushed page falls into one of two cases:
 
 - **Unmodified since the snapshot** — the commit reuses the recorded offset
@@ -2140,8 +2158,19 @@ At the next real commit, each pre-flushed page falls into one of two cases:
   commit would durably serialize the outdated page and silently lose every
   record added after the snapshot boundary (issue #1077, hit in practice by
   leaf pages straddling a snapshot epoch during monotonic bulk inserts). The
-  stale flushed bytes remain as unreachable dead space — write amplification
-  on write-hot pages is the price of moving leaf I/O off the commit path.
+  stale flushed bytes remain as unreachable dead space.
+
+The flush avoids that second case where it can
+([TXN-314](../spec/TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit)).
+It holds back the pages the transaction goes on changing: a page it wrote
+before and changed again since, the last two pages of the document and the last
+page of the record revisions. Those entries move from the frozen half into the
+new generation, at most 16 of them
+(`TransactionIntentLog.MAX_HELD_RECORD_PAGES`), and count for the entry
+threshold above once the transaction changes them again. A held page that nothing changed for an epoch goes into the
+file with the next flush; the others are written once, by the commit. A page
+that changes throughout an import, such as the pages of the path summary, is
+therefore stored at most twice.
 
 Two invariants follow that other subsystems rely on:
 
@@ -2160,7 +2189,8 @@ Two invariants follow that other subsystems rely on:
 On `FILE_CHANNEL` and `MEMORY_MAPPED`, a plain node write transaction rotates
 its live TIL at a safe mutation boundary when it reaches the budget-derived
 page bound, including inside a publication scope. Compound structural operations
-finish before rotation. Count-based auto-commit keeps its modification count
+finish before rotation; the removal of a subtree is the exception and rotates
+between two descendants, because it touches as many pages as the subtree has. Count-based auto-commit keeps its modification count
 and still publishes at its configured threshold; `KEEP_OPEN_ASYNC_COMMIT` uses
 its own revision pipeline instead.
 
@@ -2180,7 +2210,16 @@ need final FSST encoding are re-encoded against their bound table, preserving
 any binding reused from an earlier revision. Superseded
 spill frames never enter the committed store, and spill keys must never appear
 in committed pages. The spill file is discarded on commit or abort and deleted
-on writer close. Storage rotation preserves the committed layout of a transaction
+on writer close.
+
+Changed index leaves stay addressable until the commit and are not part of an
+epoch. When as many of them are in memory as the page bound allows, the next
+rotation writes their slots to the spill file and frees the frames, in both flush
+modes; a leaf comes back, identical, when an operation asks for it, and the commit
+reads each one back in turn
+([TXN-710](../spec/TXN-transactions-durability.md#txn-710--a-removal-needs-bounded-memory)).
+
+Storage rotation preserves the committed layout of a transaction
 that never rotated; see [verification](VERIFICATION.md#running-the-layers) for
 the deterministic store-identity suites.
 

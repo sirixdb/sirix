@@ -46,6 +46,49 @@ internal class XmlContentCommandTest {
         }
     }
 
+    /** A refused document is in no revision, whether it creates a resource or changes one. */
+    @Test
+    @Verifies("JAPI-320")
+    fun aDocumentTypeThatIsNotSupportedIsRefusedByName() {
+        val secret = Files.writeString(directory.resolve("secret"), "treasure")
+        val existing = directory.resolve("existing")
+        parseArgs(arrayOf("-l", existing.toString(), "create", "xml", "-r", RESOURCE, "-d", "<r/>"))!!.execute()
+        val option = "--ignore-external-definitions"
+        for ((index, refused) in XmlContent.refusedDocuments(secret.toUri().toString()).withIndex()) {
+            val file = Files.writeString(directory.resolve("in.xml"), refused.document)
+            val chosen = listOf(
+                arrayOf("-l", directory.resolve("chosen$index").toString(), "create", "xml", "-r", RESOURCE, "-d",
+                    refused.document, option, "true"),
+                arrayOf("-l", directory.resolve("chosenFile$index").toString(), "create", "xml", "-r", RESOURCE, "-df",
+                    file.toString(), option, "true")
+            )
+            for (arguments in chosen) {
+                val loadable = refused.withoutDefinitions
+                if (loadable != null) {
+                    parseArgs(arguments)!!.execute()
+                    assertEquals(XmlContent.of(loadable), stored(Path.of(arguments[1])))
+                    continue
+                }
+                val failure = assertThrows(RuntimeException::class.java) { parseArgs(arguments)!!.execute() }
+                val messages = generateSequence(failure as Throwable) { it.cause }.joinToString("\n") { "${it.message}" }
+                assertTrue(messages.contains(refused.stillNamed), messages)
+            }
+            val fresh = directory.resolve("fresh$index").toString()
+            for (arguments in listOf(
+                arrayOf("-l", fresh, "create", "xml", "-r", RESOURCE, "-d", refused.document),
+                arrayOf("-l", fresh + "file", "create", "xml", "-r", RESOURCE, "-df", file.toString()),
+                arrayOf("-l", existing.toString(), "update", refused.document, "-r", RESOURCE, "-im",
+                    "as-first-child", "-nid", "1")
+            )) {
+                val failure = assertThrows(RuntimeException::class.java) { parseArgs(arguments)!!.execute() }
+                val messages = generateSequence(failure as Throwable) { it.cause }.joinToString("\n") { "${it.message}" }
+                assertTrue(messages.contains(refused.named), messages)
+                assertFalse(messages.contains("treasure"), messages)
+            }
+            assertEquals(XmlContent.of("<r/>"), stored(existing))
+        }
+    }
+
     @Test
     @Verifies("JAPI-318")
     fun theOptionLeavesOutTextOfWhiteSpaceOnly() {
@@ -63,6 +106,24 @@ internal class XmlContentCommandTest {
             val part = if (name == "dropped") "<q><r/></q>" else "<q>\n<r/> </q>"
             assertEquals(XmlContent.of(expected.replace("<p>", "<p>$part")), stored(database), name)
         }
+        val declared = directory.resolve("declared")
+        parseArgs(arrayOf("-l", declared.toString(), "create", "xml", "-r", RESOURCE, "-d", XmlContent.DECLARED,
+            OPTION, "true"))!!.execute()
+        assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE, stored(declared))
+    }
+
+    /** The option of a creation is one of an update too, and `false` is its absence. */
+    @Test
+    @Verifies("JAPI-320")
+    fun anUpdateCanLeaveOutTheExternalDefinitions() {
+        val database = directory.resolve("db")
+        parseArgs(arrayOf("-l", database.toString(), "create", "xml", "-r", RESOURCE, "-d", "<r/>"))!!.execute()
+        val update = arrayOf("-l", database.toString(), "update", "<!DOCTYPE q SYSTEM 'q.dtd'><q> </q>", "-r", RESOURCE,
+            "-im", "as-first-child", "-nid", "1", "--ignore-external-definitions")
+        assertThrows(RuntimeException::class.java) { parseArgs(update + "false")!!.execute() }
+        assertEquals(XmlContent.of("<r/>"), stored(database))
+        parseArgs(update + "true")!!.execute()
+        assertEquals(XmlContent.of("<r><q> </q></r>"), stored(database))
     }
 
     @ParameterizedTest
@@ -70,11 +131,13 @@ internal class XmlContentCommandTest {
     @Verifies("JAPI-318")
     fun anotherValueIsRefused(value: String) {
         val database = directory.resolve("fresh")
-        val refused = assertThrows(IllegalArgumentException::class.java) {
-            parseArgs(arrayOf("-l", database.toString(), "create", "xml", "-r", RESOURCE, "-d", INDENTED, OPTION, value))
+        for (option in listOf(OPTION, "--ignore-external-definitions")) {
+            val refused = assertThrows(IllegalArgumentException::class.java) {
+                parseArgs(arrayOf("-l", database.toString(), "create", "xml", "-r", RESOURCE, "-d", INDENTED, option, value))
+            }
+            assertTrue(refused.message!!.contains(option.substring(2)), refused.message)
+            assertFalse(Files.exists(database))
         }
-        assertTrue(refused.message!!.contains("drop-whitespace-only-text"), refused.message)
-        assertFalse(Files.exists(database))
     }
 
     /** The user of an update is told by the command and stands in the history. */

@@ -119,8 +119,7 @@ public final class TemporalAggregateParts {
   private final int extremaLanes;
   /** Totals of all lanes at one endpoint: one for each lane, and two more for its sum. */
   private final int totalsPerEndpoint;
-  /** One bit for each declared lane, and of these the lanes that keep extrema. */
-  private final long declaredLanes;
+  /** One bit for each lane that keeps extrema. */
   private final long extremaLanesMask;
   private final Layout treeLayout;
   private final Layout candidateLayout;
@@ -155,9 +154,6 @@ public final class TemporalAggregateParts {
       }
     }
     extremaLanesMask = kept;
-    declaredLanes = lanes == Long.SIZE
-        ? ALL_LANES
-        : (1L << lanes) - 1;
     treeLayout = new Layout(TREE, height, summed, extrema);
     candidateLayout = new Layout(CANDIDATES, height, summed, extrema);
   }
@@ -2828,8 +2824,7 @@ public final class TemporalAggregateParts {
       if (parts.length > MAX_PARTS || point < 0 || point >= (1L << height)) {
         throw new IllegalArgumentException("Invalid aggregate point or part count");
       }
-      final long asked = (counted | added | extremes) & declaredLanes;
-      final long askedSums = added & declaredLanes;
+      final long asked = counted | added | extremes;
       final long askedExtrema = extremes & extremaLanesMask;
       Arrays.fill(sums.data, 0L);
       int open = 0;
@@ -2837,7 +2832,7 @@ public final class TemporalAggregateParts {
         for (int at = 0; at < parts.length; at++) {
           // Without extrema a part of one chunk gives its totals without being opened or copied.
           final byte[] bytes = askedExtrema == 0
-              ? totalsOrChunk(parts[at], point, asked, askedSums)
+              ? totalsOrChunk(parts[at], point, asked, added)
               : firstChunk(store, parts[at]);
           if (bytes == null) {
             continue;
@@ -2847,14 +2842,14 @@ public final class TemporalAggregateParts {
           }
           final Part part = opened.get(open++);
           part.open(store, parts[at], bytes);
-          part.point(point, sums, vectors, asked, askedSums, askedExtrema);
+          part.point(point, sums, vectors, asked, added, askedExtrema);
         }
         if (tail != null) {
           tail.point(point, sums, vectors);
-        }
-        if ((asked & askedSums) != declaredLanes) {
-          // The tail has added every lane, the parts only what was asked.
-          sums.keep(asked, askedSums);
+          if (added != ALL_LANES) {
+            // The tail has added every lane, the parts only what was asked.
+            sums.keep(asked, added);
+          }
         }
         sums.validate();
         for (int lane = 0; lane < lanes; lane++) {

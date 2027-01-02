@@ -2,6 +2,7 @@ package io.sirix.budget;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -11,6 +12,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -20,7 +22,9 @@ import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.hot.HOTLongBulkIndexLoader;
 import io.sirix.index.hot.HOTLongIndexWriter;
 import io.sirix.index.hot.PathKeySerializer;
+import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.page.PageReference;
 import io.sirix.settings.VersioningType;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
@@ -199,9 +203,12 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
    * The bound is one smallest object per put and not an exact zero. An exact-zero allocation budget
    * is measured through {@code ZeroAllocationBudget}; this bounded comparison shares its no-top-tier
    * fork to exclude compile-request allocations, but stays outside the exact-zero contract. The bound
-   * also holds where the writer still copies the leaf into the log before it decides, which it has
-   * to: this fork runs before every filtered run of {@code :sirix-core:test}, so a red one would
-   * leave the fail-before proofs of this change (CONV-308) without a base arm. Measured over
+   * uses full pages for the opaque fixture so the shared writer's decision is measured with at most
+   * eight child lanes, whose routing is allocation-free without the top tier (CONV-310). The
+   * aggregate writer's smaller production leaf limit is tested separately by FMT-604. The bound also
+   * holds where the writer still copies the leaf into the log before it decides, which it has to:
+   * this fork runs before every filtered run of {@code :sirix-core:test}, so a red one would leave
+   * the fail-before proofs of this change (CONV-308) without a base arm. Measured over
    * {@link #GROUP_KEYS} puts: 0 bytes with the fix, 888 and in another run 1,464 without it, where
    * the leaf is in the log and renews its slot memory in a lump now and then, and 10,280 when every
    * put copies the value.
@@ -237,7 +244,7 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
         JsonResourceSession session = database.beginResourceSession(OPAQUE_RESOURCE);
         JsonNodeTrx transaction = session.beginNodeTrx()) {
       final TemporalAggregateStorage storage =
-          new TemporalAggregateStorage(transaction.getStorageEngineWriter(), INDEX_NUMBER);
+          TemporalAggregateStorage.withFullPagesForTesting(transaction.getStorageEngineWriter(), INDEX_NUMBER);
       try {
         final long thread = Thread.currentThread().threadId();
         // A key group 3 does not hold yet hands that leaf to the transaction log, and is the
@@ -292,7 +299,7 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
       try (JsonResourceSession session = database.beginResourceSession(OPAQUE_RESOURCE);
           JsonNodeTrx load = session.beginNodeTrx()) {
         final TemporalAggregateStorage storage =
-            new TemporalAggregateStorage(load.getStorageEngineWriter(), INDEX_NUMBER);
+            TemporalAggregateStorage.withFullPagesForTesting(load.getStorageEngineWriter(), INDEX_NUMBER);
         try {
           // Ordinal before group, so the first leaf sees all four groups and splits between them
           // instead of growing as an ascending append would.
@@ -305,6 +312,16 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
           storage.close();
         }
         load.commit();
+        try (StorageEngineReader reader = session.beginStorageEngineReader(1)) {
+          final PageReference root =
+              reader.getTemporalAggregateIndexPage(reader.getActualRevisionRootPage()).getIndexReference(INDEX_NUMBER);
+          final HOTIndirectPage branch = assertInstanceOf(HOTIndirectPage.class, reader.loadHOTPage(root));
+          assertTrue(branch.getNumChildren() <= Long.BYTES,
+              "the no-top-tier budget needs routing that allocates nothing in that tier");
+          for (int child = 0; child < branch.getNumChildren(); child++) {
+            assertInstanceOf(HOTLeafPage.class, reader.loadHOTPage(branch.getChildReference(child)));
+          }
+        }
       }
     }
     Databases.clearGlobalCaches();

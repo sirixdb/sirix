@@ -425,7 +425,7 @@ public final class ProjectionIndexMetadata {
     while (path.endsWith("/[]")) {
       path = path.substring(0, path.length() - 3);
     }
-    if (path.length() <= rootPath.length() + 1 || !path.startsWith(rootPath) || path.charAt(rootPath.length()) != '/') {
+    if (path.length() <= rootPath.length() || !path.startsWith(rootPath) || path.charAt(rootPath.length()) != '/') {
       return null;
     }
     return path.substring(rootPath.length() + 1);

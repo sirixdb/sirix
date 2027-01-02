@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the entries of removed names (FMT-503), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the last revision number (FMT-247), the answer of a read that meets an unreadable page (FMT-248), the references that carry a checksum (FMT-249), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the entries of removed names (FMT-503), the slots of temporal aggregates (FMT-601 to FMT-605), the exported form of a history with its export and import (FMT-701 to FMT-705), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the last revision number (FMT-247), the answer of a read that meets an unreadable page (FMT-248), the references that carry a checksum (FMT-249), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -21,7 +21,7 @@ Persistent file identity, geometry, page framing, strict readers, feature negoti
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped source/tests inspected; runtime conformance was not executed for this documentation change.
 
-A built-in persistent FILE_CHANNEL or MEMORY_MAPPED resource MUST keep its page store in `data/sirix.data`, revision directory in `data/sirix.revisions`, resource settings in `ressetting.obj`, index catalogues in `indexes/`, encryption-key material when configured in `encryption/`, update-diff sidecars in `update-operations/`, and recovery marker at `log/.commit`. The database settings file is `dbsetting.obj`. Settings and page files MUST identify the same resource; a zero UUID or UUID mismatch MUST fail open. IN_MEMORY has no durability guarantee and follows TXN-607 and TXN-615.
+A built-in persistent FILE_CHANNEL or MEMORY_MAPPED resource MUST keep its page store in `data/sirix.data`, revision directory in `data/sirix.revisions`, resource settings in `ressetting.obj`, index catalogues in `indexes/`, encryption-key material when configured in `encryption/`, update-diff sidecars in `update-operations/`, and recovery marker at `log/.commit`. The database settings file is `dbsetting.obj`. While a call runs, or after a crash until the next open, `resources/` can also hold directories with the internal names `$create-…` ([TXN-407](TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all)), `$replace-…`, `$replaced-…` ([TXN-405](TXN-transactions-durability.md#txn-405--atomic-resource-replacement)) and `$retired-…` ([TXN-616](TXN-transactions-durability.md#txn-616--directory-entry-durability)); the first of several created resources holds the record `.sirix-create-publish`, which has no effect in a resource with a public name. Settings and page files MUST identify the same resource; a zero UUID or UUID mismatch MUST fail open. IN_MEMORY has no durability guarantee and follows TXN-607 and TXN-615.
 
 ### FMT-102 — Superblock bytes
 
@@ -136,7 +136,7 @@ Growing-file commits MUST make page data and required file-size metadata durable
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The golden byte vectors are the numeric authority; this chapter does not replace them with another handwritten enum table.
 
-Persisted page images MUST use the registered page-kind byte followed by binary version V0 and its flags byte, then any declared extension block and the kind-specific body. Readers MUST reject unknown page kinds, versions and unsupported flags before interpreting the body. Node-kind, page-kind and index-type IDs MUST remain the values pinned by GoldenFormatTest; enum ordinal is not a wire ID.
+Persisted page images MUST use the registered page-kind byte followed by binary version V0 and its flags byte, then any declared extension block and the kind-specific body. Readers MUST reject unknown page kinds, versions and unsupported flags before interpreting the body. Flag `0x40` of the page kinds that are stored as fragments (1, 12 and 21) states that the checksums of the older fragments stand between the envelope and the body (FMT-249). Node-kind, page-kind and index-type IDs MUST remain the values pinned by GoldenFormatTest; enum ordinal is not a wire ID.
 
 ### FMT-202 — Page framing and checksum scope
 
@@ -294,6 +294,7 @@ Only the following flag bits are assigned.
 | Flag | Meaning |
 |---|---|
 | `0x01` | The complete side-reference map follows the sections (FMT-211). |
+| `0x40` | The checksums of the older fragments follow the envelope (FMT-249). |
 | `0x80` | Standard page extensions immediately follow the flags (FMT-203). |
 
 Every other flag bit is unassigned and MUST fail at the FMT-201 envelope. That includes `0x04`
@@ -531,7 +532,7 @@ before the change is merged.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`read`; [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`readValidPublicDiffFile`; [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`removeAbove`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java):`finish`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`truncateStorageToUnderCommitLock`; [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`drawRestoredIncarnationIds`
-- **Verified by:** [JsonDiffSidecarIdentityTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarIdentityTest.java); [JsonDiffSidecarIdentityWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonDiffSidecarIdentityWorkBudgetTest.java); [JsonAsyncCommitSidecarTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonAsyncCommitSidecarTest.java); [JsonDiffSidecarRemovalTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarRemovalTest.java); [JsonDiffSidecarPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarPublicationTest.java); [JsonDiffSidecarReadValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarReadValidationTest.java); [DiffCacheIdentityHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffCacheIdentityHttpTest.kt); [IncarnationIdTruncateCrashOrderTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/IncarnationIdTruncateCrashOrderTest.java) **Planned:** SidecarIdentityConformance: the same matrix over XML resources and the query diff route.
+- **Verified by:** [JsonDiffSidecarIdentityTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarIdentityTest.java); [JsonDiffSidecarIdentityWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/JsonDiffSidecarIdentityWorkBudgetTest.java); [JsonAsyncCommitSidecarTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonAsyncCommitSidecarTest.java); [JsonDiffSidecarRemovalTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarRemovalTest.java); [JsonBulkLoadSidecarTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonBulkLoadSidecarTest.java) (what a bulk import enters); [JsonDiffSidecarPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarPublicationTest.java); [JsonDiffSidecarReadValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarReadValidationTest.java); [DiffCacheIdentityHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffCacheIdentityHttpTest.kt); [IncarnationIdTruncateCrashOrderTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/IncarnationIdTruncateCrashOrderTest.java) **Planned:** SidecarIdentityConformance: the same matrix over XML resources and the query diff route.
 - **Evidence class:** code+test (focused execution of the mapped suites)
 - **Gap/note:** Added for the stale-sidecar defect found on 26 November 2026: truncate left the sidecars above the new frontier in place, their file name identified only `(resource, old revision, new revision)`, and a reissued revision whose commit published no sidecar of its own was therefore served the destroyed timeline's diff. The identity checks, both cache forms, removals and retained-pair restamps are implemented; focused core and offline REST regressions pass; the full conformance matrices remain planned. A sidecar of a restored resource is removed by the restore rather than refused per read, so core reads recompute diffs for copied history; REST repopulates its enriched cache on the first miss. Repopulating core sidecars for copied history is not specified. XML resources store no sidecars today (`storeDiffs` drives the JSON writer only), and the query diff route is covered only through the core reader it shares. Decided by the maintainer on 2026-12-06: a sidecar fragment that carries `data` is refused like a foreign one, rather than accepted with its data stripped; the refusal is not yet implemented.
 
@@ -540,6 +541,8 @@ The update-diff sidecar `update-operations/diffFromRev<old>toRev<new>.json` is a
 The REST-owned `diffFromRev<old>toRev<new>-enriched.json` cache is subject to the same incarnation identity and lifecycle rules. It persists `incarnation-id` without the three integrity members defined in the [sidecar envelope](../docs/DISK_FORMAT.md#json-revision-diff-sidecars). Both REST response representations MUST omit `incarnation-id` and the three internal integrity members; enriched cache reads MUST continue to reject the three integrity members.
 
 A sidecar MUST carry, beside `resource`, `old-revision` and `new-revision`, the member `incarnation-id`: the [CONF-102 encoding](CONF-configuration.md#conf-102--resource-settings-schema) of the resource incarnation whose revision pair it describes. A newly published sidecar uses the resource's live FMT-209 incarnation id; retained pairs migrate only through the restamping rule below. A reader MUST refuse a sidecar whose `incarnation-id` is absent, is not that encoding, or differs from the resource's current incarnation id, and MUST serve the computed diff of that revision pair instead. That refusal MUST NOT fail the request and MUST NOT depend on the sidecar's payload being damaged. No reader may accept the resource name and the two revision numbers alone as proof of identity. A reader MUST also refuse a sidecar in which an inserted or replacing entry of type `jsonFragment` carries `data`, and serve the computed diff instead: the writer never records a fragment's content, which a reader that needs it serializes from the new revision. The REST-owned enriched cache below is not a sidecar in this sense; its fragments carry their data. A sidecar written without the member is refused and recomputed, which is the ordinary cache-miss path; no compatibility reader is defined for one (FMT-401).
+
+A sidecar MUST hold every change of its commit, whichever way the change was made. A way of writing that does not enter its changes one by one, such as a bulk import, MUST enter what it has built as the insertion of each new root, or the commit MUST publish no sidecar, so that the diff is computed. A sidecar without an operation therefore says that the commit changed no document node. The first content of a resource has no earlier revision to differ from and gets no sidecar.
 
 Publishing a fresh incarnation id for a resource directory that already holds sidecars MUST drop those the ending incarnation owns: truncate to r MUST remove every sidecar whose new revision is greater than r (TXN-404), and a backup restore MUST remove every sidecar of each restored resource (TXN-613, TXN-614). These rules apply to both file forms, leaving other names, including temporary files, untouched. Maintenance is per resource and never touches a sibling resource. Truncate MUST atomically restamp each retained pair at or below the frontier from the ending incarnation to the fresh incarnation; it MUST NOT restamp a file with absent, malformed or foreign identity. A reader sees either the complete restamp or a refused file, never a partial rewrite. Neither removal nor restamping needs a directory barrier and neither may fail the operation that performs it, including on directory-open, directory-iteration or individual-file I/O failures (TXN-616): a sidecar that survives a crash between the frontier publication and its removal is refused by the identity check above, so the removal is a cache invalidation and the identity check is the correctness guarantee.
 
@@ -943,7 +946,7 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`deserializeBitmapReferencesPage`, `serializeBitSet`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`REVISION_ROOT_PAGE_REFERENCE_COUNT`; [NamePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/NamePage.java):`isNameDictionarySlot`; [PageConstants.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageConstants.java):`JSON_NAME_INDEX_OFFSET`, `XML_NAME_INDEX_OFFSET`; [IndexType.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexType.java):`getType`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`getKind`
-- **Verified by:** [UnknownReferenceSlotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnknownReferenceSlotConformanceTest.java) (stores with a reference in slot 15, 16 and 262,135 on both persistent backends, every read route and tool); [ReservedIdentifiersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedIdentifiersConformanceTest.java) (the page alone, unknown index types and page kinds); [NamePageSecondaryIndexAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NamePageSecondaryIndexAllocationTest.java) (the first number of a NAME index)
+- **Verified by:** [UnknownReferenceSlotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnknownReferenceSlotConformanceTest.java) (stores with a reference in slot 16, 17 and 262,135 on both persistent backends, every read route and tool); [ReservedIdentifiersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedIdentifiersConformanceTest.java) (the page alone, unknown index types and page kinds); [NamePageSecondaryIndexAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NamePageSecondaryIndexAllocationTest.java) (the first number of a NAME index)
 - **Evidence class:** code+test
 - **Gap/note:** This requirement states a rule for later releases. It reserves nothing and changes no byte. No feature of 1.0 uses it, and the first one that does has to bring its own test against a 1.0 reader (FMT-403). A repair tool that rewrites single pages does not exist in 1.0.
 
@@ -952,18 +955,20 @@ and, behind them, the NAME indexes that a user declares:
 
 | Resource | Dictionaries | First NAME index |
 |---|---|---|
-| JSON | 0 names, 1 symbol tables, 2 projection values | 3 |
-| XML | 0 to 3 names, 4 symbol tables, 5 projection values | 6 |
+| JSON | 0 names | 1 |
+| XML | 0 to 3 names | 4 |
 
 No release may add a dictionary or another structure of the engine to a name page. The next number
-belongs to the NAME index of some user.
+belongs to the NAME index of some user. Dictionaries that do not hold names are below the value page
+(FMT-274), whose sub-tries have numbers of their own.
 
 **A new structure has a place of its own.** A special structure, a dictionary or an index that a later
 release adds to the engine MUST have
 
 - a reference slot of its own in the revision root page. Slots 0 to 12 are assigned or retired,
-  slot 13 is reserved for the erasure log (FMT-225), and slot 14 is taken by the shape table of a row
-  form that is in work. A new structure takes slot 15 or a higher one;
+  slot 13 is reserved for the erasure log (FMT-225), slot 14 is taken by the shape table of a row
+  form that is in work, and slot 15 is the value page (FMT-274). A new structure takes slot 16 or a
+  higher one, unless it is a dictionary for the value page, which takes a sub-trie there;
 - an index-type ID or a page kind of its own, neither retired nor reserved;
 - an `incompat` bit (FMT-403), published by the commit that first writes the slot.
 
@@ -985,8 +990,8 @@ tool does not know. A tool that copies whole files keeps the slot, and it refuse
 because it cannot check what it copied. Revisions whose root names no unknown slot stay readable when
 the store has no feature bit that refuses it.
 
-**Acceptance criteria.** Write stores of three revisions whose newest root holds a reference in slot 15,
-in slot 16 and in slot 262,135, with a valid checksum of the root, on both persistent backends. Require a
+**Acceptance criteria.** Write stores of three revisions whose newest root holds a reference in slot 16,
+in slot 17 and in slot 262,135, with a valid checksum of the root, on both persistent backends. Require a
 refusal that names the slot when that revision is opened, exported or read by a storage reader, when a
 writer is opened, when a writer finds the marker of an interrupted commit, and when the database is
 backed up or a copy of it restored. Require that no byte of the store changed and that the revisions
@@ -1001,16 +1006,18 @@ Require that the dictionary slots of a name page are exactly those of the table.
 - **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java):`summarize`, `writeHeader`, `writeReference`, `readBase`, `readHashForm`, `readReference`, `finish`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`DATA`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`HOT_INDIRECT_PAGE`
 - **Verified by:** [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java) (hand-written images of each body and field; the writer against [ReferenceBlockImages.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReferenceBlockImages.java), a second encoder written from the table, for generated pages: I1); [ReferenceBlockWriteAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) (writing a block allocates nothing); [ParentPageBytesBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ParentPageBytesBudgetTest.java) (the block of every stored parent page); the frozen store and page images of the format fixtures. **Planned:** a pin of one image per body in GoldenFormatTest.
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Proposed for issue 1395 and not decided: a paired cold and warm timing against the fixed-width form decides whether this form or the earlier one is frozen ([plan](../docs/COMPACT_REFERENCE_BLOCK.md#timing-plan)). Before this requirement a stored reference took 18 bytes plus 12 bytes for each older fragment (10 plus 12 without a hash; a HOT child 9 plus 12), every child of a page at full width, and each of the three delegate bodies and the HOT indirect page wrote that form with its own loop. The checksums of HOT children and of older fragments came with FMT-249.
+- **Gap/note:** Proposed for issue 1395 and not decided: a paired cold and warm timing against the fixed-width form decides whether this form or the earlier one is frozen ([plan](../docs/COMPACT_REFERENCE_BLOCK.md#timing-plan)). Before this requirement a stored reference took 18 bytes plus 12 bytes for each older fragment (10 plus 12 without a hash; a HOT child 9 plus 12), every child of a page at full width, and each of the three delegate bodies and the HOT indirect page wrote that form with its own loop. The checksums of HOT children came with FMT-249, which also moved those of older fragments out of the block, from hash form 1 to form 3.
 
 A *reference block* stores the child references of one page. For each child it holds the key of
 the child's newest page image (the *head key*), the checksum of that image if the reference
 carries one, and the older fragments a reader needs besides the head, each with its revision and
-key, newest first.
+key, newest first. The checksums of the older fragments are not in the block; they stand in the head
+(FMT-249).
 
 The body of every page that holds its references in a reference delegate (page kinds 2, 4, 5, 6,
-8, 10, 11 and 15 to 19, in the bitmap body, the four-slot body and the full body) and the body of
-a HOT indirect page (kind 13) MUST store its child references as one reference block. No other
+8, 10, 11 and 15 to 19, in the bitmap body, the four-slot body and the full body), the body of the
+value page (kind 24) and the body of a
+HOT indirect page (kind 13) MUST store its child references as one reference block. No other
 form of a stored child reference belongs to the 1.0 format (FMT-404). The block stands where the
 references stood: behind the presence bitmap of a bitmap or full body, behind the slot count of a
 four-slot body and in front of its offsets, and behind the partial keys of a HOT indirect page.
@@ -1027,7 +1034,7 @@ number of bytes. `svarint` is a signed integer *v* written as the `uvarint` of
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `b` | uvarint | n > 0 | base divided by 8 |
-| `form` | u8 | n > 0 | hash form of the block: 0 = no child carries a hash, 1 = XXH3-64 in eight bytes; 2 is reserved (FMT-225) |
+| `form` | u8 | n > 0 | hash form of the block: 0 = no child carries a hash, 3 = the XXH3-64 of a head in eight bytes, and none for an older fragment; 2 is reserved (FMT-225); 1 was replaced (FMT-404) |
 | per child, in slot order | | | |
 | `a` | uvarint | always | bit 0 `F`: older fragments follow; bit 1 `H`: a hash follows; bit 2 `X`: special key. `X` = 0: the head key is base minus `a` with its low three bits cleared. `X` = 1: `a >> 3` is 0 for a reference without a key (key −15) or 1 for a raw key |
 | `key` | i64 little-endian | raw key | the head key |
@@ -1035,18 +1042,14 @@ number of bytes. `svarint` is a signed integer *v* written as the `uvarint` of
 | `nf` | uvarint | `F` | `count << 1 \| R`; count is 1 to 255; `R` = 1: the fragment keys are raw |
 | `rev` | uvarint | `F` | revision of the first fragment, as an unsigned 32-bit number |
 | `fkey` | svarint, or i64 little-endian if `R` | `F` | first fragment: (head key − fragment key) / 8, or the raw key |
-| `fhash` | 8 bytes | `F` and `H` | the XXH3-64 checksum of that fragment, most significant byte first |
 | then count − 1 times | | | |
 | `drev` | svarint | | revision of the previous fragment minus this fragment's revision |
 | `fkey` | svarint, or i64 little-endian if `R` | | (previous fragment key − this fragment key) / 8, or the raw key |
-| `fhash` | 8 bytes | `H` | the checksum of that fragment |
 
 A writer MUST choose the base as defined. It MUST write a regular head key as a difference to
 the base, a reference without a key in the one-byte form, and every other head key raw. It MUST
-set `H` exactly for the references that carry a hash and `form` to 1 exactly when at least one
-child has `H`. It MUST refuse a reference of which only the head or only some fragments carry a
-hash. It MUST set `F`
-exactly for the references with at least one older fragment, and `R` to 0 exactly when the head
+set `H` exactly for the references that carry a hash and `form` to 3 exactly when at least one
+child has `H`. It MUST set `F` exactly for the references with at least one older fragment, and `R` to 0 exactly when the head
 key and every fragment key of that reference are regular. It MUST refuse to write a reference
 with more than 255 older fragments. A child that a HOT indirect page holds as absent is written as
 a reference without a key.
@@ -1081,8 +1084,9 @@ page:
 - a `uvarint` or `svarint` that is longer than ten bytes, that is not in its smallest form, or
   whose value does not fit its field (`b` above 2^60 − 1, `nf` above 511, `rev` above 2^32 − 1, a
   revision outside the signed 32-bit range);
-- a `form` other than 0 and 1, naming the reservation for 2 (FMT-225); `form` 1 with no child
-  that has `H`; `H` in a block with `form` 0;
+- a `form` other than 0 and 3, naming the reservation for 2 (FMT-225) and, for 1, the form that
+  repeated the checksum of every older fragment (FMT-404); `form` 3 with no child that has `H`; `H`
+  in a block with `form` 0;
 - a difference in `a` that is larger than the base; a base that is not the largest regular head
   key of the block, which includes a base other than 0 in a block without a regular head key;
 - `X` = 1 with `a >> 3` above 1; a raw head key that is regular or is −15;
@@ -1109,14 +1113,13 @@ decodes to a page whose image is exactly the changed bytes.
 - **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java); [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`DATA`
 - **Verified by:** [ParentPageBytesBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ParentPageBytesBudgetTest.java) (every stored indirect page and HOT indirect page of twelve commit series against the block of its children, the bound and the fixed-width form: I6)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** A work budget in bytes (CONV-301). The fixed-width form that was replaced cost 18 + 12·c bytes per child with c older fragments and stored no checksum for them. What stays is the shape: a parent is still written whole when one child changes, so the bytes of a commit follow the number of children of the parents it touches ([counts](../docs/COMPACT_REFERENCE_BLOCK.md#counted-bytes)).
+- **Gap/note:** A work budget in bytes (CONV-301). The fixed-width form that was replaced cost 18 + 12·c bytes per child with c older fragments. What stays is the shape: a parent is still written whole when one child changes, so the bytes of a commit follow the number of children of the parents it touches ([counts](../docs/COMPACT_REFERENCE_BLOCK.md#counted-bytes)).
 
 The size of a stored reference block MUST depend on nothing but the head keys, hashes and
 fragments of its children. For a block whose keys are all regular and below 2^35 (a data file
 below 32 GiB) it MUST NOT exceed 6 bytes plus, per child, 13 bytes with a hash or 5 without, plus
-1 + 10·c bytes for c older fragments (c at most 63), or 1 + 18·c with a hash. It MUST NOT exceed
-what a fixed-width form of the same fields takes: 18 + 20·c bytes per child with a hash and
-10 + 12·c without. A commit MUST write an indirect page at most once, however
+1 + 10·c bytes for c older fragments (c at most 63). It MUST NOT exceed what a fixed-width form of
+the same fields takes: 18 + 12·c bytes per child with a hash and 10 + 12·c without. A commit MUST write an indirect page at most once, however
 many records below it changed.
 
 **Acceptance criteria.** For series of commits on a tree with about three leaf pages and on a tree
@@ -1135,7 +1138,7 @@ wrote it. A parent with all 1,024 children is counted by a program, not by a tes
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_INDIRECT_PAGE_FLAG_REFERENCE_FORM`
 - **Verified by:** No existing test mapped. **Planned:** a pin of the form; OwnerLinkPropertyTest (I7); the refusal of the flag by a 1.0 reader exists (FMT-221).
 - **Evidence class:** doc-only (open question; no behavior is chosen)
-- **Gap/note:** Not decided and not implemented. Written down so that the flag FMT-221 reserves has a stated candidate, and so that FMT-228 can be judged as its base form. The bytes are a sketch; the release that sets the flag fixes them.
+- **Gap/note:** Not decided and not implemented. Written down so that the flag FMT-221 reserves has a stated candidate, and so that FMT-228 can be judged as its base form. The bytes are a sketch; the release that sets the flag fixes them. Counted on 2026-12-29 in [PARENT_DELTAS.md](../docs/PARENT_DELTAS.md): a page with all changes since one complete older version, which the fragment list of FMT-228 names and the checksum list of FMT-249 covers, saves as much as the owner links below, needs no key of the owner in the page and no step after another.
 
 If adopted: an indirect page with flag `0x01` stores only the references that changed since an
 older image of the same page (its *owner*) and names that owner by key and checksum; every other
@@ -1153,7 +1156,7 @@ that first writes such a page (FMT-403).
 - **Code:** [KeyedTrieReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/KeyedTrieReader.java)
 - **Verified by:** No existing test mapped. **Planned:** OwnerLinkReadWorkBudgetTest with the engine work counters.
 - **Evidence class:** doc-only (open question; no behavior is chosen)
-- **Gap/note:** Not decided and not implemented; the budget FMT-231 would have to meet.
+- **Gap/note:** Not decided and not implemented; the budget FMT-231 would have to meet. Counts of each form are in [PARENT_DELTAS.md](../docs/PARENT_DELTAS.md).
 
 If FMT-231 is adopted: a cold lookup reads at most one page more per trie level than without
 links. A second lookup of the same slot reads no page and does not search the page cache again:
@@ -1402,9 +1405,9 @@ unchanged.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ChangeLogSlab.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlab.java); [ChangeLogSlabEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabEncoder.java); [ChangeLogSlabDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabDecoder.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`write`, `read`, `put`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`exceedsLeafLimit`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`readHOTProjectionEntry`; [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`pack`, `unpack`
-- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash); [ChangeLogPassedLeafTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogPassedLeafTest.java) (size of a leaf, leaves passed on the way); [ChangeLogSlotReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlotReadTest.java) (fragments loaded for one slot)
+- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash); [ChangeLogPassedLeafTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogPassedLeafTest.java) (size of a leaf, leaves passed on the way); [ChangeLogSlotReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlotReadTest.java) (fragments loaded for one slot); [HOTLeafLimitConsolidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLeafLimitConsolidationTest.java):`consolidationRespectsLeafBytesAcrossPublications`.; [ChangeLogTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogTextTest.java) (texts kept exactly or refused, chunks of every length)
 - **Evidence class:** code+test
-- **Gap/note:** Sizes and choices: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md); the maintainer accepted choices 1 to 15 on 2026-12-24 and, on 2026-12-25, choices 16 and 17, the size of a leaf; choice 16, a rule for the leaves a new slot passes, is replaced by TXN-313, by which such a leaf is not stored at all; open to change until the 1.0 format is frozen, on the condition that no read and no commit becomes measurably slower. The size limit is tested on the output buffer with a small limit, not with a slab of 2^31 bytes. The change log exists for JSON resources only.
+- **Gap/note:** Sizes and choices: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md); the maintainer accepted choices 1 to 15 on 2026-12-24 and, on 2026-12-25, choices 16 and 17, the size of a leaf; choice 16, a rule for the leaves a new slot passes, is replaced by TXN-313, by which such a leaf is not stored at all; open to change until the 1.0 format is frozen, on the condition that no read and no commit becomes measurably slower. The size limit is tested on the output buffer with a small limit, and the chunks of a large slab on their numbers, not with a slab of 2^31 bytes. The change log exists for JSON resources only.
 
 A slab is the set of record changes of one source projection in one revision. It MUST be stored as
 the byte sequence below, in chunks of 2,048 bytes under the slab keys of the change-log tree
@@ -1458,14 +1461,18 @@ masks (columns only), row kinds, flags and every carried value. Encoding is a fu
 content: equal content gives equal bytes.
 
 *Limits.* A revision whose slab would need more than 2^31 - 9 bytes MUST be refused before any
-of its slots is written. Every other limit of the table is one the capture cannot exceed; the
-constructor of a slab refuses a violation.
+of its slots is written. A slab of any smaller size MUST be stored in full. Every other limit of the table is
+one the capture cannot exceed; the constructor of a slab refuses a violation. A string with half a surrogate
+pair, which UTF-8 cannot say, MUST be refused before any slot is written; no stored value has one (TXN-921).
 
 *Size of a leaf.* If a slot would give its change-log leaf an ordinary size (FMT-211) of more than
 16,512 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. If all slots
 of the leaf and the new one belong to one slab, the limit is 33,024 bytes instead. A half that the
 new slot joins may be larger by that slot. A value that replaces one at least as long splits no
-leaf. The limits are eight and sixteen times a full chunk with 16 bytes
+leaf. Leaf consolidation MUST decline a pair whose merged ordinary size, calculated with the
+common prefix of the combined keys, exceeds the same limit. The larger limit applies only if the
+combined prefix identifies one slab. A declined pair retains both source leaves. The limits are eight
+and sixteen times a full chunk with 16 bytes
 for its key and lengths. A commit stores the slots of its leaves again that are about to leave the versioning
 window, so what a small commit stores grows with the leaf it ends in. Slab columns take about a quarter of
 the bytes that stored rows took, so a leaf of the smaller size holds about as many slabs as one of 64 KiB did
@@ -1481,8 +1488,8 @@ A reader MAY build the complete leaf after it has read several slots of one leaf
 
 *Damage.* The reader MUST refuse, with an error and without returning any entry, a slab that has
 another magic or format, a number outside its limits, a non-canonical stop-bit integer, a non-zero
-unused bit, a shape or string that no entry uses or that is out of order, a value whose
-reconstruction leaves the signed 64-bit range, a truncated lane or a trailing byte, and a chunk
+unused bit, a shape or string that no entry uses or that is out of order, string bytes that are not UTF-8, a
+value whose reconstruction leaves the signed 64-bit range, a truncated lane or a trailing byte, and a chunk
 directory whose length, chunk count or chunk sizes disagree. It MUST NOT allocate for a set or an entry
 count that the remaining bytes cannot hold.
 
@@ -1492,7 +1499,9 @@ values of every kind; refusal of every truncation, of a trailing byte and of eac
 *Damage*; reads after commit, reopen, revert and an unfinished commit under every versioning strategy; the slots
 stored by a commit whose keys pass a full leaf, the size of every stored leaf after small and large
 commits; the older fragments loaded for a slab read at its own revision with empty caches, and reads of every revision after such commits have
-filled the window several times.
+filled the window several times. For consolidation under each versioning strategy, same-slab
+and mixed-slab pairs above their respective byte limits stay separate, pairs below the limits
+merge, and repeated publications preserve that shape and the stored slots.
 
 ### FMT-238 — Change-log flag blocks
 
@@ -1754,7 +1763,7 @@ fields below in this order and ends after the last one.
 
 | Field | Bytes | Meaning and limits |
 |---|---|---|
-| page kind, version, flags | 3 | FMT-201. Flag `0x01`: some run is removed. `0x02`: the page has long lists. `0x04`: the page has overflow references. `0x08`: the page has joined lists (FMT-244). `0x80`: an extension block follows (FMT-203). Every other bit is zero |
+| page kind, version, flags | 3 | FMT-201. Flag `0x01`: some run is removed. `0x02`: the page has long lists. `0x04`: the page has overflow references. `0x08`: the page has joined lists (FMT-244). `0x40`: the checksums of the older fragments follow the envelope, in front of the page key (FMT-249). `0x80`: an extension block follows (FMT-203). Every other bit is zero |
 | page key | varint | 0 to 2^53 - 1 |
 | page revision | varint | 0 to 2^31 - 1 |
 | salt | 8 | FMT-206 |
@@ -1769,7 +1778,7 @@ fields below in this order and ends after the last one.
 | starts | R up to 128 runs, else 128 | with at most 128 runs one byte each: the first slot of the run, modulo 256, in ascending slot order. With more a map of the 1,024 slots, in which bit s modulo 8 of byte s / 8 is set when a run starts at slot s |
 | long ends | lane, L+1 values, width bits(B) | only with flag `0x02`: value 0 is 0, value i the number of bytes of the long lists 1 to i |
 | long bytes | B | only with flag `0x02`: each long list as a *packed history* |
-| overflow count, hash form, slots, keys, hashes | varint, byte, 2 each, 8 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the hash form of FMT-249; the slots in ascending order; the keys of their overflow pages in the same order; with hash form 1 their checksums in the same order. Such a slot has no entry in the runs |
+| overflow count, hash form, key width, slots, frame numbers, hashes | varint, byte, byte, 2 each, width each, 4 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the hash form and frame-number width of FMT-249; the slots in ascending order; the frame numbers of their overflow pages in the same order; with hash form 4 their checksums in the same order. Such a slot has no entry in the runs |
 
 *Packed history.* The bytes of one long list: a varint n, the number of its revisions, a varint for the
 first revision, and then blocks for the gaps in front of the further revisions, each gap a revision
@@ -1816,7 +1825,7 @@ negative revision. A reader MUST refuse the record of a history in an overflow p
 its node, if it ends behind its kind, if its compression flag is neither 0 nor 1, or if its number is
 not positive or counts more than the bytes behind it hold, before it allocates anything for the list.
 
-*Room left.* Flag bits `0x10` to `0x40` are unassigned, and a 1.0 reader refuses them. A lane of
+*Room left.* Flag bits `0x10` and `0x20` are unassigned, and a 1.0 reader refuses them. A lane of
 values beside the lists, or an encoding of the whole page, would take one of them under FMT-403.
 
 **Acceptance criteria.** Pin the bytes of an empty page, a full page of one run, a page with every
@@ -1860,7 +1869,7 @@ field it describes, and it MUST NOT return an empty or shortened history for a r
    number of revisions is a varint of minimal length and at least 11, and no more than its bytes can
    hold: 1 plus 683 for each byte behind the number and the first revision, because the shortest
    block that covers 64 groups has three bytes.
-8. Overflow slots ascend strictly, are below 1,024 and have no entry in the runs.
+8. Overflow slots ascend strictly, are below 1,024 and have no entry in the runs. Their frame numbers and the shared width satisfy FMT-249.
 
 The revisions inside a long list are decoded by the lookup that asks for the list. That lookup MUST
 refuse a list whose bytes do not follow the rules of a packed history, do not end with its last block,
@@ -2089,14 +2098,35 @@ backend; with 2^31 - 3 require that the number is no reason to refuse.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getSlottedValue`, `lookupSlotOrCached`, `lookupSlotWithGuard`, `loadHOTPage`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`
-- **Verified by:** [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java)
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`readPage`, `readTriePage`, `readOverflowPage`, `getSlottedValue`, `lookupSlotOrCached`, `loadHOTPage`, `nameUnreadable`, `requireChecksumList`; [UnreadablePage.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/UnreadablePage.java):`named`, `namedForTrie`; [SirixCorruptionException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixCorruptionException.java):`causeOf`, `namesResource`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [LevelOrderSettingInMemoryInstancesAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/pathsummary/LevelOrderSettingInMemoryInstancesAxis.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`, `moveToSingletonWrite`; [NodeReferencesSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeReferencesSerializer.java):`resolveReferencedPayload`; [PathIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/PathIndexBuilder.java); [NameIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/NameIndexBuilder.java); [CASIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/cas/CASIndexBuilder.java); [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java); [ValidTimeBoundReader.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/ValidTimeBoundReader.java); [ToolHandlers.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ToolHandlers.java)
+- **Verified by:** [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java); [NamedUnreadablePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/NamedUnreadablePageTest.java) (clauses 1 to 4); [EveryDamagedPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/EveryDamagedPageTest.java) (each stored page of a store of three revisions damaged in turn, for all versioning types); [UnreadablePagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePagePropertyTest.java) (against a plain list of values); [UnreadablePathSummaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePathSummaryTest.java); [UnreadablePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/UnreadablePageTest.java); [DurableBatchReadFailureReleaseTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/DurableBatchReadFailureReleaseTest.java) (batched reads); [SirixCorruptionExceptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/exception/SirixCorruptionExceptionTest.java); [ReferencedPostingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/ReferencedPostingTest.java); [ReadableRecordAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReadableRecordAllocationBudgetTest.java); [UnreadablePageQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UnreadablePageQueryTest.java); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt); [UnreadablePageToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/UnreadablePageToolTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 for finding S1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The maintainer accepted on 2026-12-26 that such a page is reported as an error. It changes no byte. An index that declines and makes the query read the document is not covered: that is an answer, and a correct one. An advisory read-ahead may ignore an error, because the read that follows reports it.
+- **Gap/note:** Written on 2026-12-25 for finding S1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The maintainer accepted on 2026-12-26 that such a page is reported as an error. It changes no byte. Clauses 2 to 5 were added on 2026-12-30 with the repair of pull request 1726 ([write-up and choices](../docs/postmortems/unreadable-page-read-as-absent.md)). A resource that is opened with `verifyChecksumsOnRead` off reports only what a decoder refuses: a changed byte that still decodes is returned as it is. A page whose damaged length makes a decoder exhaust the memory ends in an `OutOfMemoryError`, which names no page; a verified page is refused before it is decoded. Clause 5 has no test of its own; the projection suites cover the declining routes.
 
-A read that needs a page which cannot be read, or whose bytes a check refuses, MUST fail with that error.
-It MUST NOT answer that the record, the path or the index entry does not exist, and it MUST end. The
-transaction stays usable for pages it can read.
+A stored page is *unreadable* when its frame does not lie inside its file, its checksum or its checksum
+list does not match (FMT-249), its image cannot be decoded, it is not the page its reference stands for
+(FMT-245) or of another kind, or the storage fails the read. "The record is absent" and "the page that
+would hold it is unreadable" are two answers. The clauses hold for reads of an opened resource. A file
+that is refused while the resource is opened fails with the errors of FMT-202 and FMT-204.
+
+1. A read that needs an unreadable page MUST fail with that error, and it MUST end. It MUST NOT answer
+   that the record, the value, the name, the path or the index entry does not exist, and MUST NOT
+   return an empty or default answer. This holds for cursors, path summaries, indexes, comparisons and
+   query functions, in read-only and in write transactions.
+2. The failure MUST be a `SirixCorruptionException` or carry one as a cause. Its message MUST name the
+   offset of the page, the resource and its database, and MUST NOT contain a path of the file system. A
+   `SirixIOException` or `IllegalStateException` of the read MUST keep its type and carry the corruption
+   as a cause. A failure that says nothing about the page, such as a closed transaction, an interrupted
+   read or a pruned revision, MUST stay as it is. The name MUST be made after the read has failed: a read
+   that succeeds allocates nothing for it.
+3. After the failure the cursor MUST stand on the node it stood on before, the transaction MUST answer
+   for every node whose pages are readable, and no page guard or frame of the failed read may remain
+   held.
+4. An operation that builds an index from the document MUST fail when it cannot read or index a record.
+   It MUST NOT leave out the entry and complete.
+5. A route that is only an optimization, such as a projection or a statistic, MAY decline an unreadable
+   page of its own when the answer is then computed exactly from readable pages. A hint, such as a read
+   ahead, MAY ignore the failure, because the read that follows reports it.
 
 **Acceptance criteria.** In a stored resource make the length word of the overflow pages, and of the leaves
 of an index, one that no reader accepts. Require the error from a move to the node, from the read of its
@@ -2104,39 +2134,268 @@ record, from the slot lookup that hands out the record, from a walk of the index
 summary whose record is in such a page, and that the reader still reads another node. The slot lookup that hands
 out the place alone reads no overflow page: require that it answers the place without a value, and not that the
 record is absent. A node that does not exist, in a page that has other nodes, stays absent without an error.
+Damage each page of a store of several revisions with three indexes, under each versioning type: a length word
+that leads out of the file, a changed bit at the start, in the middle and at the end of the image, and a page of
+another kind in its place. Require of every read of the store the answer of the undamaged store or the error
+that names that page.
 
 ### FMT-249 — Which references carry a checksum
 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java):`writeFragments`, `readFragments`; [OverflowReferences.java](../bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java); [PageReference.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageReference.java):`setToFragment`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
-- **Verified by:** [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java); [OwnedRecordPageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedRecordPageChecksumConformanceTest.java); [ReferenceBlockWriteAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) (an entry takes no more memory); [HOTProjectionEntryReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/reader/HOTProjectionEntryReadTest.java)
+- **Code:** [OlderFragmentChecksums.java](../bundles/sirix-core/src/main/java/io/sirix/page/OlderFragmentChecksums.java); [OverflowReferences.java](../bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java); [PageReference.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageReference.java):`setToFragment`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
+- **Verified by:** [OverflowChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/OverflowChecksumConformanceTest.java); [OverflowChecksumWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowChecksumWireTest.java); [OlderFragmentChecksumsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/OlderFragmentChecksumsConformanceTest.java); [OlderFragmentChecksumsWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OlderFragmentChecksumsWireTest.java); [OlderFragmentChecksumsReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OlderFragmentChecksumsReadTest.java); [OlderFragmentChecksumsColumnReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OlderFragmentChecksumsColumnReadTest.java); [OlderFragmentChecksumsAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OlderFragmentChecksumsAllocationBudgetTest.java); [FragmentReplacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FragmentReplacementTest.java); [ValuePageFragmentChecksumsTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ValuePageFragmentChecksumsTest.java) (every page below a value page); [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java); [OwnedRecordPageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedRecordPageChecksumConformanceTest.java); [ReferenceBlockWriteAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) (an entry of a fragment list takes less memory); [HOTProjectionEntryReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/reader/HOTProjectionEntryReadTest.java); [OwnedFragmentChecksumsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedFragmentChecksumsTest.java); [PageReferenceCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/PageReferenceCommitTest.java); [DocumentLongColumnTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/DocumentLongColumnTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 for finding M1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#1-must-be-changed-before-the-freeze). The maintainer decides after a paired timing whether it stays; the commits of this requirement can be removed alone. Not covered: the segment references of a projection, whose descriptors hold a checksum of their own, and a resource that is opened with `verifyChecksumsOnRead` off.
+- **Gap/note:** Written on 2026-12-25 for finding M1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#1-must-be-changed-before-the-freeze). The maintainer decides after a paired timing whether it stays; the commits of this requirement can be removed alone. The checksums of older fragments stood in the parent page at first, once for every revision that wrote the parent; they moved into the head on 2026-12-29, which saves 8 bytes for each older fragment of each child of each stored parent page and costs 1 + 8·c bytes for each stored fragment ([design, counts and choices](../docs/FRAGMENT_CHECKSUMS.md)). Not covered: the segment references of a projection, whose descriptors hold a checksum of their own, and a resource that is opened with `verifyChecksumsOnRead` off. The checksum of overflow pages is decided and not part of that question: on 2026-12-31 the project owner chose CRC32C in four bytes, hash form 4, over XXH3-64 in eight, together with the frame numbers of a shared width.
 
-Every stored reference to a page of the same data file MUST carry the checksum of that page's stored
-image: the head and every older fragment of a child in a reference block, HOT children included
-(FMT-228), and every overflow page that a record page or a node-history page names. A reader that has
-verification enabled MUST compare it before a byte of that image is decoded, and a mismatch MUST be
-reported as corruption (FMT-202, FMT-248).
+Every stored reference to a page of the same data file MUST have the checksum of that page's stored
+image in one place, and in one only. For the head of a child in a reference block, HOT children included
+(FMT-228), and for every overflow page that a record page or a node-history page names, that place is
+beside the key in the reference. For an older fragment it is the page the older fragment belongs to: the
+head stores the checksums of the older fragments its reference lists. A reader that has verification
+enabled MUST compare the checksum of an image before a byte of that image is decoded, and a mismatch
+MUST be reported as corruption (FMT-202, FMT-248).
 
-A record page with at least one overflow reference stores one byte behind their count: the *hash form*,
-0 = no reference has a hash, 1 = XXH3-64. With form 1 the eight bytes of the hash, most significant
-byte first, follow each key. A node-history page stores the same byte behind its overflow count and the
-hashes behind the keys (FMT-241). A reader MUST refuse every other form and name the reservation for 2
-(FMT-225). A page without overflow references has none of these bytes. A writer MUST NOT store a page of
-which only some overflow references have a hash.
+*Older fragments.* A page of kind 1, 12 or 21 whose reference lists c older fragments, c from 1 to 255,
+MUST be stored with envelope flag `0x40` and with this *checksum list* behind the envelope, that is
+behind the flags and, with flag `0x80`, behind the extension block, and in front of the body:
 
-A copy of a reference, and an older fragment that takes the place of the head in memory, MUST take the
-checksum along with the key.
+| Field | Type | Meaning |
+|---|---|---|
+| `c` | u8 | number of older fragments, 1 to 255 |
+| c times | 8 bytes | the XXH3-64 of the stored image of an older fragment, most significant byte first, in the order of the reference: newest first |
+
+A page whose reference lists none MUST have neither the flag nor the list. Every other page kind has no
+fragments, and a reader refuses the flag there (FMT-201). The list lies inside of the stored image, so
+the checksum of the head covers it, and through it every byte of every older fragment. A reader follows
+the chain in the order parent, head, older fragments; the keys of all fragments stand in the parent, so
+it MAY fetch them together, and it MUST NOT need one more page read than there are fragments.
+
+A writer MUST take the checksum of the fragment it read as the head from the reference it read it
+through, and that of each further one from the list of this head. It MUST NOT compute one from bytes it
+read. It MUST refuse a page whose list does not have one checksum for each older fragment of its
+reference before a stored reference can name the page.
+
+A reader that reaches a page as a head MUST refuse it as corruption, whether verification is enabled or
+not, when its list is *missing*, is *shorter* or is *longer* than the list of its reference; the refusal
+MUST name which of them it is. A reader that reads a page as an older fragment MUST ignore the list of
+that page: it belongs to the time at which the page was the head. Every reader MUST refuse a list with
+c = 0 and a list that ends behind the image. A page can be decoded without its reference, because c is
+stored.
+
+*Overflow pages.* A record page with at least one overflow reference stores two bytes behind their count:
+the *hash form*, 0 = no reference has a hash, 4 = CRC32C (Castagnoli, reflected polynomial
+`0x82F63B78`, initial and final XOR `0xFFFFFFFF`), and the shared *key width* from 1 to 8.
+The key is the file offset divided by the eight-byte page-frame alignment, stored in exactly that
+width, least significant byte first. The writer MUST choose the smallest width that can hold the
+largest frame number of the page, including when there is just one reference. Every frame number
+MUST be positive and at most (2^63 - 1) / 8 (rounded down), so multiplying by eight cannot overflow
+the signed offset. A reader MUST refuse widths outside 1 to 8, nonminimal widths, zero or overflowing
+frame numbers, truncated fields and, when following a reference, a key outside the data file.
+With form 4 the four bytes of the unsigned checksum, most significant byte first, follow each frame
+number. A node-history page stores the same two bytes behind its overflow count, then the slots,
+frame numbers and hashes in separate lanes (FMT-241). Zero is a present checksum. A reader MUST refuse every
+other form, including retired form 1, and name the reservation for 2 (FMT-225). A page without overflow
+references has none of these bytes. A writer MUST NOT store a page of which only some overflow references
+have a hash. The CRC covers exactly the stored representation (including any byte-handler processing),
+without the length prefix. The writer selects this checksum from the owning record or node-history page's
+reference, and the reader from that reference's hash form, before decoding any of the covered bytes.
+HOT side-map payload checksums in their descriptors and the XXH3-64 checksums of reference blocks and
+older fragments retain their forms.
+
+Hash form 4 is allocated to this use. Its price: random damage of an overflow page goes unnoticed with a chance of
+about 1 in 4.3 billion (2⁻³²), while every burst of up to 32 bits is always found. It is not
+cryptographic authentication.
+
+A copy of a reference MUST take the checksum and its form along with the key, and a copy of a page
+that stands for the page in memory MUST take its checksum list along. Resetting a record page for reuse MUST discard its
+previous logical page's checksum list. Where the list comes from when a chain is cut, starts
+again with a full page, is reverted, truncated or copied stands in the
+[table of the design](../docs/FRAGMENT_CHECKSUMS.md#where-the-checksums-come-from).
 
 **Acceptance criteria.** Write a resource with a HOT index, record pages of several fragments and an
-overflow page, in several revisions. For every page frame of the data file change one byte of its image,
-open the store with empty caches and read everything the newest revision holds: the answer is the one of
-the undamaged store or the read fails with a corruption error. Require that error for a leaf of the
-index, for an older fragment of a record page, for an older fragment of an index leaf and for an overflow
-page. Pin the bytes of a reference with a hash in every body.
+overflow page, in several revisions, under each versioning type. For every page frame of the data file
+change one byte of its image, open the store with empty caches and read everything the newest revision
+holds: the answer is the one of the undamaged store or the read fails with a corruption error. Require
+that error for a leaf of the index, for an older fragment of a record page, of a node-history page and
+of an index leaf, for an overflow page, and for every byte of a checksum list. For overflow pages also
+test every changed byte at every image offset, bursts of every length from 1 to 32 bits at deterministic
+random positions, truncation, substitution with another valid image, and a present zero checksum.
+Replace each fragment of a chain by an older fragment of the same page and by a valid page of another
+place: no read gives an
+answer. Walk every reference of every revision of such stores: the list of each head has the checksums
+of exactly the fragments the reference names, in this order, and a page without older fragments has no
+list. Remove a checksum from a list, add one, clear the flag, set it on a page without older fragments,
+and give the page a correct checksum of its own: each is refused by name. Pin the bytes of a page with a
+list for the three kinds and of a reference with a hash in every body.
+
+### FMT-274 — Value page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ValuePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ValuePage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`VALUE_PAGE`; [IndexType.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexType.java):`VALUE`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`getValuePageReference`
+- **Verified by:** [ValuePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePageConformanceTest.java); [ValuePagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePagePropertyTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Proposed by the project owner, so that the name page holds names only. Until then the symbol tables and the values of projections stood in the name page, at other numbers in JSON than in XML.
+
+A *value page* holds the dictionaries of a resource that are not dictionaries of names. Reference slot
+`15` of the revision root names it. Each dictionary is a *sub-trie*, a keyed trie of record pages with
+index type `15`, and has the same number in JSON and in XML:
+
+| Sub-trie | Holds | Key of a record |
+|---|---|---|
+| 0 | the symbol tables that compress texts of document pages | the number that a page names its table by |
+| 1 | the whole text values of projections (FMT-307) | the key that a header or a radix node names it by |
+
+A resource without a symbol table and without such a value MUST NOT have a value page: its revision root
+names no slot 15 and is byte for byte the one it would be without this requirement. A sub-trie without a
+record MUST NOT be in the page. The numbers of the sub-tries that are there need not follow one another.
+
+The page is page kind `24`:
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| page kind, version, flags | 3 | FMT-201. No flag is assigned; `0x80`: an extension block follows |
+| sub-tries | u16 and that many bytes | the bitmap of the numbers that are there, in the form of the revision root: its length, then its bytes, of which the last is not 0 |
+| references | reference block | the root of each sub-trie that is there, in ascending order of the numbers (FMT-228), each with its checksum (FMT-249) |
+| for each of them: largest key | varint | the largest key that was given out, 1 to 2^63 - 1 |
+| height | 1 | the levels of indirect pages above the record pages, 0 to the number that the page of the largest key needs, which is at most 6 |
+
+Key 0 of a sub-trie is the record of the document root with which every keyed trie of the resource begins,
+not a record of the dictionary. Keys are given out in ascending order and never
+twice within the history that a revision reaches. A key can be given out before its record is written, so
+the height can be less than the largest key needs.
+
+*Room.* A later release that needs another dictionary of this sort, for instance trained compression
+dictionaries or symbol tables for single paths, takes the next free number under FMT-403. A sub-trie that
+is absent costs nothing. Numbers 2 and above are free. They are refused and not reserved.
+
+*Refusal.* A reader MUST refuse a value page, before it interprets a reference, when its bitmap is empty
+or names a sub-trie that the reader does not know. The error names the number and says which sub-tries
+this version knows. It MUST refuse a largest key or a height outside its limits, a varint that is not
+minimal, a sub-trie without a stored root, a flag that is not assigned, and bytes behind the last field.
+It MUST refuse a record page below the value page that does not have index type 15 (FMT-245).
+
+**Acceptance criteria.** Pin the bytes of a page with either sub-trie and with both. For arbitrary keys,
+heights and references write and read the page and compare it with the model. For each rule write an image
+that breaks only this rule and require the refusal with its reason. Change each byte to other values and
+cut each length: the page is refused with an error of the reader, or it is a page within all limits. For
+every number from 2 to the largest one of the bitmap that is written require a refusal that names it.
+
+### FMT-275 — Life of the value page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ValuePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ValuePage.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`prepareValuePage`
+- **Verified by:** [ValuePageStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ValuePageStoreConformanceTest.java); [StoredValueHistoryDifferentialTest.java](../bundles/sirix-core/src/test/java/io/sirix/durability/StoredValueHistoryDifferentialTest.java); [StoredXmlHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/durability/StoredXmlHistoryTest.java); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The symbol tables and the values had these properties below the name page. They are written down here because they moved. A commit of an XML resource wrote a name page in every case, because its writer counted the name of the node type anew; [FMT-505](#fmt-505--the-type-name-of-an-xml-resource) ended that.
+
+*A commit writes what it changes.* A commit that adds a symbol table or a value MUST write exactly one
+value page. A commit that adds neither MUST NOT write one; its revision root names the value page of the
+revision that it is made from. A table or a value MUST NOT make a commit write a name page, and a name or
+an entry of a NAME index MUST NOT make it write a value page. Looking for a table, a value or a name, in a
+write transaction as well, is not a change, and a commit MUST NOT write a page for it.
+
+A projection value write with an unreserved key MUST be refused before preparing a private value
+page. A subsequent commit that adds no table or value MUST retain the previous value page reference
+(including its absence).
+
+*Old revisions.* A symbol table and a value are never changed in place. A revision MUST read each text
+with the table and each cell with the value that it was written with, whatever later revisions add. The
+header of a value dictionary keeps its key and is rewritten; each revision reads its own version of it
+(FMT-307).
+
+*Rollback.* The tables and values that a transaction added are visible to itself only. A rollback or a
+failed commit forgets them with the rest of its pages.
+
+*Revert.* A revision that reverts to an older one MUST carry on the value page of the older one. What the
+revisions in between added is no longer below it, together with the document pages and projections that
+named it, and its keys are given out again. A key therefore has a meaning only below the revision root
+that it is read under, and nothing may keep a table or a value in memory under its key alone.
+
+*Truncation.* Truncating to a revision removes the value pages behind it and with them every page that
+names their records. A process MUST then forget the tables and values it holds in memory of the removed
+revisions, because their keys and their revision numbers are given out again.
+
+*First use.* A reader MUST NOT read the value page before it needs a symbol table, a value, or its first
+document page: a document page can name whole values instead of texts, and whether the revision has any
+decides how the page is read. The value page is read
+once for all revisions that name it, and not again as long as it is in the cache. A reader of a resource
+without a value page finds this out from the revision root and reads no page for it. A reader that needs a table or a value of the value
+page, or a document page, MUST NOT read the name page for it.
+
+**Acceptance criteria.** For arbitrary histories of commits, rollbacks, reverts, truncations and
+reopenings, in JSON and XML, with and without symbol tables, with projections that keep whole values, under
+each versioning type, compare every revision with a model outside the store after the store was
+opened again. Cut and crash commits at every write and sync and require the last durable revision and
+every one before it. Count the pages of each kind that commits with new names only, new values only, both
+and neither write, and the pages that the first and the next use of a table and of a value read.
+
+### FMT-276 — Recovery, export, page tools and erasure with a value page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ValuePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ValuePage.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getValuePage`
+- **Verified by:** [ValuePageStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ValuePageStoreConformanceTest.java); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java); [ValuePageFragmentChecksumsTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ValuePageFragmentChecksumsTest.java) (every byte of these pages is under a checksum)
+- **Evidence class:** code+test
+- **Gap/note:** 1.0 has no eraser. The last clause binds the release that brings one.
+
+The value page is in the data file and is reached from the revision root like every page.
+
+- *Recovery* chooses a revision by its beacon and root as before (FMT-103). The value page needs no step
+  of its own. Everything below it is durable before the beacon that publishes the revision (FMT-108).
+- *Export* (FMT-402) reads texts through a transaction and writes no table and no key of a value. An import
+  makes its own.
+- *Backup and copy* take the data file, and with it the value page of every revision in the copy.
+- *A page tool* that walks a revision MUST count slot 15, the value page and every page below it among the
+  pages that the revision reaches. A tool that decodes a single record page with compressed texts needs
+  the revision root that the page is read under to find the symbol table. Without it the tool MUST report
+  the texts as not readable and MUST NOT guess.
+- *Erasure.* Both sub-tries hold text of documents: a value of a projection is a whole text, and a symbol
+  table holds pieces of up to eight bytes of the texts it was made from. An erasure of a text (FMT-225)
+  MUST treat both sub-tries of every revision that it covers as places where the text stands. That a
+  dictionary is not below the name page any more does not make it free of personal data.
+
+The checksum rules of FMT-249 hold below the value page without exception. The revision root has the
+checksum of the value page, the value page has those of the roots of its sub-tries, and a record page of a
+sub-trie that has older fragments lists their checksums. The value page is always stored whole and has no list.
+
+If a page of a sub-trie cannot be read, what names its records cannot be read either, and the read fails
+(FMT-248). Texts without compression, names and other values stay readable. If the value page itself cannot
+be read, no document page of the revision can: nothing says whether it names whole values.
+
+**Acceptance criteria.** Copy a store with both sub-tries through backup and restore and compare every
+revision. Damage the value page, and a record page of each sub-trie, and require that a read which needs
+it fails with an error of the reader, that it does so on the next try too, and that the rest of the resource reads.
+
+### FMT-277 — Cost of the value page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getValuePage`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`namePageForLookup`
+- **Verified by:** [ValuePageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValuePageWorkBudgetTest.java); [ValuePageAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePageAllocationBudgetTest.java); [VALUE_PAGE.md](../docs/VALUE_PAGE.md) has the counts against the name page
+- **Evidence class:** code+test
+- **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
+
+A resource without a symbol table and without whole values of projections MUST store the bytes, read the
+pages and write the pages that it would without FMT-274, for its creation, for opening it, for every
+commit and for every read. The numbers of its NAME indexes are not bytes that it did not have before.
+
+A resource with a value page pays for it one reference in every revision root, at most 18 bytes, and one
+page read for each stored value page, at the first document page, table or value that is read through it. The
+name page, which was read for these before, is read for the first name. A commit that changes names and adds a
+table or a value writes two small pages where one would hold both; a commit that does only one of the two
+writes one, and the smaller for it. No other read and no other commit may cost more pages. A look at the
+value page MUST NOT allocate.
+
+**Acceptance criteria.** Count bytes, page reads, page writes and allocations of commits and reads of
+resources of each sort. Require the counts as bounds in a work-budget test.
 
 ### FMT-301 — HOT fanout legality
 
@@ -2236,7 +2495,7 @@ caller duty behind it is checked by a test-only assertion.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [HOTKeySerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTKeySerializer.java):`ROUTABLE_KEY_BYTES`; [NameKeySerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NameKeySerializer.java):`MAX_NAME_KEY_BYTES`; [NameIndexRecheck.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/NameIndexRecheck.java):`exactPostings`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java):`canNameDiscriminativeBytes`; [HOTBulkBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTBulkBuilder.java):`assembleOverLevels`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`routeCanNameBranchBit`; [CASKeySerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/CASKeySerializer.java):`MAX_STRING_VALUE_BYTES`; [HOTBulkBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTBulkBuilder.java):`assembleIndirect`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java):`computeMostSignificantBitIndex`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`HOTINDIRECTPAGE`
-- **Verified by:** [HOTExtractionDistancePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTExtractionDistancePropertyTest.java) (routing against a bit-by-bit model at any place in the key, one stored form); [NameIndexPrefixLengthShapeTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexPrefixLengthShapeTest.java) (the levels of a stored index behind a short and a long prefix); [NameIndexNamespaceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexNamespaceTest.java):`longNamespacesRemainExactAcrossBuildMutationAndColdHistory`; [NameIndexRecheckAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexRecheckAllocationBudgetTest.java); [NameIndexLongSharedPrefixRoutingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexLongSharedPrefixRoutingTest.java); [NameIndexRecheckWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NameIndexRecheckWorkBudgetTest.java); [NameKeySerializerRoutableBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/NameKeySerializerRoutableBoundTest.java) **Planned:** HOTRoutableKeyBoundConformance: a differential index-versus-scan case per index kind over key families whose discriminative bytes sit below, at and above each layout's addressable end (a distance of 255 for an extraction byte, 4095 for a leading bit position), built both by the bulk builder and incrementally, at several revisions and after cold reopen; a key at the bound indexes and reads exactly, a key past it reads exactly through its re-check, and no persisted node names a byte it does not route on.
+- **Verified by:** [HOTExtractionDistancePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTExtractionDistancePropertyTest.java) (routing against a bit-by-bit model at any place in the key, one stored form); [NameIndexPrefixLengthShapeTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexPrefixLengthShapeTest.java) (the levels of a stored index behind a short and a long prefix); [NameIndexNamespaceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexNamespaceTest.java):`longNamespacesRemainExactAcrossBuildMutationAndColdHistory`; [NameIndexRecheckAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexRecheckAllocationBudgetTest.java); [NameIndexLongSharedPrefixRoutingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexLongSharedPrefixRoutingTest.java); [NameIndexRecheckWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NameIndexRecheckWorkBudgetTest.java); [NameKeySerializerRoutableBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/NameKeySerializerRoutableBoundTest.java); [NameKeyEveryNamePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/NameKeyEveryNamePropertyTest.java); [NameIndexEveryMemberNameTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NameIndexEveryMemberNameTest.java):`everyNameFindsItsOwnMembers` **Planned:** HOTRoutableKeyBoundConformance: a differential index-versus-scan case per index kind over key families whose discriminative bytes sit below, at and above each layout's addressable end (a distance of 255 for an extraction byte, 4095 for a leading bit position), built both by the bulk builder and incrementally, at several revisions and after cold reopen; a key at the bound indexes and reads exactly, a key past it reads exactly through its re-check, and no persisted node names a byte it does not route on.
 - **Evidence class:** code+test (the committed differential tests fail on the baseline without the level split and pass with it; the budget's zero has a nonzero long-name control)
 - **Gap/note:** The bound, level split and exact NAME re-check are implemented. JSON routing/bound cases, XML namespace truncation across build, mutation and cold history, and record/allocation budgets are committed; the cross-kind sweep over every layout boundary remains planned. The maintainer decided the numeric bound and truncate-and-re-check behavior on 24 November 2026. Root cause and regression history belong to the [NAME routing-range write-up](../docs/postmortems/2026-11-hot-name-key-routing-range.md). Counting the extraction positions from the leading bit instead of from the start of the key is finding S8 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze), decided by its counts there.
 
@@ -2266,6 +2525,14 @@ index and any posting-delta suffix. That is where the signed 16-bit leading-bit 
 position a 1.0 engine can write stays inside the field it is written to. Every index kind MUST bound
 its keys to it and MUST state that bound rather than inherit it by accident; CAS and VALIDTIME
 already truncate their encoded value to one.
+
+For the NAME index every member name JSON allows MUST have a key, two different names MUST have
+different keys, and a key MUST read back as its name (truncation, below, excepted). Three bytes that
+never occur in UTF-8 stand in for what the raw bytes of a name cannot say. A single `0xFE` in place of
+the local name is the empty name. `0xFD` is U+0000 inside a local name: the chunk index behind the name
+begins with zeros, so a name that ended in zeros could not be separated from a shorter one. `0xFF` is
+the truncation marker and the namespace sentinel. A name without U+0000 that is not empty keeps its raw
+UTF-8 bytes as its key.
 
 For the NAME index the bounded object is the serialized key — namespace sentinel, escaped URI,
 terminator and local name — and the bound MUST hold for programmatically supplied names, not only
@@ -2360,7 +2627,8 @@ leaf partitioning.
 - **Evidence class:** code+test
 - **Gap/note:** This requirement writes down the behaviour the 1.0 format already has; no stored byte is new. The clauses are implemented and the tests above run in the default core lane, but none of them cites this requirement with `@Verifies`, so the status stays below `enforced` (CONV-402).
 
-A global value dictionary belongs to one string column of one projection. It maps the distinct
+A global value dictionary belongs to one string column of one projection. Its records are in sub-trie 1
+of the value page (FMT-274). It maps the distinct
 values of that column to ids and back. It has a header, a value index (id to value) and a lookup
 index (hash of the value to id).
 
@@ -2483,7 +2751,7 @@ a leaf page with many keys does.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`; [ProjectionOrderLabelPatch.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionOrderLabelPatch.java):`apply`; [ProjectionIndexRowGroupCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupCodec.java):`encodeOrderLabels`; [ProjectionIndexRowGroupPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupPage.java):`forRewrite`; [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putOrderLabels`; [RowGroupDescriptor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/RowGroupDescriptor.java):`withKeysSegment`
-- **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java); [ProjectionStructuralOrderAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStructuralOrderAllocationTest.java); [ProjectionOrderLabelEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelEncodingTest.java); [ProjectionOrderLabelPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPatchTest.java)
+- **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelAllocationTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java); [ProjectionStructuralOrderAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStructuralOrderAllocationTest.java); [ProjectionOrderLabelEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelEncodingTest.java); [ProjectionOrderLabelPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPatchTest.java)
 - **Evidence class:** code+test (counted relabelled rows)
 - **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused.
 
@@ -2641,6 +2909,48 @@ the more leaves the index had, although it changed one of them.
    one uses scratch space of the writer which does not grow with the index, and which holds no page
    and no reference once the put has ended, whether it was taken, refused or failed.
 
+### FMT-312 — Column flags, row keys and labels of an XML projection
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [RowGroupDescriptor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/RowGroupDescriptor.java)
+- **Verified by:** [XmlProjectionFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlProjectionFormatTest.java); [XmlNumberTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlNumberTextTest.java); [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** No XML query reads the flags yet.
+
+An XML projection is stored in the same bytes as a JSON projection: the same definition record,
+metadata, row groups, column kinds, order labels and dictionaries. The database type in
+the index definition tells them apart. The flags of a column in a row group mean for XML:
+
+| Flag | Column | Set when, in this row group |
+|---|---|---|
+| `0x01` | every kind | some present cell has no value (TXN-916, items 3 and 4) |
+| `0x02` | long, double | some cell has a value whose text is not the plain form of the number |
+| `0x04` | double | every cell with a value was cast to `xs:double`; always set for XML when no other source contributes |
+| `0x01` | dateTime | also when some cell has an instant whose text ends in `Z`, as for JSON |
+| `0x04` | dateTime | every cell is a canonical text that ends in `Z`, as for JSON |
+
+The instant of a dateTime column does not say whether its text ended in `Z`. So such a text sets `0x01`, and
+together with `0x04` it means: the instants are right, the texts are in the document.
+
+The plain form of a number is `-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?`, with at most 15 significant digits
+in a double column, and not `-0`. The number and this flag together give back the text. For a long
+column a cell with a value is integral, so `0x02` never means a truncated number as it does for JSON.
+A writer MAY set `0x01` or `0x02` in a row group where no cell needs it any more; it MUST NOT
+leave one clear that a cell needs.
+
+The index definition is the authority on the names in the paths: it stores the namespace URI, the prefix
+and the local name of each step. The path texts in the projection's metadata carry the prefix alone and
+MUST NOT be used to decide whether two XML paths are the same.
+
+The record key of a row is the node key of the record's element. It identifies the row as long as the element
+exists, whatever is changed in, around or about it, and it says nothing about the order of the rows.
+
+The label of a record inside another record begins with the label of the outer record
+([FMT-310](#fmt-310--order-labels-of-projection-rows)); the shorter label sorts first, which is document
+order.
+
 ### FMT-401 — 1.0 format baseline
 
 - **Level:** MUST
@@ -2674,12 +2984,12 @@ The 1.0 format MUST be the only on-disk format this engine reads or writes. A st
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java); [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java); [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java); [DumpResourceHistory.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/DumpResourceHistory.kt); [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`setCommitTimestamp`, `ensureCommitTimestampMicros`
-- **Verified by:** [HistoryPreservingExportImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/HistoryPreservingExportImportTest.java):`everyRevisionRoundTripsWithContentAuthorMessageAndTimestamp`, `exportLeavesTheSourceStoreUnchanged` (known content, authors, messages, revision order, already-increasing timestamps and unchanged source files); [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java):`twoCommitsInsideOneMillisecondKeepDistinctOrderedTimestamps`, `suppliedInstantRoundTripsAcrossColdReopen` (microsecond persistence), `aTieAndABackwardsClockStepAreAdjustedToOneMicrosecondAfterThePredecessor` (commit adjustment, not a history-import round trip); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java). **Planned:** HistoryExportImportConformance: JSON/XML source histories with equal, regressing and already-increasing timestamps, cascaded adjustments, authors and escaped/empty messages; independent sequential adjustment oracle, original metadata queries for adjusted revisions, unchanged timestamps where possible (including a first timestamp at or before the destination bootstrap), preserved revision order/content, unique time lookup after cold reopen, unavailable/pruned history diagnostics and unchanged source bytes.
-- **Evidence class:** code+test (source inspection of round-trip, microsecond persistence and commit-adjustment tests; complete import conformance and default-lane trace evidence remain incomplete)
-- **Gap/note:** Timestamp persistence follows VER-201's epoch-microsecond contract, and TXN-310's tie/regression adjustment is implemented and covered by the mapped commit conformance test. `setCommitTimestamp` no longer refuses a value below the preceding revision's: `ensureCommitTimestampMicros` adjusts it instead. The history round-trip fixture preserves already-increasing timestamps later than the destination bootstrap and does not exercise adjustment. Separate queryable original-timestamp metadata remains absent from RevisionInfo/RevisionRootPage. Preserving a first imported timestamp at or before the destination bootstrap also remains unimplemented: custom-timestamp resources bootstrap at `Instant.EPOCH`, and subsequent commits adjust against that predecessor. Serializers, shredders and history dumping remain building blocks rather than one export/import tool; full conditional-adjustment import conformance with queryable originals remains unverified.
+- **Code:** [HistoryExport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryExport.java); [HistoryImport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryImport.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`setCommitTimestamp`, `ensureCommitTimestampMicros`
+- **Verified by:** the tests of [FMT-701](#fmt-701--exported-form-of-a-history) to [FMT-705](#fmt-705--export-and-import-on-the-command-line); [HistoryPreservingExportImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/HistoryPreservingExportImportTest.java):`everyRevisionRoundTripsWithContentAuthorMessageAndTimestamp`, `exportLeavesTheSourceStoreUnchanged` (known content, authors, messages, revision order, already-increasing timestamps and unchanged source files); [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java):`twoCommitsInsideOneMillisecondKeepDistinctOrderedTimestamps`, `suppliedInstantRoundTripsAcrossColdReopen` (microsecond persistence), `aTieAndABackwardsClockStepAreAdjustedToOneMicrosecondAfterThePredecessor` (commit adjustment, not a history-import round trip); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java). **Planned:** XML source histories; source histories with equal and regressing timestamps, cascaded adjustments and queries of the original metadata.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Implemented for JSON resources by FMT-701 to FMT-705. Open: XML resources, which an export refuses, and the adjustment of tied or regressing source timestamps with the original kept as metadata. The adjustment needs a persisted field that the 1.0 format does not have (VER-205), and no 1.0 store can hold such timestamps (VER-204, TXN-310), so an import refuses a stream that does instead of adjusting it silently. A first timestamp at or before the creation of the copy is preserved: revision 0 is imported with the source's own timestamp.
 
-Export MUST write every revision of a 1.0 resource with its committed content, commit timestamps, authors and messages. Import MUST load them into a newly created 1.0 store in source revision order without dropping revisions. The first imported timestamp MUST retain its source value. For each later revision, if its source timestamp is greater than the preceding imported effective timestamp, import MUST preserve it unchanged; if it would tie or go backwards, import MUST set its effective commit timestamp to the preceding imported timestamp plus 1 microsecond. For every adjusted revision, its original timestamp MUST be preserved as queryable revision metadata. Only necessary timestamp adjustments are permitted; content, authors, messages and revision order MUST be preserved. Open-by-time MUST use the effective strictly increasing timestamps, not the original metadata values (VER-204). The source resource MUST remain unchanged. Unavailable history MUST be reported rather than claiming a complete export or import.
+Export MUST write every revision of a 1.0 resource with its committed content, commit timestamps, authors and messages. Import MUST load them into a newly created 1.0 store in source revision order without dropping revisions. The first imported timestamp MUST retain its source value. For each later revision, if its source timestamp is greater than the preceding imported effective timestamp, import MUST preserve it unchanged; if it would tie or go backwards, import MUST set its effective commit timestamp to the preceding imported timestamp plus 1 microsecond. For every adjusted revision, its original timestamp MUST be preserved as queryable revision metadata. Only necessary timestamp adjustments are permitted; content, authors, messages and revision order MUST be preserved. Open-by-time MUST use the effective strictly increasing timestamps, not the original metadata values (VER-204). The source resource MUST remain unchanged. Unavailable history MUST be reported rather than claiming a complete export or import. The exported form is FMT-701, what an export covers is FMT-702, what an import guarantees is FMT-703, and what of a resource it carries, rebuilds or leaves out is FMT-704.
 
 ### FMT-403 — Compatibility after 1.0
 
@@ -2785,6 +3095,9 @@ The forms removed with this requirement:
 | change-log header and slab | format 4, entries as rows | refuses every format other than 5 |
 | group keys of temporal aggregates and of the change log | item codes 1, 2 and 3 with eight-byte integers and four-byte string lengths; change-log slab format 4 | refuses the codes (FMT-603) and the slab format |
 | leaf page of the record-to-revisions index | a record page (page kind 1) with index type 3 (replaced by FMT-241) | refuses the page |
+| overflow references of a record or node-history page | hash form 1: eight-byte XXH3-64 (replaced by form 4, FMT-249) | refuses the form and names the replacement |
+| reference block of a parent page | hash form 1: the checksum of every older fragment beside its key (replaced by form 3, FMT-228) | refuses the form and names the replacement |
+| page stored as a fragment with older ones | no checksums of the older fragments behind the envelope (FMT-249) | refuses the page where a reference with older fragments leads to it |
 | temporal aggregate slots | format 5: parts with the `TAP1` and `TAD1` magic, heads and part keys with eight-byte numbers | refuses the header slot, and each such part and head by itself (FMT-602, FMT-604) |
 
 **Acceptance criteria.** For each row write, by hand, an image in the removed form and require a
@@ -2954,7 +3267,7 @@ exists for images written under the earlier rule, which tied the field to `hashK
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`PATH`, `HASH_NAME_COUNT_TO_NAME_ENTRY`; [DescendantCountCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DescendantCountCodec.java):`encode`, `decode`; [PathNode.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathNode.java):`incrementReferenceCount`, `addReferences`; [HashCountEntryNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/HashCountEntryNode.java):`incrementValue`, `incrementValueBy`; [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java)
-- **Verified by:** [ReferenceCountConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ReferenceCountConformanceTest.java); [ReferenceCountPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ReferenceCountPropertyTest.java) (random increments, batches and decrements against exact integers)
+- **Verified by:** [ReferenceCountConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ReferenceCountConformanceTest.java); [ReferenceCountPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ReferenceCountPropertyTest.java) (random increments, batches and decrements against exact integers); [RenamedNameCountsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RenamedNameCountsTest.java) (a rename, in XML and JSON); [BulkAssemblyEquivalenceOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/BulkAssemblyEquivalenceOracleTest.java):`parallelMatchesCursorForAnyNumberOfNames`, `aNameOfAnImportStaysAsLongAsOneFieldHasIt` (a bulk import)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Both counts were a signed 32-bit field that was incremented without a check. One value more than 2,147,483,647 on one path stored a negative count, and the path summary of the store could not be read afterwards ([audit, M2](../docs/FORMAT_FREEZE_AUDIT.md#m2-counts-that-wrap)). No test stores two billion values: a count is set to the limit through the production classes and one value is added.
 
@@ -2965,7 +3278,7 @@ Two records count how often something occurs in a revision:
 
 The count MUST be a number from 0 to 2^63 − 1 and MUST be exact. It MUST be stored in the form of
 FMT-501: an unsigned LEB128 varint of minimal length. In a path-summary record it stands behind the
-path-kind byte and in front of the level; in a name-count record it is the whole body. A count of 1 to
+path-kind byte ([FMT-506](#fmt-506--the-flag-of-a-repeated-member-name)) and in front of the level; in a name-count record it is the whole body. A count of 1 to
 127 therefore takes one byte.
 
 A reader MUST refuse a count that is not in its smallest form, that does not end within its record or
@@ -2973,6 +3286,10 @@ that would be above 2^63 − 1 (FMT-207). An increment that would pass 2^63 − 
 `ArithmeticException` and MUST leave the count as it was. No operation may store a count that is
 smaller than the number of occurrences because a narrower number was used on the way, which includes
 counts that are gathered first and added in one step.
+
+Both counts MUST be the same whichever way the nodes were written. A bulk import MUST store, for any number of
+different names, the counts that the same document has when its nodes are inserted one by one. A count that is
+too low removes the name and the path while a node still uses them.
 
 **Acceptance criteria.** Write by hand the images of both records for 1, 127, 128, 16,383, 16,384,
 2^31 − 1, 2^31 and 2^63 − 1; require that the writer emits them and that they read back. Require the
@@ -2986,10 +3303,10 @@ decrements with exact integers.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`probe`, `removeName`, `releaseUnusedEntries`
-- **Verified by:** [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java) (random insertions and removals against a plain map); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java)
+- **Code:** [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`probe`, `removeName`, `releaseUnusedEntries`, `importKeptNames`
+- **Verified by:** [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java) (random insertions and removals against a plain map); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java); [CopiedNameKeysPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CopiedNameKeysPropertyTest.java) (the names of a history copy); [CopiedNamesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/CopiedNamesConformanceTest.java) (copies by export and import and from an open source)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 for finding S6 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The audit proposed to keep the entry of every removed name. That would let a dictionary grow with the names it once had, so an entry is kept only while something stands behind it.
+- **Gap/note:** Written on 2026-12-25 for finding S6 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The audit proposed to keep the entry of every removed name. That would let a dictionary grow with the names it once had, so an entry is kept only while something stands behind it. The rule for a history copy was added on 2026-12-30 ([write-up](../docs/postmortems/path-summary-name-key-reuse.md)): a copy that left out the first of two names with one hash left out its kept entry too, so the second name was not found by name and got a second key at its next insertion.
 
 A name dictionary gives each name a key. The key of a name is its Java string hash when that key is
 free, otherwise the first free key behind it, or the key that the name already has on the way there.
@@ -3004,16 +3321,150 @@ carries the name, but the key is taken. When the last occurrence of a name is re
 2. otherwise its two records MUST be removed, and so MUST the kept entries directly in front of it, one
    after the other.
 
-A kept entry MUST NOT be given to another name. The next occurrence of its own name counts it up from
+A kept entry MUST NOT be given to another name, except that a revert restores the dictionary of its
+target revision with everything else. The next occurrence of its own name counts it up from
 0 again. A name therefore has at most one key in a revision and keeps it for as long as a record
 carries it, and a reader finds it by the walk alone. A dictionary whose names are all in use has no
 kept entry.
+
+A copy of a history, by an import (FMT-703) or from an open source (TXN-406), MUST have the same
+entries with the same keys and counts in every revision. The copied nodes do not determine the kept
+ones, so the copy takes those from its source.
 
 **Acceptance criteria.** Compare random insertions and removals of names whose hashes are equal or
 neighbours, also around 2^31 − 1, −2, −1 and 0, with a plain map: one key for each name in use, exact
 counts, no key with two names, and a kept entry only in front of another entry; load the dictionary
 again on the way. In a store with "Aa" and "BB", which have the same hash, remove every "Aa", insert
 "BB" again, and require one key for "BB" in each revision, with and without a new process between them.
+Copy random histories of insertions, renames and removals of such names, from the first and from a later
+revision: each name of each copied revision has one key, the one it has in the source, a lookup by name
+finds it, its count is exact, and a name inserted into the copy afterwards gets the key it has there.
+
+### FMT-504 — The names of a path class
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeFactoryImpl.java):`createPathNode`; [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`reserveName`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`nameOf`
+- **Verified by:** [PathClassNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/PathClassNamesTest.java) (the keys, and what each index and filter answers); [RenamedPathClassTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RenamedPathClassTest.java) (a rename, and a node with the old name after it, in XML and JSON); [CollidingNamesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingNamesPropertyTest.java) and [CollidingFieldNamesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CollidingFieldNamesPropertyTest.java) (random histories of XML and JSON against a plain tree); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java):`collidingNamesAreWholeAfterACrashAtAnyWrite`; [DamagedXmlNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/DamagedXmlNamesTest.java) (one changed bit in each byte of every page that holds names)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A path class in no namespace stored the hash of the empty text, 0, as the key of its namespace, which can be the key of a namespace; and the keys of its names were computed before any of them had an entry, so that two new names with one hash got one key; and a rename released the old name before its path class had changed, in XML and in JSON, so that a node that got the old name again joined the renamed class ([post-mortem](../docs/postmortems/path-class-names.md)).
+
+A path-summary record (record kind 16) stores three keys for its name: namespace, prefix and local
+name. The namespace key belongs to the dictionary of namespaces, the other two to the dictionary of
+the kind of its path.
+
+1. A part that the name does not have MUST be stored as −1, the key of "no name" (FMT-503): no
+   namespace, no prefix, and in a JSON resource always the first two. No other number means "none",
+   because each other number can be the key of a name.
+2. A part that the name has MUST be stored as the key that this name has in the dictionary of the same
+   revision. Two different parts in one dictionary therefore never have the same key, also when both
+   are new, have the same hash and enter the dictionary with this path class.
+3. The path class is no occurrence of the name: it does not change a count (FMT-502).
+4. A rename MUST give the path classes their new names before it releases the old ones. A node that gets
+   the old name later has a class of its own, also when the new name has the same hash.
+
+A reader that builds the names of a path class from the record MUST get the names that the nodes of
+the path have, in every revision that holds the path class. An entry stays as long as a node carries
+its name, and a path class exists only as long as it has a node, so the keys stay valid.
+
+**Acceptance criteria.** Choose element names, attribute names, prefixes, namespaces, namespace
+declarations and field names with equal and with neighbouring hashes, also around 2^31 − 1, −2, −1 and
+0. In random histories with insertions, renames, removals, moves, commits, reverts and new processes,
+compare with a plain tree in every revision and for every versioning type: the path classes and their
+counts, the answers of a path filter by name, and the answers of the PATH, CAS and NAME indexes.
+
+### FMT-505 — The type name of an XML resource
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeFactoryImpl.java):constructor; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`enterFirstName`
+- **Verified by:** [XmlTypeNameEntryTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/XmlTypeNameEntryTest.java) (counts and written pages of each commit, over reverts, truncations and old revisions); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java) (a crash at every write of such a history, of random ones, and of the creation of the resource); [DamagedXmlNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/DamagedXmlNamesTest.java) (one changed bit in each byte of every page that holds names)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Until 2026-12-31 every write transaction counted the name once more in all four dictionaries, and so did every commit that went on with the same transaction. The counts said nothing, and each XML commit wrote the name page, a page of each dictionary and the pages above them, also when no name had changed.
+
+Every node of an XML resource has the type `xs:untyped`. Each of its four name dictionaries (elements,
+namespaces, attributes, processing instructions) holds this name as one occurrence that belongs to the
+resource and to no node:
+
+1. Revision 0, which the creation of the resource writes, MUST enter it, as the first entry of each
+   dictionary and with the count 1.
+2. No commit may count it again for the resource, also not after a rollback, a revert or a truncation to
+   any revision, revision 0 included. A namespace with the text `xs:untyped` is a name like
+   any other, and its nodes are counted beside the one occurrence.
+3. A commit that changes no name MUST NOT write a name page or a page of a dictionary.
+
+The entry is there before any node, so its key is the hash of the name in each revision. It cannot be
+removed, because the occurrence of the resource is never taken away.
+
+What a commit writes that changes one text, in a document of 2,000 elements with 5 and with 2,000
+different names, pages and bytes per commit (mean of seven commits):
+
+| Versioning | 5 names, before | 5 names, after | 2,000 names, before | 2,000 names, after |
+| --- | --- | --- | --- | --- |
+| FULL | 9 pages, 3,004 bytes | 4 pages, 1,556 bytes | 10 pages, 14,590 bytes | 4 pages, 5,507 bytes |
+| DIFFERENTIAL | 9 pages, 2,133 bytes | 4 pages, 811 bytes | 10 pages, 8,335 bytes | 4 pages, 1,945 bytes |
+| INCREMENTAL | 9 pages, 2,675 bytes | 4 pages, 1,129 bytes | 10 pages, 10,981 bytes | 4 pages, 3,388 bytes |
+| SLIDING_SNAPSHOT | 9 pages, 2,211 bytes | 4 pages, 826 bytes | 10 pages, 8,408 bytes | 4 pages, 1,959 bytes |
+
+The four pages are the leaf with the text, the indirect page above it, the page of the path summary and
+the revision root. The five or six that are gone are the name page, a page of each of the four
+dictionaries and, with 2,000 names, the indirect page above one of them.
+
+Bytes of whole stores, before and after this rule and FMT-504 together: a load of 2,000 elements, seven commits that change one text, and four commits that insert one element with a new name. *Ordinary* has
+five element names; *colliding* has up to 64 names with few different hashes, with prefixes and a namespace whose hash is 0.
+
+| Store | Versioning | Load | One text changed | One new name | Data of the store |
+| --- | --- | --- | --- | --- | --- |
+| Ordinary | FULL | 17,053 → 16,802 | 5,668 → 4,184 | 9,761 → 9,014 | 111,251 → 97,283 |
+| Ordinary | DIFFERENTIAL | 17,001 → 16,755 | 2,908 → 1,559 | 6,124 → 5,425 | 77,355 → 64,555 |
+| Ordinary | INCREMENTAL | 17,001 → 16,755 | 3,648 → 2,101 | 6,433 → 5,581 | 83,827 → 68,987 |
+| Ordinary | SLIDING_SNAPSHOT | 17,001 → 16,755 | 2,960 → 1,574 | 4,410 → 3,657 | 70,883 → 57,611 |
+| Colliding | FULL | 26,818 → 26,185 | 10,185 → 7,739 | 20,143 → 18,902 | 194,260 → 171,116 |
+| Colliding | DIFFERENTIAL | 26,757 → 26,136 | 4,406 → 2,568 | 11,384 → 10,440 | 118,643 → 100,995 |
+| Colliding | INCREMENTAL | 26,757 → 26,136 | 6,005 → 3,619 | 13,692 → 12,269 | 139,060 → 115,691 |
+| Colliding | SLIDING_SNAPSHOT | 26,757 → 26,136 | 4,340 → 2,582 | 7,108 → 6,238 | 101,035 → 84,323 |
+
+**Acceptance criteria.** For every versioning type, write a history with several transactions, commits
+without a new name, a rollback, a revert to an older revision and to revision 0, and a truncation to
+both. In each revision, also after a new process, require the count 1 in each dictionary, and that the
+file holds no name page for a commit that changed no name. Stop such a history at every write and every
+force of its commits, and require that the store opens with one of the two revisions around the crash,
+whole, and can go on.
+
+### FMT-506 — The flag of a repeated member name
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`PATH`; [PathNode.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathNode.java):`isNameRepeated`, `setNameRepeated`
+- **Verified by:** [RepeatedNameFlagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/RepeatedNameFlagConformanceTest.java); [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java) (the member `json-values`)
+- **Evidence class:** code+test
+- **Gap/note:** Decided by the maintainer on 2027-01-01 as proposal B of [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md). The flag lies in a bit that was always 0, so the image of every path class without a repeated name is the one it was.
+
+JSON permits an object with a name twice, and a store keeps both members. In a path-summary record
+(record kind 16) the byte in front of the reference count (FMT-502) holds two facts about the path class:
+
+| Bits | Content |
+|---|---|
+| 0 to 6 | the id of the kind of the path node, 1 to 127 |
+| 7 | the *repeated-name flag* |
+
+The flag 1 says: an object of this revision may have two members of this path class. The flag 0 says: no
+object of this revision has. It follows that the flag MUST be 1 in each revision in which an object has a
+name twice, in the path class of that name, whatever the kinds of the two values are. It MAY be 1 without
+such an object ([TXN-915](TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name)).
+
+Only the path class of an object member (kind 52) can have the flag. A reader MUST refuse a record whose
+flag is 1 with any other kind, and a kind no record has. The flag is no part of the kind: a reader that
+compares, counts or prints the kind of a path MUST NOT see it.
+
+**Acceptance criteria.** Write by hand the images of a path class with and without the flag; require that the
+writer emits them, that they read back with the same kind and count, and that they differ in that one bit.
+Require the refusal for each other kind. Import `[{"a":1,"a":2},{"b":1}]` and `[{"a":1},{"a":2,"b":1}]`, which have
+the same counts; only the first has the flag, only on `/[]/a`, also after the store was opened again. In the corpus
+one member holds the flag.
 
 ## Temporal aggregate slots (FMT-601 to FMT-605)
 
@@ -3214,7 +3665,7 @@ integers the order of the keys is the order of the values. Every key in the repl
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java); [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java):`header`
-- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `countsOutsideTheirLimitsAreRefused`, `octetsAboveTheirLimitsAreRefused`, `everyChangedBitOfThePreludeAndTheLengthsIsRefused`, `lengthsOutsideTheirFormAreRefused`, `noChangedByteBeforeThePackedRegionFailsInAnotherWayThanARefusal`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `anEndpointInTheLastEightBytesOfAPartIsReadInItsLastChunk`, `aFoldAddsTheDifferenceOfTwoPrefixesAndNotOneAfterTheOther`, `aShiftThatTakesAnEndpointOutOfTheDomainIsRefused`, `aChangedByteBeforeThePackedRegionMeansTheSameToEveryReader`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java):`aLeafThatIsFullByItsLimitDoesNotTakeAKeyInPlace`, [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java) (the limit in every place that asks for room).
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `countsOutsideTheirLimitsAreRefused`, `octetsAboveTheirLimitsAreRefused`, `everyChangedBitOfThePreludeAndTheLengthsIsRefused`, `lengthsOutsideTheirFormAreRefused`, `noChangedByteBeforeThePackedRegionFailsInAnotherWayThanARefusal`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `anEndpointInTheLastEightBytesOfAPartIsReadInItsLastChunk`, `aFoldAddsTheDifferenceOfTwoPrefixesAndNotOneAfterTheOther`, `aShiftThatTakesAnEndpointOutOfTheDomainIsRefused`, `aChangedByteBeforeThePackedRegionMeansTheSameToEveryReader`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java):`aLeafThatIsFullByItsLimitDoesNotTakeAKeyInPlace`, [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java) (the limit in every place that asks for room), [HOTLeafLimitConsolidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLeafLimitConsolidationTest.java):`consolidationRespectsLeafBytesAcrossPublications`.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The reader's length limit is pinned with the first chunk of such a part. No test builds a part of more than 2^31 - 1 bytes; the writer's refusal is checked by reading the code.
 
@@ -3229,7 +3680,8 @@ always lie in chunk 0: with 16 lanes they take at most 818 bytes.
 more than 10,320 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. A half
 that the new slot joins may be larger by that slot. A value that replaces one at least as long splits
 no leaf. Whatever else the writer decides from the room of a leaf MUST count with this limit, not with
-the size of a page. The limit is five times a full chunk with 16 bytes for its key and lengths. It is a rule of
+the size of a page. Leaf consolidation MUST decline a pair whose merged ordinary size, calculated with the
+common prefix of the combined keys, exceeds the limit, and both leaves stay. The limit is five times a full chunk with 16 bytes for its key and lengths. It is a rule of
 the writer and no part of the stored form: a reader MUST accept a leaf of any size up to the size of
 a page, no reader and no decoder knows the number (one test of the writer reads its constant), and a
 later writer MAY split at another size without a new format version.
@@ -3311,7 +3763,9 @@ coordinate tried. A part of exactly 2,048 bytes and one of 4,088 whose last endp
 8 bytes are read. Two parts whose rows pass the limit of a count between them, and whose sum does not,
 are folded. A value one above the range of a column widens it and reads back. After a
 history whose parts take many times the limit of a leaf, under every versioning strategy, no leaf with
-several slots takes more than 10,320 bytes and the largest takes more than half of that.
+several slots takes more than 10,320 bytes and the largest takes more than half of that. For
+consolidation under each versioning strategy, a pair at the limit merges, pairs above it (including those whose
+prefixes shrink on merging) stay separate, and repeated publications preserve that shape and every stored slot.
 
 ### FMT-605 — Answers and read work of the aggregate structure
 
@@ -3319,7 +3773,7 @@ several slots takes more than 10,320 bytes and the largest takes more than half 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java):`PointReader`; [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java)
-- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`, `anAnswerForSomeLanesIsThePartOfTheWholeAnswer`, `aPointReadReadsNoNumberItWasNotAskedFor`, `aLentChunkThatChangedHandsIsReadAgain`; [TemporalAggregatePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePackingTest.java):`aLentChunkGivesTheWordsOctetsAndNumbersOfItsBytes`, `aFieldOfALentChunkIsTheFieldOfItsBytes`, `theFieldsOfALentChunkAreCountedAsInItsBytes`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
+- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`, `anAnswerForSomeLanesIsThePartOfTheWholeAnswer`, `aPointReadReadsNoNumberItWasNotAskedFor`, `aLentChunkThatChangedHandsIsReadAgain`; [TemporalAggregatePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePackingTest.java):`aLentChunkGivesTheWordsOctetsAndNumbersOfItsBytes`, `aFieldOfALentChunkIsTheFieldOfItsBytes`, `theFieldsOfALentChunkAreCountedAsInItsBytes`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`; [TemporalAggregateLentReadAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateLentReadAllocationTest.java):`totalsOfALentChunkAreReadInPlace`, `aPartWithoutContentIsReadInPlace`; [TemporalAggregateSingleFunctionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TemporalAggregateSingleFunctionTest.java):`oneFunctionOfOneField`; [TemporalAggregateLentChunkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateLentChunkTest.java)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come. [Work compared with main](../docs/TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main) lists what is known to cost more.
 
@@ -3357,6 +3811,251 @@ to a part of several chunks and is not read where it is stored.
 **Acceptance criteria.** Compare every answer with a plain list of records over random histories. Count
 chunk reads and allocated bytes of point reads over the same parts in both forms.
 
+## Exported form of a history (FMT-701 to FMT-705)
+
+### FMT-701 — Exported form of a history
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HistoryExport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryExport.java); [ExportLines.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/ExportLines.java); [ImportLines.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/ImportLines.java)
+- **Verified by:** [ExportedFormConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/ExportedFormConformanceTest.java) (a reader written from this section alone, with a JSON parser and SHA-256 and nothing of SirixDB, rebuilds every revision); [DamagedExportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/DamagedExportConformanceTest.java) (a cut at every line and a changed byte in every line are refused with their place).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The form is defined for JSON resources. XML resources are not covered: their records need lines of their own (attributes, namespaces, processing instructions, qualified names), which a later form version adds.
+
+An export is one stream of *lines*: UTF-8 text, each line one JSON object (RFC 8259) without
+insignificant white space, ended by one line feed. It holds one or more resources, one after the
+other. The first member of an object names the kind of the line. No line depends on a later one,
+so the stream can be written and read once from front to back.
+
+| Line | Members after the first, in this order | Meaning |
+|---|---|---|
+| `{"sirixExport":1,…}` | `databaseType` (`"JSON"`) | first line; the number is the form version |
+| `{"resource":"<name>",…}` | `settings` (object, FMT-704), `revisions` (number of the newest one) | begins a resource; the lines up to the next `resource` or `end` line belong to it |
+| `{"revision":<r>,…}` | `committed`, `author`, `message`, `reverted`, `maxNodeKey`, `maxPathKey` | begins revision *r*; the lines up to the next `revision`, `resource` or `end` line describe it |
+| `{"indexes":[…]}` | none | every index definition of this revision, by type and id, each as the XML text of its `index` element; written only when they differ from the revision before |
+| `{"path":<key>,…}`, `{"removedPath":<key>}` | below | an added or changed, or a removed, class of the path summary |
+| `{"node":<key>,…}`, `{"removed":<key>}` | below | the node as it is in this revision, added or changed; or a node that is not part of it any more |
+| `{"history":<key>,…}`, `{"removedHistory":<key>}` | `keep`, `add` | the stored node history of a resource that keeps one: the first `keep` revisions of the entry before, followed by the revisions in `add`; they ascend strictly, because a revision is listed once however often its commit wrote the node (VER-207) |
+| `{"keptName":<key>,…}`, `{"releasedName":<key>}` | `name` | the dictionary entry of a removed name that stays taken (FMT-503) since this revision, by its name key; or an entry that was kept in the revision before and is not any more |
+| `{"check":<n>,…}` | `sha256` | the *n* lines before this one are complete |
+| `{"end":<n>,…}` | `sha256` | last line; the *n* lines before it are the whole export |
+
+**Revisions.** The revisions of a resource MUST follow each other from 0 to `revisions` without a
+gap. `committed` is the effective commit timestamp (VER-201) as an ISO 8601 instant in UTC with all
+its microseconds. `author` is an object with `name` and `id` (a UUID) and is absent when the commit
+recorded no user. `message` is absent when the commit recorded none; an empty message is `""`.
+`reverted` is present, and `true`, exactly when the commit published a revert (FMT-209).
+`maxNodeKey` is the highest node key allocated so far, by a revert left as it was. `maxPathKey` is the
+same for the classes of the path summary and is present exactly when the resource keeps one.
+
+**Content.** Revision 0 is the empty resource that its creation committed. It has no content lines.
+Revision 1 lists every node. Every later revision lists the *changes* against the revision directly
+before it: a `node` line holds the complete node, never a part of it, and a node without a line is
+unchanged. Applying the lines of revisions 1 to *r* to an empty map from key to node therefore gives
+exactly the document of revision *r*. Within a revision the lines MUST come in the order of the
+table: `indexes`, then the path lines, then the node lines, then the history lines, then the lines of
+kept names. In each of the four groups the lines, those that add and those that remove, come by ascending key, and a key MUST
+NOT occur twice. One walk over the changed record pages gives this order, so nothing is sorted.
+
+**Text.** In a string, `"` and `\` are written as `\"` and `\\`, a control character as `\u00` with two
+lowercase digits, and every other character as itself. A string that is no Unicode text cannot be
+exported.
+
+**Nodes.** Keys are the node keys of the resource. The members come in the order of this table. A
+member that has the value given here as *absent* MUST be left out.
+
+| Member | Value | Absent means |
+|---|---|---|
+| `kind` | `document`, `object`, `array`, `string`, `number`, `boolean`, `null` | never absent |
+| `name` | field name; the node is the field and its value in one | not a field of an object |
+| `nameKey` | key of the name in the dictionary; exactly with `name` | no name |
+| `parent`, `left`, `right`, `first`, `last` | node keys of the parent, the siblings, the first and the last child | there is none |
+| `children`, `descendants` | stored counts | 0, or not stored (FMT-704) |
+| `path` | key of the node's class in the path summary; 0 for a node that belongs to none, and for every node of a resource without a path summary | none |
+| `previous`, `modified` | revision stamps of the node (VER-206) | none |
+| `hash` | node hash, 16 lowercase hexadecimal digits | 0, or not stored |
+| `dewey` | DeweyID, divisions joined by `.` | not stored |
+| `value` | for `string` a string, for `boolean` a boolean, for `number` a JSON number | not one of these kinds |
+| `type` | for `number`: `int`, `long`, `float`, `double`, `integer` (any size) or `decimal` (any size and scale) | not a number |
+
+A resource holds no `float` or `double` that JSON has no number for (TXN-921), so the form has no text
+for one and an import MUST refuse it. The digits of a number are exact: reading them as the named type gives the stored
+value, and for `decimal` also its scale.
+
+**Paths.** A `path` line has `kind`, `name`, `nameKey`, `parent`, `left`, `right`, `first`, `last`,
+`children`, `descendants`, `level`, `references`, `nameRepeated`, `previous` and `modified`, in this order and with the
+rules above; `level` and `references` are absent when they are 0. `nameRepeated` is present, and `true`, exactly when the
+class has the flag of a repeated name ([FMT-506](#fmt-506--the-flag-of-a-repeated-member-name)); only a `field` can have it. `kind` is `document` for class 0, the
+root of the summary, `field` for the class of a field, and `array` for the class of an array.
+
+**Kept names.** A name key can stay taken although no node carries its name, and which ones do depends
+on the edits inside the commits, not on the content of the revisions (FMT-503). Without these lines a
+reader could not tell where the walk for a name goes on, and a copy would give the next node with the
+name another key than the source. Most histories have no such line.
+
+**Checks.** `sha256` is the SHA-256 digest, in lowercase hexadecimal, of every byte of the stream
+before the line that holds it. A `check` line MUST end every revision, and at most 4096 other lines
+may lie between two check lines. `head -n <n> | sha256sum` therefore verifies an export up to its
+line *n* without SirixDB.
+
+**Damage.** A reader MUST refuse a stream whose last line is not an `end` line ended by a line feed,
+that holds bytes after it, whose digest or line count at any `check` or `end` line differs, that
+holds a line, member, value or order this section does not allow, or whose form version it does not
+know. The refusal MUST name the place: the line, or the first and last line between the last
+matching check and the failing one, their byte offsets, and the resource and revision they belong
+to. The digest protects against damage, not against a person who rewrites content and digest.
+
+The form names no page, page key, page offset, fragment or codec of the stored format. A change of
+the disk format MUST NOT change the form version, and a change of this section that a reader of
+version 1 cannot read MUST raise it.
+
+**Why this form.** Counted for *R* revisions of a document of *N* nodes with *C* changed nodes per
+commit: a full copy per revision writes and reads *R·N* nodes; a full first revision with changed
+nodes writes *N + R·C* and is written from the difference of two page tries, which skips every
+subtree both share. A log of the operations would be smaller for moves and renames, but SirixDB does
+not store the operations, and replaying them could not promise the same node keys, revision stamps
+and DeweyIDs. A history per node needs the whole history sorted by node, which no stream in commit
+order can do with bounded memory. Values, not pages, are written, because page images would tie the
+file to one disk format; that is what a backup is (TXN-613). PostgreSQL (`pg_dump`), SQLite
+(`.dump`) and MongoDB (`mongodump`) export the newest state only, so they give no model for a
+history; Dolt and Datomic replay commits or transactions in order, as this form does.
+
+### FMT-702 — Export
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HistoryExport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryExport.java)
+- **Verified by:** [HistoryTransferPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryTransferPropertyTest.java); [HistoryExportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryExportConformanceTest.java) (refusals, unchanged source, export beside a writer, readers released); [HistoryTransferWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HistoryTransferWorkBudgetTest.java) (nodes read per revision, records held in memory).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The REST API has no export. An export of a resource with a vector index is refused, because its embeddings are supplied by the caller and cannot be derived from the document.
+
+An export MUST write one resource, or every resource of a database in the order of their names, in
+the form of FMT-701. It covers every revision committed when the export of that resource begins; a
+commit that follows is not part of it and MUST NOT disturb it. The same history MUST always give the
+same bytes. The source MUST stay unchanged.
+
+An export MUST hold a bounded number of nodes in memory, whatever the size of the document, of a
+commit or of the history. For revisions after the first it MUST read only the nodes of record pages
+that differ between the two revisions.
+
+An export MUST refuse, before the first byte of the resource and naming the resource:
+
+- a resource with a revision that was pruned, naming the oldest revision readable after it: a history
+  that is not complete is never exported as one;
+- an XML resource, and a resource with a `VECTOR` index in any revision, whether or not its index
+  definitions name it;
+- a resource that is stored encrypted, unless the caller states that a plaintext export is wanted;
+  the export holds no key and no ciphertext.
+
+Internal resources that hold the temporal aggregates of another one are not exported (TXN-613). They
+are built again from it. An export of a database with an in-memory resource includes it.
+
+### FMT-703 — Import
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HistoryImport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryImport.java); [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`importRevision`
+- **Verified by:** [HistoryTransferPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryTransferPropertyTest.java) (random histories against the source and a plain model; the export of the import has the bytes of the export); [HistoryImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryImportConformanceTest.java); [HistoryTransferQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HistoryTransferQueryTest.java) (queries of every revision, with and without indexes); [DamagedExportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/DamagedExportConformanceTest.java) (nothing is left after a refusal); [HistoryTransferWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HistoryTransferWorkBudgetTest.java).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The adjustment of a tied or regressing source timestamp (FMT-402) is not implemented: the original value would need a new persisted field. No 1.0 store has such timestamps (VER-204), so an export never holds them; the import refuses a stream that does. The nodes that one revision after the first load changes are held in memory while that revision is imported.
+
+An import MUST read a stream of FMT-701 and write its resources into a new database or into an
+existing one. It MUST create every resource itself and MUST refuse a name that exists. When a stream
+holds exactly one resource, the caller MAY give it another name.
+
+An import commits the revisions in order, one commit for each, with the revision number, the commit
+timestamp, the author and the message of the source, also for revision 0 and also when the resource
+does not allow callers to supply commit timestamps. Whoever runs the import is recorded nowhere in
+the history. It MUST refuse a revision whose timestamp is not later than that of the revision before
+it, naming the revision.
+
+After an import, every read, query, comparison and history question MUST have the same answer in the
+copy as in the source, in every revision, and an export of the copy MUST have the same bytes as the
+export of the source under the same name. The copy MUST accept further commits, and they MUST
+allocate the node keys that the source would allocate.
+
+An import is complete or it leaves nothing. When it fails for any reason, a resource it created MUST
+be removed, a database it created MUST be removed, and resources that existed before MUST be
+unchanged. It MUST NOT report success before the `end` line was verified. A process that ends during an
+import can leave the first revisions of a resource behind; it is a valid resource with fewer
+revisions than the export states, and MUST be removed before the import is repeated.
+
+The first revision that loads content into the empty document MUST be imported with a bounded number
+of nodes in memory, whatever its size. Every other revision MAY hold the nodes it changes. The links,
+kinds, counts and DeweyIDs of the imported nodes MUST be checked against each other before a revision
+is committed, and so MUST the links of the classes of the path summary. Every name of a revision MUST
+be found at its key by the walk of FMT-503, and a kept name MUST be one that FMT-503 keeps. A stream whose nodes or
+classes form no tree is refused. A node keeps its kind for as long as it has its key, and a line that
+states another kind for one MUST be refused.
+
+### FMT-704 — What an import carries, rebuilds and leaves out
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ExportedSettings.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/ExportedSettings.java); [HistoryImport.java](../bundles/sirix-core/src/main/java/io/sirix/transfer/HistoryImport.java)
+- **Verified by:** [HistoryTransferPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryTransferPropertyTest.java); [HistoryImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/HistoryImportConformanceTest.java); [TransferredIndexesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/TransferredIndexesConformanceTest.java); [TransferredStatisticsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/TransferredStatisticsConformanceTest.java); [HistoryTransferQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HistoryTransferQueryTest.java) (the temporal aggregate of the copy serves).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Changing a setting during an import, which CONF-110 names for `descendantCounts`, is not implemented.
+
+**Carried**, because a caller can see them and no computation from the content gives them back: node
+keys and the highest allocated one, the links and stored counts, DeweyIDs, revision stamps, the
+stored node history, name keys and the names that keep theirs without a node (FMT-503), the classes of
+the path summary with their keys and the flag of a repeated name (FMT-506), which stays when the second member
+is gone, whether a commit published a revert, and the definitions of the secondary indexes with their ids in the revision that
+created, changed or dropped them.
+
+Node hashes are carried too. They depend on the content and on the hash function, which the settings
+name; an import MUST refuse a hash function it does not implement. Computing them again would read
+every ancestor of every change and could only confirm what the digest already protects.
+
+**Rebuilt**, because the content determines them and their stored form belongs to the disk format:
+the secondary indexes of every kind but `VECTOR`, in the revision whose definitions first name them,
+and their maintenance in every later one; the temporal aggregates; and the statistics of the path
+summary. A statistic answers exactly or not at all, so a query gives the same result over rebuilt
+ones. A revision that changes no value of a class MUST leave the statistics of the class as exact as
+they were. An index id that a revert set free and a later revision used again is built from an empty tree;
+for a temporal aggregate, whose ids are never used twice, the import refuses such a history. What a
+definition says about values that its index leaves out is carried: an index that the source calls
+incomplete is incomplete in the copy, too, and one that the source calls complete is built complete.
+
+**Settings.** `settings` holds the members of CONF-102 under their names, except these:
+`binaryEncoding`, `persistenter`, `resourceID`, `aggregateKernel` and `checksum` describe the store
+and not the data; `resourceUuid` and `incarnationId` are the identity of one installation, and the
+import gives the copy its own, so that no token or cache entry of the source is valid for it.
+`byteHandlers` is the list of the handler names `lz4`, `deflate` and `encryption` without their keys.
+An import of a resource with `encryption` creates a new key. An unknown,
+missing or repeated member MUST be refused. The content of an `extensions` object is not exported,
+because no reader of the settings retains it (CONF-102). Of the database settings (CONF-103) only
+`databaseType` is part of the stream. `ID` and `databaseId` belong to one installation, and
+`maxSegmentAllocationSize` bounds its memory: a database that the import creates gets its own, and an
+existing one keeps them.
+
+**Left out:** the update-diff files, which are a cache (FMT-218); a comparison computes its answer
+without them. Page layout, page salts and checksums are those of the importing store.
+
+### FMT-705 — Export and import on the command line
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Export.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/Export.kt); [Import.kt](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/commands/Import.kt)
+- **Verified by:** [ExportImportTest.kt](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/commands/ExportImportTest.kt).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** None.
+
+`sirix-cli -l <database> export <file> [-r <resource>] [--allow-plaintext]` MUST write the export of
+the database, or of one resource, to a new file. It MUST refuse a file that exists. When the export
+fails, the file MUST NOT be left behind. It reports success only when the file has been forced to the
+device. `sirix-cli -l <database> import <file> [-r <name>]` MUST
+import the file. It creates the database when the location does not exist and otherwise adds the
+resources to it; `-r` gives the only resource of the file another name. Both MUST print each
+resource with its newest revision, MUST leave neither the database nor the file open, and MUST end
+with an error and its place when the import refuses the file.
+
 ## Wire tables (FMT-102, FMT-104, FMT-106, FMT-209)
 
 | Superblock offset | Width | Meaning |
@@ -3392,7 +4091,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 
 ## Deferred release implementation
 
-- FMT-102/401/402: the single-format baseline, the removal of the zero UUID/stride exceptions and history-preserving export/import are decided. The removal and the scoped refusal checks above are implemented here; complete envelope discovery before destructive repair remains task `sirix-repair-format-gate`. Remaining export/import implementation and evidence gaps are owned by [FMT-402](#fmt-402--history-preserving-export-and-import).
+- FMT-102/401/402: the single-format baseline, the removal of the zero UUID/stride exceptions and history-preserving export/import are decided. The removal, the scoped refusal checks above and the export and import of JSON resources (FMT-701 to FMT-705) are implemented here; complete envelope discovery before destructive repair remains task `sirix-repair-format-gate`. Remaining export/import implementation and evidence gaps are owned by [FMT-402](#fmt-402--history-preserving-export-and-import).
 - FMT-302: the numeric bound and indirect-level height convention are decided. Enforcing the key-derived bound and rejecting undefined discriminative positions remain implementation/test gaps, not open product choices.
 - FMT-305: the cross-kind/layout-boundary conformance sweep remains planned; see the [requirement and current evidence](#fmt-305--hot-routable-key-bound). Widening the bound later would need the leading-bit field read as unsigned (8192 bytes) or a per-node base for `MULTI_MASK` extraction positions (65536 bytes), so it is a format decision rather than a later addition.
 - FMT-306: exact stored heights and outer-spine continuity are decided and implemented in the writer and in commit-time normalization. The shared invariant validator checks exact stored heights. Refusing an inexact height on decode and the broader planned conformance case remain implementation/test gaps, not open product choices.
@@ -3458,6 +4157,10 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-247 | [LastRevisionNumberConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/LastRevisionNumberConformanceTest.java) | partial |
 | FMT-248 | [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java) | partial |
 | FMT-249 | [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java) | partial |
+| FMT-274 | See [FMT-274 evidence and remaining gaps](#fmt-274--value-page). | partial |
+| FMT-275 | See [FMT-275 evidence and remaining gaps](#fmt-275--life-of-the-value-page). | partial |
+| FMT-276 | See [FMT-276 evidence and remaining gaps](#fmt-276--recovery-export-page-tools-and-erasure-with-a-value-page). | partial |
+| FMT-277 | See [FMT-277 evidence and remaining gaps](#fmt-277--cost-of-the-value-page). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |
@@ -3469,6 +4172,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-309 | [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java); [HOTUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUpperHalfTest.java); [HOTNodeCutPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTNodeCutPropertyTest.java); [HOTSmallValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSmallValueInsertTest.java); [HOTSubInsertAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertAllocationTest.java); [HOTStoredNodeSpliceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredNodeSpliceTest.java); [HOTKeyInFrontOfUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeyInFrontOfUpperHalfTest.java) | partial |
 | FMT-310 | See [Order labels of projection rows](#fmt-310--order-labels-of-projection-rows) for verification and remaining gaps. | partial |
 | FMT-311 | See [What a HOT insert checks before its pages enter the transaction log](#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log) for verification and remaining gaps. | partial |
+| FMT-312 | See [FMT-312](#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection). | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
@@ -3479,9 +4183,17 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-408 | See [FMT-408 evidence and remaining gaps](#fmt-408--the-freeze-and-the-frozen-files). | partial |
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
 | FMT-502 | See [FMT-502 verification](#fmt-502--reference-counts-of-paths-and-names). | partial |
-| FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java) | partial |
+| FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java); [CopiedNameKeysPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CopiedNameKeysPropertyTest.java) | partial |
+| FMT-504 | See [FMT-504 verification](#fmt-504--the-names-of-a-path-class). | partial |
+| FMT-505 | See [FMT-505 verification](#fmt-505--the-type-name-of-an-xml-resource). | partial |
+| FMT-506 | [RepeatedNameFlagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/RepeatedNameFlagConformanceTest.java); [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java) | partial |
 | FMT-601 | See [FMT-601 verification](#fmt-601--aggregate-parts-in-narrow-columns). | partial |
 | FMT-602 | See [FMT-602 verification](#fmt-602--aggregate-group-heads-in-narrow-columns). | partial |
 | FMT-603 | See [FMT-603 verification](#fmt-603--aggregate-slot-keys). | partial |
 | FMT-604 | See [FMT-604 verification](#fmt-604--aggregate-part-chunks-limits-and-refusals). | partial |
 | FMT-605 | See [FMT-605 verification](#fmt-605--answers-and-read-work-of-the-aggregate-structure). | partial |
+| FMT-701 | See [FMT-701 verification](#fmt-701--exported-form-of-a-history). | partial |
+| FMT-702 | See [FMT-702 verification](#fmt-702--export). | partial |
+| FMT-703 | See [FMT-703 verification](#fmt-703--import). | partial |
+| FMT-704 | See [FMT-704 verification](#fmt-704--what-an-import-carries-rebuilds-and-leaves-out). | partial |
+| FMT-705 | See [FMT-705 verification](#fmt-705--export-and-import-on-the-command-line). | partial |

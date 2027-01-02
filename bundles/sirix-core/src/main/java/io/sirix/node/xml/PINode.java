@@ -276,6 +276,12 @@ public final class PINode extends AbstractFlyweightNode
   }
 
   @Override
+  public void moveToFrame(final MemorySegment frame) {
+    assert page != null : "not bound";
+    this.page = frame;
+  }
+
+  @Override
   public int getSlotIndex() {
     return slotIndex;
   }
@@ -1156,7 +1162,6 @@ public final class PINode extends AbstractFlyweightNode
       return 0L;
     bytes.clear();
     bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
-    bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
     // A bound record hashes the value its page stores, without copying it to the heap first.
     if (page == null || !StoredValuePayload.appendUncompressed(page,
         dataRegionStart + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.PI_PAYLOAD) & 0xFF),

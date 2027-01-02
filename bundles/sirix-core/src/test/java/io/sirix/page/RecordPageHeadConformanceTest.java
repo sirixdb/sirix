@@ -285,7 +285,7 @@ final class RecordPageHeadConformanceTest {
   }
 
   private static long[] probe(final byte[] image) {
-    final long[] metadata = new long[5];
+    final long[] metadata = new long[6];
     PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(input(image), metadata, new long[PageLayout.BITMAP_WORDS]);
     return metadata;
   }

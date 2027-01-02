@@ -268,6 +268,11 @@ tar -xzf sirix-cli-<version>-linux-x64.tar.gz
 sirix-cli-<version>-linux-x64/sirix-cli -h
 ```
 
+They need a processor with AVX2 and CLMUL (Intel Haswell, AMD Excavator or later). In a virtual
+machine set the CPU type to `host` or `Haswell`; if a binary ends with "The current machine does not
+support all of the following CPU features", see
+[processor and virtual machine](docs/NATIVE_IMAGE.md#processor-and-virtual-machine).
+
 The server archive unpacks the same way. Its binary is the Vert.x launcher, so it takes the
 verticle as an argument and then the same configuration file as the fat jar; see the
 [REST quickstart](docs/QUICKSTART.md) for that file, the data directory and authentication:
@@ -296,6 +301,7 @@ sirix-cli -l /tmp/mydb update -r myresource '{"team": "engineering"}' -im as-fir
 sirix-cli -l /tmp/mydb query  -r myresource '$$.name'   # $$ is the document root
 sirix-cli -l /tmp/mydb query  -r myresource -rev 1      # query a previous revision
 sirix-cli -l /tmp/mydb resource-history myresource
+sirix-cli -l /tmp/mydb export history.jsonl             # every revision as text, see docs/EXPORT_IMPORT.md
 ```
 
 For XML, `update -im replace` and `update` without an insertion mode replace the

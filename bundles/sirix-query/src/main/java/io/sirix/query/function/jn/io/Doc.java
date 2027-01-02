@@ -9,6 +9,7 @@ import io.brackit.query.function.json.JSONFun;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBItem;
@@ -58,6 +59,6 @@ public final class Doc extends AbstractFunction {
     final String resourceName = ((Str) args[1]).stringValue();
     final int revision = FunUtil.getInt(args, 2, "revision", -1, null, false);
 
-    return collection.getDocument(resourceName, revision);
+    return RevisionOrigin.read(ctx, collection.getDocument(resourceName, revision));
   }
 }

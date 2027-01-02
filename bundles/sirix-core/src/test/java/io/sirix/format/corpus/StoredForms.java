@@ -8,6 +8,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.hot.PostingDeltas;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionKeysSegments;
@@ -256,14 +257,19 @@ final class StoredForms {
         // These kinds hold no child references.
       }
       default -> {
-        final List<PageReference> references = decode(image).getReferences();
-        if (kind == PageKind.HOT_LEAF_PAGE) {
-          if (!references.isEmpty()) {
-            // A bare key: the entry that owns the side page holds its checksum.
-            add("reference:side-page");
+        final Page page = decode(image);
+        try {
+          final List<PageReference> references = page.getReferences();
+          if (kind == PageKind.HOT_LEAF_PAGE) {
+            if (!references.isEmpty()) {
+              // A bare key: the entry that owns the side page holds its checksum.
+              add("reference:side-page");
+            }
+          } else {
+            referenceBlock(references);
           }
-        } else {
-          referenceBlock(references);
+        } finally {
+          page.close(); // a leaf holds a frame
         }
       }
     }
@@ -301,14 +307,31 @@ final class StoredForms {
       }
     }
     if (stored) {
-      hashForm(checksum);
+      hashForm(checksum, "SerializationType.HASH_FORM_XXH3_64_OF_HEAD");
     }
   }
 
-  private void hashForm(final boolean checksum) {
+  private void hashForm(final boolean checksum, final String formOfAChecksum) {
     add(checksum
-        ? "SerializationType.HASH_FORM_XXH3_64"
+        ? formOfAChecksum
         : "SerializationType.HASH_FORM_NONE");
+  }
+
+  /**
+   * The image of a page that can have older fragments, positioned at its first field: behind the
+   * envelope, its extension block and its checksum list (FMT-249).
+   */
+  private BytesIn<?> fields(final byte[] image) {
+    final BytesIn<?> in = Bytes.wrapForRead(image);
+    in.skip(3);
+    if ((image[2] & declared.value("PageExtensions.FLAG_EXTENSION_BLOCK")) != 0) {
+      in.skip(in.readStopBit());
+    }
+    if ((image[2] & declared.value("OlderFragmentChecksums.FLAG")) != 0) {
+      add("OlderFragmentChecksums.FLAG");
+      in.skip((long) Byte.toUnsignedInt(in.readByte()) * Long.BYTES);
+    }
+    return in;
   }
 
   /** How a reference names its target. */
@@ -362,7 +385,7 @@ final class StoredForms {
     final MemorySegment segment = MemorySegment.ofArray(image);
     final BytesIn<?> prefix = Bytes.wrapForRead(segment);
     prefix.readByte();
-    final long[] probe = new long[5];
+    final long[] probe = new long[6];
     final long regions = PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(prefix, probe, null);
     regionTable(Bytes.wrapForRead(segment.asSlice(regions)));
 
@@ -379,6 +402,9 @@ final class StoredForms {
         add("NodeKind." + NodeKind.getKind(record == null
             ? (byte) kind
             : record.get(ValueLayout.JAVA_BYTE, 0)).name());
+        if (record != null) {
+          pathClass(Bytes.wrapForRead(record), page.getPageKey() * PageLayout.SLOT_COUNT + slot);
+        }
       }
       recordsOutside(page);
       if (page.getFsstSymbolTableId() != KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID) {
@@ -393,15 +419,25 @@ final class StoredForms {
     body(image, chunked);
   }
 
+  /** The flag of FMT-506, if the record is that of a path class. */
+  private void pathClass(final BytesIn<?> record, final long recordKey) {
+    if (NodeKind.getKind(record.readByte()) == NodeKind.PATH
+        && ((PathNode) NodeKind.PATH.deserialize(record, recordKey, null, configuration)).isNameRepeated()) {
+      add("path-node:repeated-name");
+    }
+  }
+
   /** The records of a page that lie on pages of their own. */
   private void recordsOutside(final KeyValueLeafPage page) throws IOException {
-    for (final PageReference overflow : page.getReferencesMap().values()) {
+    for (final Map.Entry<Long, PageReference> entry : page.getReferencesMap().entrySet()) {
+      final PageReference overflow = entry.getValue();
       final OverflowPage overflowRecord = (OverflowPage) decode(image(overflow.getKey()));
       final String kind = NodeKind.getKind(overflowRecord.getDataBytes()[0]).name();
       add("NodeKind." + kind);
       add("outside-its-page:" + kind);
+      pathClass(Bytes.wrapForRead(overflowRecord.getDataBytes()), entry.getKey());
       reference(overflow);
-      hashForm(overflow.hasHash());
+      hashForm(overflow.hasHash(), "SerializationType.HASH_FORM_CRC32C");
     }
   }
 
@@ -417,7 +453,8 @@ final class StoredForms {
       page.close();
     }
     flags("NodeHistoryFrame.FLAG_", image[2]);
-    final ByteBuffer in = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).position(3);
+    final ByteBuffer in =
+        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).position((int) fields(image).position());
     varint(in); // page key
     varint(in); // page revision
     in.getLong(); // salt
@@ -552,11 +589,7 @@ final class StoredForms {
 
   /** The body between the prefix and the region table: codec and structural columns. */
   private void body(final byte[] image, final boolean chunked) {
-    final BytesIn<?> in = Bytes.wrapForRead(image);
-    in.skip(3);
-    if ((image[2] & declared.value("PageExtensions.FLAG_EXTENSION_BLOCK")) != 0) {
-      in.skip(in.readStopBit());
-    }
+    final BytesIn<?> in = fields(image);
     Utils.getVarLong(in);
     in.readInt();
     in.readByte();
@@ -829,8 +862,7 @@ final class StoredForms {
 
   /** The forms byte in front of the sections (FMT-233). */
   private void sections(final byte[] image) {
-    final BytesIn<?> in = Bytes.wrapForRead(image);
-    in.skip(3);
+    final BytesIn<?> in = fields(image);
     in.readStopBit(); // page key
     in.readInt(); // revision
     in.readByte(); // index type

@@ -6,15 +6,14 @@ package io.sirix.index.projection;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
-import io.sirix.access.DatabaseType;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
-import io.sirix.page.NamePage;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.index.IndexDef;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.settings.Constants;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathNode;
@@ -129,7 +128,6 @@ public final class ProjectionIndexBuilder {
    * described on this class.
    */
   private final LongSet rootPathNodeKeys;
-  private final boolean arrayElementRoot;
 
   /** Strict ancestor pathNodeKeys of every root PCR — guides pruned descent. */
   private final LongSet rootAncestorPathNodeKeys;
@@ -152,8 +150,8 @@ public final class ProjectionIndexBuilder {
   /** Armed by the explicit build only; the walk toggles it around top-level record-set arrays. */
   private @Nullable InOrderLabelLane inOrderLane;
 
-  /** The document root {@link #tryFastArrayIteration} started from; -1 outside a fast iteration. */
-  private long fastIterationDocRoot = -1;
+  /** The document root {@link #prunedBuild} started from; -1 outside of it. */
+  private long prunedBuildDocRoot = -1;
 
   /**
    * The label source a WALKING build resolves against when the caller supplied none — a heap-backed
@@ -649,8 +647,6 @@ public final class ProjectionIndexBuilder {
     this.globalDictionaryMode = globalDictionaryMode();
     this.streaming = streaming;
     this.orderLabelResolver = orderLabelResolver;
-    this.arrayElementRoot =
-        isArrayLayerPath(Objects.requireNonNull(indexDef.getProjectionRootPath(), "projection root path"));
     if (streaming) {
       this.rootPathNodeKeys = LongSets.EMPTY_SET;
       this.rootAncestorPathNodeKeys = LongSets.EMPTY_SET;
@@ -666,14 +662,11 @@ public final class ProjectionIndexBuilder {
       this.currentLeaf = new ProjectionIndexRowGroupPage(extractor.columnKindsRef());
       return;
     }
-    final Path<QNm> rootPath = indexDef.getProjectionRootPath();
+    final Path<QNm> rootPath = Objects.requireNonNull(indexDef.getProjectionRootPath(), "projection root path");
     final Set<Path<QNm>> rootSet = new HashSet<>();
     rootSet.add(rootPath);
     final Set<Long> rootPcrs = pathSummary.getPCRsForPaths(rootSet);
-    if (rootPcrs.isEmpty() && !arrayElementRoot) {
-      throw new IllegalStateException("Projection root path '" + rootPath + "' did not resolve to any pathNodeKey — "
-          + "declare the index after the resource has records matching the root");
-    }
+    final boolean xml = indexDef.getDbType() == IndexDef.DbType.XML;
     // Multi-PCR roots (identical path shapes under sibling subtrees) are
     // supported: every PCR is a record(-set) root and the pruned descent
     // follows the union of their ancestor chains.
@@ -693,7 +686,10 @@ public final class ProjectionIndexBuilder {
     // record's fields overwrite the outer row's columns. Declared COLUMN paths are deliberately not
     // part of this comparison; columns may descend to arbitrary and differing depths below a root.
     // Sibling multi-PCR roots remain supported because they have no ancestor relation.
-    assertNoNestedRootPcrs(pathSummary, rootPathNodeKeys, rootPath);
+    // A record of an XML document may lie inside another one; both have a row (TXN-916).
+    if (!xml) {
+      assertNoNestedRootPcrs(pathSummary, rootPathNodeKeys, rootPath);
+    }
     // Pre-compute the set of pathNodeKeys along every path from docRoot
     // to each root PCR — used to PRUNE the walk to only descend into
     // subtrees that can structurally contain records. For deep nested
@@ -740,6 +736,15 @@ public final class ProjectionIndexBuilder {
   static BorrowedLeafSink serializingLeafSink(final Consumer<byte[]> leafSink) {
     final Consumer<byte[]> checkedSink = Objects.requireNonNull(leafSink, "leafSink must not be null");
     return leaf -> checkedSink.accept(leaf.serialize());
+  }
+
+  /**
+   * Refuse an XML projection with a field path that does not go on from the record path.
+   *
+   * @throws IllegalArgumentException if there is such a path
+   */
+  public static void requireFieldsBelowRecord(final IndexDef indexDef) {
+    new XmlProjectionFields(indexDef.getProjectionRootPath(), indexDef.getProjectionFields());
   }
 
   private static void assertNoNestedRootPcrs(final PathSummaryReader pathSummary, final LongSet rootPathNodeKeys,
@@ -868,19 +873,18 @@ public final class ProjectionIndexBuilder {
    * definition's HOT sub-tree for explicit index creation. All writes ride the given writer; the
    * caller's commit persists them.
    *
-   * @param emptyRecordSetAllowed allow an unmatched exact-path root to produce an empty projection;
-   *        an unmatched JSON array-element root can always produce an empty projection
+   * <p>
+   * A record path that selects nothing gives an empty projection.
    */
   public static void buildAndPersist(final IndexDef indexDef, final PathSummaryReader pathSummary,
-      final JsonNodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter,
-      final boolean emptyRecordSetAllowed) {
-    buildAndPersist(indexDef, pathSummary, (NodeReadOnlyTrx) rtx, storageEngineWriter, emptyRecordSetAllowed, null);
+      final JsonNodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter) {
+    buildAndPersist(indexDef, pathSummary, (NodeReadOnlyTrx) rtx, storageEngineWriter, null);
   }
 
+  /** As above, for XML. */
   public static void buildAndPersist(final IndexDef indexDef, final PathSummaryReader pathSummary,
-      final XmlNodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter,
-      final boolean emptyRecordSetAllowed) {
-    buildAndPersist(indexDef, pathSummary, (NodeReadOnlyTrx) rtx, storageEngineWriter, emptyRecordSetAllowed, null);
+      final XmlNodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter) {
+    buildAndPersist(indexDef, pathSummary, (NodeReadOnlyTrx) rtx, storageEngineWriter, null);
   }
 
   /**
@@ -902,14 +906,14 @@ public final class ProjectionIndexBuilder {
    * @param postWalkHook receives the build's storage; called exactly once at the seam
    */
   static void buildAndPersistWithPostWalkHook(final IndexDef indexDef, final PathSummaryReader pathSummary,
-      final JsonNodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter, final boolean emptyRecordSetAllowed,
+      final JsonNodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter,
       final Consumer<ProjectionIndexHOTStorage> postWalkHook) {
-    buildAndPersist(indexDef, pathSummary, (NodeReadOnlyTrx) rtx, storageEngineWriter, emptyRecordSetAllowed,
+    buildAndPersist(indexDef, pathSummary, (NodeReadOnlyTrx) rtx, storageEngineWriter,
         Objects.requireNonNull(postWalkHook));
   }
 
   private static void buildAndPersist(final IndexDef indexDef, final PathSummaryReader pathSummary,
-      final NodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter, final boolean emptyRecordSetAllowed,
+      final NodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter,
       final @Nullable Consumer<ProjectionIndexHOTStorage> postWalkHook) {
     // Every complete build — initial creation or a fallback rebuild — funnels through this one
     // variant, so the tick here makes maintenanceTelemetry().fullRebuilds() non-vacuous: a
@@ -968,7 +972,7 @@ public final class ProjectionIndexBuilder {
       };
       final ProjectionSetSummaryChunks.BuildAccumulator setSummaries =
           new ProjectionSetSummaryChunks.BuildAccumulator();
-      if (emptyRecordSetAllowed && pathSummary.getPCRsForPaths(Set.of(indexDef.getProjectionRootPath())).isEmpty()) {
+      if (pathSummary.getPCRsForPaths(Set.of(indexDef.getProjectionRootPath())).isEmpty()) {
         final List<Type> fieldTypes = indexDef.getProjectionFieldTypes();
         final byte[] columnKinds = new byte[fieldTypes.size()];
         for (int i = 0; i < columnKinds.length; i++) {
@@ -1192,8 +1196,6 @@ public final class ProjectionIndexBuilder {
       return null;
     }
     long[] headerKeys = null;
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(storageEngineWriter);
     for (int c = 0; c < dictionaries.length; c++) {
       final GlobalValueDictionaryWriter dictionary = dictionaries[c];
       if (dictionary == null) {
@@ -1202,7 +1204,7 @@ public final class ProjectionIndexBuilder {
       if (headerKeys == null) {
         headerKeys = new long[dictionaries.length];
       }
-      headerKeys[c] = dictionary.flush(namePage, databaseType, storageEngineWriter, storageEngineWriter.getLog());
+      headerKeys[c] = dictionary.flush(storageEngineWriter);
       dictionary.release();
     }
     return headerKeys;
@@ -1327,9 +1329,9 @@ public final class ProjectionIndexBuilder {
     final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
     final String[] paths = new String[fieldPaths.size()];
     for (int i = 0; i < paths.length; i++) {
-      paths[i] = fieldPaths.get(i).toString();
+      paths[i] = JsonPathText.print(fieldPaths.get(i));
     }
-    final String rootPath = indexDef.getProjectionRootPath().toString();
+    final String rootPath = JsonPathText.print(indexDef.getProjectionRootPath());
     final String[] names = ProjectionIndexChangeListener.trailingFieldNames(indexDef);
     final Map<Integer, Map<String, Long>> persistedSetSummaries = setSummaries.writeAll(storage, columnKinds);
     final ProjectionIndexMetadata metadata = new ProjectionIndexMetadata(rootPath, paths, names, columnKinds,
@@ -1364,10 +1366,7 @@ public final class ProjectionIndexBuilder {
       if (forceGeneric) {
         genericBuild(rtx);
       } else {
-        rtx.moveToDocumentRoot();
-        if (!tryFastArrayIteration(rtx)) {
-          genericBuild(rtx);
-        }
+        prunedBuild(rtx);
       }
       flushCurrentRowGroup();
       // A build shorter than the sample never reaches the decision inside the flush, and a build
@@ -1414,113 +1413,92 @@ public final class ProjectionIndexBuilder {
   }
 
   /**
-   * Generic pruned descent: walk from docRoot, descending only into subtrees whose pathNodeKey is an
-   * ancestor of any root PCR (pre-computed from PathSummary). When a descendant matches a root
-   * pathNodeKey, select rows using the membership contract documented on this class.
+   * Pruned descent from the document root into the subtrees that can hold a record set: the nodes
+   * whose pathNodeKey is an ancestor of a root PCR (pre-computed from the path summary), and the
+   * objects without a name below them. The rows are selected by the membership contract documented on
+   * this class.
    *
    * <p>
-   * Cost bound: O(ancestor-depth + records + record-field-walk) — independent of the total document
-   * node count. Works for arbitrary nesting depths, multiple matching roots across sibling subtrees,
-   * and any structured record shape.
+   * Cost: the children of the visited ancestors, the records and the walks over their fields. What
+   * lies below any other node is never read.
    */
-  private boolean tryFastArrayIteration(final JsonNodeReadOnlyTrx rtx) {
-    final long docRoot = rtx.getNodeKey();
+  private void prunedBuild(final JsonNodeReadOnlyTrx rtx) {
     if (rootPathNodeKeys.isEmpty())
-      return false;
-    fastIterationDocRoot = docRoot;
+      return;
+    rtx.moveToDocumentRoot();
+    prunedBuildDocRoot = rtx.getNodeKey();
     try {
-      boolean processedAny = descendToRoots(rtx, docRoot);
-      rtx.moveTo(docRoot);
-      return processedAny;
+      descendToRoots(rtx, prunedBuildDocRoot);
     } finally {
-      fastIterationDocRoot = -1;
+      prunedBuildDocRoot = -1;
     }
   }
 
   /**
-   * Recursively descend from {@code parentKey} into children whose pathNodeKey lies on the path to
-   * the projection root, processing each root-matching node. Returns true if any record(s) were
-   * processed.
+   * Recursively descend from {@code parentKey}, which lies on the path to a record set, into the
+   * children that do so too, and emit the records of each matching array.
    */
   // Keep the existing primitive traversal together; extracting its branches changes hot-loop
   // inlining.
   @SuppressWarnings("java:S3776")
-  private boolean descendToRoots(final JsonNodeReadOnlyTrx rtx, final long parentKey) {
+  private void descendToRoots(final JsonNodeReadOnlyTrx rtx, final long parentKey) {
     rtx.moveTo(parentKey);
     if (!rtx.moveToFirstChild())
-      return false;
-    boolean any = false;
+      return;
     do {
       final long pk = getPathNodeKeyAtCursor(rtx);
       if (pk >= 0 && rootPathNodeKeys.contains(pk)) {
-        // Match — process as record(s).
+        // Only an array has the path class of a path that ends in one. Its elements are the records.
         final long matchKey = rtx.getNodeKey();
-        final NodeKind matchKind = rtx.getKind();
-        // iter#32 fusion: OBJECT_NAMED_ARRAY plays both the OBJECT_KEY and ARRAY role —
-        // its children are the array elements directly.
-        final boolean arrayLike = matchKind == NodeKind.ARRAY || matchKind == NodeKind.OBJECT_NAMED_ARRAY;
-        if (arrayLike) {
-          // The in-order label lane covers exactly the shape its contract names: the members of a
-          // TOP-LEVEL record-set array, arriving in document order, at most one such container per
-          // build. Everything else stays on the neighbour-aware general mint.
-          final boolean inOrderEligible =
-              inOrderLane != null && !inOrderLane.used && parentKey == fastIterationDocRoot && parentKey >= 0;
+        // The in-order label lane covers exactly the shape its contract names: the members of a
+        // TOP-LEVEL record-set array, arriving in document order, at most one such container per
+        // build. Everything else stays on the neighbour-aware general mint.
+        final boolean inOrderEligible = inOrderLane != null && !inOrderLane.used && parentKey == prunedBuildDocRoot;
+        if (inOrderEligible) {
+          inOrderLane.used = true;
+          inOrderLane.containerKey = matchKey;
+          inOrderLane.previousLocal = null;
+        }
+        try {
+          if (rtx.moveToFirstChild()) {
+            do {
+              final long elementKey = rtx.getNodeKey();
+              extractRow(rtx, elementKey);
+              rtx.moveTo(elementKey);
+            } while (rtx.moveToRightSibling());
+          }
+        } finally {
           if (inOrderEligible) {
-            inOrderLane.used = true;
-            inOrderLane.containerKey = matchKey;
-            inOrderLane.previousLocal = null;
+            inOrderLane.containerKey = -1;
           }
-          try {
-            if (rtx.moveToFirstChild()) {
-              do {
-                final long elementKey = rtx.getNodeKey();
-                extractRow(rtx, elementKey);
-                rtx.moveTo(elementKey);
-              } while (rtx.moveToRightSibling());
-            }
-          } finally {
-            if (inOrderEligible) {
-              inOrderLane.containerKey = -1;
-            }
-          }
-        } else {
-          extractRow(rtx, matchKey);
         }
         rtx.moveTo(matchKey);
-        any = true;
-      } else if (pk >= 0 && rootAncestorPathNodeKeys.contains(pk)) {
-        // Structural ancestor of the root — descend further.
+      } else if (rtx.getKind() == NodeKind.OBJECT || rootAncestorPathNodeKeys.contains(pk)) {
+        // A structural ancestor of the root, or an object without a name below one. The latter has no
+        // path class of its own: only its members tell whether a record set lies below it.
         final long curKey = rtx.getNodeKey();
-        if (descendToRoots(rtx, curKey))
-          any = true;
+        descendToRoots(rtx, curKey);
         rtx.moveTo(curKey);
       }
       // else: pathNodeKey is unrelated — prune this subtree entirely.
     } while (rtx.moveToRightSibling());
-    return any;
   }
 
-  /** Fallback: original descendant-axis walk from the document root. */
+  /** The walk over every node, which the differential tests compare with the pruned one. */
   private void genericBuild(final JsonNodeReadOnlyTrx rtx) {
     rtx.moveToDocumentRoot();
     final DescendantAxis axis = new DescendantAxis(rtx);
     while (axis.hasNext()) {
       axis.nextLong();
-      if (!isRecordRoot(rtx))
+      if (!isRecordSet(rtx))
         continue;
       final long matchKey = rtx.getNodeKey();
-      final NodeKind matchKind = rtx.getKind();
-      final boolean arrayLike = matchKind == NodeKind.ARRAY || matchKind == NodeKind.OBJECT_NAMED_ARRAY;
-      if (arrayLike) {
-        if (rtx.moveToFirstChild()) {
-          do {
-            final long elementKey = rtx.getNodeKey();
-            extractRow(rtx, elementKey);
-            rtx.moveTo(elementKey);
-          } while (rtx.moveToRightSibling());
-        }
-      } else if (!arrayElementRoot) {
-        extractRow(rtx, matchKey);
+      if (rtx.moveToFirstChild()) {
+        do {
+          final long elementKey = rtx.getNodeKey();
+          extractRow(rtx, elementKey);
+          rtx.moveTo(elementKey);
+        } while (rtx.moveToRightSibling());
       }
       rtx.moveTo(matchKey);
     }
@@ -1787,10 +1765,10 @@ public final class ProjectionIndexBuilder {
   }
 
   /**
-   * Tests for a root-path PCR match in O(1), without a path walk. The caller must still distinguish
-   * array containers from records and reject non-array matches for array-element roots.
+   * Whether the node is an array whose elements are records: a root-path PCR match in O(1), without a
+   * path walk.
    */
-  private boolean isRecordRoot(final JsonNodeReadOnlyTrx rtx) {
+  private boolean isRecordSet(final JsonNodeReadOnlyTrx rtx) {
     if (rtx.isDocumentRoot())
       return false;
     final long pk = getPathNodeKeyAtCursor(rtx);
@@ -1868,14 +1846,14 @@ public final class ProjectionIndexBuilder {
         recordKey -> directory.fullLabel(recordKey, nodeLookup, ProjectionStructuralOrderDirectory.RelabelSink.SEALED);
   }
 
-  private void prepareLeafForOrderLabel(final byte[] orderLabel, final long recordKey, final String databaseType) {
+  private void prepareLeafForOrderLabel(final byte[] orderLabel, final long recordKey, final String dataModel) {
     if (!currentLeaf.canAppendOrderLabel(orderLabel) || crossesSegmentBoundary(recordKey)) {
       flushCurrentRowGroup();
       currentLeaf = newLeaf();
       currentLeafSegment = segmentOfRecord(recordKey);
       if (!currentLeaf.canAppendOrderLabel(orderLabel)) {
         throw new IllegalStateException(
-            "an empty projection row group rejected one " + databaseType + " record order label");
+            "an empty projection row group rejected one " + dataModel + " record order label");
       }
     } else if (currentLeafSegment == NO_SEGMENT) {
       currentLeafSegment = segmentOfRecord(recordKey);
@@ -1918,14 +1896,14 @@ public final class ProjectionIndexBuilder {
   }
 
   private void appendExtractedRecord(final long recordKey, final SirixDeweyID orderLabel, final byte[] orderLabelBytes,
-      final String databaseType) {
+      final String dataModel) {
     if (lastOrderLabel != null && lastOrderLabel.compareTo(orderLabel) >= 0) {
       throw new IllegalStateException(
-          "projection " + databaseType + " record order labels are not strictly increasing at record " + recordKey);
+          "projection " + dataModel + " record order labels are not strictly increasing at record " + recordKey);
     }
     final boolean orderException = isOrderException(recordKey);
     if (!extractor.appendTo(currentLeaf, recordKey, orderException, orderLabelBytes)) {
-      throw new IllegalStateException("a preflighted projection row group rejected one " + databaseType + " record");
+      throw new IllegalStateException("a preflighted projection row group rejected one " + dataModel + " record");
     }
     if (sortedRowEncoder != null) {
       sortedRowEncoder.writeKey(recordKey);
@@ -2274,12 +2252,10 @@ public final class ProjectionIndexBuilder {
     private void writeGeneration(final StorageEngineWriter writer) {
       final GlobalValueDictionaryWriter generation = Objects.requireNonNull(additions);
       try {
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-        final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(writer);
         if (headerKey == 0) {
-          headerKey = generation.flush(namePage, databaseType, writer, writer.getLog());
+          headerKey = generation.flush(writer);
         } else {
-          generation.flushAppend(Objects.requireNonNull(baseHeader), namePage, databaseType, writer, writer.getLog());
+          generation.flushAppend(Objects.requireNonNull(baseHeader), writer);
         }
         readBaseHeader(writer);
       } finally {

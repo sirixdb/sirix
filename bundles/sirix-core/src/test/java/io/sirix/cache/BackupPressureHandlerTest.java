@@ -19,6 +19,7 @@ import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ResourceLock("FrameSlotAllocator.pressureListener")
+@ExtendWith(PoolReliefRestored.class)
 final class BackupPressureHandlerTest {
   private enum Operation {
     BACKUP, RESTORE, FAILED_RESTORE

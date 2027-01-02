@@ -208,6 +208,21 @@ public class XPathAxisTest {
         new long[] {4L, 5L, 8L, 9L});
   }
 
+  /** QRY-810: both axes from the attribute 10 of the element 9. */
+  @Test
+  public void testFollowingAndPrecedingOfAnAttribute() throws SirixException {
+    holder.getXmlNodeReadTrx().moveTo(9L);
+    AbsAxisTest.testAxisConventions(new XPathAxis(holder.getXmlNodeReadTrx(), "@p:x/following::node()"),
+        new long[] {11L, 12L, 13L});
+
+    holder.getXmlNodeReadTrx().moveTo(9L);
+    AbsAxisTest.testAxisConventions(new XPathAxis(holder.getXmlNodeReadTrx(), "@p:x/following::c"), new long[] {11L});
+
+    holder.getXmlNodeReadTrx().moveTo(9L);
+    AbsAxisTest.testAxisConventions(new XPathAxis(holder.getXmlNodeReadTrx(), "@p:x/preceding::node()"),
+        new long[] {8L, 7L, 6L, 5L, 4L});
+  }
+
   @Test
   public void testSelf() throws SirixException {
     holder.getXmlNodeReadTrx().moveTo(1L);

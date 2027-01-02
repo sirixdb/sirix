@@ -10,8 +10,8 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.counts.CountOracle;
 import io.sirix.diff.service.FMSEImport;
+import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
-import io.sirix.index.IndexType;
 import io.sirix.service.xml.content.RandomXml.Document;
 import io.sirix.service.xml.serialize.StAXSerializer;
 import io.sirix.service.xml.serialize.XmlSerializer;
@@ -24,6 +24,7 @@ import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.function.Executable;
 import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
@@ -249,7 +250,7 @@ class XmlContentPropertyTest {
           try (final XmlNodeTrx writer = session.beginNodeTrx()) {
             clear(writer);
             writer.moveToDocumentRoot();
-            assertThrows(refusal, () -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(damaged)),
+            assertRefused(refusal, () -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(damaged)),
                 damaged);
             writer.rollback();
           }
@@ -258,6 +259,15 @@ class XmlContentPropertyTest {
         }
       }
     });
+  }
+
+  /** A fault before the root element is found when the document is opened. */
+  private static void assertRefused(final Class<? extends RuntimeException> refusal, final Executable load,
+      final String document) {
+    final RuntimeException failure = assertThrows(RuntimeException.class, load, document);
+    if (!(failure instanceof SirixException && refusal == SirixIOException.class)) {
+      assertEquals(refusal, failure.getClass(), document);
+    }
   }
 
   /** How a load refuses the text: null for a document that is well-formed, its names included. */
@@ -330,8 +340,7 @@ class XmlContentPropertyTest {
 
   private static void assertDerivedValues(final XmlResourceSession session) {
     try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
-      assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
-          "stored document");
+      assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "stored document");
       CountOracle.assertExact(reader, "stored document");
     }
   }

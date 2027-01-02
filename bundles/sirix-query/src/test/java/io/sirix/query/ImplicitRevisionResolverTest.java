@@ -15,6 +15,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Array;
 import io.sirix.JsonTestHelper;
 import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.query.compiler.expression.VectorizedPipelineExpr;
@@ -565,11 +566,12 @@ public final class ImplicitRevisionResolverTest {
           ? ((Array) loaded).range(new Int32(0), new Int32(1))
           : loaded);
       final long nodeKey = retained.getNodeKey();
+      final JsonNodeReadOnlyTrx shared = retained.getTrx();
       ctx.bind(new QNm("retained"), retained);
       for (final String navigation : List.of("jn:future($retained)", "jn:future($retained, true())",
           "jn:all-times($retained)", "jn:past($retained, true())")) {
         run(ctx, chain, "declare variable $retained external; " + siblingAccess);
-        assertNotEquals(nodeKey, retained.getTrx().getNodeKey(), "the sibling access displaces the shared reader");
+        assertNotEquals(nodeKey, shared.getNodeKey(), "the sibling access displaces the shared reader");
         final String result = run(ctx, chain,
             "declare variable $retained external; string-join(for $v in " + navigation + " return " + read + ", ';')");
         final String answer =

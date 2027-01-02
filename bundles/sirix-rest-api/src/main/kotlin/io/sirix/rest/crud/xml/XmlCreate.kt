@@ -21,15 +21,16 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.ImportedResource
 import io.sirix.rest.crud.requestedCommitTimestamp
+import io.sirix.rest.crud.RequestDispatchers
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
+import io.sirix.service.xml.shredder.XmlLoadOptions
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
-import javax.xml.stream.XMLEventReader
 
 
 class XmlCreate(
@@ -41,7 +42,7 @@ class XmlCreate(
     ) {
         ctx.request().pause()
         val requestContext = currentCoroutineContext()
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
@@ -67,6 +68,7 @@ class XmlCreate(
                         withContext(requestContext) {
                             val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
                             ctx.request().pipeTo(file).coAwait()
+                            // Not RequestDispatchers.writes, whose threads may all wait for this resource (REST-228).
                             withContext(Dispatchers.IO) {
                                 database.beginResourceSession(target).use { manager ->
                                     val imported = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
@@ -98,10 +100,10 @@ class XmlCreate(
      * Imports one staged upload of `POST /{database}`. The event reader streams the file, so an
      * upload is never held in memory as a whole.
      */
-    override fun insertUploadedResource(manager: XmlResourceSession, file: Path, dropWhitespaceOnlyText: Boolean) {
+    override fun insertUploadedResource(manager: XmlResourceSession, file: Path, xmlOptions: XmlLoadOptions) {
         manager.beginNodeTrx().use { wtx ->
             FileInputStream(file.toFile()).use { input ->
-                val eventStream = eventStream(input, dropWhitespaceOnlyText)
+                val eventStream = XmlShredder.createFileReader(input, xmlOptions)
                 try {
                     wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                 } finally {
@@ -110,12 +112,6 @@ class XmlCreate(
             }
             wtx.commit()
         }
-    }
-
-    /** The events of the document in [input], without its texts of white space only if asked for (REST-227). */
-    private fun eventStream(input: FileInputStream, dropWhitespaceOnlyText: Boolean): XMLEventReader {
-        val eventStream = XmlShredder.createFileReader(input)
-        return if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(eventStream) else eventStream
     }
 
     override fun serializeResource(
@@ -145,7 +141,7 @@ class XmlCreate(
         return wtx.use {
             val inputStream = FileInputStream(filePath.toFile())
             return@use inputStream.use {
-                val eventStream = eventStream(inputStream, dropsWhitespaceOnlyText(ctx))
+                val eventStream = XmlShredder.createFileReader(inputStream, xmlLoadOptions(ctx))
                 wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                 eventStream.close()
                 wtx.commit(commitMessage, commitTimestamp)

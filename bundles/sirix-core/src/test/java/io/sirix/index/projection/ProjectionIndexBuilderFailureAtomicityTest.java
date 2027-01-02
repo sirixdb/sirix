@@ -61,7 +61,7 @@ final class ProjectionIndexBuilderFailureAtomicityTest {
       final boolean[] hookRan = new boolean[1];
       final RuntimeException thrown =
           assertThrows(RuntimeException.class, () -> ProjectionIndexBuilder.buildAndPersistWithPostWalkHook(definition,
-              wtx.getPathSummary(), wtx, wtx.getStorageEngineWriter(), false, storage -> {
+              wtx.getPathSummary(), wtx, wtx.getStorageEngineWriter(), storage -> {
                 hookRan[0] = true;
                 // ACCUMULATED, not finalized: at this seam the row group is readable through the
                 // live bulk accumulator / read-through, and the HOT tree has NOT been spliced yet.

@@ -239,6 +239,12 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
   }
 
   @Override
+  public void moveToFrame(final MemorySegment frame) {
+    assert page != null : "not bound";
+    this.page = frame;
+  }
+
+  @Override
   public int getSlotIndex() {
     return slotIndex;
   }
@@ -512,8 +518,6 @@ public final class ObjectNamedArrayNode extends AbstractTrailingCountFlyweightNo
     if (getLastChildKey() != Fixed.INVALID_KEY_FOR_TYPE_CHECK.getStandardProperty()) {
       bytes.writeLong(getLastChildKey());
     }
-
-    bytes.writeInt(getNameKey());
 
     return bytes.hashDirect(hashFunction);
   }

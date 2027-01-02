@@ -5,10 +5,9 @@ package io.sirix.index.projection;
 
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.projection.ProjectionIndexMetadata.SegmentAnchor;
-import io.sirix.access.DatabaseType;
 import io.sirix.node.SegmentDictionaryDirectoryNode;
 import io.sirix.page.ChunkedBodyConfig;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -157,11 +156,8 @@ public final class SegmentDictionaryLane {
    *         a directory written over them would name records that mean something else
    */
   private static void reserveDirectoryKeys(final StorageEngineWriter storageEngineWriter) {
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(storageEngineWriter);
-    namePage.createProjectionValueDictionaryTree(databaseType, storageEngineWriter, storageEngineWriter.getLog());
     final long first =
-        namePage.reserveProjectionValueDictionaryKeys(databaseType, SegmentDictionaryDirectoryNode.RESERVED_KEYS);
+        ValuePage.reserveProjectionValueKeys(SegmentDictionaryDirectoryNode.RESERVED_KEYS, storageEngineWriter);
     if (first != SegmentDictionaryDirectoryNode.DIRECTORY_KEY) {
       throw new IllegalStateException("the segment dictionary directory needs key "
           + SegmentDictionaryDirectoryNode.DIRECTORY_KEY + ", but this resource's value dictionary already reaches "
@@ -360,11 +356,9 @@ public final class SegmentDictionaryLane {
     for (int segment = 0; segment < starts.length; segment++) {
       tables[segment] = slotTableFor(segment, columnByTag);
     }
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(storageEngineWriter);
-    namePage.putProjectionValueDictionaryRecord(
+    ValuePage.putProjectionValue(
         SegmentDictionaryDirectoryNode.takeOwnership(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, starts, tables),
-        databaseType, storageEngineWriter, storageEngineWriter.getLog());
+        storageEngineWriter);
   }
 
   /**

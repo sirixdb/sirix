@@ -90,6 +90,9 @@ public final class JsonReplayPaths {
               path.getFirstChildKey(), path.getLastChildKey(), path.getRightSiblingKey(), path.getLeftSiblingKey(),
               path.getChildCount(), path.getDescendantCount(), path.getURIKey(), path.getPrefixKey(),
               path.getLocalNameKey(), path.getPathNodeKey());
+          if (path.isNameRepeated()) {
+            pathCopy.setNameRepeated();
+          }
           if (newStats != null) {
             pathCopy.setStats(PathStats.readFrom(new ByteArrayBytesIn(newStats)));
           }
@@ -127,7 +130,7 @@ public final class JsonReplayPaths {
     return node;
   }
 
-  private static QNm name(final StorageEngineReader reader, final PathNode path) {
+  static QNm name(final StorageEngineReader reader, final PathNode path) {
     return new QNm("", path.getPrefixKey() == -1
         ? ""
         : reader.getName(path.getPrefixKey(), path.getPathKind()),
@@ -158,9 +161,10 @@ public final class JsonReplayPaths {
         || left.getLastModifiedRevisionNumber() != right.getLastModifiedRevisionNumber()) {
       return false;
     }
-    return !(left instanceof final PathNode a) || (right instanceof final PathNode b
-        && a.getPathKind() == b.getPathKind() && a.getReferences() == b.getReferences() && a.getLevel() == b.getLevel()
-        && a.getURIKey() == b.getURIKey() && a.getPrefixKey() == b.getPrefixKey()
-        && a.getLocalNameKey() == b.getLocalNameKey() && a.getPathNodeKey() == b.getPathNodeKey());
+    return !(left instanceof final PathNode a)
+        || (right instanceof final PathNode b && a.getPathKind() == b.getPathKind()
+            && a.isNameRepeated() == b.isNameRepeated() && a.getReferences() == b.getReferences()
+            && a.getLevel() == b.getLevel() && a.getURIKey() == b.getURIKey() && a.getPrefixKey() == b.getPrefixKey()
+            && a.getLocalNameKey() == b.getLocalNameKey() && a.getPathNodeKey() == b.getPathNodeKey());
   }
 }

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
 import java.util.ArrayList;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 @MemPlanned(step = 1, value = {"MEM-108", "MEM-103"})
 @ResourceLock("FrameSlotAllocator.pressureListener")
+@ExtendWith(PoolReliefRestored.class)
 final class FrameStarvationTest {
 
   private static final long MIB = 1024L * 1024L;

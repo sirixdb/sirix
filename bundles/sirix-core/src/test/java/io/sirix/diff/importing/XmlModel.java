@@ -137,7 +137,10 @@ final class XmlModel {
         }
       }
       case 7 -> decorate(element, random);
-      case 8 -> element.name = name(random);
+      case 8 -> {
+        element.name = name(random);
+        bind(element);
+      }
       case 9 -> {
         if (child != null) {
           final Node wrapper = element(random);
@@ -249,6 +252,14 @@ final class XmlModel {
       element.namespaces.put(random.nextBoolean()
           ? "q"
           : "", "urn:" + random.nextInt(2));
+    }
+    bind(element);
+  }
+
+  /** An element without a prefix is in the default namespace that it declares, as XML has it. */
+  private static void bind(final Node element) {
+    if (element.name.getPrefix().isEmpty()) {
+      element.name = new QNm(element.namespaces.getOrDefault("", ""), "", element.name.getLocalName());
     }
   }
 

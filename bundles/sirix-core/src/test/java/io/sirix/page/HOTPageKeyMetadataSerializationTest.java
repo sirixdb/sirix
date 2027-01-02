@@ -80,9 +80,9 @@ final class HOTPageKeyMetadataSerializationTest {
   }
 
   @Test
-  void nameIndexesCoexistWithEveryReservedJsonAndXmlSlot() {
-    assertNamePageSlotCoexistence(IndexDef.DbType.JSON, NamePage.JSON_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET);
-    assertNamePageSlotCoexistence(IndexDef.DbType.XML, NamePage.XML_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET);
+  void nameIndexesFollowTheDictionariesOfTheNames() {
+    assertNamePageSlotCoexistence(IndexDef.DbType.JSON, 0);
+    assertNamePageSlotCoexistence(IndexDef.DbType.XML, 3);
   }
 
   private static void assertNamePageSlotCoexistence(final IndexDef.DbType dbType, final int highestReservedSlot) {

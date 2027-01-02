@@ -42,6 +42,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.brackit.query.atomic.QNm;
 import org.jspecify.annotations.Nullable;
@@ -65,17 +66,15 @@ public final class FMSEImport {
    * @throws NullPointerException if {@code resNewRev} or {@code newRev} is {@code null}
    */
   public void shredder(final Path resNewRev, final Path newRev) {
-    shredder(resNewRev, newRev, false);
+    shredder(resNewRev, newRev, XmlLoadOptions.DEFAULT);
   }
 
-  private void shredder(final Path resNewRev, final Path newRev, final boolean dropWhitespaceOnlyText) {
+  private void shredder(final Path resNewRev, final Path newRev, final XmlLoadOptions options) {
     requireNonNull(resNewRev, "resNewRev");
     try (final var input = new FileInputStream(resNewRev.toFile())) {
-      final XMLEventReader reader = XmlShredder.createFileReader(input);
+      final XMLEventReader reader = XmlShredder.createFileReader(input, options);
       try {
-        shredder(dropWhitespaceOnlyText
-            ? XmlShredder.dropWhitespaceOnlyText(reader)
-            : reader, newRev);
+        shredder(reader, newRev);
       } finally {
         reader.close();
       }
@@ -164,7 +163,7 @@ public final class FMSEImport {
    */
   public int importNewVersion(final XmlResourceSession target, final Path document, final @Nullable QNm idName)
       throws IOException {
-    return importNewVersion(target, document, idName, false);
+    return importNewVersion(target, document, idName, XmlLoadOptions.DEFAULT);
   }
 
   /**
@@ -173,15 +172,15 @@ public final class FMSEImport {
    * @param target the session of the resource; stays open
    * @param document the file with the new document
    * @param idName the name of the id attribute by which elements are matched, or {@code null}
-   * @param dropWhitespaceOnlyText whether texts of white space only are left out, as
-   *        {@link XmlShredder#dropWhitespaceOnlyText(XMLEventReader)} does it
+   * @param options what the caller chooses for the load of the file
    * @return the number of the new revision
    * @throws IOException if the document cannot be staged beside the resource
    */
   public int importNewVersion(final XmlResourceSession target, final Path document, final @Nullable QNm idName,
-      final boolean dropWhitespaceOnlyText) throws IOException {
+      final XmlLoadOptions options) throws IOException {
     requireNonNull(document, "document");
-    return importNewVersion(target, staged -> shredder(document, staged, dropWhitespaceOnlyText), idName);
+    requireNonNull(options, "options");
+    return importNewVersion(target, staged -> shredder(document, staged, options), idName);
   }
 
   private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> shredding,

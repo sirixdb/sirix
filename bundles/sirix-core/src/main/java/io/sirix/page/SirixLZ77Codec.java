@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.cache.ScratchLease;
 import io.sirix.cache.ScratchUse;
+import io.sirix.node.LE;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandles;
@@ -73,19 +74,6 @@ import java.util.Objects;
 public final class SirixLZ77Codec {
 
   // ═════════════════════════════════════════════════════════ multi-byte access
-
-  /**
-   * Unaligned little-endian value layouts used for the codec's multi-byte loads and stores.
-   * {@code MemorySegment.set/get} with these layouts is JIT-intrinsified to a single load/store on
-   * x86 — equivalent performance to the previous {@code sun.misc.Unsafe} accesses, without the
-   * deprecated dependency. Byte order is pinned to little-endian to match the on-disk encoding
-   * regardless of host endianness.
-   */
-  private static final ValueLayout.OfLong LE_LONG = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
-  private static final ValueLayout.OfInt LE_INT = ValueLayout.JAVA_INT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
-  private static final ValueLayout.OfShort LE_SHORT =
-      ValueLayout.JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
-  private static final ValueLayout.OfByte BYTE = ValueLayout.JAVA_BYTE;
 
   /**
    * Little-endian multi-byte views over a plain {@code byte[]}, used by the encode probes.
@@ -736,6 +724,93 @@ public final class SirixLZ77Codec {
   }
 
   /**
+   * Decode only the first {@code wanted} bytes of a frame, for a reader that needs the front of a
+   * body and not the body. A match reaches backwards only, so nothing behind those bytes is looked
+   * at.
+   *
+   * <p>
+   * The frame may be cut off behind {@code inputLen}, and it may be corrupt: whatever keeps the
+   * wanted bytes from being produced is a {@code false}, never an exception.
+   *
+   * @param output receives the bytes, from its first one
+   * @return whether {@code output} holds the first {@code wanted} bytes of the frame
+   */
+  public static boolean decodePrefix(final byte[] input, final int inputLen, final byte[] output, final int wanted) {
+    Objects.checkFromIndexSize(0, inputLen, input.length);
+    Objects.checkFromIndexSize(0, wanted, output.length);
+    if (inputLen < 2 || input[0] != FRAME_MARKER) {
+      return false;
+    }
+    int in = 1;
+    int size = 0;
+    for (int shift = 0;; shift += 7) {
+      if (in == inputLen || shift > 28) {
+        return false;
+      }
+      final int part = input[in++];
+      size |= (part & 0x7F) << shift;
+      if (part >= 0) {
+        break;
+      }
+    }
+    if (size < wanted) {
+      return false;
+    }
+    int out = 0;
+    while (out < wanted) {
+      if (in >= inputLen) {
+        return false;
+      }
+      final int token = input[in++] & 0xFF;
+      int literals = token >>> 4;
+      if (literals == 15) {
+        int more;
+        do {
+          if (in >= inputLen) {
+            return false;
+          }
+          more = input[in++] & 0xFF;
+          literals += more;
+        } while (more == 0xFF);
+      }
+      final int copied = Math.min(literals, wanted - out);
+      if (copied > inputLen - in) {
+        return false;
+      }
+      System.arraycopy(input, in, output, out, copied);
+      in += literals;
+      out += copied;
+      if (out == wanted) {
+        break;
+      }
+      if (in > inputLen - 2) {
+        return false;
+      }
+      final int distance = readInputShort(input, in);
+      in += 2;
+      int length = token & 0x0F;
+      if (length == 15) {
+        int more;
+        do {
+          if (in >= inputLen) {
+            return false;
+          }
+          more = input[in++] & 0xFF;
+          length += more;
+        } while (more == 0xFF);
+      }
+      if (distance == 0 || distance > out) {
+        return false;
+      }
+      final int end = Math.min(length + MIN_MATCH, wanted - out) + out;
+      for (int from = out - distance; out < end; from++, out++) {
+        output[out] = output[from];
+      }
+    }
+    return true;
+  }
+
+  /**
    * Hottest decode path — both output and input have ≥ 16 byte tail slack. Per-token input-bound
    * checks are elided; wildCopy8 overshoots harmlessly into slack.
    *
@@ -775,12 +850,12 @@ public final class SirixLZ77Codec {
           if (outPos + litLen + 16 <= uncompressed) {
             int i = 0;
             do {
-              dst.set(LE_LONG, dstBaseOff + i, readInputLong(input, inPos + i));
+              dst.set(LE.LONG, dstBaseOff + i, readInputLong(input, inPos + i));
               i += 8;
             } while (i < litLen);
           } else {
             for (int k = 0; k < litLen; k++) {
-              dst.set(BYTE, dstBaseOff + k, input[inPos + k]);
+              dst.set(ValueLayout.JAVA_BYTE, dstBaseOff + k, input[inPos + k]);
             }
           }
           inPos += litLen;
@@ -793,7 +868,7 @@ public final class SirixLZ77Codec {
           final long dstBaseOff0 = dstOffset + outPos;
           int i = 0;
           do {
-            dst.set(LE_LONG, dstBaseOff0 + i, readInputLong(input, inPos + i));
+            dst.set(LE.LONG, dstBaseOff0 + i, readInputLong(input, inPos + i));
             i += 8;
           } while (i < litLen);
           inPos += litLen;
@@ -802,9 +877,9 @@ public final class SirixLZ77Codec {
       } else if (litLen > 0) {
         // Common short-literal path: <=14 bytes, always fits in 16-byte slack.
         final long dstBaseOff0 = dstOffset + outPos;
-        dst.set(LE_LONG, dstBaseOff0, readInputLong(input, inPos));
+        dst.set(LE.LONG, dstBaseOff0, readInputLong(input, inPos));
         if (litLen > 8) {
-          dst.set(LE_LONG, dstBaseOff0 + 8L, readInputLong(input, inPos + 8));
+          dst.set(LE.LONG, dstBaseOff0 + 8L, readInputLong(input, inPos + 8));
         }
         inPos += litLen;
         outPos += litLen;
@@ -839,13 +914,13 @@ public final class SirixLZ77Codec {
           // Non-overlapping 8-byte stride.
           final long srcBaseL = dstOffset + srcOff;
           final long dstBaseL = dstOffset + outPos;
-          dst.set(LE_LONG, dstBaseL, dst.get(LE_LONG, srcBaseL));
+          dst.set(LE.LONG, dstBaseL, dst.get(LE.LONG, srcBaseL));
           if (matchLen > 8) {
-            dst.set(LE_LONG, dstBaseL + 8L, dst.get(LE_LONG, srcBaseL + 8L));
+            dst.set(LE.LONG, dstBaseL + 8L, dst.get(LE.LONG, srcBaseL + 8L));
             if (matchLen > 16) {
               int i = 16;
               do {
-                dst.set(LE_LONG, dstBaseL + i, dst.get(LE_LONG, srcBaseL + i));
+                dst.set(LE.LONG, dstBaseL + i, dst.get(LE.LONG, srcBaseL + i));
                 i += 8;
               } while (i < matchLen);
             }
@@ -855,25 +930,25 @@ public final class SirixLZ77Codec {
           final long dstBaseL = dstOffset + outPos;
           final long pattern;
           if (dist == 1) {
-            final long b = dst.get(BYTE, dstOffset + srcOff) & 0xFFL;
+            final long b = dst.get(ValueLayout.JAVA_BYTE, dstOffset + srcOff) & 0xFFL;
             long p = b | (b << 8);
             p |= p << 16;
             pattern = p | (p << 32);
           } else if (dist == 2) {
-            final long s = dst.get(LE_SHORT, dstOffset + srcOff) & 0xFFFFL;
+            final long s = dst.get(LE.SHORT, dstOffset + srcOff) & 0xFFFFL;
             long p = s | (s << 16);
             pattern = p | (p << 32);
           } else {
-            final long ii = dst.get(LE_INT, dstOffset + srcOff) & 0xFFFFFFFFL;
+            final long ii = dst.get(LE.INT, dstOffset + srcOff) & 0xFFFFFFFFL;
             pattern = ii | (ii << 32);
           }
-          dst.set(LE_LONG, dstBaseL, pattern);
+          dst.set(LE.LONG, dstBaseL, pattern);
           if (matchLen > 8) {
-            dst.set(LE_LONG, dstBaseL + 8L, pattern);
+            dst.set(LE.LONG, dstBaseL + 8L, pattern);
             if (matchLen > 16) {
               int i = 16;
               do {
-                dst.set(LE_LONG, dstBaseL + i, pattern);
+                dst.set(LE.LONG, dstBaseL + i, pattern);
                 i += 8;
               } while (i < matchLen);
             }
@@ -883,7 +958,7 @@ public final class SirixLZ77Codec {
           final long srcBaseB = dstOffset + srcOff;
           final long dstBaseB = dstOffset + outPos;
           for (int k = 0; k < matchLen; k++) {
-            dst.set(BYTE, dstBaseB + k, dst.get(BYTE, srcBaseB + k));
+            dst.set(ValueLayout.JAVA_BYTE, dstBaseB + k, dst.get(ValueLayout.JAVA_BYTE, srcBaseB + k));
           }
         }
       } else {
@@ -894,7 +969,7 @@ public final class SirixLZ77Codec {
         final long srcBaseB = dstOffset + srcOff;
         final long dstBaseB = dstOffset + outPos;
         for (int k = 0; k < matchLen; k++) {
-          dst.set(BYTE, dstBaseB + k, dst.get(BYTE, srcBaseB + k));
+          dst.set(ValueLayout.JAVA_BYTE, dstBaseB + k, dst.get(ValueLayout.JAVA_BYTE, srcBaseB + k));
         }
       }
       outPos += matchLen;
@@ -919,7 +994,7 @@ public final class SirixLZ77Codec {
           final long dstBaseOff0 = dstOffset + outPos;
           int i = 0;
           do {
-            dst.set(LE_LONG, dstBaseOff0 + i, readInputLong(input, inPos + i));
+            dst.set(LE.LONG, dstBaseOff0 + i, readInputLong(input, inPos + i));
             i += 8;
           } while (i < litLen);
         } else {
@@ -928,7 +1003,7 @@ public final class SirixLZ77Codec {
           }
           final long dstBaseOff = dstOffset + outPos;
           for (int k = 0; k < litLen; k++) {
-            dst.set(BYTE, dstBaseOff + k, input[inPos + k]);
+            dst.set(ValueLayout.JAVA_BYTE, dstBaseOff + k, input[inPos + k]);
           }
         }
         inPos += litLen;
@@ -963,35 +1038,35 @@ public final class SirixLZ77Codec {
         final long dstBaseL = dstOffset + outPos;
         int i = 0;
         do {
-          dst.set(LE_LONG, dstBaseL + i, dst.get(LE_LONG, srcBaseL + i));
+          dst.set(LE.LONG, dstBaseL + i, dst.get(LE.LONG, srcBaseL + i));
           i += 8;
         } while (i < matchLen);
       } else if (outPos + matchLen + 16 <= uncompressed && (dist == 1 || dist == 2 || dist == 4)) {
         final long dstBaseL = dstOffset + outPos;
         final long pattern;
         if (dist == 1) {
-          final long b = dst.get(BYTE, dstOffset + srcOff) & 0xFFL;
+          final long b = dst.get(ValueLayout.JAVA_BYTE, dstOffset + srcOff) & 0xFFL;
           long p = b | (b << 8);
           p |= p << 16;
           pattern = p | (p << 32);
         } else if (dist == 2) {
-          final long s = dst.get(LE_SHORT, dstOffset + srcOff) & 0xFFFFL;
+          final long s = dst.get(LE.SHORT, dstOffset + srcOff) & 0xFFFFL;
           long p = s | (s << 16);
           pattern = p | (p << 32);
         } else {
-          final long ii = dst.get(LE_INT, dstOffset + srcOff) & 0xFFFFFFFFL;
+          final long ii = dst.get(LE.INT, dstOffset + srcOff) & 0xFFFFFFFFL;
           pattern = ii | (ii << 32);
         }
         int i = 0;
         do {
-          dst.set(LE_LONG, dstBaseL + i, pattern);
+          dst.set(LE.LONG, dstBaseL + i, pattern);
           i += 8;
         } while (i < matchLen);
       } else {
         final long srcBaseB = dstOffset + srcOff;
         final long dstBaseB = dstOffset + outPos;
         for (int k = 0; k < matchLen; k++) {
-          dst.set(BYTE, dstBaseB + k, dst.get(BYTE, srcBaseB + k));
+          dst.set(ValueLayout.JAVA_BYTE, dstBaseB + k, dst.get(ValueLayout.JAVA_BYTE, srcBaseB + k));
         }
       }
       outPos += matchLen;
@@ -1036,7 +1111,7 @@ public final class SirixLZ77Codec {
           final long dstBaseOff0 = dstOffset + outPos;
           int i = 0;
           do {
-            dst.set(LE_LONG, dstBaseOff0 + i, readInputLong(input, inPos + i));
+            dst.set(LE.LONG, dstBaseOff0 + i, readInputLong(input, inPos + i));
             i += 8;
           } while (i < litLen);
         } else {
@@ -1048,7 +1123,7 @@ public final class SirixLZ77Codec {
           }
           final long dstBaseOff = dstOffset + outPos;
           for (int k = 0; k < litLen; k++) {
-            dst.set(BYTE, dstBaseOff + k, input[inPos + k]);
+            dst.set(ValueLayout.JAVA_BYTE, dstBaseOff + k, input[inPos + k]);
           }
         }
         inPos += litLen;
@@ -1092,35 +1167,35 @@ public final class SirixLZ77Codec {
         final long dstBaseL = dstOffset + outPos;
         int i = 0;
         do {
-          dst.set(LE_LONG, dstBaseL + i, dst.get(LE_LONG, srcBaseL + i));
+          dst.set(LE.LONG, dstBaseL + i, dst.get(LE.LONG, srcBaseL + i));
           i += 8;
         } while (i < matchLen);
       } else if (outPos + matchLen + 16 <= uncompressed && (dist == 1 || dist == 2 || dist == 4)) {
         final long dstBaseL = dstOffset + outPos;
         final long pattern;
         if (dist == 1) {
-          final long b = dst.get(BYTE, dstOffset + srcOff) & 0xFFL;
+          final long b = dst.get(ValueLayout.JAVA_BYTE, dstOffset + srcOff) & 0xFFL;
           long p = b | (b << 8);
           p |= p << 16;
           pattern = p | (p << 32);
         } else if (dist == 2) {
-          final long s = dst.get(LE_SHORT, dstOffset + srcOff) & 0xFFFFL;
+          final long s = dst.get(LE.SHORT, dstOffset + srcOff) & 0xFFFFL;
           long p = s | (s << 16);
           pattern = p | (p << 32);
         } else {
-          final long ii = dst.get(LE_INT, dstOffset + srcOff) & 0xFFFFFFFFL;
+          final long ii = dst.get(LE.INT, dstOffset + srcOff) & 0xFFFFFFFFL;
           pattern = ii | (ii << 32);
         }
         int i = 0;
         do {
-          dst.set(LE_LONG, dstBaseL + i, pattern);
+          dst.set(LE.LONG, dstBaseL + i, pattern);
           i += 8;
         } while (i < matchLen);
       } else {
         final long srcBaseB = dstOffset + srcOff;
         final long dstBaseB = dstOffset + outPos;
         for (int k = 0; k < matchLen; k++) {
-          dst.set(BYTE, dstBaseB + k, dst.get(BYTE, srcBaseB + k));
+          dst.set(ValueLayout.JAVA_BYTE, dstBaseB + k, dst.get(ValueLayout.JAVA_BYTE, srcBaseB + k));
         }
       }
       outPos += matchLen;

@@ -497,12 +497,20 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
     return metadataPrefixBytes.get(index);
   }
 
+  /**
+   * The key of a name in its dictionary; its hash is the key of another name when the two collide
+   * ("rest", "sFst").
+   */
+  private static int keyOf(final XmlNodeReadOnlyTrx rtx, final String name, final NodeKind kind) {
+    return rtx.getStorageEngineReader().keyForName(name, kind);
+  }
+
   private void prepareMetadata(final XmlNodeReadOnlyTrx rtx) {
     final long key = rtx.getNodeKey();
-    final int uriKey = rtx.keyForName(METADATA_URI);
-    final int idKey = rtx.keyForName("id");
-    final int lastKey = rtx.keyForName("lastModifiedRevision");
-    final int previousKey = rtx.keyForName("previousRevision");
+    final int uriKey = keyOf(rtx, METADATA_URI, NodeKind.NAMESPACE);
+    final int idKey = keyOf(rtx, "id", NodeKind.ATTRIBUTE);
+    final int lastKey = keyOf(rtx, "lastModifiedRevision", NodeKind.ATTRIBUTE);
+    final int previousKey = keyOf(rtx, "previousRevision", NodeKind.ATTRIBUTE);
     try {
       for (int i = 0, count = rtx.getAttributeCount(); i < count; i++) {
         rtx.moveToAttribute(i);
@@ -516,7 +524,7 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
       enterNamespaceScope(rtx);
       for (int candidate = 0;; candidate++) {
         final byte[] bytes = prefixBytes(candidate);
-        final int prefixKey = rtx.keyForName(metadataPrefixes.get(candidate));
+        final int prefixKey = keyOf(rtx, metadataPrefixes.get(candidate), NodeKind.NAMESPACE);
         final long binding = namespaceScope.get(prefixKey);
         if (binding == Long.MIN_VALUE || binding == uriKey) {
           metadataPrefix = bytes;
@@ -551,12 +559,12 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
       } finally {
         rtx.moveTo(key);
       }
-      final int uriKey = rtx.keyForName(METADATA_URI);
+      final int uriKey = keyOf(rtx, METADATA_URI, NodeKind.NAMESPACE);
       if (serializeRest || serializeRestSequence) {
-        namespaceScope.putIfAbsent(rtx.keyForName("rest"), (long) uriKey);
+        namespaceScope.putIfAbsent(keyOf(rtx, "rest", NodeKind.NAMESPACE), uriKey);
       }
       if (!serializeRestSequence && revisionCount() != 1) {
-        namespaceScope.putIfAbsent(rtx.keyForName("sdb"), (long) uriKey);
+        namespaceScope.putIfAbsent(keyOf(rtx, "sdb", NodeKind.NAMESPACE), uriKey);
       }
       namespaceScopeInitialized = true;
     }

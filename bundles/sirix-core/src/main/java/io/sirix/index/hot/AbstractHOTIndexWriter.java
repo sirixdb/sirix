@@ -1203,6 +1203,7 @@ public abstract class AbstractHOTIndexWriter<K> {
   private HOTLeafPage takeLeafIntoSlot(final PageReference slot, final HOTLeafPage leaf) {
     final HOTLeafPage copy = cowHOTLeafForModification(slot, leaf);
     slot.setPageFragments(List.of());
+    copy.setOlderFragmentChecksums(null);
     copy.markAllEntriesDirty();
     return copy;
   }
@@ -2156,6 +2157,17 @@ public abstract class AbstractHOTIndexWriter<K> {
    *         merges, so any pre-existing entry would be dropped
    */
   final void spliceBulkBuiltRoot(final List<HOTBulkBuilder.Entry> sortedEntries) {
+    spliceBulkBuiltRoot(sortedEntries, null);
+  }
+
+  /**
+   * {@link #spliceBulkBuiltRoot(List)} in bounded memory (TXN-711): the intent log takes the leaves
+   * of each node as soon as the node is complete, long before the root is published.
+   *
+   * @param flushIfDue asked after that, it may write the leaves out; {@code null} keeps every leaf in
+   *        memory
+   */
+  final void spliceBulkBuiltRoot(final List<HOTBulkBuilder.Entry> sortedEntries, final @Nullable Runnable flushIfDue) {
     requireNonNull(sortedEntries, "sortedEntries");
     if (sortedEntries.isEmpty()) {
       return;
@@ -2168,8 +2180,10 @@ public abstract class AbstractHOTIndexWriter<K> {
     boolean published = false;
     boolean registrationCompleted = false;
     try {
-      final HOTBulkBuilder.BuildResult built =
-          HOTBulkBuilder.build(sortedEntries, storageEngineWriter.getRevisionNumber(), indexType, pageKeyAllocator);
+      final HOTBulkBuilder.BuildResult built = HOTBulkBuilder.build(sortedEntries,
+          storageEngineWriter.getRevisionNumber(), indexType, pageKeyAllocator, flushIfDue == null
+              ? null
+              : children -> registerFreshLeaves(children, flushIfDue));
       freshRoot = built.rootPage();
       rootReference.setPage(freshRoot);
       published = true;
@@ -2180,10 +2194,24 @@ public abstract class AbstractHOTIndexWriter<K> {
         markTransactionRollbackOnly(failure);
         closeLocallyOwnedFreshSubtree(rootReference, freshRoot, registrationCompleted, failure);
       } else {
+        if (flushIfDue != null) {
+          // The log may own leaves that nothing refers to.
+          markTransactionRollbackOnly(failure);
+        }
         closeFreshHOTSubtree(freshRoot, failure);
       }
       throw failure;
     }
+  }
+
+  /** Hands the leaves among the children of a complete node to the intent log. */
+  private void registerFreshLeaves(final PageReference[] children, final Runnable flushIfDue) {
+    for (final PageReference child : children) {
+      if (child.getPage() instanceof HOTLeafPage) {
+        registerFreshPage(child, false);
+      }
+    }
+    flushIfDue.run();
   }
 
   /**
@@ -2662,8 +2690,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     return NodeReferencesSerializer.resolveReferencedPayload(leaf, NodeReferencesSerializer.referencedKey(leaf, ref),
         NodeReferencesSerializer.referencedPayloadLength(leaf, ref),
         NodeReferencesSerializer.referencedPayloadHash(leaf, ref),
-        storageEngineWriter.getResourceSession().getResourceConfig().verifyChecksumsOnRead,
-        storageEngineWriter::readSideOverflowPage);
+        storageEngineWriter.getResourceSession().getResourceConfig(), storageEngineWriter::readSideOverflowPage);
   }
 
   /**
@@ -7061,7 +7088,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       final List<PageReference> orphanedLeaves = new ArrayList<>(HOTIndirectPage.MAX_NODE_ENTRIES);
       final HOTIndirectPage consolidated = HOTIncrementalInsert.consolidateNodeLeaves(parent, CONSOLIDATION_TARGET,
           storageEngineWriter.getRevisionNumber(), indexType, pageKeyAllocator, orphanedLeaves,
-          consolidationRetentionScratch());
+          consolidationRetentionScratch(), leafLimit);
       if (consolidated == parent) {
         return false;
       }

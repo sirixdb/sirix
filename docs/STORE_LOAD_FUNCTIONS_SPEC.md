@@ -108,6 +108,12 @@ concurrently, and MUST report any creation failure that is not a name collision.
 A `load` MUST acquire and retain every source before preparing a target or writing, so
 that an unavailable source leaves existing content and revisions unchanged (REST-210).
 
+A `store` or `load` into an existing database adds all its resources, each complete, or none
+([TXN-407](../spec/TXN-transactions-durability.md#txn-407--a-store-adds-its-resources-complete-or-not-at-all)).
+Malformed content in any input, a failure while writing and a process that ends in the middle
+MUST leave no resource of the call behind, and the same call MUST be possible again under the
+same name. No other caller sees a resource of the call before all of them are complete.
+
 ### Replace: replace-resource and replace-resource-from
 
 `jn:replace-resource`/`xn:replace-resource` take the new content inline; the `-from`
@@ -255,6 +261,7 @@ is an object, it is the options object:
 | `validFromPath`, `validToPath` | strings, given together | where a record's valid-time bounds are, in the path forms of [CONF-112](../spec/CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource): `@name` is an attribute, `name` a direct child element |
 | `useConventionalValidTime` | a boolean, or `'true'`/`'false'` | with true, the paths are `@_validFrom` and `@_validTo`, and explicit paths are not used |
 | `dropWhitespaceOnlyText` | the boolean `true()` or `false()` | `xn:load` only: with true, text of white space only is left out of every loaded document; see [Text of white space only](#text-of-white-space-only) |
+| `ignoreExternalDefinitions` | the boolean `true()` or `false()` | `xn:load` only: with true, documents are loaded without the definitions they name outside themselves; see [Document type definitions](#document-type-definitions) |
 
 An absent member keeps the store's setting, or leaves the commit metadata out. The settings apply
 to this call only and to every resource it creates, in a new and in an existing database; they
@@ -275,6 +282,26 @@ Nothing is created and no default is substituted. With an options object
 the call has four arguments: a fifth argument MUST be refused the same way, because the timestamp
 belongs in the object.
 
+### Document type definitions
+
+`xn:load`, `xn:replace-resource-from`, `xn:import`, `bit:load` and `bit:parse` apply the internal
+subset of a document type definition and never open what a document names
+([JAPI-320](../spec/JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition)). An
+external subset, a reference to an external entity and whatever else is not supported MUST be refused
+with an error that names it, over REST too.
+
+`xn:load`, `xn:replace-resource-from` and `xn:import` MUST accept `ignoreExternalDefinitions` with the
+meaning of that requirement's option, for documents such as XHTML, DocBook or XMark that name an
+external subset:
+
+```text
+xn:load($coll, $res, $sources, {"ignoreExternalDefinitions": true()})
+```
+
+Nothing outside the document is read, its internal subset still counts, and a reference to an entity
+that the document does not declare is an error with the name of the entity. `bit:load` and `bit:parse`
+belong to the query language library and take no options.
+
 ### Text of white space only
 
 `xn:load`, `xn:replace-resource-from` and `xn:import` load a document and keep its content as
@@ -289,16 +316,17 @@ xn:import($coll, $res, $source, {"dropWhitespaceOnlyText": true()})
 ```
 
 For `xn:replace-resource-from` the fourth argument is the commit message or an options object with
-the members `dropWhitespaceOnlyText`, `commitMessage` and `commitTimestamp`; with an object a fifth
-argument MUST be refused. For `xn:import` the object has this one member. An absent member, an
-absent argument and an empty sequence keep the text. A value that is not a boolean and an unknown
+the members `dropWhitespaceOnlyText`, `ignoreExternalDefinitions`, `commitMessage` and
+`commitTimestamp`; with an object a fifth argument MUST be refused. For `xn:import` the object has the
+first two members. An absent member, an absent argument and an empty sequence keep the text and refuse
+external definitions. A value that is not a boolean and an unknown
 member MUST be refused naming the member, before a database, resource or source is touched.
 
 The choice belongs to the call and is not stored. A resource loaded with it and updated by
 `xn:import` without it receives the indentation of the new document as new text.
 
-`xn:store` and `xn:replace-resource` store nodes, not a document's text. They MUST refuse the
-member. Whether white space between the constructors of a query becomes text is decided by the
+`xn:store` and `xn:replace-resource` store nodes, not a document's text. They MUST refuse
+both members. Whether white space between the constructors of a query becomes text is decided by the
 query's `boundary-space` declaration.
 
 ### JSON name-index option
@@ -336,6 +364,7 @@ before any database, resource or source is touched, like every other refused opt
 | --- | --- |
 | `store`/`load` with a taken `$res` | `SIRIXDBF0006`, nothing written |
 | `store`/`load` automatic naming hits a failure that is not a name collision | reported, not retried under another name |
+| `store`/`load` of malformed content, or a failure or crash while writing | reported; no resource of the call stays, its name is free again (TXN-407) |
 | `replace-resource*` with an absent database or `$res` | `SIRIXDBF0007`, nothing written |
 | `drop-resource` with an absent database or `$res` | `SIRIXDBF0007`, nothing removed |
 | `replace-resource*` while another session holds the resource | refused naming the resource, resource unchanged |

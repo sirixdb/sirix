@@ -16,6 +16,7 @@ import io.sirix.io.IOStorage;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.PageKind;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
@@ -95,9 +96,15 @@ public final class NodeHistoryCensus {
     final int flags = image.get(2);
     image.position(3);
     lane("kind, version, flags", 3);
+    if ((flags & OlderFragmentChecksums.FLAG) != 0) {
+      final int list = 1 + Byte.toUnsignedInt(image.get(3)) * Long.BYTES;
+      lane("checksums of older fragments", list);
+      image.position(3 + list);
+    }
+    final long fields = image.position();
     varint(image);
     varint(image);
-    lane("page key, revision", image.position() - 3L);
+    lane("page key, revision", image.position() - fields);
     lane("salt", Long.BYTES);
     image.position(image.position() + Long.BYTES);
 

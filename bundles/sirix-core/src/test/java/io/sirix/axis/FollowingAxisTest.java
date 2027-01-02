@@ -66,7 +66,7 @@ public final class FollowingAxisTest {
 
     rtx.moveTo(9L);
     rtx.moveToAttribute(0);
-    AbsAxisTest.testAxisConventions(new FollowingAxis(rtx), new long[] {});
+    AbsAxisTest.testAxisConventions(new FollowingAxis(rtx), new long[] {11L, 12L, 13L});
   }
 
 }

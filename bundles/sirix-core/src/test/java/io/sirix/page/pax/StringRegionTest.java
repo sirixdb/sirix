@@ -1,7 +1,9 @@
 package io.sirix.page.pax;
 
+import io.sirix.ClosingExtension;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -21,6 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("StringRegion")
 final class StringRegionTest {
+
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
 
   private static byte[] bytes(final String s) {
     return s.getBytes(StandardCharsets.UTF_8);
@@ -238,7 +243,7 @@ final class StringRegionTest {
 
     final int length = enc.encodeInto(StringRegion.TAG_KIND_NAME, false);
     final byte[] expected = Arrays.copyOf(enc.output(), length);
-    final RegionTable table = new RegionTable();
+    final RegionTable table = OWNED.own(new RegionTable());
     table.set(RegionTable.KIND_STRING, enc.output(), length);
     Arrays.fill(enc.output(), (byte) 0x5a);
     assertArrayEquals(expected, PaxTestSegments.bytes(table.payload(RegionTable.KIND_STRING)));

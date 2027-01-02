@@ -3,8 +3,7 @@
  */
 package io.sirix.index.pageskip;
 
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import org.jspecify.annotations.Nullable;
 import org.roaringbitmap.RoaringBitmap;
 
 import java.util.Objects;
@@ -14,169 +13,115 @@ import java.util.concurrent.ConcurrentMap;
 /**
  * Per-resource "nameKey → pages-containing-nameKey" page-skip index.
  *
- * <p>Analytical scans that anchor on a single JSON field currently iterate
- * every leaf page in the resource, fetch each page, and call
- * {@code KeyValueLeafPage.getObjectKeySlotsForNameKey(anchorNameKey)},
- * bailing when the slot list is empty. At 100M records (~100K pages) any
- * non-universal field lives on a fraction of pages; the wasted fetches
- * dominate.
+ * <p>
+ * Analytical scans that anchor on a single JSON field currently iterate every leaf page in the
+ * resource, fetch each page, and call
+ * {@code KeyValueLeafPage.getObjectKeySlotsForNameKey(anchorNameKey)}, bailing when the slot list
+ * is empty. At 100M records (~100K pages) any non-universal field lives on a fraction of pages; the
+ * wasted fetches dominate.
  *
- * <h2>Build strategy — opportunistic, zero install cost</h2>
- * A 100K-page eager build would itself fetch every page once, negating
- * the benefit on the first query. Instead the registry is
- * <em>populated as a side-effect of the first scan that anchors on a
- * given nameKey</em>. That scan has to fetch every page anyway to
- * produce its result; it emits the set of pages where
- * {@code anchorNameKey} matched via
- * {@link #recordCompleteScan(String, int, RoaringBitmap, long)}. Every
- * subsequent scan anchored on the same nameKey (and against the same
- * underlying page set — see {@code totalPagesAtScan}) reads the bitmap
- * in O(#matching pages) and skips the rest.
+ * <h2>Build strategy — opportunistic, zero install cost</h2> A 100K-page eager build would itself
+ * fetch every page once, negating the benefit on the first query. Instead the registry is
+ * <em>populated as a side-effect of the first scan that anchors on a given nameKey</em>. That scan
+ * has to fetch every page anyway to produce its result; it emits the set of pages where
+ * {@code anchorNameKey} matched via {@link Handle#record(int, int, long, RoaringBitmap)}. Every
+ * subsequent scan of the same revision anchored on the same nameKey reads the bitmap in O(#matching
+ * pages) and skips the rest.
  *
- * <h2>Invalidation</h2>
- * A bitmap is valid only for the resource state it was built against.
- * We capture {@code totalPages} at record time and expose it via
- * {@link Handle#pagesForIfValid(int, long)} — callers pass the current
- * {@code totalPages} and get {@code null} back on mismatch (commit,
- * truncation, or any change to the page count). Simpler than a full
- * revision-based scheme and correct for the read-only analytical
- * workload the registry targets.
+ * <h2>One revision</h2> A bitmap belongs to one revision (QRY-209). A commit that gives a field to
+ * a record on an existing page changes no page count, so the number of pages does not tell two
+ * revisions apart. The incarnation of the resource is part of the key as well: after a truncation,
+ * or when a resource is created again under the same name, another revision can have the same
+ * number. The commit time would not tell the two apart, because a caller may choose it.
  *
- * <h2>Thread-safety</h2>
- * Backed by a {@link ConcurrentHashMap} of resource-key → per-resource
- * handle. Per-resource handles use a {@link ConcurrentHashMap} from
- * {@code nameKey} to {@link Entry}. First writer wins; once published an
- * entry is immutable.
+ * <h2>Thread-safety</h2> Backed by a {@link ConcurrentHashMap} of resource-key → per-resource
+ * handle. First writer wins; once published a bitmap is immutable.
  */
 public final class PageSkipRegistry {
 
-  /** Per-(resource, nameKey) record: the bitmap and the scan-time totalPages. */
-  private static final class Entry {
-    final RoaringBitmap bitmap;
-    final long totalPagesAtScan;
-
-    Entry(final RoaringBitmap bitmap, final long totalPagesAtScan) {
-      this.bitmap = bitmap;
-      this.totalPagesAtScan = totalPagesAtScan;
-    }
+  /** What a scan found, by its anchor and the revision it read. */
+  private record Scan(int nameKey, int revision, long incarnationId) {
   }
 
   /** Per-resource handle. One instance per {@code resourceKey}. */
   public static final class Handle {
-    private final ConcurrentMap<Integer, Entry> byNameKey = new ConcurrentHashMap<>();
+
+    /** Bitmaps kept for one resource; a resource that gets more of them begins again. */
+    static final int MAX_SCANS = 1024;
+
+    private final ConcurrentMap<Scan, RoaringBitmap> pagesOfScan = new ConcurrentHashMap<>();
 
     /**
-     * @param nameKey        the anchor nameKey to look up
-     * @param currentTotalPages {@code totalPages} the caller is about to
-     *                          scan against. If the cached bitmap was
-     *                          built for a different page count it's
-     *                          returned as {@code null} (invalidated by
-     *                          a write since the bitmap was built).
-     * @return sorted page keys that contain at least one slot with
-     *         {@code nameKey}, or {@code null} if no cached bitmap is
-     *         available (caller must fall back to a full scan and
-     *         should call {@link #recordCompleteScan} at the end).
+     * @param nameKey the anchor nameKey to look up
+     * @param revision the revision the caller is about to scan
+     * @param incarnationId the resource's incarnation id, read before that revision was opened
+     * @return sorted page keys that contain at least one slot with {@code nameKey}, or {@code null} if
+     *         no scan of this revision has found them yet (the caller must visit every page and should
+     *         call {@link #record} at the end)
      */
-    public int[] pagesForIfValid(final int nameKey, final long currentTotalPages) {
-      final Entry e = byNameKey.get(nameKey);
-      if (e == null) return null;
-      if (e.totalPagesAtScan != currentTotalPages) return null;
-      if (e.bitmap.isEmpty()) return EMPTY_INT_ARRAY;
-      return e.bitmap.toArray();
-    }
-
-    /** Non-validating variant — use only when you've confirmed the totalPages yourself. */
-    public int[] pagesForOrNull(final int nameKey) {
-      final Entry e = byNameKey.get(nameKey);
-      if (e == null || e.bitmap.isEmpty()) return null;
-      return e.bitmap.toArray();
+    public int @Nullable [] pagesOf(final int nameKey, final int revision, final long incarnationId) {
+      final RoaringBitmap pages = pagesOfScan.get(new Scan(nameKey, revision, incarnationId));
+      return pages == null
+          ? null
+          : pages.toArray();
     }
 
     /**
-     * Publish a page-skip bitmap built by a full scan. First writer
-     * wins; subsequent calls with the same {@code nameKey} are ignored.
+     * Publish a page-skip bitmap built by a full scan. First writer wins; later calls for the same
+     * anchor and revision are ignored.
      *
-     * @param nameKey the anchor nameKey of the completed scan.
-     * @param matchingPages pages whose {@code getObjectKeySlotsForNameKey}
-     *                      returned at least one match. The registry
-     *                      takes ownership of the bitmap — callers must
-     *                      not mutate it after this call. May be empty
-     *                      (the nameKey isn't present anywhere); even
-     *                      an empty bitmap is useful because it lets
-     *                      future scans short-circuit to "no pages".
-     * @param totalPagesAtScan the {@code totalPages} the scan was run
-     *                         against. Checked on lookup to detect
-     *                         stale bitmaps after writes.
+     * @param nameKey the anchor nameKey of the completed scan
+     * @param revision the revision it read
+     * @param incarnationId the resource's incarnation id, read before that revision was opened
+     * @param matchingPages the pages that hold the anchor. The registry takes ownership of the bitmap —
+     *        callers must not mutate it after this call. An empty one is useful too: it tells later
+     *        scans that no page is worth a visit.
      */
-    public void record(final int nameKey, final RoaringBitmap matchingPages,
-        final long totalPagesAtScan) {
+    public void record(final int nameKey, final int revision, final long incarnationId,
+        final RoaringBitmap matchingPages) {
       Objects.requireNonNull(matchingPages, "matchingPages");
-      byNameKey.putIfAbsent(nameKey, new Entry(matchingPages, totalPagesAtScan));
+      if (pagesOfScan.size() >= MAX_SCANS) {
+        pagesOfScan.clear();
+      }
+      pagesOfScan.putIfAbsent(new Scan(nameKey, revision, incarnationId), matchingPages);
     }
 
-    /** @return distinct nameKey count recorded so far. */
+    /** @return the number of scans recorded and still held */
     public int size() {
-      return byNameKey.size();
+      return pagesOfScan.size();
     }
   }
 
   private static final ConcurrentMap<String, Handle> REGISTRY = new ConcurrentHashMap<>();
-  private static final int[] EMPTY_INT_ARRAY = new int[0];
 
-  private PageSkipRegistry() {
-  }
+  private PageSkipRegistry() {}
 
   /**
-   * @return the handle for {@code resourceKey}, creating it on first
-   *         access. The handle outlives any specific revision — it's
-   *         keyed only by resource identity; staleness is detected at
-   *         lookup time via the {@code totalPages} sanity check.
+   * @return the handle for {@code resourceKey}, creating it on first access. The handle outlives any
+   *         specific revision; every bitmap in it is bound to the one it was read from.
    */
   public static Handle handleFor(final String resourceKey) {
-    if (resourceKey == null) return null;
+    if (resourceKey == null)
+      return null;
     return REGISTRY.computeIfAbsent(resourceKey, k -> new Handle());
   }
 
   /** @return the installed handle without creating one. */
   public static Handle lookup(final String resourceKey) {
-    if (resourceKey == null) return null;
+    if (resourceKey == null)
+      return null;
     return REGISTRY.get(resourceKey);
   }
 
   /** Remove the handle for {@code resourceKey}. */
   public static void uninstall(final String resourceKey) {
-    if (resourceKey == null) return;
+    if (resourceKey == null)
+      return;
     REGISTRY.remove(resourceKey);
   }
 
   /** Drop every entry — for test isolation. */
   public static void clear() {
     REGISTRY.clear();
-  }
-
-  /**
-   * Convenience: record a completed scan's matching pages.
-   * Equivalent to
-   * {@code handleFor(resourceKey).record(nameKey, pages, totalPages)}.
-   */
-  public static void recordCompleteScan(final String resourceKey, final int nameKey,
-      final RoaringBitmap matchingPages, final long totalPagesAtScan) {
-    final Handle h = handleFor(resourceKey);
-    if (h != null) h.record(nameKey, matchingPages, totalPagesAtScan);
-  }
-
-  // Package-private helper for diagnostic toString in tests.
-  static int size() {
-    return REGISTRY.size();
-  }
-
-  /** For tests: raw access to a handle's backing map for assertions. */
-  static Int2ObjectMap<RoaringBitmap> snapshot(final Handle h) {
-    if (h == null) return new Int2ObjectOpenHashMap<>();
-    final Int2ObjectOpenHashMap<RoaringBitmap> out = new Int2ObjectOpenHashMap<>(h.byNameKey.size());
-    for (final var e : h.byNameKey.entrySet()) {
-      out.put(e.getKey().intValue(), e.getValue().bitmap);
-    }
-    return out;
   }
 }

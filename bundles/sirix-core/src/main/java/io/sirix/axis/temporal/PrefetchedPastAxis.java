@@ -27,6 +27,9 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
   private final ResourceSession<R, W> resourceSession;
   private final long nodeKey;
   private final RevisionPrefetcher<R, W> prefetcher;
+
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
   private boolean drained;
 
   public PrefetchedPastAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
@@ -36,6 +39,7 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
   public PrefetchedPastAxis(final ResourceSession<R, W> resourceSession, final R rtx, final IncludeSelf includeSelf) {
     this.resourceSession = requireNonNull(resourceSession);
     this.nodeKey = rtx.getNodeKey();
+    walk = new HistoryWalk(rtx, resourceSession.getMostRecentRevisionNumber());
     final int startRevision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() - 1;
@@ -58,7 +62,7 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
         break;
       }
       if (result.nodeFound) {
-        return result.rtx;
+        return walk.reached(result.rtx);
       }
       if (!allocatedIn(result.rtx)) {
         // The key lies above the frontier of this revision (VER-104): a revision above created

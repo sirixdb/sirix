@@ -144,6 +144,7 @@ final class ValidTimeSliceWorkBudgetTest {
           final JsonDBItem observed =
               mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
           doReturn(cursor).when(observed).getTrx();
+          doReturn(cursor).when(observed).getTrxUnpositioned();
           doReturn(observed).when(collection).getDocument(eq("rows"), any(Instant.class));
           final String point = "xs:dateTime('2024-01-01T00:00:00Z')";
           final String source = "jn:open-bitemporal('budget','rows',xs:dateTime('2099-01-01T00:00:00Z')," + point + ")";
@@ -206,6 +207,7 @@ final class ValidTimeSliceWorkBudgetTest {
       final JsonDBItem observed =
           mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
       doReturn(cursor).when(observed).getTrx();
+      doReturn(cursor).when(observed).getTrxUnpositioned();
       final JsonDBCollection collection = mock(JsonDBCollection.class, delegatesTo(store.lookup("budget")));
       doReturn(observed).when(collection).getDocument(eq("rows"), anyInt());
       final JsonDBStore observedStore = mock(JsonDBStore.class, delegatesTo(store));
@@ -298,6 +300,7 @@ final class ValidTimeSliceWorkBudgetTest {
       final JsonDBItem observed =
           mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
       doReturn(cursor).when(observed).getTrx();
+      doReturn(cursor).when(observed).getTrxUnpositioned();
       final var captured =
           INDEX_WORK.call(() -> Objects
                                        .requireNonNull(ValidTimeIntervalIndex.routedKeys(
@@ -353,6 +356,7 @@ final class ValidTimeSliceWorkBudgetTest {
       final JsonDBItem observed =
           mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
       doReturn(cursor).when(observed).getTrx();
+      doReturn(cursor).when(observed).getTrxUnpositioned();
       assertArrayEquals(expectedKeys,
           ValidTimeIntervalIndex.keys(observed, Instant.parse("2024-01-01T00:00:00Z"), true));
       clearInvocations(cursor);
@@ -492,6 +496,7 @@ final class ValidTimeSliceWorkBudgetTest {
       final JsonDBItem observed =
           mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
       doReturn(cursor).when(observed).getTrx();
+      doReturn(cursor).when(observed).getTrxUnpositioned();
       final JsonDBCollection collection = mock(JsonDBCollection.class, delegatesTo(realCollection));
       doReturn(observed).when(collection).getDocument("rows");
       doReturn(observed).when(collection).getDocument(eq("rows"), anyInt());
@@ -682,6 +687,7 @@ final class ValidTimeSliceWorkBudgetTest {
       final JsonDBItem observed =
           mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
       doReturn(cursor).when(observed).getTrx();
+      doReturn(cursor).when(observed).getTrxUnpositioned();
       final var config = observed.getResourceSession().getResourceConfig().getValidTimeConfig();
       final Instant point = Instant.parse("2024-01-01T00:00:00Z");
       for (int mode = 0; mode < 4; mode++) {
@@ -821,6 +827,7 @@ final class ValidTimeSliceWorkBudgetTest {
       final JsonDBItem observed =
           mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
       doReturn(cursor).when(observed).getTrx();
+      doReturn(cursor).when(observed).getTrxUnpositioned();
 
       final Instant[] outsidePoints = {Instant.parse("2019-01-01T00:00:00Z"), Instant.parse("2021-01-01T00:00:00Z")};
       assertDirectStabs(observed, cursor, count, outsidePoints);
@@ -1076,6 +1083,7 @@ final class ValidTimeSliceWorkBudgetTest {
       final JsonDBItem observed =
           mock(JsonDBItem.class, withSettings().extraInterfaces(Array.class).defaultAnswer(delegatesTo(document)));
       doReturn(cursor).when(observed).getTrx();
+      doReturn(cursor).when(observed).getTrxUnpositioned();
       final Sequence sequence = ValidTimeIntervalIndex.sequence(observed, Instant.parse("2024-01-01T00:00:00Z"),
           document.getResourceSession().getResourceConfig().getValidTimeConfig(), false, true);
       assertNotNull(sequence);

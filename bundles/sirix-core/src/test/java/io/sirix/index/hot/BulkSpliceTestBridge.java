@@ -7,6 +7,8 @@ import io.sirix.cache.PageContainer;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.page.interfaces.Page;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -35,6 +37,14 @@ public final class BulkSpliceTestBridge {
     Objects.requireNonNull(writer, "writer");
     Objects.requireNonNull(sortedEntries, "sortedEntries");
     writer.spliceBulkBuiltRoot(sortedEntries);
+  }
+
+  /**
+   * Run {@code observer} whenever a built part of an index is complete and about to become a part of
+   * the index; {@code null} stops that.
+   */
+  public static void observePublications(final @Nullable Runnable observer) {
+    AbstractHOTIndexWriter.setStructuralPublicationTestHook(observer);
   }
 
   /**

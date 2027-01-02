@@ -2,6 +2,7 @@ package io.sirix.query;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.spec.Verifies;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -12,10 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.jline.utils.NonCloseableOutputStream;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,6 +27,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -133,6 +138,134 @@ final class ShellCommandLineTest {
       assertEquals(List.of("2", "Query result", "7 7 7"), results.subList(results.size() - 3, results.size()));
     } finally {
       Databases.removeDatabase(Path.of(System.getProperty("user.home"), "sirix-data", name));
+    }
+  }
+
+  /** The document of -f names a definition outside itself; the option loads it without. */
+  @Test
+  @Verifies("JAPI-320")
+  void theDefaultDocumentCanBeLoadedWithoutItsExternalDefinitions() throws Exception {
+    final Path file = directory.resolve("default-" + UUID.randomUUID() + ".xml");
+    Files.writeString(file, "<!DOCTYPE p SYSTEM 'p.dtd'><p>a<b> </b></p>");
+    final String source = file.toUri().toString();
+    final Path database = Path.of(System.getProperty("user.home"), "sirix-data", file.getFileName().toString());
+    try {
+      final Printed refused = run("-f", source, "-q", "/p");
+      assertEquals(-1, refused.status());
+      assertTrue(refused.errors().contains("--ignore-external-definitions"), refused.errors());
+      final String load = "xn:load('" + file.getFileName() + "','r','" + file + "'";
+      final Printed refusedLoad = run("-q", load + ")");
+      assertEquals(-1, refusedLoad.status());
+      assertTrue(refusedLoad.errors().contains("ignoreExternalDefinitions"), refusedLoad.errors());
+      final Printed loadedByQuery = run("-q", load + ",{'ignoreExternalDefinitions':true()})");
+      assertEquals(0, loadedByQuery.status(), loadedByQuery.errors());
+      Databases.removeDatabase(database);
+      final Printed loaded = run("-f", source, "--ignore-external-definitions", "-q", "/p");
+      assertEquals(0, loaded.status(), loaded.errors());
+      assertTrue(loaded.output().contains("<p>a<b> </b></p>"), loaded.output());
+      assertEquals("<!DOCTYPE p SYSTEM 'p.dtd'><p>a<b> </b></p>", Files.readString(file));
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /** The type may stand before or after the document, which is a path or a URI, for both types. */
+  @ParameterizedTest
+  @Verifies("QRY-807")
+  @CsvSource({"json, false, false", "json, false, true", "json, true, false", "json, true, true", "xml, false, false",
+      "xml, false, true", "xml, true, false", "xml, true, true", ", false, false", ", true, false"})
+  void theDefaultDocumentIsLoadedAsTheNamedType(final @Nullable String type, final boolean uri, final boolean typeFirst)
+      throws Exception {
+    final boolean json = "json".equals(type);
+    final String content = json
+        ? "{\"a\":[1,\"é\"]}"
+        : "<p>é<b/></p>";
+    // No ending says what it is: the type is never guessed.
+    final Path file = directory.resolve("default " + UUID.randomUUID());
+    Files.writeString(file, content);
+    final Path database = Path.of(System.getProperty("user.home"), "sirix-data", file.getFileName().toString());
+    final List<String> arguments = new ArrayList<>(List.of("-f", uri
+        ? file.toUri().toString()
+        : file.toString()));
+    if (type != null) {
+      arguments.addAll(typeFirst
+          ? 0
+          : 2, List.of("-fType", type));
+    }
+    arguments.addAll(List.of("-q", json
+        ? "$$.a[1]"
+        : "/p"));
+    try {
+      final Printed printed = run(arguments.toArray(String[]::new));
+      assertEquals(0, printed.status(), printed.errors());
+      assertEquals(NL + "Query result" + NL + (json
+          ? "\"é\""
+          : content) + NL + NL, printed.output());
+      assertTrue(Databases.existsDatabase(database), "a database named after the file");
+      assertEquals(content, Files.readString(file));
+      try (final Stream<Path> files = Files.list(directory)) {
+        assertEquals(List.of(file), files.toList(), "nothing beside the file");
+      }
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
+  @ParameterizedTest
+  @Verifies("QRY-807")
+  @ValueSource(strings = {"JSON", "yaml", ""})
+  void anUnknownTypeOfTheDefaultDocumentIsNamed(final String type) throws Exception {
+    final Path file = directory.resolve("default-" + UUID.randomUUID() + ".json");
+    Files.writeString(file, "{}");
+    final Printed printed = run("-fType", type, "-f", file.toString(), "-q", "1");
+    assertEquals(-1, printed.status());
+    assertEquals("Error: Unknown value of parameter -fType: '" + type + "'. It is xml or json." + NL, printed.errors());
+    assertFalse(Databases.existsDatabase(
+        Path.of(System.getProperty("user.home"), "sirix-data", file.getFileName().toString())));
+  }
+
+  @ParameterizedTest
+  @Verifies("QRY-811")
+  @CsvSource(delimiter = '|', quoteCharacter = '`',
+      value = {"sdb:select-item($$, 0)|{\"a\":[1]}", "{\"k\": sdb:select-item($$, 0)}|{\"k\":{\"a\":[1]}}"})
+  void aJsonDocumentNodeIsPrinted(final String query, final String expected) throws Exception {
+    final Path file = directory.resolve("default-" + UUID.randomUUID());
+    Files.writeString(file, "{\"a\":[1]}");
+    final Path database = Path.of(System.getProperty("user.home"), "sirix-data", file.getFileName().toString());
+    try {
+      final Printed printed = run("-fType", "json", "-f", file.toString(), "-q", query);
+      assertEquals(0, printed.status(), printed.errors());
+      // The shell prints a heading above the result.
+      assertEquals("Queryresult" + expected, printed.output().replaceAll("\\s", ""));
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /** A document of the other type is refused, and no database stays behind. */
+  @ParameterizedTest
+  @Verifies("QRY-807")
+  @CsvSource({"json, <p/>", "xml, {}", ", {}"})
+  void aDocumentOfTheOtherTypeIsRefused(final @Nullable String type, final String content) throws Exception {
+    final Path file = directory.resolve("default-" + UUID.randomUUID());
+    Files.writeString(file, content);
+    final Path database = Path.of(System.getProperty("user.home"), "sirix-data", file.getFileName().toString());
+    final Printed printed = type == null
+        ? run("-f", file.toString(), "-q", "1")
+        : run("-f", file.toString(), "-fType", type, "-q", "1");
+    assertEquals(-1, printed.status(), printed.output());
+    assertTrue(printed.errors().startsWith("Error"), printed.errors());
+    assertFalse(Databases.existsDatabase(database), "no database stays behind");
+  }
+
+  @ParameterizedTest
+  @Verifies("QRY-807")
+  @ValueSource(strings = {"/", "", "http://localhost", "file:/"})
+  void aDocumentWithoutANameIsRefused(final String document) {
+    for (final String type : List.of("xml", "json")) {
+      final Printed printed = run("-f", document, "-fType", type, "-q", "1");
+      assertEquals(-1, printed.status(), printed.output());
+      assertEquals("Error: Parameter -f names no document: '" + document + "'" + NL, printed.errors());
     }
   }
 

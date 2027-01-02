@@ -75,17 +75,6 @@ public final class DeltaVarIntCodec {
   private static final int NULL_MARKER = 0;
 
   /**
-   * Explicit little-endian unaligned layouts for the packed varint emitter: the byte SEQUENCE on disk
-   * is identical to the historical per-byte writes on every platform, only the store WIDTH changes.
-   */
-  private static final ValueLayout.OfLong LONG_LE =
-      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(java.nio.ByteOrder.LITTLE_ENDIAN);
-  private static final ValueLayout.OfInt INT_LE =
-      ValueLayout.JAVA_INT_UNALIGNED.withOrder(java.nio.ByteOrder.LITTLE_ENDIAN);
-  private static final ValueLayout.OfShort SHORT_LE =
-      ValueLayout.JAVA_SHORT_UNALIGNED.withOrder(java.nio.ByteOrder.LITTLE_ENDIAN);
-
-  /**
    * The actual NULL key value from the Fixed enum.
    */
   private static final long NULL_KEY = Fixed.NULL_NODE_KEY.getStandardProperty();
@@ -512,6 +501,55 @@ public final class DeltaVarIntCodec {
   }
 
   /**
+   * {@link #decodeDeltaFromSegment(MemorySegment, long, long)} for loops over keys that are near
+   * their base. A distance of up to three bytes takes one read, and the method is small enough to
+   * become part of the loop, which the general one is not.
+   *
+   * @param segment the MemorySegment containing the data
+   * @param offset the byte offset to start reading from
+   * @param baseKey the base key
+   * @return the decoded key
+   */
+  public static long decodeNearKeyFromSegment(final MemorySegment segment, final long offset, final long baseKey) {
+    if (offset + Long.BYTES <= segment.byteSize()) {
+      final long bytes = segment.get(LE.LONG, offset);
+      long zigzag = bytes & 0x7FL;
+      if ((bytes & 0x80L) != 0) {
+        zigzag |= bytes >>> 1 & 0x3F80L;
+        if ((bytes & 0x8000L) != 0) {
+          zigzag |= bytes >>> 2 & 0x1F_C000L;
+          if ((bytes & 0x80_0000L) == 0x80_0000L) {
+            return decodeDeltaFromSegment(segment, offset, baseKey);
+          }
+        }
+      }
+      return zigzag == NULL_MARKER
+          ? NULL_KEY
+          : baseKey + zigzagDecode(zigzag - 1);
+    }
+    return decodeDeltaFromSegment(segment, offset, baseKey);
+  }
+
+  /**
+   * The bytes that {@link #writeSignedToSegment} writes for a value, for a comparison with stored
+   * ones.
+   *
+   * @param value the value
+   * @return its one to five bytes, the first one lowest; the last one is zero only for the value 0
+   */
+  public static long encodedSigned(final int value) {
+    long remaining = zigzagEncode(value);
+    long encoded = 0;
+    int shift = 0;
+    while (remaining > 0x7F) {
+      encoded |= (remaining & 0x7F | 0x80) << shift;
+      remaining >>>= 7;
+      shift += Byte.SIZE;
+    }
+    return encoded | remaining << shift;
+  }
+
+  /**
    * Read unsigned varint from MemorySegment. ZERO ALLOCATION - reads directly from memory.
    *
    * @param segment the MemorySegment containing the data
@@ -766,8 +804,9 @@ public final class DeltaVarIntCodec {
       return 1;
     }
     // Pack the varint bytes little-endian into a long and emit with the MINIMAL number of exact-
-    // width unaligned stores ({8,4,2,1} decomposition) — never a byte more than the varint needs,
-    // so nothing beyond the encoding is touched and page-edge bounds behave exactly as before.
+    // width little-endian unaligned stores ({8,4,2,1} decomposition) — never a byte more than the
+    // varint needs, so nothing beyond the encoding is touched and page-edge bounds behave exactly as
+    // before.
     // The historical per-byte writes paid VarHandle offset computation and alignment checking per
     // byte, measured at ~11% of bulk-load fill time; the byte SEQUENCE on disk is unchanged.
     long packed = 0;
@@ -786,7 +825,7 @@ public final class DeltaVarIntCodec {
       }
       remaining >>>= 7;
       if (pending == 8) {
-        segment.set(LONG_LE, offset, packed);
+        segment.set(LE.LONG, offset, packed);
         offset += 8;
         total += 8;
         packed = 0;
@@ -796,16 +835,16 @@ public final class DeltaVarIntCodec {
     if (pending == 8) {
       // An exactly-8-byte varint breaks out of the loop before the in-loop flush (which only
       // fires when a ninth byte follows); the {4,2,1} decomposition below covers 1-7 only.
-      segment.set(LONG_LE, offset, packed);
+      segment.set(LE.LONG, offset, packed);
       return total + 8;
     }
     if ((pending & 4) != 0) {
-      segment.set(INT_LE, offset, (int) packed);
+      segment.set(LE.INT, offset, (int) packed);
       packed >>>= 32;
       offset += 4;
     }
     if ((pending & 2) != 0) {
-      segment.set(SHORT_LE, offset, (short) packed);
+      segment.set(LE.SHORT, offset, (short) packed);
       packed >>>= 16;
       offset += 2;
     }

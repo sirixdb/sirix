@@ -13,6 +13,7 @@ import io.brackit.query.jdm.json.Object;
 import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.ExprUtil;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonItemFactory;
@@ -105,6 +106,7 @@ public final class SirixSortedScanExpr implements Expr {
                 // One coordinator-side readahead pass covers both arms: madvise is a property of
                 // the SHARED mapping, not of the issuing reader, so the lanes benefit too.
                 executor.prefetchWinnerRecordPages(keys);
+                final boolean requested = RevisionOrigin.isRequested(sourceRef, ctx);
                 final Item[] slots = new Item[keys.length];
                 if (keys.length >= PARALLEL_MATERIALIZE_MIN) {
                   // Each record materialization decodes the record's WHOLE slotted page on first
@@ -114,7 +116,7 @@ public final class SirixSortedScanExpr implements Expr {
                   final int lanes = Math.min(executor.recordTrxLaneCount(), keys.length);
                   final int chunk = (keys.length + lanes - 1) / lanes;
                   executor.parallelRecordMaterialization(lanes, lane -> {
-                    final JsonNodeReadOnlyTrx laneRtx = executor.recordTrxAt(lane);
+                    final JsonNodeReadOnlyTrx laneRtx = RevisionOrigin.of(executor.recordTrxAt(lane), requested);
                     try {
                       final JsonItemFactory laneFactory = JsonItemFactory.INSTANCE;
                       final int from = lane * chunk;
@@ -129,7 +131,7 @@ public final class SirixSortedScanExpr implements Expr {
                     }
                   });
                 } else {
-                  final JsonNodeReadOnlyTrx rtx = executor.recordTrx();
+                  final JsonNodeReadOnlyTrx rtx = RevisionOrigin.of(executor.recordTrx(), requested);
                   try {
                     final JsonItemFactory factory = JsonItemFactory.INSTANCE;
                     for (int i = 0; i < keys.length; i++) {

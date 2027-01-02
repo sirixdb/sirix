@@ -11,6 +11,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.scan.SirixVectorizedExecutor;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -20,7 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -268,18 +269,23 @@ final class ArrayContainsScopeDifferentialTest {
     }
     sb.append(']');
     store(res, sb.toString());
-    // Truth by construction: the interpreter cannot atomize the OBJECT element (FOTY0012), so the
-    // generic pipeline is no oracle here; the column route treats a non-string element as no match.
+    // The OBJECT element stands first and has no atomized value, so the interpreter raises an error and
+    // the route has to leave the query to it.
     final String predicate = "some $g in $m.genres[] satisfies $g eq 'Drama'";
+    final String source = "jn:doc('" + DB + "','" + res + "')[]";
+    final String error = "error=err:FOTY0012";
+    assertEquals(error, outcome(source, predicate, false, false));
     SirixVectorizedExecutor.resetRegionOnlyCounters();
-    assertEquals(n, columns(res, predicate));
+    assertEquals(error, outcome(source, predicate, true, true));
     assertEquals(0L, SirixVectorizedExecutor.regionOnlyPagesServed(),
         "an OBJECT element of a fused array poisons the page's staging: every page must decline");
     // Mutation: without the promise check, the unstaged pages carry no tags at all, the certificate
-    // balances at zero for every anchor, and the route SERVES zero for records that match.
+    // balances at zero for every anchor, and the route SERVES zero for records that match. A page it
+    // still reads record by record makes the query refuse, so the pages served are what shows it.
     SirixVectorizedExecutor.SEAM_SKIP_ELEMENT_PROMISE = true;
-    assertNotEquals(n, columns(res, predicate),
-        "the promise check is not load-bearing: bypassing it kept the answer exact");
+    outcome(source, predicate, true, true);
+    assertTrue(SirixVectorizedExecutor.regionOnlyPagesServed() > 0,
+        "the promise check is not load-bearing: bypassing it served no page");
   }
 
   @Test
@@ -293,43 +299,60 @@ final class ArrayContainsScopeDifferentialTest {
         sb.append(',');
       }
       switch (i % 3) {
-        case 0 -> sb.append("{\"genres\":[\"Comedy\",3,4]}");
-        default -> sb.append("{\"genres\":[{\"a\":1},\"Drama\"]}");
+        case 0 -> sb.append("{\"genres\":[\"Comedy\",null,null]}");
+        case 1 -> sb.append("{\"genres\":[\"Drama\",{\"a\":1}]}");
+        default -> sb.append("{\"genres\":[\"Drama\",3,4]}");
       }
     }
     sb.append(']');
     store(res, sb.toString());
-    // Truth by construction (numbers and objects beside the strings are type errors for the
-    // interpreter's comparison; the column route treats them as no match).
     final String predicate = "some $g in $m.genres[] satisfies $g eq 'Drama'";
+    assertEquals(60L, generic(res, predicate));
     assertEquals(60L, columns(res, predicate));
   }
 
+  @Test
+  @Verifies("QRY-207")
+  @DisplayName("an element that is no string and stands before any match is the interpreter's error")
+  void anElementTheInterpreterCannotCompareIsItsError() throws Exception {
+    final String predicate = "some $g in $m.genres[] satisfies $g eq 'Drama'";
+    final String[] undecidable =
+        {"[{\"a\":1},\"Drama\"]", "[\"Comedy\",3,4]", "[3,\"Drama\"]", "[[\"Drama\"],\"Comedy\"]"};
+    for (int i = 0; i < undecidable.length; i++) {
+      final String res = "undecidable" + i + ".jn";
+      store(res, "[{\"genres\":[\"Drama\"]},{\"genres\":" + undecidable[i] + "}]");
+      final String expected =
+          assertThrows(QueryException.class, () -> generic(res, predicate)).getCode().getLocalName();
+      assertEquals(expected, assertThrows(QueryException.class, () -> columns(res, predicate)).getCode().getLocalName(),
+          undecidable[i]);
+    }
+  }
+
   // ---------------------------------------------------------------------------------------------
-  // W3: an array spilled across pages whose orphan run is not all strings
+  // W3: an array spilled across pages whose orphan run holds no string
   // ---------------------------------------------------------------------------------------------
 
   @Test
-  @DisplayName("a spilled array whose orphan run holds numbers still finds its last string")
-  void spilledArrayWithNumericOrphansFindsItsLastString() throws Exception {
+  @DisplayName("a spilled array whose orphan run holds nulls still finds its last string")
+  void spilledArrayWithNullOrphansFindsItsLastString() throws Exception {
     final String res = "w3.jn";
     store(res, w3Corpus());
-    // Truth by construction: exactly one record holds "Zzz" (the interpreter cannot compare the
-    // numeric elements with a string, so it is no oracle here). Page 0 is served, "Zzz" is not on
-    // it, and the all-numeric page 1 has no string column at all — the orphan lookup must answer
-    // undecidable there and hand the record to the record path, never "absent".
+    // Exactly one record holds "Zzz". Page 0 is served, "Zzz" is not on it, and page 1 holds only
+    // nulls and has no string column at all — the orphan lookup must answer undecidable there and
+    // hand the record to the record path, never "absent".
     final String predicate = "some $g in $m.genres[] satisfies $g eq 'Zzz'";
+    assertEquals(1L, generic(res, predicate));
     SirixVectorizedExecutor.resetRegionOnlyCounters();
-    assertEquals(1L, columns(res, predicate), "the spilled array's last string was lost behind its numeric orphans");
+    assertEquals(1L, columns(res, predicate), "the spilled array's last string was lost behind its orphans");
     assertTrue(SirixVectorizedExecutor.regionOnlyPagesServed() > 0,
         "page 0 was not served: the seam was never reached");
   }
 
   /**
    * Record 0's array fills page 0 with strings (keys 4..1023, so the anchor's own gap balances the
-   * certificate and page 0 is SERVED), continues through page 1 with nothing but numbers (keys
+   * certificate and page 0 is SERVED), continues through page 1 with nothing but nulls (keys
    * 1024..2047, the orphan run the purity rule refuses), and ends with "Zzz" at key 2048 — slot 0 of
-   * page 2. Numbers inside page 0's gap would have declined the page before the orphan rule mattered.
+   * page 2. Nulls inside page 0's gap would have declined the page before the orphan rule mattered.
    */
   private static String w3Corpus() {
     final StringBuilder sb = new StringBuilder(1020 * 6 + 1024 * 5 + 300 * 24);
@@ -341,7 +364,7 @@ final class ArrayContainsScopeDifferentialTest {
       sb.append("\"S").append(i % 16).append('"');
     }
     for (int i = 0; i < 1024; i++) {
-      sb.append(',').append(i % 10);
+      sb.append(",null");
     }
     sb.append(",\"Zzz\"]}");
     for (int i = 0; i < 300; i++) {

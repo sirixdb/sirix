@@ -204,6 +204,12 @@ public final class ObjectNamedBooleanNode extends AbstractFlyweightNode
   }
 
   @Override
+  public void moveToFrame(final MemorySegment frame) {
+    assert page != null : "not bound";
+    this.page = frame;
+  }
+
+  @Override
   public int getSlotIndex() {
     return slotIndex;
   }
@@ -439,7 +445,6 @@ public final class ObjectNamedBooleanNode extends AbstractFlyweightNode
          .writeLong(getParentKey())
          .writeByte(getKind().getId())
          .writeLong(getLeftSiblingKey())
-         .writeInt(getNameKey())
          .writeBoolean(getValue());
     return bytes.hashDirect(hashFunction);
   }

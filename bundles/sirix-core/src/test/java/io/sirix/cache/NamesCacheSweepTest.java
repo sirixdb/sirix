@@ -3,6 +3,7 @@ package io.sirix.cache;
 import io.sirix.index.name.Names;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -12,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * later commits, and a database made again takes the id of the one before it: the names of what was
  * removed must go, and no others.
  */
+@ExtendWith(PoolReliefRestored.class)
 final class NamesCacheSweepTest {
   private static final NamesCacheKey OWN = new NamesCacheKey(1, 2, 3, 0);
   private static final NamesCacheKey OTHER_RESOURCE = new NamesCacheKey(1, 5, 3, 0);

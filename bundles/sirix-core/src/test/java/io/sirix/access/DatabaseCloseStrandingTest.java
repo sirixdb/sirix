@@ -99,6 +99,19 @@ final class DatabaseCloseStrandingTest {
     database.close();
   }
 
+  /** A caller goes on with what the removal answers, also if there was nothing to remove. */
+  @Test
+  void aRemovalAnswersTheDatabase(@TempDir final Path tempDir) {
+    final ThrowingResourceStore store = new ThrowingResourceStore();
+    store.fail = false;
+    final DatabaseConfiguration config = new DatabaseConfiguration(tempDir.resolve("db"));
+    Databases.createJsonDatabase(config);
+    try (final LocalDatabase<JsonResourceSession, ?> database =
+        newDatabase(config, store, new NoOpTransactionManager())) {
+      assertSame(database, database.removeResource("absent"));
+    }
+  }
+
   @SuppressWarnings("unchecked")
   private static LocalDatabase<JsonResourceSession, ?> newDatabase(final DatabaseConfiguration dbConfig,
       final ResourceStore<JsonResourceSession> store, final TransactionManager manager) {

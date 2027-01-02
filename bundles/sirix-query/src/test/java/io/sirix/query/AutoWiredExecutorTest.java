@@ -455,8 +455,13 @@ public final class AutoWiredExecutorTest {
         }
         final PageSkipRegistry.Handle handle = PageSkipRegistry.lookup(resourceKey);
         assertNotNull(handle, "the auto-wired chain must have run a vectorized scan");
-        assertNotNull(handle.pagesForOrNull("amount".hashCode()),
-            "a completed vectorized scan publishes the anchor field's page bitmap");
+        try (final var db = Databases.openJsonDatabase(scanDir.resolve(database));
+            final var session = db.beginResourceSession(resource)) {
+          assertNotNull(
+              handle.pagesOf("amount".hashCode(), session.getMostRecentRevisionNumber(),
+                  session.getResourceConfig().getIncarnationId()),
+              "a completed vectorized scan publishes the anchor field's page bitmap");
+        }
       } finally {
         PageSkipRegistry.clear();
       }

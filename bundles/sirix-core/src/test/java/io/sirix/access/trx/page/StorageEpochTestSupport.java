@@ -24,9 +24,50 @@ public final class StorageEpochTestSupport {
     NodeStorageEngineWriter.setStorageEpochLogEntryCountForTesting(pages);
   }
 
+  /**
+   * Whether a flush writes long values ahead of the commit. If not, as with storage that cannot do
+   * so, their pages stay in the log up to the commit.
+   */
+  public static void setLongValuesAheadOfTheCommit(final boolean ahead) {
+    NodeStorageEngineWriter.STAGE_ADOPTED_OVERFLOW_CARRIERS = ahead;
+  }
+
   /** Live entries of the transaction's intent log. */
   public static int liveLogEntries(final NodeTrx trx) {
     return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().liveEntryCount();
+  }
+
+  /** Index leaves the transaction holds in memory and could write out (TXN-710). */
+  public static int indexLeavesInMemory(final NodeTrx trx) {
+    return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().parkableHOTLeafCount();
+  }
+
+  /** Index leaves the transaction has written out and not read again (TXN-710). */
+  public static int parkedIndexLeaves(final NodeTrx trx) {
+    return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().parkedHOTLeafCount();
+  }
+
+  /** Flush, and write every changed index leaf out as a flush does that finds too many (TXN-710). */
+  public static void parkIndexLeaves(final NodeTrx trx) {
+    flush(trx);
+    ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().parkHOTLeaves();
+  }
+
+  /**
+   * Write out the changed pages of the document as a flush does that leaves the index leaves in
+   * memory.
+   */
+  public static void flush(final NodeTrx trx) {
+    final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) trx.getStorageEngineWriter();
+    writer.asyncFlushStorageEpoch();
+    writer.awaitPendingAsyncFlush();
+  }
+
+  /**
+   * Start to write out the changed pages in the background, as a transaction does before a change.
+   */
+  public static void startFlush(final NodeTrx trx) {
+    ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).asyncFlushStorageEpoch();
   }
 
   /** Storage epochs the transaction has rotated so far (its intent-log generation). */

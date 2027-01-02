@@ -3,13 +3,11 @@
  */
 package io.sirix.index.projection;
 
-import io.sirix.access.DatabaseType;
 import io.sirix.api.StorageEngineWriter;
-import io.sirix.cache.TransactionIntentLog;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.PageLayout;
 
 import java.nio.charset.StandardCharsets;
@@ -711,19 +709,16 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
    * <p>
    * Every key comes out of one contiguous run reserved up front, because that is the only key shape
    * the sub-trie's indirect-page traversal can address — see
-   * {@link NamePage#reserveProjectionValueDictionaryKeys}. Records are written in ascending key order
-   * so each record page is prepared in turn, which is what lets the trie grow its levels at the
-   * boundaries it expects.
+   * {@link ValuePage#reserveProjectionValueKeys}. Records are written in ascending key order so each
+   * record page is prepared in turn, which is what lets the trie grow its levels at the boundaries it
+   * expects.
    *
    * <p>
    * The header is written last so a dictionary is never advertised as complete before the structures
    * it describes exist; a torn write leaves an older header, or none, which readers treat as "cannot
    * say" rather than as an empty dictionary.
    *
-   * @param namePage the name page of the revision being built
-   * @param databaseType the database type, which fixes the dictionary offset
    * @param storageEngineWriter the writer for the revision being built
-   * @param log the transaction intent log of the revision being built
    * @return the header's node key, which is what a reader needs to find this dictionary again
    */
   /**
@@ -789,23 +784,20 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
     return !rankOrdered && !decodeOnly;
   }
 
-  public long flush(final NamePage namePage, final DatabaseType databaseType,
-      final StorageEngineWriter storageEngineWriter, final TransactionIntentLog log) {
+  public long flush(final StorageEngineWriter storageEngineWriter) {
     if (released) {
       throw new IllegalStateException("value dictionary writer was released");
     }
     ensureFlushFitsBudget(reservationBytesForFlush());
     try {
-      namePage.createProjectionValueDictionaryTree(databaseType, storageEngineWriter, log);
-
-      final long headerKey = namePage.reserveProjectionValueDictionaryKeys(databaseType, 1L);
-      final GlobalValueDictionaryRadix.Roots roots = GlobalValueDictionaryRadix.append(0L, 0L, 0, this, namePage,
-          databaseType, storageEngineWriter, log, writesLookup());
+      final long headerKey = ValuePage.reserveProjectionValueKeys(1L, storageEngineWriter);
+      final GlobalValueDictionaryRadix.Roots roots =
+          GlobalValueDictionaryRadix.append(0L, 0L, 0, this, storageEngineWriter, writesLookup());
       final ValueDictionaryHeaderNode header = new ValueDictionaryHeaderNode(headerKey,
           ValueDictionaryHeaderNode.VERSION, entryCount, roots.forward(), roots.reverse(), 0, rankOrdered
               ? entryCount
               : 0);
-      namePage.putProjectionValueDictionaryRecord(header, databaseType, storageEngineWriter, log);
+      ValuePage.putProjectionValue(header, storageEngineWriter);
       return headerKey;
     } catch (final RuntimeException | Error failure) {
       poisonOwningTransaction(storageEngineWriter, failure);
@@ -816,8 +808,7 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
   /**
    * Append this writer's values as one immutable segment and update only the stable base header.
    */
-  public long flushAppend(final ValueDictionaryHeaderNode baseHeader, final NamePage namePage,
-      final DatabaseType databaseType, final StorageEngineWriter storageEngineWriter, final TransactionIntentLog log) {
+  public long flushAppend(final ValueDictionaryHeaderNode baseHeader, final StorageEngineWriter storageEngineWriter) {
     if (released) {
       throw new IllegalStateException("value dictionary writer was released");
     }
@@ -843,15 +834,15 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
                 + baseHeader.getForwardRootKey() + ": the index would cover only the first "
                 + baseHeader.getEntryCount() + " ids");
       }
-      final GlobalValueDictionaryRadix.Roots roots = GlobalValueDictionaryRadix.append(baseHeader.getForwardRootKey(),
-          baseHeader.getReverseRootKey(), baseHeader.getEntryCount(), this, namePage, databaseType, storageEngineWriter,
-          log, !ordered && !decodeOnlyChain);
-      namePage.putProjectionValueDictionaryRecord(
+      final GlobalValueDictionaryRadix.Roots roots =
+          GlobalValueDictionaryRadix.append(baseHeader.getForwardRootKey(), baseHeader.getReverseRootKey(),
+              baseHeader.getEntryCount(), this, storageEngineWriter, !ordered && !decodeOnlyChain);
+      ValuePage.putProjectionValue(
           new ValueDictionaryHeaderNode(baseHeader.getNodeKey(), ValueDictionaryHeaderNode.VERSION, totalEntries,
               roots.forward(), roots.reverse(), Math.addExact(baseHeader.getGeneration(), 1), ordered
                   ? totalEntries
                   : baseHeader.getOrderedPrefixCount()),
-          databaseType, storageEngineWriter, log);
+          storageEngineWriter);
       return baseHeader.getNodeKey();
     } catch (final RuntimeException | Error failure) {
       poisonOwningTransaction(storageEngineWriter, failure);

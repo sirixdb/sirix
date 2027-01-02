@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
@@ -30,7 +29,7 @@ import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.PageConstants;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
@@ -129,6 +128,38 @@ final class StorageEpochFsstInlineDecisionTest {
   }
 
   /**
+   * The first table of a resource, for strings that are all too long for a page until they are
+   * encoded. A spilling epoch has put them into carriers by the time the commit looks for samples,
+   * and the table has to be the one a plain transaction builds.
+   */
+  @ParameterizedTest
+  @EnumSource(value = HashType.class, names = {"NONE", "ROLLING"})
+  void spilledStringsAreSamplesForTheFirstTable(final HashType hash) throws IOException {
+    final Decisions plain = loadOnce(directory.resolve("plain"), hash, false);
+    final Decisions rotated = loadOnce(directory.resolve("rotated"), hash, true);
+    assertEquals(new TreeSet<Long>(), plain.carriers(), "the plain twin keeps every encoded value inline");
+    assertEquals(plain.carriers(), rotated.carriers(), "rotation must not change any inline-or-carrier decision");
+    assertEquals(plain.values(), rotated.values());
+    assertEquals(plain.tableIds(), rotated.tableIds(), "rotation must not change any page's table binding");
+  }
+
+  private Decisions loadOnce(final Path path, final HashType hash, final boolean rotate) throws IOException {
+    createResource(path, hash, StorageType.FILE_CHANNEL);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path, USER);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      insertRecords(writer, SMALL_RECORDS, new ArrayList<>(SMALL_RECORDS),
+          StorageEpochFsstInlineDecisionTest::oversizedCompressible);
+      if (rotate) {
+        flush(writer, false);
+      }
+      writer.commit(null, Instant.parse("2019-01-01T00:00:00Z"));
+    }
+    Databases.clearGlobalCaches();
+    return decisions(path);
+  }
+
+  /**
    * The replay rebuilds a page created in this transaction onto fresh, unbound pages. They must adopt
    * the owned fragment's binding: its strings were encoded at insert against the transaction's table,
    * and a page without that binding could neither decode them nor keep later edits inline.
@@ -206,8 +237,7 @@ final class StorageEpochFsstInlineDecisionTest {
       }
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
         final NodeStorageEngineWriter engine = (NodeStorageEngineWriter) writer.getStorageEngineWriter();
-        final long tableId =
-            engine.getNamePage(engine.getActualRevisionRootPage()).getLatestFsstSymbolTableId(DatabaseType.JSON);
+        final long tableId = ValuePage.latestSymbolTable(engine.getValuePage(engine.getActualRevisionRootPage()));
         final ResourceConfiguration config = session.getResourceConfig();
         final long pageKey = 4000L;
         final KeyValueLeafPage page =
@@ -249,7 +279,8 @@ final class StorageEpochFsstInlineDecisionTest {
         writer.commit(null, Instant.parse("2019-01-01T00:00:00Z"));
       }
       try (final JsonNodeTrx writer = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
-        for (int i = 600; i < 640; i += 7) {
+        // Records of the first page: a flush holds the last two pages of the document back (TXN-314).
+        for (int i = 100; i < 140; i += 7) {
           assertTrue(writer.moveTo(keys.get(i)) && writer.moveToFirstChild());
           writer.setStringValue(oversizedCompressible(i, 1));
         }
@@ -260,7 +291,7 @@ final class StorageEpochFsstInlineDecisionTest {
     }
     final Decisions decisions = decisions(path);
     assertEquals(new TreeSet<Long>(), decisions.carriers(), "values that fit once encoded stay inline");
-    for (int i = 600; i < 640; i += 7) {
+    for (int i = 100; i < 140; i += 7) {
       assertEquals(oversizedCompressible(i, 1), decisions.values().get(i));
     }
     // Asserted last so that, against an engine without the fix, the failure names the decision.
@@ -624,10 +655,9 @@ final class StorageEpochFsstInlineDecisionTest {
   private static byte[] latestTable(final JsonResourceSession session) {
     try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       final StorageEngineReader engine = reader.getStorageEngineReader();
-      final NamePage names = engine.getNamePage(engine.getActualRevisionRootPage());
-      final long id = names.getLatestFsstSymbolTableId(DatabaseType.JSON);
+      final long id = ValuePage.latestSymbolTable(engine.getValuePage(engine.getActualRevisionRootPage()));
       assertTrue(id > 0, "the first commit must store a symbol table");
-      return names.getFsstSymbolTable(id, DatabaseType.JSON, engine);
+      return ValuePage.symbolTable(id, engine);
     }
   }
 

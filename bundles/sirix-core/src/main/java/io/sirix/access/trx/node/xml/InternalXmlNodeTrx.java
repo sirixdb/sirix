@@ -1,5 +1,6 @@
 package io.sirix.access.trx.node.xml;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.node.NodeKind;
@@ -23,9 +24,9 @@ public interface InternalXmlNodeTrx extends InternalNodeTrx<XmlNodeTrx>, XmlNode
 
   /**
    * Completes the scope opened for a content insertion. On success adjacent boundary texts join
-   * unless query normalization is deferred. On failure after a mutation a protected insertion becomes
-   * rollback-only. The previous boundary and publication scope are restored even if completion fails.
-   * A token for an unprotected insertion is a no-op, including on failure.
+   * unless query normalization is deferred. On failure after a mutation the transaction becomes
+   * rollback-only, whether the insertion was protected or not ({@code spec: TXN-315}). The previous
+   * boundary and publication scope are restored even if completion fails.
    *
    * @param previousBoundary the token returned by {@link #beginContentInsertion(InsertPosition)}
    * @param mutationSequence the transaction mutation sequence before inserting the content
@@ -60,12 +61,18 @@ public interface InternalXmlNodeTrx extends InternalNodeTrx<XmlNodeTrx>, XmlNode
    * Runs the edit script of an import as one change (JAPI-304, JAPI-310): no commit publishes a state
    * in between, and the document may hold the old and the new root element beside each other until
    * the script ends, so that a part of the stored document can become the new one and keep its node
-   * keys. A failure leaves the transaction rollback-only. The position of the cursor afterwards is
-   * not defined.
+   * keys. For the same time the names on one element may bind a prefix to two namespaces; they are
+   * checked when the script has ended. A failure leaves the transaction rollback-only. The position
+   * of the cursor afterwards is not defined.
    *
    * @param script changes the document through this transaction; called once
    * @return the transaction instance
    * @throws io.sirix.exception.SecondRootElementException if the script leaves two root elements
+   * @throws io.sirix.exception.XmlNameConflictException if the script leaves an element whose names
+   *         bind a prefix to two namespaces, or that has an attribute twice
    */
   XmlNodeTrx applyEditScript(Runnable script);
+
+  /** Replace the current attribute using a name and value captured by an XDM caller. */
+  XmlNodeTrx replaceAttribute(QNm name, String value);
 }

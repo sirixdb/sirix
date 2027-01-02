@@ -19,6 +19,8 @@ import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.NewDatabase;
+import io.sirix.query.ResourceAdditions;
+import io.sirix.query.WriterRelease;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -36,17 +38,18 @@ import io.sirix.index.IndexDef;
 import io.sirix.index.projection.ProjectionBulkLoad;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.service.json.shredder.ParallelJsonShredder;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.settings.VersioningType;
 import io.sirix.utils.OS;
+import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -442,7 +445,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
      * Whether bulk imports use the asynchronous background pre-flush (default) or synchronous
      * intermediate auto-commits (one revision per threshold crossing). Synchronous auto-commits give
      * durable checkpoints during the import at the cost of commit barriers on the import path and
-     * parser-progress revisions in the history.
+     * parser-progress revisions in the history. An import into a resource that exists publishes one
+     * revision either way ({@code spec: TXN-407} clause 3).
      *
      * @param useAsyncFlushForImports {@code false} to restore synchronous intermediate commits
      * @return this builder instance
@@ -556,9 +560,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     if (ReplacementNames.isStagedName(resourceSession.getResourceConfig().getName())) {
       return resourceSession.beginNodeTrx();
     }
-    final StorageType resourceStorageType = resourceSession.getResourceConfig().getStorageType();
     if (useAsyncFlushForImports
-        && (resourceStorageType == StorageType.FILE_CHANNEL || resourceStorageType == StorageType.MEMORY_MAPPED)) {
+        && ResourceAdditions.hasStorageEpochs(resourceSession.getResourceConfig().getStorageType())) {
       return resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
     }
     return resourceSession.beginNodeTrx(numberOfNodesBeforeAutoCommit);
@@ -939,8 +942,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         try {
           for (final String uri : uris) {
             requireNonNull(uri);
-            partitions.add(
-                new AcquiredJsonReader(new JsonReader(new InputStreamReader(URIHandler.getInputStream(uri)))));
+            partitions.add(new AcquiredJsonReader(new WaitingJsonReader(Utf8.reader(URIHandler.getInputStream(uri)))));
           }
         } catch (final IOException failure) {
           throw new UncheckedIOException(failure);
@@ -1277,6 +1279,23 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public void registerWriteSession(final JsonResourceSession session) {
     sessionsWithWriteTrx.add(requireNonNull(session));
+  }
+
+  @Override
+  public void rollbackWriters(final Throwable failure) {
+    requireNonNull(failure);
+    // Forget the sessions first: whatever fails below, the close no longer commits their writers.
+    final JsonResourceSession[] sessions = sessionsWithWriteTrx.toArray(new JsonResourceSession[0]);
+    sessionsWithWriteTrx.clear();
+    for (final JsonResourceSession session : sessions) {
+      try {
+        if (!session.isClosed()) {
+          session.getNodeTrx().ifPresent(writer -> WriterRelease.rollbackAndClose(writer, failure));
+        }
+      } catch (final RuntimeException releaseFailure) {
+        failure.addSuppressed(releaseFailure);
+      }
+    }
   }
 
   @Override

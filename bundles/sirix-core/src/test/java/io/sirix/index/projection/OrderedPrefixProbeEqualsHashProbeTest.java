@@ -2,7 +2,6 @@ package io.sirix.index.projection;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
@@ -13,7 +12,6 @@ import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.ValueDictionaryValueBlockNode;
 import io.sirix.node.ValueDictionaryValueBucketNode;
-import io.sirix.page.NamePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +26,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -156,6 +155,45 @@ final class OrderedPrefixProbeEqualsHashProbeTest {
   }
 
   /**
+   * The separator array makes a probe search ONE block, not the whole ordered prefix. The answers are
+   * the same without it, only dearer, so the narrowing itself is what this test looks at: the range
+   * of every value holds its position and is no longer than one block.
+   */
+  @Test
+  void theSeparatorArrayNarrowsEveryProbeToOneBlock() {
+    final List<byte[]> sorted = buildSortedValueSet();
+    final int blocks = (sorted.size() - 1) / ValueDictionaryValueBlockNode.MAX_BLOCK_VALUES + 1;
+    assertTrue(blocks > 4, "the values must fill several blocks");
+
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
+      final long headerKey;
+      try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
+        headerKey = flushDictionary(wtx, sorted, true);
+        wtx.commit();
+      }
+
+      try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+        final GlobalValueDictionary.ReadView view =
+            GlobalValueDictionary.readView(headerKey, rtx.getStorageEngineReader());
+        assertNotNull(view);
+        for (int index = 0; index < sorted.size(); index++) {
+          final byte[] value = sorted.get(index);
+          final int position = index + 1;
+          final long range = view.candidatePositionRange(value, 0, value.length, sorted.size());
+          final int low = (int) (range >>> 32);
+          final int high = (int) range;
+          assertTrue(low <= position && position <= high,
+              () -> "position " + position + " is outside of its range " + low + " to " + high);
+          assertTrue(high - low < ValueDictionaryValueBlockNode.MAX_BLOCK_VALUES,
+              () -> "the range " + low + " to " + high + " is longer than one block");
+        }
+      }
+    }
+  }
+
+  /**
    * Every value the mechanism could get wrong, then sorted into the order the ranks are minted in.
    *
    * <p>
@@ -260,15 +298,13 @@ final class OrderedPrefixProbeEqualsHashProbeTest {
       assertEquals(i + 1, minted, "ids must be minted densely from 1 in call order");
     }
     final var storageEngineWriter = wtx.getStorageEngineWriter();
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final long headerKey = writer.flush(namePage, DatabaseType.JSON, storageEngineWriter, storageEngineWriter.getLog());
+    final long headerKey = writer.flush(storageEngineWriter);
     writer.release();
     if (rankOrdered) {
       // The separator array must be BUILT here, or the search silently takes the whole-prefix
       // fallback and every mutation of the range logic passes. That is not hypothetical: both
       // separator mutations survived this test until this call was added.
-      GlobalValueDictionary.buildBlockIndex(headerKey, namePage, DatabaseType.JSON, storageEngineWriter,
-          storageEngineWriter.getLog());
+      GlobalValueDictionary.buildBlockIndex(headerKey, storageEngineWriter);
     }
     return headerKey;
   }

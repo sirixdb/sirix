@@ -19,6 +19,7 @@ import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.query.node.XmlStoreOptions;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.service.xml.shredder.XmlShredder;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -34,12 +35,12 @@ public final class Import extends AbstractFunction {
     super(name, signature, true);
   }
 
-  private static boolean dropsWhitespaceOnlyText(final @Nullable Sequence options) {
+  private static XmlLoadOptions options(final @Nullable Sequence options) {
     if (options == null) {
-      return false;
+      return XmlLoadOptions.DEFAULT;
     }
     if (options instanceof Object object) {
-      return XmlStoreOptions.ofImport(object, "xn:import").dropWhitespaceOnlyText();
+      return XmlStoreOptions.ofImport(object, "xn:import").loadOptions();
     }
     throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
         "The fourth argument of xn:import is the options object");
@@ -47,7 +48,9 @@ public final class Import extends AbstractFunction {
 
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
-    final boolean dropWhitespaceOnlyText = args.length >= 4 && dropsWhitespaceOnlyText(args[3]);
+    final XmlLoadOptions options = options(args.length >= 4
+        ? args[3]
+        : null);
     final String databaseName = ((Str) args[0]).stringValue();
     final String resourceName = ((Str) args[1]).stringValue();
     final XmlDBStore store = (XmlDBStore) ctx.getNodeStore();
@@ -69,17 +72,15 @@ public final class Import extends AbstractFunction {
       final String source = ((Str) args[2]).stringValue();
       final boolean fileSource = !(store instanceof ContentOnlyStore) && !source.stripLeading().startsWith("<");
       if (!fileSource) {
-        ImportInput.validateXml(source);
+        ImportInput.validateXml(source, options);
       }
       final FMSEImport fmse = new FMSEImport();
       if (fileSource) {
-        fmse.importNewVersion(targetSession, Path.of(source), null, dropWhitespaceOnlyText);
+        fmse.importNewVersion(targetSession, Path.of(source), null, options);
       } else {
-        final XMLEventReader input = XmlShredder.createStringReader(source);
+        final XMLEventReader input = XmlShredder.createStringReader(source, options);
         try {
-          fmse.importNewVersion(targetSession, dropWhitespaceOnlyText
-              ? XmlShredder.dropWhitespaceOnlyText(input)
-              : input, null);
+          fmse.importNewVersion(targetSession, input, null);
         } finally {
           input.close();
         }

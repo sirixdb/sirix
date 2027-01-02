@@ -14,7 +14,6 @@ import io.sirix.counts.CountOracle;
 import io.sirix.diff.service.FMSEImport;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
-import io.sirix.index.IndexType;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.xml.shredder.XMLUpdateShredder;
@@ -351,8 +350,7 @@ final class XmlLoadContentTest {
   /** The hash and the descendant count of every node are those of the stored tree. */
   private static void assertDerivedValues(final XmlResourceSession session) {
     try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
-      assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
-          "after the load");
+      assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "after the load");
       CountOracle.assertExact(reader, "after the load");
     }
   }
@@ -372,13 +370,7 @@ final class XmlLoadContentTest {
         return super.read(target, offset, Math.min(length, 1));
       }
     };
-    final XMLInputFactory factory = XMLInputFactory.newInstance();
-    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-    try {
-      return factory.createXMLEventReader(source);
-    } catch (final XMLStreamException failure) {
-      throw new AssertionError(failure);
-    }
+    return XmlShredder.createStreamReader(source);
   }
 
   /** The events of the document, with every text divided into its characters. */

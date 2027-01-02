@@ -9,21 +9,28 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.IOStorage;
 import io.sirix.settings.Constants;
+import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1128,111 +1135,100 @@ final class ProjectionIndexDescriptorStorageTest {
     }
   }
 
+  /**
+   * TXN-914: a page that the append batch still owns is replaced and removed by its reference alone.
+   */
   @Test
-  void pendingBulkSideKeyCannotBeReplacedOrRemoved() {
-    final long ownerSlotKey = 77L;
+  @Verifies("TXN-914")
+  void aSidePageThatTheAppendBatchStillOwnsIsReplacedAndRemoved() {
+    final long replacedOwner = 77L;
+    final long removedOwner = 78L;
     final int segmentId = 7;
-    final byte[] original = new byte[8 * 1024];
-    final byte[] replacement = new byte[9 * 1024];
-    new Random(0xA99E_0D1EL).nextBytes(original);
-    new Random(0xBAD5_1DEL).nextBytes(replacement);
+    final byte[] original = randomBytes(0xA99E_0D1EL, 8 * 1024);
+    final byte[] replacement = randomBytes(0xBAD5_1DEL, 9 * 1024);
 
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH);
-        JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME);
-        JsonNodeTrx wtx = session.beginNodeTrx()) {
-      final ProjectionIndexHOTStorage storage =
-          ProjectionIndexHOTStorage.forBulkBuild(wtx.getStorageEngineWriter(), INDEX_NUMBER);
-      storage.putBlob(0, original);
-      final IllegalStateException blobReplacementFailure =
-          assertThrows(IllegalStateException.class, () -> storage.putBlob(0, replacement));
-      assertTrue(blobReplacementFailure.getMessage().contains("append-only"));
-      assertArrayEquals(original, storage.getBlob(0),
-          "the public blob path must reject a pending replacement before rewriting its hash marker");
+        JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME)) {
+      try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+        final ProjectionIndexHOTStorage storage =
+            ProjectionIndexHOTStorage.forBulkBuild(wtx.getStorageEngineWriter(), INDEX_NUMBER);
+        storage.putBlob(0, original);
+        storage.writeSlotValue(replacedOwner, new byte[] {1});
+        storage.putSegmentPage(replacedOwner, segmentId, original);
+        storage.writeSlotValue(removedOwner, new byte[] {1});
+        storage.putSegmentPage(removedOwner, segmentId, original);
+        for (final long owner : new long[] {replacedOwner, removedOwner}) {
+          assertEquals(Constants.NULL_ID_LONG,
+              ProjectionIndexHOTStorage.segmentPageOffset(wtx.getStorageEngineWriter(), INDEX_NUMBER, owner, segmentId),
+              "the batch still owns the page");
+        }
 
-      storage.writeSlotValue(ownerSlotKey, new byte[] {1});
-      storage.putSegmentPage(ownerSlotKey, segmentId, original);
+        storage.putBlob(0, replacement);
+        storage.putSegmentPage(replacedOwner, segmentId, replacement);
+        storage.removeSegmentPage(removedOwner, segmentId);
 
-      assertArrayEquals(original, storage.getSegmentPageBytes(ownerSlotKey, segmentId));
+        assertArrayEquals(replacement, storage.getBlob(0));
+        assertArrayEquals(replacement, storage.getSegmentPageBytes(replacedOwner, segmentId));
+        assertNull(storage.getSegmentPageBytes(removedOwner, segmentId));
 
-      final IllegalStateException replacementFailure =
-          assertThrows(IllegalStateException.class, () -> storage.putSegmentPage(ownerSlotKey, segmentId, replacement));
-      assertTrue(replacementFailure.getMessage().contains("append-only"));
-      assertArrayEquals(original, storage.getSegmentPageBytes(ownerSlotKey, segmentId),
-          "a rejected replacement must leave the staged reference intact");
+        wtx.getStorageEngineWriter().asyncFlush();
+        wtx.getStorageEngineWriter().awaitPendingAsyncFlush();
+        assertArrayEquals(replacement, storage.getBlob(0), "the batch writes the old page and changes no reference");
+        assertArrayEquals(replacement, storage.getSegmentPageBytes(replacedOwner, segmentId));
+        assertNull(storage.getSegmentPageBytes(removedOwner, segmentId));
+        wtx.commit();
+      }
 
-      final IllegalStateException removalFailure =
-          assertThrows(IllegalStateException.class, () -> storage.removeSegmentPage(ownerSlotKey, segmentId));
-      assertTrue(removalFailure.getMessage().contains("append-only"));
-      assertArrayEquals(original, storage.getSegmentPageBytes(ownerSlotKey, segmentId),
-          "a rejected removal must leave the staged reference intact");
-
-      wtx.rollback();
+      Databases.getGlobalBufferManager().clearAllCaches();
+      try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+        final StorageEngineReader reader = rtx.getStorageEngineReader();
+        assertArrayEquals(replacement, ProjectionIndexHOTStorage.readBlob(reader, INDEX_NUMBER, 0));
+        assertTrue(ProjectionIndexHOTStorage.segmentPageOffset(reader, INDEX_NUMBER, replacedOwner, segmentId) >= 0);
+        assertEquals(Constants.NULL_ID_LONG,
+            ProjectionIndexHOTStorage.segmentPageOffset(reader, INDEX_NUMBER, removedOwner, segmentId));
+      }
     }
   }
 
   @Test
-  void failedCompoundSegmentReplacementMakesTheTransactionRollbackOnly() {
+  @Verifies("TXN-914")
+  void aReplacedSegmentOfTheSameBuildIsCommittedWholeOrNotAtAll() {
     final long segmentSlot = ProjectionIndexHOTStorage.columnSegmentSlotKey(1, 0);
-    final byte[] original = new byte[8 * 1024];
-    final byte[] replacement = new byte[9 * 1024];
-    new Random(0x51DEL).nextBytes(original);
-    new Random(0xBADL).nextBytes(replacement);
-
-    try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH);
-        JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME);
-        JsonNodeTrx wtx = session.beginNodeTrx()) {
-      final ProjectionIndexHOTStorage storage =
-          ProjectionIndexHOTStorage.forBulkBuild(wtx.getStorageEngineWriter(), INDEX_NUMBER);
-      storage.putColumnSegmentSlot(segmentSlot, original);
-
-      final IllegalStateException failure =
-          assertThrows(IllegalStateException.class, () -> storage.putColumnSegmentSlot(segmentSlot, replacement));
-      assertTrue(failure.getMessage().contains("append-only"));
-      assertArrayEquals(original, storage.getSegmentPageBytes(segmentSlot, 0),
-          "the failed replacement must leave the original pending page readable until rollback");
-
-      final SirixIOException commitFailure = assertThrows(SirixIOException.class, wtx::commit);
-      assertSame(failure, commitFailure.getCause(),
-          "a caller that catches the compound replacement failure must still be unable to commit");
-      wtx.rollback();
+    final byte[] original = randomBytes(0x51DEL, 8 * 1024);
+    for (final int length : new int[] {9 * 1024, 100}) {
+      final byte[] replacement = randomBytes(0xBADL, length);
+      assertWholeOrRefused(storage -> storage.putColumnSegmentSlot(segmentSlot, original),
+          storage -> storage.putColumnSegmentSlot(segmentSlot, replacement),
+          reader -> ProjectionIndexHOTStorage.readColumnSegmentSlot(reader, INDEX_NUMBER, segmentSlot), original,
+          replacement);
     }
   }
 
+  /**
+   * The shrink tombstones the segments of the columns that are gone, then replaces the descriptor.
+   */
   @Test
-  void failedRowGroupPublicationAfterEarlierSlotMutationMakesTheTransactionRollbackOnly() {
-    final ProjectionIndexColumnSegmentCodec.EncodedRowGroup wide =
-        ProjectionIndexColumnSegmentCodec.encode(wideRawLeaf(1, WIDE_COLS));
-    final ProjectionIndexColumnSegmentCodec.EncodedRowGroup narrow =
-        ProjectionIndexColumnSegmentCodec.encode(narrowLeaf(1, 1_000L));
-    assertTrue(wide.descriptor().length > ProjectionIndexHOTStorage.INLINE_SEGMENT_MAX_BYTES,
-        "the first descriptor must be referenced so its staged page can reject replacement");
-
-    try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH);
-        JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME);
-        JsonNodeTrx wtx = session.beginNodeTrx()) {
-      final ProjectionIndexHOTStorage storage =
-          ProjectionIndexHOTStorage.forBulkBuild(wtx.getStorageEngineWriter(), INDEX_NUMBER);
-      storage.putRowGroupAsColumnSegmentSlots(1, wide);
-
-      // The shrink tombstones vanished BODY slots before replacing the referenced descriptor. Its
-      // descriptor side page is still owned by the append-only staging pipeline, so that later
-      // replacement rejects before touching its own slot. Catching the rejection must not allow the
-      // earlier tombstones from the same logical row-group publication to commit.
-      final IllegalStateException failure =
-          assertThrows(IllegalStateException.class, () -> storage.putRowGroupAsColumnSegmentSlots(1, narrow));
-      assertTrue(failure.getMessage().contains("append-only"));
-
-      final SirixIOException commitFailure = assertThrows(SirixIOException.class, wtx::commit);
-      assertSame(failure, commitFailure.getCause(),
-          "a caught late failure must retain its identity and reject the partially published row group");
-      wtx.rollback();
-    }
+  @Verifies("TXN-914")
+  void aReplacedRowGroupOfTheSameBuildIsCommittedWholeOrNotAtAll() {
+    final byte[] wide = wideRawLeaf(1, WIDE_COLS);
+    final byte[] narrow = narrowLeaf(1, 1_000L);
+    final ProjectionIndexColumnSegmentCodec.EncodedRowGroup encodedWide =
+        ProjectionIndexColumnSegmentCodec.encode(wide);
+    final ProjectionIndexColumnSegmentCodec.EncodedRowGroup encodedNarrow =
+        ProjectionIndexColumnSegmentCodec.encode(narrow);
+    assertTrue(encodedWide.descriptor().length > ProjectionIndexHOTStorage.INLINE_SEGMENT_MAX_BYTES,
+        "the first descriptor is a side page");
+    assertWholeOrRefused(storage -> storage.putRowGroupAsColumnSegmentSlots(1, encodedWide),
+        storage -> storage.putRowGroupAsColumnSegmentSlots(1, encodedNarrow),
+        reader -> ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(reader, INDEX_NUMBER, 1), wide, narrow);
   }
 
+  /** The patch publishes the new descriptor, then a body moves from its side page into its slot. */
   @Test
-  void failedColumnPatchAfterDescriptorPublicationMakesTheTransactionRollbackOnly() {
-    final ProjectionIndexRowGroupPage priorPage =
-        ProjectionIndexRowGroupPage.deserialize(narrowLeaf(ProjectionIndexRowGroupPage.MAX_ROWS, 2_000L));
+  @Verifies("TXN-914")
+  void aPatchedColumnOfTheSameBuildIsCommittedWholeOrNotAtAll() {
+    final byte[] original = narrowLeaf(ProjectionIndexRowGroupPage.MAX_ROWS, 2_000L);
+    final ProjectionIndexRowGroupPage priorPage = ProjectionIndexRowGroupPage.deserialize(original);
     final ProjectionIndexRowGroupPage replacementPage =
         new ProjectionIndexRowGroupPage(new byte[] {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG});
     for (int row = 0; row < priorPage.getRowCount(); row++) {
@@ -1256,52 +1252,127 @@ final class ProjectionIndexDescriptorStorageTest {
     assertTrue(RowGroupDescriptor.entryByteLen(patchedDescriptor, RowGroupDescriptor.entryIndexOf(patchedDescriptor,
         bodyId)) <= ProjectionIndexHOTStorage.INLINE_SEGMENT_MAX_BYTES);
 
-    try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH);
-        JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME);
-        JsonNodeTrx wtx = session.beginNodeTrx()) {
-      final ProjectionIndexHOTStorage storage =
-          ProjectionIndexHOTStorage.forBulkBuild(wtx.getStorageEngineWriter(), INDEX_NUMBER);
-      storage.putRowGroupAsColumnSegmentSlots(1, prior);
+    assertWholeOrRefused(storage -> storage.putRowGroupAsColumnSegmentSlots(1, prior),
+        storage -> storage.putColumnPatches(1, prior.descriptor(), patchedDescriptor, replacements, 1, changedColumns),
+        reader -> ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(reader, INDEX_NUMBER, 1), original,
+        replacementPage.serialize());
+  }
 
-      // putColumnPatches publishes the new descriptor before shrinking BODY from a staged reference
-      // to inline. The pending side page rejects that shrink before the BODY primitive mutates, so
-      // the enclosing batch—not merely the individual slot primitive—must poison the transaction.
-      final IllegalStateException failure = assertThrows(IllegalStateException.class,
-          () -> storage.putColumnPatches(1, prior.descriptor(), patchedDescriptor, replacements, 1, changedColumns));
-      assertTrue(failure.getMessage().contains("append-only"));
+  /** The delete tombstones the segments first and the descriptor, a side page, last. */
+  @Test
+  @Verifies("TXN-914")
+  void aDeletedRowGroupOfTheSameBuildIsGoneOrTheCommitIsRefused() {
+    final byte[] wide = wideRawLeaf(1, WIDE_COLS);
+    final ProjectionIndexColumnSegmentCodec.EncodedRowGroup encoded = ProjectionIndexColumnSegmentCodec.encode(wide);
+    assertTrue(encoded.descriptor().length > ProjectionIndexHOTStorage.INLINE_SEGMENT_MAX_BYTES);
+    assertWholeOrRefused(storage -> storage.putRowGroupAsColumnSegmentSlots(1, encoded),
+        storage -> storage.tombstoneRowGroupAsColumnSegmentSlots(1),
+        reader -> ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(reader, INDEX_NUMBER, 1), wide, null);
+  }
 
-      final SirixIOException commitFailure = assertThrows(SirixIOException.class, wtx::commit);
-      assertSame(failure, commitFailure.getCause(),
-          "a caught segment-shrink rejection must not commit its already-published descriptor");
-      wtx.rollback();
+  /** The most failures that one change is tried with, spread over all its calls. */
+  private static final int MOST_FAILURES = 24;
+
+  /**
+   * Builds and changes in one transaction, once without a failure, then with one in the calls that
+   * the change makes to the engine. A caller that catches the failure and commits gets it back as the
+   * cause of a refusal, or the change had written nothing yet and what the build left is committed.
+   */
+  private static void assertWholeOrRefused(final Consumer<ProjectionIndexHOTStorage> build,
+      final Consumer<ProjectionIndexHOTStorage> change, final Function<StorageEngineReader, byte[]> content,
+      final byte[] built, final byte @Nullable [] changed) {
+    final int calls = buildChangeAndCommit(build, change, content, built, changed, Integer.MAX_VALUE);
+    assertTrue(calls > 0, "the change asks the engine for something");
+    int refused = 0;
+    final int step = Math.max(1, calls / MOST_FAILURES);
+    for (int call = calls - 1; call >= 0; call -= step) {
+      refused += buildChangeAndCommit(build, change, content, built, changed, call);
+    }
+    assertTrue(refused > 0, "no failure came after the first write");
+  }
+
+  /** @return without a failure the calls of the change, with one 1 if the commit was refused */
+  private static int buildChangeAndCommit(final Consumer<ProjectionIndexHOTStorage> build,
+      final Consumer<ProjectionIndexHOTStorage> change, final Function<StorageEngineReader, byte[]> content,
+      final byte[] built, final byte @Nullable [] changed, final int failingCall) {
+    final String resource = "call" + failingCall;
+    try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
+      if (db.existsResource(resource)) {
+        db.removeResource(resource);
+      }
+      db.createResource(ResourceConfiguration.newBuilder(resource).build());
+      try (JsonResourceSession session = db.beginResourceSession(resource)) {
+        final FailingCalls engine;
+        @Nullable
+        InjectedFailure failure = null;
+        try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+          engine = new FailingCalls(wtx.getStorageEngineWriter());
+          final ProjectionIndexHOTStorage storage = ProjectionIndexHOTStorage.forBulkBuild(engine.writer, INDEX_NUMBER);
+          build.accept(storage);
+          engine.armed = true;
+          engine.failingCall = failingCall;
+          try {
+            change.accept(storage);
+          } catch (final InjectedFailure injected) {
+            failure = injected;
+          }
+          engine.armed = false;
+          assertEquals(failingCall != Integer.MAX_VALUE, failure != null, "the change reports its failure");
+          try {
+            wtx.commit();
+          } catch (final SirixIOException refusal) {
+            assertNotNull(failure, "a commit without a failure");
+            assertSame(failure, refusal.getCause(), "the refusal names what failed");
+            wtx.rollback();
+            return 1;
+          }
+        }
+        Databases.getGlobalBufferManager().clearAllCaches();
+        try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+          assertArrayEquals(failure == null
+              ? changed
+              : built, content.apply(rtx.getStorageEngineReader()), "committed with a failure in call " + failingCall);
+        }
+        return failure == null
+            ? engine.calls
+            : 0;
+      }
     }
   }
 
-  @Test
-  void failedRowGroupDeleteAfterEarlierSegmentTombstonesMakesTheTransactionRollbackOnly() {
-    final ProjectionIndexColumnSegmentCodec.EncodedRowGroup wide =
-        ProjectionIndexColumnSegmentCodec.encode(wideRawLeaf(1, WIDE_COLS));
-    assertTrue(wide.descriptor().length > ProjectionIndexHOTStorage.INLINE_SEGMENT_MAX_BYTES);
-
-    try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH);
-        JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME);
-        JsonNodeTrx wtx = session.beginNodeTrx()) {
-      final ProjectionIndexHOTStorage storage =
-          ProjectionIndexHOTStorage.forBulkBuild(wtx.getStorageEngineWriter(), INDEX_NUMBER);
-      storage.putRowGroupAsColumnSegmentSlots(1, wide);
-
-      // Segment slots are tombstoned first. Removing the final referenced descriptor then rejects
-      // because its side page is still pending in the append-only pipeline. The delete is one
-      // logical operation, so those earlier tombstones may not become committable partial state.
-      final IllegalStateException failure =
-          assertThrows(IllegalStateException.class, () -> storage.tombstoneRowGroupAsColumnSegmentSlots(1));
-      assertTrue(failure.getMessage().contains("append-only"));
-
-      final SirixIOException commitFailure = assertThrows(SirixIOException.class, wtx::commit);
-      assertSame(failure, commitFailure.getCause(),
-          "a caught descriptor-delete rejection must not commit earlier segment tombstones");
-      wtx.rollback();
+  private static final class InjectedFailure extends IllegalStateException {
+    private InjectedFailure(final String call) {
+      super("injected in " + call);
     }
+  }
+
+  /** An engine that counts the calls made to it and fails one of them. */
+  private static final class FailingCalls {
+    private final StorageEngineWriter writer;
+    private boolean armed;
+    private int calls;
+    private int failingCall;
+
+    private FailingCalls(final StorageEngineWriter engine) {
+      writer = (StorageEngineWriter) Proxy.newProxyInstance(StorageEngineWriter.class.getClassLoader(),
+          new Class<?>[] {StorageEngineWriter.class}, (_, method, arguments) -> {
+            // What the storage does about a failure is not another thing that fails.
+            if (armed && !method.getName().equals("markTransactionRollbackOnly") && calls++ == failingCall) {
+              throw new InjectedFailure(method.getName());
+            }
+            try {
+              return method.invoke(engine, arguments);
+            } catch (final InvocationTargetException thrown) {
+              throw thrown.getCause();
+            }
+          });
+    }
+  }
+
+  private static byte[] randomBytes(final long seed, final int length) {
+    final byte[] bytes = new byte[length];
+    new Random(seed).nextBytes(bytes);
+    return bytes;
   }
 
   @Test

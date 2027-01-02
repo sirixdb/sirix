@@ -4,11 +4,13 @@
 package io.sirix.index.hot.cache;
 
 import io.sirix.cache.BufferManagerImpl;
+import io.sirix.cache.PoolReliefRestored;
 import io.sirix.index.hot.cache.HOTMiniPageCache.ReadScope;
 import io.sirix.index.hot.page.HOTLeafEntry;
 import io.sirix.index.hot.page.HOTMiniPage;
 import io.sirix.page.PageReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -33,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@ExtendWith(PoolReliefRestored.class)
 final class HOTMiniPageCacheTest {
   private static final byte[] KEY = {7, 11};
   private static final byte[] VALUE = {13, 17};

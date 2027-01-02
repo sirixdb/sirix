@@ -2,9 +2,9 @@ package io.sirix.index.cas;
 
 import io.sirix.api.visitor.VisitResult;
 import io.sirix.api.visitor.VisitResultType;
-import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.index.AtomicUtil;
+import io.sirix.index.IndexBuildFinalizer;
 import io.sirix.index.IndexDef;
 import io.sirix.index.hot.HOTBulkIndexLoader;
 import io.sirix.index.hot.HOTIndexWriter;
@@ -50,8 +50,8 @@ public final class CASIndexBuilder {
   /**
    * Bulk loader, non-{@code null} exactly when this builder starts against an empty index tree — the
    * normal "create an index over an already-shredded revision" case. Every entry is collected and the
-   * trie is materialised once in {@link #finish()}; see {@link HOTBulkIndexLoader} for why that is
-   * not the same cost as n incremental inserts.
+   * trie is materialised once in {@link #finish}; see {@link HOTBulkIndexLoader} for why that is not
+   * the same cost as n incremental inserts.
    */
   private final @Nullable HOTBulkIndexLoader<CASValue> bulkLoader;
 
@@ -107,7 +107,7 @@ public final class CASIndexBuilder {
           indexNode(node.getNodeKey(), value);
         }
       }
-    } catch (final PathException | SirixIOException e) {
+    } catch (final PathException e) {
       LOGGER.error(e.getMessage(), e);
     }
     return VisitResultType.CONTINUE;
@@ -168,7 +168,7 @@ public final class CASIndexBuilder {
       } else {
         indexWriter.indexNodeKey(value, nodeKey);
       }
-    } catch (final PathException | SirixIOException e) {
+    } catch (final PathException e) {
       LOGGER.error(e.getMessage(), e);
     }
   }
@@ -208,7 +208,7 @@ public final class CASIndexBuilder {
    * corpus where a value repeats k times, k(k+1)/2 slot writes instead of k.
    * </p>
    */
-  private void indexNode(final long nodeKey, final CASValue value) throws SirixIOException {
+  private void indexNode(final long nodeKey, final CASValue value) {
     if (bulkLoader != null) {
       bulkLoader.add(value, nodeKey);
     } else {
@@ -219,10 +219,12 @@ public final class CASIndexBuilder {
   /**
    * Materialise everything the traversal collected. Must be called exactly once, after the document
    * traversal that feeds {@link #process} has finished; a no-op unless this builder is bulk-loading.
+   *
+   * @param flushIfDue asked after each complete part of the index, see {@link IndexBuildFinalizer}
    */
-  public void finish() {
+  public void finish(final Runnable flushIfDue) {
     if (bulkLoader != null) {
-      bulkLoader.flush();
+      bulkLoader.flush(flushIfDue);
     }
   }
 

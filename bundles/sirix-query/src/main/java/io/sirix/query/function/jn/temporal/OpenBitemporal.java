@@ -126,14 +126,14 @@ public final class OpenBitemporal extends AbstractFunction {
       return answer;
     } finally {
       if (!handedOut) {
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
       }
     }
   }
 
   private static Sequence validObjects(final StaticContext sctx, final QueryContext ctx, final Sequence[] args,
       final DateTime validDateTime, final JsonDBItem document, final Instant validTime) {
-    final JsonResourceSession resourceSession = document.getTrx().getResourceSession();
+    final JsonResourceSession resourceSession = document.getTrxUnpositioned().getResourceSession();
     final ValidTimeConfig validTimeConfig = ValidTimeSupport.requireConfig(resourceSession.getResourceConfig());
 
     if (args.length == 4) {

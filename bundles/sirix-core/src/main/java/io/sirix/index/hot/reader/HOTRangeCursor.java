@@ -28,6 +28,7 @@
 
 package io.sirix.index.hot.reader;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.OverflowPage;
@@ -107,8 +108,9 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
     return reader.readSideOverflowPage(reference);
   }
 
-  public boolean verifyChecksumsOnRead() {
-    return reader.verifyChecksumsOnRead();
+  /** The resource this reader reads. */
+  public ResourceConfiguration resourceConfig() {
+    return reader.resourceConfig();
   }
 
   private final HOTTrieReader reader;

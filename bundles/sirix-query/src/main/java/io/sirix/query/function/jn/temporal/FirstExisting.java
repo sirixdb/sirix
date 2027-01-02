@@ -59,11 +59,11 @@ public final class FirstExisting extends AbstractFunction {
       if (revision > mostRecent) {
         return null;
       }
-      return TemporalNavigation.itemIn(item, revision);
+      return TemporalNavigation.itemIn(item, revision, mostRecent);
     }
 
     for (int revisionNumber = 1; revisionNumber <= mostRecent; revisionNumber++) {
-      final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber);
+      final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber, mostRecent);
       if (found != null) {
         return found;
       }

@@ -7,9 +7,8 @@ import java.nio.file.Paths
 
 /**
  * Creates a consistent backup of the Sirix database at the `--location` option in
- * [targetPath]. Per-resource consistency is guaranteed by [BackupManager] (each resource's
- * writer lock is held while its files are copied). Operational prerequisites are in
- * `docs/BACKUP.md`.
+ * [targetPath]: the resources and revisions that were current when it started ([BackupManager]).
+ * Operational prerequisites are in `docs/BACKUP.md`.
  */
 class Backup(options: CliOptions, private val targetPath: String) : CliCommand(options) {
 

@@ -10,6 +10,7 @@ import ch.qos.logback.core.read.ListAppender;
 import io.sirix.access.DatabaseNotifications;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ResourceStore;
+import io.sirix.access.User;
 import io.sirix.access.trx.node.InternalResourceSession.Abort;
 import io.sirix.access.trx.page.StorageEngineWriterFactory;
 import io.sirix.cache.BufferManager;
@@ -34,6 +35,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -140,7 +142,7 @@ final class AbstractResourceSessionTest {
 
     final IOException failure = new IOException("injected force failure");
     failABarrier(failure);
-    assertTrue(session.leaveHistoryInDoubtIfBarrierFailed());
+    session.leaveHistoryInDoubt(new SirixIOException(failure));
 
     assertTrue(session.isHistoryInDoubt());
     assertFalse(session.isCommitOutcomeUnknown(), "no commit is in doubt");
@@ -158,6 +160,21 @@ final class AbstractResourceSessionTest {
     final Path marker = session.getCommitFile();
     assertEquals(configuration.resourcePath.resolve("log").resolve(".commit"), marker);
     assertSame(marker, session.getCommitFile());
+  }
+
+  /** A close from inside a hook would wait for the commit that runs the hook. */
+  @Test
+  @Verifies("TXN-506")
+  void aHookOfACommitClosesNoSession() {
+    final AbstractResourceSession<?, ?> shared = session();
+    final AbstractResourceSession<?, ?> opened = mock(AbstractResourceSession.class,
+        withSettings().useConstructor(shared, mock(ResourceStore.class), new User("reader", UUID.randomUUID()))
+                      .defaultAnswer(CALLS_REAL_METHODS));
+    for (final AbstractResourceSession<?, ?> session : List.of(shared, opened)) {
+      session.assertCanClose();
+      session.runPreCommitCallback(() -> assertThrows(IllegalStateException.class, session::assertCanClose));
+      session.assertCanClose();
+    }
   }
 
   private void failABarrier(final IOException failure) throws IOException {

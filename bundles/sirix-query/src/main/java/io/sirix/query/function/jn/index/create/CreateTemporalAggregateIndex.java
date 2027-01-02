@@ -19,8 +19,8 @@ import io.sirix.index.aggregate.TemporalAggregateDeclarations;
 import io.sirix.index.aggregate.TemporalAggregateSpec;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.json.JsonDBItem;
-import io.sirix.query.function.jn.index.IndexDdl;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,7 +48,7 @@ public final class CreateTemporalAggregateIndex extends AbstractFunction {
       existing.get().awaitPendingAsyncCommit();
     }
     final int revision = document.getTrx().getRevisionNumber();
-    final boolean usesWriter = IndexDdl.usesWriter(document, existing.orElse(null));
+    final boolean usesWriter = WriterAdmission.continues(existing.orElse(null), document.getTrx());
     final Indexes indexes = usesWriter
         ? session.getWtxIndexController(existing.get().getRevisionNumber()).getIndexes()
         : session.getRtxIndexController(revision).getIndexes();
@@ -64,13 +64,10 @@ public final class CreateTemporalAggregateIndex extends AbstractFunction {
     if (declared != null) {
       return declared.materialize();
     }
-    final JsonNodeTrx transaction = existing.orElseGet(session::beginNodeTrx);
+    final JsonNodeTrx transaction = WriterAdmission.admit(query, session, document.getTrx());
     boolean succeeded = false;
     try {
       transaction.awaitPendingAsyncCommit();
-      if (!IndexDdl.usesWriter(document, transaction)) {
-        transaction.revertTo(revision);
-      }
       final JsonIndexController controller = session.getWtxIndexController(transaction.getRevisionNumber());
       final Sequence result =
           TemporalAggregateDeclarations.declare(controller, transaction, root, groups, aggregates).materialize();

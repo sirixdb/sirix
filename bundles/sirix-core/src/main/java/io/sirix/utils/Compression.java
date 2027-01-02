@@ -21,11 +21,19 @@ public final class Compression {
   /** Buffer size. */
   public static final int BUFFER_SIZE = 1024;
 
-  /** Compressor. */
-  private static final Deflater mCompressor = new Deflater();
+  /**
+   * One per thread: readers decompress at the same time, and the state of one value must not reach
+   * another.
+   */
+  // Sonar S5164: the state of a thread is kept for its next value, and ends with the thread. Without
+  // that, every value would build a native stream.
+  @SuppressWarnings("java:S5164")
+  private static final ThreadLocal<Deflater> COMPRESSOR = ThreadLocal.withInitial(Deflater::new);
 
-  /** Decompressor. */
-  private static final Inflater mDecompressor = new Inflater();
+  // Sonar S5164: the state of a thread is kept for its next value, and ends with the thread. Without
+  // that, every value would build a native stream.
+  @SuppressWarnings("java:S5164")
+  private static final ThreadLocal<Inflater> DECOMPRESSOR = ThreadLocal.withInitial(Inflater::new);
 
   /** Private constructor to prevent from instantiation. */
   private Compression() {
@@ -47,13 +55,14 @@ public final class Compression {
     // Compressed result.
     byte[] compressed;
 
+    final Deflater compressor = COMPRESSOR.get();
     // Set compression level.
-    mCompressor.setLevel(level);
+    compressor.setLevel(level);
 
     // Give the compressor the data to compress.
-    mCompressor.reset();
-    mCompressor.setInput(toCompress);
-    mCompressor.finish();
+    compressor.reset();
+    compressor.setInput(toCompress);
+    compressor.finish();
 
     /*
      * Create an expandable byte array to hold the compressed data. You cannot use an array that's the
@@ -63,8 +72,8 @@ public final class Compression {
     try (final ByteArrayOutputStream bos = new ByteArrayOutputStream(toCompress.length)) {
       // Compress the data.
       final byte[] buf = new byte[BUFFER_SIZE];
-      while (!mCompressor.finished()) {
-        final int count = mCompressor.deflate(buf);
+      while (!compressor.finished()) {
+        final int count = compressor.deflate(buf);
         bos.write(buf, 0, count);
       }
 
@@ -87,17 +96,22 @@ public final class Compression {
   public static byte[] decompress(final byte[] compressed) {
     requireNonNull(compressed);
 
+    final Inflater decompressor = DECOMPRESSOR.get();
     // Reset the decompressor and give it the data to compress.
-    mDecompressor.reset();
-    mDecompressor.setInput(compressed);
+    decompressor.reset();
+    decompressor.setInput(compressed);
 
     // Create an expandable byte array to hold the decompressed data.
     try (final ByteArrayOutputStream bos = new ByteArrayOutputStream(compressed.length)) {
       // Decompress the data.
       final byte[] buf = new byte[BUFFER_SIZE];
-      while (!mDecompressor.finished()) {
+      while (!decompressor.finished()) {
         try {
-          final int count = mDecompressor.inflate(buf);
+          final int count = decompressor.inflate(buf);
+          if (count == 0 && !decompressor.finished()) {
+            // Neither input nor progress is left: without this the loop would never end.
+            throw new IllegalStateException("The compressed value ends early");
+          }
           bos.write(buf, 0, count);
         } catch (final DataFormatException e) {
           throw new IllegalStateException(e);

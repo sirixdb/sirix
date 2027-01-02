@@ -207,6 +207,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | Form | Status |
 |---|---|
 | `BinaryEncodingVersion.V0` | `json-temporal-aggregate`, `xml-incremental` |
+| `OlderFragmentChecksums.FLAG` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageExtensions.FLAG_EXTENSION_BLOCK` | `json-reverted`, `xml-reverted` |
 | `PageExtensions.REVISION_ROOT_LAST_REVERT` | `json-reverted`, `xml-reverted` |
 | `PageKind.CASPAGE` | `json-temporal-aggregate`, `xml-incremental` |
@@ -228,11 +229,13 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `PageKind.TEMPORAL_AGGREGATEPAGE` | `json-temporal-aggregate` |
 | `PageKind.UBERPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.VALIDTIMEPAGE` | `json-valid-time-index` |
+| `PageKind.VALUE_PAGE` | `json-fsst`, `json-segment-dictionary` |
 | `PageKind.VECTORPAGE` | `json-vector-index` |
 | `ReferenceBlock.FLAG_FRAGMENTS` | part of `reference:fragments`: the bit of such a reference in its block |
-| `ReferenceBlock.FLAG_HASH` | part of `SerializationType.HASH_FORM_XXH3_64`: the bit of a reference with a checksum in its block |
+| `ReferenceBlock.FLAG_HASH` | part of `SerializationType.HASH_FORM_XXH3_64_OF_HEAD`: the bit of a reference with a checksum in its block |
 | `ReferenceBlock.FLAG_SPECIAL` | `json-temporal-aggregate`, `xml-incremental` |
-| `SerializationType.HASH_FORM_XXH3_64` | `json-temporal-aggregate`, `xml-incremental` |
+| `SerializationType.HASH_FORM_CRC32C` | `json-values`, `xml-incremental` |
+| `SerializationType.HASH_FORM_XXH3_64_OF_HEAD` | `json-temporal-aggregate`, `xml-incremental` |
 | `StoreFeatures.CONDITIONAL_WRITE_METADATA` | `json-reverted`, `xml-reverted` |
 | `Superblock.LAYOUT_VERSION` | part of `PageKind.UBERPAGE`: every file starts with it |
 | `overflow-codec:0` | `json-temporal-aggregate` |
@@ -302,6 +305,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `RegionTable.KIND_STRING` | `json-temporal-aggregate` |
 | `RegionTable.KIND_STRING_DICT_SKETCH` | `json-temporal-aggregate` |
 | `SirixLZ77Codec.FRAME_MARKER` | part of `body-codec:3`: the frame of the codec |
+| `SlotKindsScratch.CODEC_LZ77` | part of `body-codec:3`: the reader of the front of such a body |
 | `StringDictSketch.VERSION` | `json-temporal-aggregate` |
 | `StringRegion.ENC_DICT_BITPACKED_ZM` | `json-profile-chunked` |
 | `StringRegion.ENC_DICT_BITPACKED_ZM_ELEMENTS` | `json-profile-plain-columns` |
@@ -327,6 +331,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `chunk-codec:2` | `json-profile-chunked` |
 | `chunk-codec:3` | `json-profile-chunked` |
 | `path-node-key-column:plain` | `json-wide-index-keys` |
+| `path-node:repeated-name` | `json-values` |
 | `record-body:inline` | `json-temporal-aggregate`, `xml-incremental` |
 | `record-body:several-chunks` | `json-profile-chunked` |
 | `record-body:templates` | `json-temporal-aggregate`, `xml-incremental` |
@@ -364,6 +369,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `NodeKind.OBJECT_NAMED_STRING` | `json-temporal-aggregate` |
 | `NodeKind.PATH` | `json-temporal-aggregate`, `xml-incremental` |
 | `NodeKind.PROCESSING_INSTRUCTION` | `xml-sliding-snapshot` |
+| `NodeKind.REPEATED_NAME_FLAG` | part of `NodeKind.PATH`: the highest bit of its kind byte (FMT-506); `path-node:repeated-name` holds it |
 | `NodeKind.REVISION_REFERENCES_NODE` | left out: a history is such a record only on a page of its own, see `NodeHistoryFrame.FLAG_OVERFLOW` |
 | `NodeKind.SEGMENT_DICTIONARY_DIRECTORY` | `json-segment-dictionary` |
 | `NodeKind.STRING_VALUE` | `json-temporal-aggregate` |
@@ -441,6 +447,7 @@ long list.
 | `IndexType.RECORD_TO_REVISIONS` | `json-temporal-aggregate`, `xml-incremental` |
 | `IndexType.TEMPORAL_AGGREGATE` | `json-temporal-aggregate` |
 | `IndexType.VALIDTIME` | `json-valid-time-index` |
+| `IndexType.VALUE` | `json-fsst`, `json-segment-dictionary` |
 | `IndexType.VECTOR` | `json-vector-index` |
 | `NameKeySerializer.TRUNCATION_MARKER` | `json-overlong-names` |
 | `NodeReferencesSerializer.PACKED_FORMAT` | `json-valid-time-index`, `xml-indexes` |
@@ -599,6 +606,7 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | `IndexCatalogueForm.*` | not stored: how the reader of the index definitions checks a value |
 | `IndexType.REVISIONS` | not stored: no tree of a revision has this type |
 | `KeyValueLeafPage.*` | not stored: the page in memory |
+| `MemberLookup.*` | not stored: what the caller of an insert knows |
 | `NodeFieldLayout.KIND_TABLE_SIZE` | not stored: a size, an offset, a bound or a mask |
 | `NodeKind.ATOMIC` | not stored: a value of the query engine |
 | `NodeKind.DEWEYIDMAPPING` | not stored: no writer emits it |
@@ -663,6 +671,7 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | `SegmentScopedDictionaries.*` | not stored: a view in memory |
 | `SerializationType.DATA` | not stored: the only way pages are serialized, named nowhere in the store |
 | `SerializationType.HASH_FORM_NONE` | not stored: readers accept a reference without a checksum, the 1.0 writer gives each one its checksum (FMT-249) |
+| `SerializationType.HASH_FORM_XXH3_64` | not stored: retired, readers refuse form 1 (FMT-249) |
 | `SharedArenas.*` | not stored: how memory is released |
 | `StorageType.FILE` | not stored: removed; a store that names it is refused |
 | `StorageType.IN_MEMORY` | not stored: writes no files |

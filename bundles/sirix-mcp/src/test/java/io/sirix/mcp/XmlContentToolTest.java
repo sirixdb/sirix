@@ -5,6 +5,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import io.sirix.access.Databases;
 import io.sirix.service.xml.content.XmlContent;
+import io.sirix.service.xml.content.XmlContent.Refused;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,13 +44,38 @@ final class XmlContentToolTest {
   void aDocumentIsStoredWithItsContentAlsoInPlaceOfAnother() {
     for (final String document : XmlContent.documents().toList()) {
       final CallToolResult result = create(Map.of("data", document));
-      if (document.startsWith("<!DOCTYPE")) {
-        assertThat(text(result)).contains("document types are not supported");
-        continue;
-      }
       assertThat(result.isError()).as(text(result)).isFalse();
       assertThat(stored()).as(document).isEqualTo(XmlContent.of(document));
     }
+  }
+
+  /** Nothing is created for a document that is refused, and nothing outside it is read. */
+  @Test
+  @Verifies("JAPI-320")
+  void aDocumentTypeThatIsNotSupportedIsRefusedByName() throws IOException {
+    final Path secret = Files.writeString(directory.resolveSibling("secret-of-the-server"), "treasure");
+    try {
+      for (final Refused refused : XmlContent.refusedDocuments(secret.toUri().toString())) {
+        final CallToolResult result = create(Map.of("data", refused.document()));
+        assertThat(result.isError()).as(text(result)).isTrue();
+        assertThat(text(result)).contains(refused.named()).doesNotContain("treasure");
+        assertThat(Files.exists(directory.resolve(DATABASE))).isFalse();
+      }
+      for (final Refused refused : XmlContent.refusedDocuments(secret.toUri().toString())) {
+        final String loadable = refused.withoutDefinitions();
+        final CallToolResult result = create(Map.of("data", refused.document(), XmlContent.OPTION, true));
+        assertThat(result.isError()).as(refused.document()).isEqualTo(loadable == null);
+        if (loadable == null) {
+          assertThat(text(result)).contains(refused.stillNamed()).doesNotContain("treasure");
+        } else {
+          assertThat(stored()).isEqualTo(XmlContent.of(loadable));
+        }
+      }
+    } finally {
+      Files.delete(secret);
+    }
+    assertThat(create(Map.of("data", XmlContent.DECLARED)).isError()).isFalse();
+    assertThat(stored()).isEqualTo(XmlContent.DECLARED_ITEMS);
   }
 
   @Test
@@ -58,6 +84,8 @@ final class XmlContentToolTest {
     final String document = "<!-- a -->\n<p>\n  <b> x </b> </p>\n<?c d?>";
     assertThat(create(Map.of("data", document, "dropWhitespaceOnlyText", true)).isError()).isFalse();
     assertThat(stored()).isEqualTo(XmlContent.of("<!-- a --><p><b> x </b></p><?c d?>"));
+    assertThat(create(Map.of("data", XmlContent.DECLARED, "dropWhitespaceOnlyText", true)).isError()).isFalse();
+    assertThat(stored()).isEqualTo(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE);
     assertThat(create(Map.of("data", document, "dropWhitespaceOnlyText", false)).isError()).isFalse();
     assertThat(stored()).isEqualTo(XmlContent.of(document));
   }
@@ -67,10 +95,14 @@ final class XmlContentToolTest {
   void theOptionIsRefusedWhereItMeansNothing() {
     for (final Map<String, Object> arguments : List.<Map<String, Object>>of(
         Map.of("format", "json", "data", "[1]", "dropWhitespaceOnlyText", true),
-        Map.of("data", "<p/>", "dropWhitespaceOnlyText", "true"))) {
+        Map.of("data", "<p/>", "dropWhitespaceOnlyText", "true"),
+        Map.of("format", "json", "data", "[1]", XmlContent.OPTION, true),
+        Map.of("data", "<p/>", XmlContent.OPTION, "true"))) {
       final CallToolResult refused = create(arguments);
       assertThat(refused.isError()).isTrue();
-      assertThat(text(refused)).contains("dropWhitespaceOnlyText");
+      assertThat(text(refused)).contains(arguments.containsKey(XmlContent.OPTION)
+          ? XmlContent.OPTION
+          : "dropWhitespaceOnlyText");
     }
     assertThat(Files.exists(directory.resolve(DATABASE))).isFalse();
   }

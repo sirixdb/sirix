@@ -1,12 +1,11 @@
 package io.sirix.query.json;
 
+import io.sirix.query.WriterAdmission;
 import io.sirix.utils.ChildCounts;
+import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
-import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
-import io.sirix.access.trx.node.json.objectvalue.NullValue;
-import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
-import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -27,15 +26,11 @@ import io.sirix.query.StructuredDBItem;
 import io.sirix.settings.Fixed;
 import io.sirix.query.stream.json.SirixJsonStream;
 import io.sirix.query.stream.json.TemporalSirixJsonObjectStream;
+import io.sirix.service.json.JsonNumber;
 import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.Bool;
-import io.brackit.query.atomic.Dbl;
-import io.brackit.query.atomic.Dec;
-import io.brackit.query.atomic.Flt;
-import io.brackit.query.atomic.Int;
-import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.atomic.IntNumeric;
 import io.brackit.query.atomic.Null;
@@ -155,18 +150,26 @@ public final class JsonDBObject extends AbstractItem
    * @param collection {@link JsonDBCollection} reference
    */
   public JsonDBObject(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
+    this(rtx, rtx, collection);
+  }
+
+  /**
+   * As
+   * {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}.
+   */
+  JsonDBObject(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
     this.collection = requireNonNull(collection);
     this.rtx = requireNonNull(rtx);
 
-    if (this.rtx.isDocumentRoot()) {
-      this.rtx.moveToFirstChild();
+    if (cursor.isDocumentRoot()) {
+      cursor.moveToFirstChild();
     }
 
-    nodeKey = this.rtx.getNodeKey();
+    nodeKey = cursor.getNodeKey();
     // Read-only transactions only -- see the field's javadoc for why a writer must not cache this.
-    firstChildKey = this.rtx instanceof JsonNodeTrx
+    firstChildKey = rtx instanceof JsonNodeTrx
         ? MUTABLE_FIRST_CHILD
-        : this.rtx.getFirstChildKey();
+        : cursor.getFirstChildKey();
     jsonItemFactory = JsonItemFactory.INSTANCE;
   }
 
@@ -223,7 +226,16 @@ public final class JsonDBObject extends AbstractItem
   }
 
   @Override
+  public JsonNodeReadOnlyTrx getTrxUnpositioned() {
+    return rtx;
+  }
+
+  @Override
   public JsonNodeReadOnlyTrx getTrx() {
+    // All items of a query share one cursor; the one asked last has moved it (QRY-930).
+    if (!rtx.isClosed()) {
+      moveRtx();
+    }
     return rtx;
   }
 
@@ -299,7 +311,7 @@ public final class JsonDBObject extends AbstractItem
     if (this == other || other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() == other.getTrx().getRevisionNumber() + 1;
+    return this.getTrxUnpositioned().getRevisionNumber() == other.getTrxUnpositioned().getRevisionNumber() + 1;
   }
 
   @Override
@@ -309,7 +321,7 @@ public final class JsonDBObject extends AbstractItem
     if (this == other || other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() + 1 == other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() + 1 == other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -319,7 +331,7 @@ public final class JsonDBObject extends AbstractItem
     if (this == other || other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() > other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() > other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -332,7 +344,7 @@ public final class JsonDBObject extends AbstractItem
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() >= other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() >= other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -342,7 +354,7 @@ public final class JsonDBObject extends AbstractItem
     if (this == other || other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() < other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() < other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -355,7 +367,7 @@ public final class JsonDBObject extends AbstractItem
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() <= other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() <= other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -400,20 +412,11 @@ public final class JsonDBObject extends AbstractItem
 
   private JsonNodeTrx getReadWriteTrx() {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
-    final var trx = resourceSession.getNodeTrx().orElseGet(resourceSession::beginNodeTrx);
+    final var trx = WriterAdmission.admit(resourceSession, rtx);
 
     final var store = collection.getJsonDBStore();
     if (store != null) {
       store.registerWriteSession(resourceSession);
-    }
-
-    // If the read transaction is from an older revision than the write transaction,
-    // revert the write transaction to match the source revision.
-    // This enables editing historical versions and creating new branches.
-    final int sourceRevision = rtx.getRevisionNumber();
-    final int mostRecentRevision = resourceSession.getMostRecentRevisionNumber();
-    if (sourceRevision < mostRecentRevision) {
-      trx.revertTo(sourceRevision);
     }
 
     trx.moveTo(nodeKey);
@@ -456,8 +459,8 @@ public final class JsonDBObject extends AbstractItem
       trx.setStringValue(str.stringValue());
       return;
     }
-    if (currentKind == NodeKind.OBJECT_NAMED_NUMBER && value instanceof Numeric) {
-      setNumericValue(trx, value);
+    if (currentKind == NodeKind.OBJECT_NAMED_NUMBER && value instanceof Numeric number) {
+      trx.setNumberValue(JsonNumber.of(number));
       return;
     }
     if (currentKind == NodeKind.OBJECT_NAMED_BOOLEAN && value instanceof Bool bool) {
@@ -471,50 +474,23 @@ public final class JsonDBObject extends AbstractItem
 
     if (value instanceof Array) {
       trx.replaceObjectRecordValue(new ArrayValue());
-      insertSubtree(value, trx);
+      insertContent(value, trx);
     } else if (value instanceof Object) {
       trx.replaceObjectRecordValue(new ObjectValue());
-      insertSubtree(value, trx);
-    } else if (value instanceof Str str) {
-      trx.replaceObjectRecordValue(new StringValue(str.stringValue()));
-    } else if (value instanceof Null) {
-      trx.replaceObjectRecordValue(new NullValue());
-    } else if (value instanceof Bool bool) {
-      trx.replaceObjectRecordValue(new BooleanValue(bool.booleanValue()));
-    } else if (value instanceof Numeric) {
-      switch (value) {
-        case Int anInt -> trx.replaceObjectRecordValue(new NumberValue(anInt.intValue()));
-        case Int32 int32 -> trx.replaceObjectRecordValue(new NumberValue(int32.intValue()));
-        case Int64 int64 -> trx.replaceObjectRecordValue(new NumberValue(int64.longValue()));
-        case Flt flt -> trx.replaceObjectRecordValue(new NumberValue(flt.floatValue()));
-        case Dbl dbl -> trx.replaceObjectRecordValue(new NumberValue(dbl.doubleValue()));
-        case Dec dec -> trx.replaceObjectRecordValue(new NumberValue(dec.decimalValue()));
-        default -> {
-        }
-      }
+      insertContent(value, trx);
+    } else {
+      trx.replaceObjectRecordValue(AtomicValues.of(value));
     }
   }
 
-  private void setNumericValue(JsonNodeTrx trx, Sequence value) {
-    switch (value) {
-      case Int anInt -> trx.setNumberValue(anInt.intValue());
-      case Int32 int32 -> trx.setNumberValue(int32.intValue());
-      case Int64 int64 -> trx.setNumberValue(int64.longValue());
-      case Flt flt -> trx.setNumberValue(flt.floatValue());
-      case Dbl dbl -> trx.setNumberValue(dbl.doubleValue());
-      case Dec dec -> trx.setNumberValue(dec.decimalValue());
-      default -> {
-      }
-    }
-  }
-
-  private void insertSubtree(Sequence value, JsonNodeTrx trx) {
+  private void insertContent(Sequence value, JsonNodeTrx trx) {
     final Item item = ExprUtil.asItem(value);
     // Use Commit.NO to prevent auto-commit after insertion.
     // Auto-commit would cause subsequent getReadWriteTrx() calls to see
     // sourceRevision < mostRecentRevision, triggering revertTo() which
     // undoes the modifications.
-    trx.insertSubtreeAsLastChild(item, JsonNodeTrx.Commit.NO);
+    trx.insertSubtreeAsFirstChild(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES,
+        JsonNodeTrx.SkipRootToken.YES);
   }
 
   private boolean findField(QNm field, JsonNodeTrx trx) {
@@ -568,9 +544,10 @@ public final class JsonDBObject extends AbstractItem
     if (get(field) != null) {
       return this;
     }
+    final int lookedUpIn = rtx.getRevisionNumber();
     final var trx = getReadWriteTrx();
 
-    insert(field, value, trx);
+    insert(field, value, trx, lookedUpIn);
 
     clearMemo();
     if (firstChildKey != MUTABLE_FIRST_CHILD) {
@@ -580,38 +557,32 @@ public final class JsonDBObject extends AbstractItem
     return this;
   }
 
-  private void insert(QNm field, Sequence value, JsonNodeTrx trx) {
+  /** @param lookedUpIn the revision in which this object has no such field */
+  private void insert(QNm field, Sequence value, JsonNodeTrx trx, int lookedUpIn) {
     final var fieldName = field.getLocalName();
-    if (value instanceof Atomic) {
-      switch (value) {
-        case Str str -> trx.insertObjectRecordAsLastChild(fieldName, new StringValue(str.stringValue()));
-        case Null ignored -> trx.insertObjectRecordAsLastChild(fieldName, new NullValue());
-        case Numeric ignored1 -> {
-          switch (value) {
-            case Int anInt -> trx.insertObjectRecordAsLastChild(fieldName, new NumberValue(anInt.intValue()));
-            case Int32 int32 -> trx.insertObjectRecordAsLastChild(fieldName, new NumberValue(int32.intValue()));
-            case Int64 int64 -> trx.insertObjectRecordAsLastChild(fieldName, new NumberValue(int64.longValue()));
-            case Flt flt -> trx.insertObjectRecordAsLastChild(fieldName, new NumberValue(flt.floatValue()));
-            case Dbl dbl -> trx.insertObjectRecordAsLastChild(fieldName, new NumberValue(dbl.doubleValue()));
-            case Dec dec -> trx.insertObjectRecordAsLastChild(fieldName, new NumberValue(dec.decimalValue()));
-            default -> throw new IllegalStateException("Unexpected value: " + value);
-          }
-        }
-        case Bool ignored2 -> trx.insertObjectRecordAsLastChild(fieldName, new BooleanValue(value.booleanValue()));
-        default -> throw new IllegalStateException("Unexpected value: " + value);
-      }
+    if (value instanceof Atomic atomic) {
+      insertAbsent(fieldName, AtomicValues.of(atomic), trx, lookedUpIn);
     } else {
       final Item item = ExprUtil.asItem(value);
 
       if (item.itemType() == ArrayType.ARRAY) {
-        trx.insertObjectRecordAsLastChild(fieldName, new ArrayValue());
+        insertAbsent(fieldName, new ArrayValue(), trx, lookedUpIn);
       } else if (item.itemType() == ObjectType.OBJECT) {
-        trx.insertObjectRecordAsLastChild(fieldName, new ObjectValue());
+        insertAbsent(fieldName, new ObjectValue(), trx, lookedUpIn);
       }
       // The fused OBJECT_NAMED_OBJECT/ARRAY IS the container — cursor already lands on it after
       // insertObjectRecordAsLastChild. Insert inner contents directly as first child.
       trx.insertSubtreeAsFirstChild(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES,
           JsonNodeTrx.SkipRootToken.YES);
+    }
+  }
+
+  private static void insertAbsent(final String name, final ObjectRecordValue<?> value, final JsonNodeTrx trx,
+      final int lookedUpIn) {
+    if (trx instanceof final InternalJsonNodeTrx internal) {
+      internal.insertAbsentMemberAsLastChild(name, value, lookedUpIn);
+    } else {
+      trx.insertObjectRecordAsLastChild(name, value);
     }
   }
 

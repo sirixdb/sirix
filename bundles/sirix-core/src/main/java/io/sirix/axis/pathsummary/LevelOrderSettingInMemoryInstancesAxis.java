@@ -238,7 +238,7 @@ public final class LevelOrderSettingInMemoryInstancesAxis extends AbstractAxis {
   private PathNode getFirstChild(long nodeKey) {
     PathNode firstChild = nextNode.getFirstChild();
     if (firstChild == null) {
-      reader.moveToFirstChild();
+      requireMoved(reader.moveToFirstChild(), "first child", nodeKey);
       firstChild = reader.getPathNode();
       nextNode.setFirstChild(firstChild);
       reader.moveTo(nodeKey);
@@ -252,7 +252,7 @@ public final class LevelOrderSettingInMemoryInstancesAxis extends AbstractAxis {
   private PathNode getRightSibling(long nodeKey) {
     PathNode rightSibling = nextNode.getRightSibling();
     if (rightSibling == null) {
-      reader.moveToRightSibling();
+      requireMoved(reader.moveToRightSibling(), "right sibling", nodeKey);
       rightSibling = reader.getPathNode();
       nextNode.setRightSibling(rightSibling);
       reader.moveTo(nodeKey);
@@ -263,6 +263,17 @@ public final class LevelOrderSettingInMemoryInstancesAxis extends AbstractAxis {
       rightSibling.setLeftSibling(nextNode);
     }
     return rightSibling;
+  }
+
+  /**
+   * A link of the summary that leads nowhere. Taking the node the reader still stands on for the
+   * linked one would make the node its own child or sibling, and the traversal would not end.
+   */
+  private static void requireMoved(final boolean moved, final String link, final long nodeKey) {
+    if (!moved) {
+      throw new IllegalStateException(
+          "The path summary is damaged: the " + link + " of path node " + nodeKey + " does not exist");
+    }
   }
 
   /**

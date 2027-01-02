@@ -66,12 +66,22 @@ public final class ScanCASIndex extends AbstractScanIndex {
     if (indexDef == null) {
       throw new QueryException(SDBFun.ERR_INDEX_NOT_FOUND, "Index no %s for collection %s and document %s not found.",
           idx, document.getCollection().getName(),
-          document.getTrx().getResourceSession().getResourceConfig().getResource().getFileName().toString());
+          document.getTrxUnpositioned()
+                  .getResourceSession()
+                  .getResourceConfig()
+                  .getResource()
+                  .getFileName()
+                  .toString());
     }
     if (indexDef.getType() != IndexType.CAS) {
       throw new QueryException(SDBFun.ERR_INVALID_INDEX_TYPE,
           "Index no %s for collection %s and document %s is not a CAS index.", idx, document.getCollection().getName(),
-          document.getTrx().getResourceSession().getResourceConfig().getResource().getFileName().toString());
+          document.getTrxUnpositioned()
+                  .getResourceSession()
+                  .getResourceConfig()
+                  .getResource()
+                  .getFileName()
+                  .toString());
     }
 
     final Type keyType = indexDef.getContentType();
@@ -95,7 +105,8 @@ public final class ScanCASIndex extends AbstractScanIndex {
         ? controller.createCASFilter(Set.of(paths.split(";")), key, mode, new JsonPCRCollector(rtx))
         : controller.createCASFilter(Set.of(), key, mode, new JsonPCRCollector(rtx));
 
-    return getSequence(document, controller.openCASIndex(document.getTrx().getStorageEngineReader(), indexDef, filter));
+    return getSequence(document,
+        () -> controller.openCASIndex(document.getTrxUnpositioned().getStorageEngineReader(), indexDef, filter));
   }
 
 }

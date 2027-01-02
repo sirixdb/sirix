@@ -22,13 +22,13 @@
 package io.sirix.axis;
 
 import io.sirix.api.NodeCursor;
-import io.sirix.node.NodeKind;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 /**
  * <p>
- * Iterate over all preceding nodes of kind ELEMENT or TEXT starting at a given node. Self is not
- * included. Note that the nodes are retrieved in reverse document order.
+ * Iterate over all nodes that precede a given node in document order and are none of its ancestors.
+ * For an attribute and a namespace these are the nodes that precede their element. Attributes and
+ * namespaces themselves are not on the axis. The nodes are retrieved in reverse document order.
  * </p>
  */
 public final class PrecedingAxis extends AbstractAxis {
@@ -65,16 +65,14 @@ public final class PrecedingAxis extends AbstractAxis {
   protected long nextKey() {
     final NodeCursor cursor = getCursor();
 
-    // Assure, that preceding is not evaluated on an attribute or a namespace.
-    if (mIsFirst) {
-      mIsFirst = false;
-      if (cursor.getKind() == NodeKind.ATTRIBUTE || cursor.getKind() == NodeKind.NAMESPACE) {
-        return done();
-      }
-    }
-
     // Current node key.
     final long key = cursor.getNodeKey();
+
+    if (mIsFirst) {
+      mIsFirst = false;
+      // What precedes an attribute or a namespace is what precedes its element, an ancestor (QRY-810).
+      FollowingAxis.moveToOwner(cursor);
+    }
 
     if (!mStack.isEmpty()) {
       // Return all nodes of the current subtree in reverse document order.

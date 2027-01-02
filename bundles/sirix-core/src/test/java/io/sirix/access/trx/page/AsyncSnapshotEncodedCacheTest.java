@@ -196,8 +196,12 @@ final class AsyncSnapshotEncodedCacheTest {
       final long firstNodeKey = page.getPageKey() << Constants.NDP_NODE_COUNT_EXPONENT;
       final int firstOverflowSlot = slot;
       for (int referencedSlot = firstOverflowSlot; referencedSlot < PageLayout.SLOT_COUNT; referencedSlot++) {
-        page.getReferencesMap().put(firstNodeKey + referencedSlot, new PageReference().setKey(referencedSlot + 1L));
+        page.getReferencesMap()
+            .put(firstNodeKey + referencedSlot,
+                new PageReference().setKey((referencedSlot + 1L) * Writer.PAGE_FRAGMENT_BYTE_ALIGN));
       }
+      // One overflow page far behind the others gives every reference of the page its full eight bytes.
+      page.getReferencesMap().get(firstNodeKey + PageLayout.SLOT_COUNT - 1).setKey(1L << 59);
 
       // A full row frame can legitimately acquire cold side images when later values have no inline
       // capacity. Keep inline slots and overflow references disjoint, and add enough valid complete

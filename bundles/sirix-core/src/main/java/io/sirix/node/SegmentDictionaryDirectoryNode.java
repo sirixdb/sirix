@@ -15,7 +15,7 @@ import java.util.Objects;
  * projection-value-dictionary sub-trie. A resource that never bound the segment lane has either
  * nothing or a plain dictionary header at that key, so readers dispatch on the record's type rather
  * than on a flag anywhere else: {@code instanceof SegmentDictionaryDirectoryNode} is the whole
- * discovery protocol, and the {@code NamePage} format is untouched. The lane reserves keys
+ * discovery protocol, and the {@code ValuePage} format is untouched. The lane reserves keys
  * {@code 1..1023} when it binds, which leaves the directory alone in page 0 of the sub-trie
  * ({@code pageKey = recordKey >>> 10}); a rewrite of the directory therefore never copies a value
  * block.

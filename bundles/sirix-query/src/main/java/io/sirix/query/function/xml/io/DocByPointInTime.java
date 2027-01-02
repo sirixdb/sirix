@@ -9,6 +9,7 @@ import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
@@ -57,7 +58,7 @@ public final class DocByPointInTime extends AbstractFunction {
     final String expResName = ((Str) args[1]).stringValue();
     final DateTime dateTime = (DateTime) args[2];
     if (dateTime == null) {
-      return col.getDocument(expResName);
+      return RevisionOrigin.read(ctx, col.getDocument(expResName));
     }
     final Instant pointInTime = dateTimeToInstant.convert(dateTime);
 

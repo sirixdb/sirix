@@ -581,6 +581,12 @@ public final class AttributeNode extends AbstractFlyweightNode
   }
 
   @Override
+  public void moveToFrame(final MemorySegment frame) {
+    assert page != null : "not bound";
+    this.page = frame;
+  }
+
+  @Override
   public int getSlotIndex() {
     return slotIndex;
   }
@@ -876,7 +882,6 @@ public final class AttributeNode extends AbstractFlyweightNode
       return 0L;
     bytes.clear();
     bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId());
-    bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
     final byte[] rawValue = getRawValue();
     if (rawValue != null) {
       bytes.write(rawValue);

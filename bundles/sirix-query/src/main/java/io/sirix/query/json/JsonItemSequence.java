@@ -1,29 +1,23 @@
 package io.sirix.query.json;
 
+import static java.util.Objects.requireNonNull;
+
+import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.Bool;
-import io.brackit.query.atomic.Dec;
-import io.brackit.query.atomic.Dbl;
-import io.brackit.query.atomic.Flt;
-import io.brackit.query.atomic.Int;
-import io.brackit.query.atomic.Int32;
-import io.brackit.query.atomic.Int64;
 import io.brackit.query.atomic.Null;
 import io.brackit.query.atomic.Numeric;
 import io.brackit.query.atomic.Str;
-import io.brackit.query.atomic.Atomic;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Array;
 import io.brackit.query.jdm.json.Object;
 import io.brackit.query.util.ExprUtil;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
-import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
-import io.sirix.access.trx.node.json.objectvalue.NullValue;
-import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
-import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.node.NodeKind;
+import io.sirix.service.json.JsonNumber;
+import io.sirix.settings.Fixed;
 
 /**
  * Utility class for JSON item operations.
@@ -33,81 +27,8 @@ final class JsonItemSequence {
   void insert(Sequence value, JsonNodeTrx trx, final long nodeKey) {
     final Item item = ExprUtil.asItem(value);
 
-    if (value instanceof Atomic) {
-      switch (value) {
-        case Str str1 -> {
-          final var str = str1.stringValue();
-          if (trx.getNodeKey() == nodeKey) {
-            trx.insertStringValueAsFirstChild(str);
-          } else {
-            trx.insertStringValueAsRightSibling(str);
-          }
-        }
-        case Null aNull -> {
-          if (trx.getNodeKey() == nodeKey) {
-            trx.insertNullValueAsFirstChild();
-          } else {
-            trx.insertNullValueAsRightSibling();
-          }
-        }
-        case Numeric numeric -> {
-          switch (value) {
-            case Int anInt -> {
-              if (trx.getNodeKey() == nodeKey) {
-                trx.insertNumberValueAsFirstChild(((Int) value).intValue());
-              } else {
-                trx.insertNumberValueAsRightSibling(((Int) value).intValue());
-              }
-            }
-            case Int32 int32 -> {
-              if (trx.getNodeKey() == nodeKey) {
-                trx.insertNumberValueAsFirstChild(((Int32) value).intValue());
-              } else {
-                trx.insertNumberValueAsRightSibling(((Int32) value).intValue());
-              }
-            }
-            case Int64 int64 -> {
-              if (trx.getNodeKey() == nodeKey) {
-                trx.insertNumberValueAsFirstChild(((Int64) value).longValue());
-              } else {
-                trx.insertNumberValueAsRightSibling(((Int64) value).longValue());
-              }
-            }
-            case Flt flt -> {
-              if (trx.getNodeKey() == nodeKey) {
-                trx.insertNumberValueAsFirstChild(((Flt) value).floatValue());
-              } else {
-                trx.insertNumberValueAsRightSibling(((Flt) value).floatValue());
-              }
-            }
-            case Dbl dbl -> {
-              if (trx.getNodeKey() == nodeKey) {
-                trx.insertNumberValueAsFirstChild(((Dbl) value).doubleValue());
-              } else {
-                trx.insertNumberValueAsRightSibling(((Dbl) value).doubleValue());
-              }
-            }
-            case Dec dec -> {
-              if (trx.getNodeKey() == nodeKey) {
-                trx.insertNumberValueAsFirstChild(((Dec) value).decimalValue());
-              } else {
-                trx.insertNumberValueAsRightSibling(((Dec) value).decimalValue());
-              }
-            }
-            case null, default -> {
-            }
-          }
-        }
-        case Bool bool -> {
-          if (trx.getNodeKey() == nodeKey) {
-            trx.insertBooleanValueAsFirstChild(value.booleanValue());
-          } else {
-            trx.insertBooleanValueAsRightSibling(value.booleanValue());
-          }
-        }
-        case null, default -> {
-        }
-      }
+    if (value instanceof Atomic atomic) {
+      AtomicValues.insertItem(trx, trx.getNodeKey() == nodeKey, atomic);
     } else {
       if (trx.getNodeKey() == nodeKey) {
         trx.insertSubtreeAsFirstChild(item, JsonNodeTrx.Commit.NO);
@@ -160,8 +81,8 @@ final class JsonItemSequence {
       wtx.setStringValue(str.stringValue());
       return;
     }
-    if (currentKind == NodeKind.OBJECT_NAMED_NUMBER && newValue instanceof Numeric) {
-      setNumericValue(wtx, newValue);
+    if (currentKind == NodeKind.OBJECT_NAMED_NUMBER && newValue instanceof Numeric number) {
+      wtx.setNumberValue(JsonNumber.of(number));
       return;
     }
     if (currentKind == NodeKind.OBJECT_NAMED_BOOLEAN && newValue instanceof Bool bool) {
@@ -180,53 +101,18 @@ final class JsonItemSequence {
   }
 
   /**
-   * Performs in-place update of a numeric value.
-   */
-  private static void setNumericValue(JsonNodeTrx wtx, Sequence newValue) {
-    switch (newValue) {
-      case Int anInt -> wtx.setNumberValue(anInt.intValue());
-      case Int32 int32 -> wtx.setNumberValue(int32.intValue());
-      case Int64 int64 -> wtx.setNumberValue(int64.longValue());
-      case Flt flt -> wtx.setNumberValue(flt.floatValue());
-      case Dbl dbl -> wtx.setNumberValue(dbl.doubleValue());
-      case Dec dec -> wtx.setNumberValue(dec.decimalValue());
-      default -> {
-      }
-    }
-  }
-
-  /**
    * Performs a full object record value replacement (delete + insert). Must be positioned at
    * OBJECT_KEY node.
    */
   private static void doReplaceObjectRecordValue(JsonNodeTrx wtx, Sequence newValue) {
     if (newValue instanceof Array) {
       wtx.replaceObjectRecordValue(new ArrayValue());
-      insertSubtree(newValue, wtx);
+      insertContent(newValue, wtx);
     } else if (newValue instanceof Object) {
       wtx.replaceObjectRecordValue(new ObjectValue());
-      insertSubtree(newValue, wtx);
-    } else if (newValue instanceof Str str) {
-      wtx.replaceObjectRecordValue(new StringValue(str.stringValue()));
-    } else if (newValue instanceof Null) {
-      wtx.replaceObjectRecordValue(new NullValue());
-    } else if (newValue instanceof Bool bool) {
-      wtx.replaceObjectRecordValue(new BooleanValue(bool.booleanValue()));
-    } else if (newValue instanceof Numeric) {
-      replaceWithNumeric(wtx, newValue);
-    }
-  }
-
-  private static void replaceWithNumeric(JsonNodeTrx wtx, Sequence newValue) {
-    switch (newValue) {
-      case Int anInt -> wtx.replaceObjectRecordValue(new NumberValue(anInt.intValue()));
-      case Int32 int32 -> wtx.replaceObjectRecordValue(new NumberValue(int32.intValue()));
-      case Int64 int64 -> wtx.replaceObjectRecordValue(new NumberValue(int64.longValue()));
-      case Flt flt -> wtx.replaceObjectRecordValue(new NumberValue(flt.floatValue()));
-      case Dbl dbl -> wtx.replaceObjectRecordValue(new NumberValue(dbl.doubleValue()));
-      case Dec dec -> wtx.replaceObjectRecordValue(new NumberValue(dec.decimalValue()));
-      default -> {
-      }
+      insertContent(newValue, wtx);
+    } else {
+      wtx.replaceObjectRecordValue(AtomicValues.of(newValue));
     }
   }
 
@@ -243,8 +129,8 @@ final class JsonItemSequence {
       wtx.setStringValue(str.stringValue());
       return;
     }
-    if (currentKind == NodeKind.NUMBER_VALUE && newValue instanceof Numeric) {
-      setNumericValue(wtx, newValue);
+    if (currentKind == NodeKind.NUMBER_VALUE && newValue instanceof Numeric number) {
+      wtx.setNumberValue(JsonNumber.of(number));
       return;
     }
     if (currentKind == NodeKind.BOOLEAN_VALUE && newValue instanceof Bool bool) {
@@ -257,32 +143,28 @@ final class JsonItemSequence {
     }
 
     // Types differ - delete old and insert new at same position
+    final Item item = requireNonNull(ExprUtil.asItem(newValue));
     final long leftSiblingKey = wtx.getLeftSiblingKey();
     final long parentKey = wtx.getParentKey();
+    final boolean first = leftSiblingKey == Fixed.NULL_NODE_KEY.getStandardProperty();
 
     wtx.remove();
-
-    if (leftSiblingKey != -1) {
-      wtx.moveTo(leftSiblingKey);
-      insertAsRightSibling(wtx, newValue);
+    wtx.moveTo(first
+        ? parentKey
+        : leftSiblingKey);
+    if (item instanceof Atomic atomic) {
+      AtomicValues.insertItem(wtx, first, atomic);
+    } else if (first) {
+      wtx.insertSubtreeAsFirstChild(item, JsonNodeTrx.Commit.NO);
     } else {
-      wtx.moveTo(parentKey);
-      insertAsFirstChild(wtx, newValue);
+      wtx.insertSubtreeAsRightSibling(item, JsonNodeTrx.Commit.NO);
     }
   }
 
-  private static void insertSubtree(Sequence value, JsonNodeTrx trx) {
+  // No commit of its own: a later update of the same query would take the new head for a revert.
+  private static void insertContent(Sequence value, JsonNodeTrx trx) {
     final Item item = ExprUtil.asItem(value);
-    trx.insertSubtreeAsLastChild(item);
-  }
-
-  private static void insertAsRightSibling(JsonNodeTrx wtx, Sequence newValue) {
-    final Item item = ExprUtil.asItem(newValue);
-    wtx.insertSubtreeAsRightSibling(item);
-  }
-
-  private static void insertAsFirstChild(JsonNodeTrx wtx, Sequence newValue) {
-    final Item item = ExprUtil.asItem(newValue);
-    wtx.insertSubtreeAsFirstChild(item);
+    trx.insertSubtreeAsFirstChild(item, JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES,
+        JsonNodeTrx.SkipRootToken.YES);
   }
 }

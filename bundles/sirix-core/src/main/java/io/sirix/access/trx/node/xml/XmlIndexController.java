@@ -46,12 +46,20 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
 
   @Override
   public XmlIndexController createIndexes(final Set<IndexDef> indexDefs, final XmlNodeTrx nodeWriteTrx) {
+    // One change: a close waits for the whole build (TXN-506).
+    nodeWriteTrx.runLocked(() -> buildIndexes(indexDefs, nodeWriteTrx));
+    return this;
+  }
+
+  private void buildIndexes(final Set<IndexDef> indexDefs, final XmlNodeTrx nodeWriteTrx) {
     // Validate before createIndexBuilders catalogues any definition or the shared traversal writes a
     // single index page. Unsupported lifecycle mixes therefore fail atomically at the API boundary.
     validateNewIndexDefinitions(indexDefs, nodeWriteTrx);
     validateProjectionDefinitions(indexDefs, nodeWriteTrx);
+    buildOrForget(indexDefs, nodeWriteTrx, () -> buildValidated(indexDefs, nodeWriteTrx));
+  }
 
-    // Build the indexes.
+  private void buildValidated(final Set<IndexDef> indexDefs, final XmlNodeTrx nodeWriteTrx) {
     IndexBuilder.build(nodeWriteTrx, createIndexBuilders(indexDefs, nodeWriteTrx));
 
     for (final IndexDef indexDef : indexDefs) {
@@ -62,8 +70,6 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
 
     // Create index listeners for upcoming changes.
     createIndexListeners(indexDefs, nodeWriteTrx);
-
-    return this;
   }
 
   public XmlIndexController createProjectionIndexesAtLoadStart(final Set<IndexDef> indexDefs,
@@ -79,6 +85,13 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
 
   private ProjectionBulkLoad[] armProjectionIndexesAtLoadStart(final Set<IndexDef> indexDefs,
       final XmlNodeTrx nodeWriteTrx, final long expectedRows) {
+    final ProjectionBulkLoad[][] armed = new ProjectionBulkLoad[1][];
+    nodeWriteTrx.runLocked(() -> armed[0] = armProjectionIndexes(indexDefs, nodeWriteTrx, expectedRows));
+    return armed[0];
+  }
+
+  private ProjectionBulkLoad[] armProjectionIndexes(final Set<IndexDef> indexDefs, final XmlNodeTrx nodeWriteTrx,
+      final long expectedRows) {
     final String resourceKey = nodeWriteTrx.getResourceSession().getResourceConfig().getResource().toString();
     for (final IndexDef indexDef : indexDefs) {
       if (!indexDef.isProjectionIndex()) {
@@ -86,6 +99,7 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
             "createProjectionIndexesAtLoadStart accepts PROJECTION definitions only; got " + indexDef.getType());
       }
       final PathSummaryReader pathSummary = requireProjectionPathSummary(nodeWriteTrx, indexDef);
+      requireXmlProjection(indexDef);
       if (!pathSummary.getPCRsForPaths(Set.of(indexDef.getProjectionRootPath())).isEmpty()) {
         throw new IllegalStateException("Projection root path '" + indexDef.getProjectionRootPath()
             + "' already has records; load-time projection construction requires an empty record set");
@@ -142,8 +156,7 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
   private void createProjectionIndex(final IndexDef indexDef, final XmlNodeTrx nodeWriteTrx) {
     final PathSummaryReader pathSummary = requireProjectionPathSummary(nodeWriteTrx, indexDef);
     nodeWriteTrx.awaitPendingAsyncCommit();
-    ProjectionIndexBuilder.buildAndPersist(indexDef, pathSummary, nodeWriteTrx, nodeWriteTrx.getStorageEngineWriter(),
-        false);
+    ProjectionIndexBuilder.buildAndPersist(indexDef, pathSummary, nodeWriteTrx, nodeWriteTrx.getStorageEngineWriter());
   }
 
   @Override
@@ -160,8 +173,21 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
     for (final IndexDef indexDef : indexDefs) {
       if (indexDef.isProjectionIndex()) {
         requireProjectionPathSummary(nodeWriteTrx, indexDef);
+        requireXmlProjection(indexDef);
       }
     }
+  }
+
+  /** The record path selects elements, and every field path goes on from it. */
+  private static void requireXmlProjection(final IndexDef indexDef) {
+    if (indexDef.getDbType() != IndexDef.DbType.XML) {
+      throw new IllegalArgumentException("Projection index " + indexDef.getID() + " is not declared for XML");
+    }
+    if (indexDef.getProjectionRootPath().isAttribute()) {
+      throw new IllegalArgumentException("The record path '" + indexDef.getProjectionRootPath()
+          + "' of projection index " + indexDef.getID() + " selects attributes; records are elements");
+    }
+    ProjectionIndexBuilder.requireFieldsBelowRecord(indexDef);
   }
 
   private static PathSummaryReader requireProjectionPathSummary(final XmlNodeTrx nodeWriteTrx,

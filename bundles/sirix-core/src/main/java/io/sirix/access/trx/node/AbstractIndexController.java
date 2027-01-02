@@ -21,6 +21,7 @@ import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.ProjectionIndexChangeListener;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.index.SearchMode;
+import io.brackit.query.jdm.Type;
 import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
@@ -407,6 +408,7 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
             + ": that physical id was already initialized by a dropped or historical index; allocate a fresh id");
       }
     }
+    requireBuildable(indexDefs, nodeWriteTrx);
   }
 
   private static DatabaseType databaseType(final StorageEngineReader storageEngineReader) {
@@ -432,6 +434,56 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
       }
     }
     validateSupportedIndexLifecycles(indexDefs, nodeWriteTrx);
+    requireBuildable(indexDefs, nodeWriteTrx);
+  }
+
+  /**
+   * Refuse what no build and no listener can do, before the catalogue knows of it.
+   * {@code spec: TXN-912}
+   */
+  private static void requireBuildable(final Set<IndexDef> indexDefs, final NodeTrx nodeWriteTrx) {
+    for (final IndexDef indexDef : indexDefs) {
+      if (!indexDef.isPathIndex() && !indexDef.isCasIndex()) {
+        continue;
+      }
+      if (!nodeWriteTrx.getResourceSession().getResourceConfig().withPathSummary) {
+        throw new IllegalStateException("Cannot create " + indexDef.getType() + " index " + indexDef.getID()
+            + ": the resource has no path summary. Such an index requires buildPathSummary=true.");
+      }
+      if (indexDef.isCasIndex() && Type.QNM.equals(indexDef.getContentType())) {
+        // A text becomes a qualified name by the namespaces of a query, and an index has none.
+        throw new UnsupportedOperationException("A CAS index cannot hold keys of the type xs:QName");
+      }
+    }
+  }
+
+  /**
+   * Build indexes, and take their definitions out of the catalogue again if that fails: a commit
+   * would store them, for an index that is missing or incomplete. {@code spec: TXN-912}
+   *
+   * @param indexDefs the definitions, those that the catalogue has already among them
+   * @param nodeWriteTrx the write transaction
+   * @param build catalogues and builds the indexes
+   */
+  // Sonar S1181: after an Error the definitions are as wrong as after an exception. It is rethrown.
+  @SuppressWarnings("java:S1181")
+  protected final void buildOrForget(final Set<IndexDef> indexDefs, final W nodeWriteTrx, final Runnable build) {
+    final Set<IndexDef> added = new HashSet<>();
+    for (final IndexDef indexDef : indexDefs) {
+      if (indexes.getIndexDef(indexDef.getID(), indexDef.getType()) == null) {
+        added.add(indexDef);
+      }
+    }
+    try {
+      build.run();
+    } catch (final RuntimeException | Error failure) {
+      try {
+        dropIndexes(added, nodeWriteTrx);
+      } catch (final RuntimeException | Error again) {
+        failure.addSuppressed(again);
+      }
+      throw failure;
+    }
   }
 
   private static void requireSameDefinition(final IndexDef existingDefinition, final IndexDef requestedDefinition) {
@@ -533,10 +585,13 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public IndexController<R, W> dropIndexes(final Set<IndexDef> indexDefs, final W nodeWriteTrx) {
     requireNonNull(nodeWriteTrx);
-    if (indexDefs.isEmpty()) {
-      return this;
+    if (!indexDefs.isEmpty()) {
+      nodeWriteTrx.runLocked(() -> dropAll(indexDefs, nodeWriteTrx));
     }
+    return this;
+  }
 
+  private void dropAll(final Set<IndexDef> indexDefs, final W nodeWriteTrx) {
     final Set<IndexDef> dropping = new HashSet<>(indexDefs);
     for (final IndexDef existing : indexes.getIndexDefs()) {
       if (existing.isTemporalAggregateIndex()) {
@@ -606,8 +661,6 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     }
     refreshListenerSnapshots();
     bindAggregateDependents();
-
-    return this;
   }
 
   /**
@@ -683,6 +736,14 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     final ChangeListener[] activeListeners = listenerSnapshot;
     for (int i = 0; i < activeListeners.length; i++) {
       activeListeners[i].structuralChange();
+    }
+  }
+
+  @Override
+  public void validateStructuralChange() {
+    final ChangeListener[] activeListeners = listenerSnapshot;
+    for (int i = 0; i < activeListeners.length; i++) {
+      activeListeners[i].validateStructuralChange();
     }
   }
 

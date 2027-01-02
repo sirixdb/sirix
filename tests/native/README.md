@@ -149,6 +149,8 @@ python3 tests/native/check_executable.py --server bundles/sirix-rest-api/build/n
 It fails when the executable or a library beside it names the repository, `$HOME`, the Gradle user
 home, `$GRAALVM_HOME` or `$JAVA_HOME`, when the executable's log output differs from the shipped
 format (the CLI on a corrupt store; the server at its start, for a refused request and at its
-shutdown), or when a check cannot finish. A short home such as `/root` also matches XML text like
+shutdown), when an x64 executable does not require CLMUL and so runs CRC32C as a table loop
+([OPS-101](../../spec/OPS-operations.md#ops-101--supported-platforms), `cpu_features.py`), or when a
+check cannot finish. A short home such as `/root` also matches XML text like
 `</root>`; build and check as a user whose home is longer. `test_check_executable.py` tests the
 checker itself and needs no executable.

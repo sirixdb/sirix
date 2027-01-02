@@ -16,12 +16,15 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.index.IndexType;
+import io.sirix.index.name.NameHash;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.StructNode;
+import io.sirix.node.interfaces.immutable.ImmutableNameNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.json.ArrayNode;
@@ -47,6 +50,7 @@ import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageCursor;
 import io.sirix.page.PageLayout;
 import io.sirix.service.xml.xpath.AtomicValue;
 import io.sirix.settings.Constants;
@@ -70,7 +74,7 @@ import static java.util.Objects.requireNonNull;
  * @param <T> the type of node cursor
  */
 public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnlyTrx, W extends NodeTrx & NodeCursor, N extends ImmutableNode>
-    implements InternalNodeReadOnlyTrx<N>, NodeCursor, NodeReadOnlyTrx {
+    implements InternalNodeReadOnlyTrx<N>, NodeCursor, NodeReadOnlyTrx, PageCursor {
 
   /**
    * ID of transaction.
@@ -97,6 +101,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   private volatile int revisionNumber;
 
+  /** Whether the revision was asked for (QRY-814). Set before this transaction is handed on. */
+  private boolean revisionRequested;
+
   /**
    * The current node.
    */
@@ -120,17 +127,21 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * of the close body (so {@code assertNotClosed} stays quiet during cleanup), which used to let a
    * concurrent or reentrant second close pass the {@code !isClosed} check and close the underlying
    * {@code StorageEngineReader} twice — double-deregistering its epoch-tracker ticket (issue #1102).
-   * CASed 0 → 1 on entry; losers return immediately.
+   * Compared and set on entry; losers return immediately. A boolean, like the other flags: a query
+   * opens a reader for each resource and revision, and the flags share the space of one word.
    */
   @SuppressWarnings("unused")
-  private volatile int closeInitiated;
+  private volatile boolean closeInitiated;
 
   private static final VarHandle CLOSE_INITIATED_VH;
+  private static final VarHandle CURRENT_PAGE_GUARD_VH;
 
   static {
     try {
       CLOSE_INITIATED_VH =
-          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "closeInitiated", int.class);
+          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "closeInitiated", boolean.class);
+      CURRENT_PAGE_GUARD_VH =
+          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "currentPageGuard", PageGuard.class);
     } catch (final ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -502,6 +513,16 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   @Override
+  public boolean isRevisionRequested() {
+    return revisionRequested;
+  }
+
+  @Override
+  public void markRevisionRequested() {
+    revisionRequested = true;
+  }
+
+  @Override
   public int getRevisionNumber() {
     assertNotClosed();
     // Served from the cached value instead of the engine: during the post-commit engine swap
@@ -790,10 +811,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return moveToSingletonSlowPath(nodeKey, reader);
     }
 
-    if (page.isFusedOverflowDescriptor(slotOffset)) {
-      return moveToSingletonSlowPath(nodeKey, reader);
-    }
-
     // Inline slot lookup instead of KeyValueLeafPage.getSlot, which builds a MemorySegment VIEW
     // (asSlice) per call — one allocation on the single hottest step of a read-only traversal,
     // for a view the flyweight path never even looks at: it reads one kind byte and then binds
@@ -815,6 +832,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     final long dirEntry = PageLayout.getDirEntry(slottedPage, slotOffset);
     final int heapOffset = PageLayout.dirEntryHeapOffset(dirEntry);
     final int nodeKindId = PageLayout.dirEntryNodeKindId(dirEntry);
+    final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
+    if (KeyValueLeafPage.isFusedOverflowDescriptorAt(slottedPage, recordBase, nodeKindId)) {
+      return moveToSingletonSlowPath(nodeKey, reader);
+    }
 
     // The kind is already in the directory entry for a flyweight slot, so the byte does not have to
     // be fetched from the heap as well. That read is the scattered one -- the directory is dense and
@@ -841,7 +862,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (isFlyweightSlot) {
       final FlyweightNode fn = (FlyweightNode) singleton;
       // Bind flyweight directly to slotted page (zero-copy, no legacy parsing)
-      final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
       fn.bind(slottedPage, recordBase, nodeKey, slotOffset);
       // Propagate FSST symbol table for compressed string nodes
       propagateFsstToFlyweight(fn, page, reader);
@@ -917,7 +937,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         }
         return false;
       }
-      releaseCurrentPageGuard();
+      replaceCurrentPageGuard(newGuard);
       @SuppressWarnings("unchecked")
       final N node = (N) fromRecords;
       this.currentNode = node;
@@ -925,7 +945,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       this.currentNodeKey = nodeKey;
       this.currentSingleton = null;
       this.singletonMode = false;
-      this.currentPageGuard = newGuard;
       this.currentPage = page;
       this.currentPageKey = pageKey;
       return true;
@@ -1005,7 +1024,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
 
     // Release previous page guard ONLY NOW (after we know the new page is valid)
-    releaseCurrentPageGuard();
+    replaceCurrentPageGuard(newGuard);
+    this.currentPage = page; // with the guard, so that a failure below leaves no page without one
+    this.currentPageKey = pageKey;
 
     if (isFlyweight) {
       final FlyweightNode fn = (FlyweightNode) singleton;
@@ -1030,9 +1051,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
 
     // Update state - we're in singleton mode now with new page
-    this.currentPageGuard = newGuard;
-    this.currentPage = page;
-    this.currentPageKey = pageKey;
     this.currentSingleton = singleton;
     this.currentNodeKind = kind;
     this.currentNodeKey = nodeKey;
@@ -1109,7 +1127,16 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
     boolean moved = bindWritePageSlot(nodeKey, page, slotOffset, false, writer);
     if (!moved) {
-      moved = moveToLegacyWrite(nodeKey, writer);
+      try {
+        // A page of a bulk import is finished: a record that is not in its heap is read, never prepared.
+        moved = page.isAdoptedImmutableForFlush()
+            ? moveToDetachedWritePage(nodeKey, page, writer)
+            : moveToLegacyWrite(nodeKey, writer);
+      } catch (final RuntimeException | Error unreadable) {
+        currentPage = previousPage;
+        currentPageKey = previousPageKey;
+        throw unreadable;
+      }
     }
     if (moved) {
       if (singletonMode) {
@@ -1143,12 +1170,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   private boolean moveToLegacyWrite(final long nodeKey, final StorageEngineWriter writer) {
-    DataRecord newNode;
-    try {
-      newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final IllegalArgumentException _) {
-      newNode = null;
-    }
+    final DataRecord newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
     if (newNode == null) {
       return false;
     }
@@ -1266,14 +1288,30 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       final StorageEngineWriter writer) {
     final KeyValueLeafPage previousPage = currentPage;
     if (previousPage != page) {
-      if (currentPageGuard != null) {
-        currentPageGuard.close();
-        currentPageGuard = null;
-      }
+      assert currentPageGuard == null : "a write cursor gives pages back to its writer and holds no guard";
       currentPage = page;
+      page.setCursor(this);
       writer.releasePageForRead(previousPage);
     }
     currentPageKey = pageKey;
+  }
+
+  /**
+   * A change of a record made its page grow: this cursor goes on reading the same bytes (TXN-924).
+   */
+  @Override
+  public void frameReplaced(final MemorySegment former, final MemorySegment frame) {
+    if (!(currentSingleton instanceof FlyweightNode node)) {
+      return;
+    }
+    if (node.isBoundTo(former)) {
+      node.moveToFrame(frame);
+    } else if (!node.isBound()) {
+      // A record in its general form reads its fields from the former frame when they are asked for.
+      currentNode = getCurrentNode();
+      currentSingleton = null;
+      singletonMode = false;
+    }
   }
 
   /**
@@ -1454,12 +1492,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * @return true if the move was successful
    */
   private boolean moveToLegacy(final long nodeKey) {
-    DataRecord newNode;
-    try {
-      newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final IllegalArgumentException _) {
-      newNode = null;
-    }
+    // An unreadable page fails the move; "false" says that there is no such node (JAPI-105, FMT-248).
+    final DataRecord newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
 
     if (newNode == null) {
       return false;
@@ -1477,14 +1511,38 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   /**
-   * Release the current page guard if one is held. This allows the page to be evicted if needed.
+   * Release the current page guard if one is held. This allows the page to be evicted if needed. A
+   * session may be closed by another thread: one exchange decides which of the two threads takes the
+   * guard out of its field, and only that one gives it back (MEM-104).
    */
   protected void releaseCurrentPageGuard() {
-    if (currentPageGuard != null) {
-      currentPageGuard.close();
-      currentPageGuard = null;
+    final PageGuard guard = currentPageGuard == null
+        ? null
+        : (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, (PageGuard) null);
+    if (guard != null) {
       currentPage = null;
       currentPageKey = -1;
+      guard.close();
+    }
+  }
+
+  /**
+   * Hold the guard of the page the cursor moves to and give the one of the page it leaves back.
+   *
+   * <p>
+   * {@link #close()} sets its latch before it takes the guard, and this method stores the guard
+   * before it looks at the latch, so at least one of them gives it back. The exchange is the fence
+   * between the two. It is paid once per page, never by a move within a page.
+   * </p>
+   */
+  private void replaceCurrentPageGuard(final @Nullable PageGuard guard) {
+    final PageGuard previous = (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, guard);
+    if (previous != null) {
+      previous.close();
+    }
+    if (closeInitiated) {
+      releaseCurrentPageGuard();
+      throw new IllegalStateException("Transaction is already closed.");
     }
   }
 
@@ -1510,14 +1568,28 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   @Override
   public long getHash() {
     assertNotClosed();
+    final ImmutableNode node;
+    final NodeKind kind;
     if (SINGLETON_ENABLED && singletonMode) {
-      return currentSingleton != null
-          ? currentSingleton.getHash()
-          : 0L;
+      node = currentSingleton;
+      kind = currentNodeKind;
+    } else {
+      node = currentNode;
+      kind = node == null
+          ? null
+          : node.getKind();
     }
-    return currentNode != null
-        ? currentNode.getHash()
-        : 0L;
+    if (node == null) {
+      return 0L;
+    }
+    final long hash = node.getHash();
+    // A record without children stores no hash, and does not know the text of its name (TXN-909).
+    if (AbstractNodeHashing.isNamedValueNode(kind)) {
+      return hash + NameHash.part(storageEngineReader, (ImmutableNameNode) node, kind);
+    }
+    return hash == 0L && kind == NodeKind.NAMESPACE
+        ? node.computeHash(Bytes.threadLocalHashBuffer()) + NameHash.partOf(storageEngineReader, node)
+        : hash;
   }
 
   @Override
@@ -1973,16 +2045,19 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
   public void close() {
-    if (!CLOSE_INITIATED_VH.compareAndSet(this, 0, 1)) {
+    if (!CLOSE_INITIATED_VH.compareAndSet(this, false, true)) {
       return;
     }
     Throwable failure = null;
     try {
-      releaseCurrentPageGuard();
+      // Unconditional, because a plain look at the field could come before the latch is set.
+      final PageGuard guard = (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, (PageGuard) null);
+      if (guard != null) {
+        guard.close();
+      }
     } catch (final RuntimeException | Error e) {
       failure = e;
     } finally {
-      currentPageGuard = null;
       currentPage = null;
       currentPageKey = -1;
     }

@@ -24,6 +24,9 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   /** Sirix {@link ResourceSession}. */
   private final ResourceSession<R, W> resourceSession;
 
+  /** What the walk asks for, which an update of its items starts from. */
+  private final HistoryWalk walk;
+
   /** The revision number. */
   private int revision;
 
@@ -51,6 +54,7 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   public PastAxis(final ResourceSession<R, W> resourceSession, final R rtx, final IncludeSelf includeSelf) {
     this.resourceSession = requireNonNull(resourceSession);
     nodeKey = rtx.getNodeKey();
+    walk = new HistoryWalk(rtx, resourceSession.getMostRecentRevisionNumber());
     revision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() - 1;
@@ -59,7 +63,7 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   @Override
   protected R computeNext() {
     while (revision > 0) {
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
+      final R rtx = walk.reached(resourceSession.beginNodeReadOnlyTrx(revision));
       revision--;
       if (movedTo(rtx, nodeKey)) {
         return rtx;

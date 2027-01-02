@@ -85,6 +85,6 @@ public final class ScanNameIndex extends AbstractScanIndex {
     }
     final NameFilter filter = new NameFilter(names, Set.of());
 
-    return getSequence(doc, controller.openNameIndex(doc.getTrx().getStorageEngineReader(), indexDef, filter));
+    return getSequence(doc, () -> controller.openNameIndex(doc.getTrx().getStorageEngineReader(), indexDef, filter));
   }
 }

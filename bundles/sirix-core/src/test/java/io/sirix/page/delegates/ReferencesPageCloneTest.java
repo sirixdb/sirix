@@ -40,8 +40,8 @@ public final class ReferencesPageCloneTest {
     reference.setKey(PERSISTENT_KEY);
     reference.setHash(HASH);
     final List<PageFragmentKey> pageFragments = new ArrayList<>(2);
-    pageFragments.add(new PageFragmentKeyImpl(1, 42L, 7L, 8L));
-    pageFragments.add(new PageFragmentKeyImpl(2, 43L, 7L, 8L));
+    pageFragments.add(new PageFragmentKeyImpl(1, 42L));
+    pageFragments.add(new PageFragmentKeyImpl(2, 43L));
     reference.setPageFragments(pageFragments);
     // Swizzled in-memory page; the reference is resolvable via its disk key, so a clone must
     // NOT alias this pointer.

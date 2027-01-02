@@ -36,21 +36,25 @@ import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.ShredderTarget;
 import io.sirix.service.json.JsonNumber;
+import io.sirix.service.json.JsonText;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
+import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongStack;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.Callable;
@@ -86,7 +90,7 @@ import static java.util.Objects.requireNonNull;
 public final class JacksonJsonShredder implements Callable<Long> {
 
   /** Shared JsonFactory instance (thread-safe, reusable). */
-  private static final JsonFactory JSON_FACTORY = createJsonFactory();
+  private static final JsonFactory JSON_FACTORY = JsonText.jacksonFactory();
 
   /** {@link LogWrapper} reference. */
   private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(JacksonJsonShredder.class));
@@ -125,9 +129,6 @@ public final class JacksonJsonShredder implements Callable<Long> {
   /** Insertion position. */
   private InsertPosition insert;
 
-  /** Maximum allowed nesting depth to prevent pathological input from exhausting memory. */
-  private static final int MAX_NESTING_DEPTH = 10_000;
-
   /** Current nesting level (depth in JSON structure). */
   private int level;
 
@@ -148,21 +149,6 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   /** Node key of the wrapper array inserted in LDJSON mode. */
   private long ldjsonArrayKey;
-
-  /**
-   * Creates a shared JsonFactory with lenient parsing enabled. JsonFactory is thread-safe and should
-   * be reused.
-   */
-  private static JsonFactory createJsonFactory() {
-    JsonFactory factory = new JsonFactory();
-    // Enable lenient parsing features (equivalent to Gson's setLenient(true))
-    factory.configure(JsonParser.Feature.ALLOW_COMMENTS, true);
-    factory.configure(JsonParser.Feature.ALLOW_UNQUOTED_FIELD_NAMES, true);
-    factory.configure(JsonParser.Feature.ALLOW_SINGLE_QUOTES, true);
-    factory.configure(JsonParser.Feature.ALLOW_NUMERIC_LEADING_ZEROS, true);
-    factory.configure(JsonParser.Feature.ALLOW_NON_NUMERIC_NUMBERS, true);
-    return factory;
-  }
 
   /**
    * Builder to build a {@link JacksonJsonShredder} instance.
@@ -296,10 +282,20 @@ public final class JacksonJsonShredder implements Callable<Long> {
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    if (ldjsonMode) {
-      insertLdjsonContent();
-    } else {
-      insertNewContent();
+    final long mutationSequence = wtx.getMutationSequence();
+    // One change, however many records follow; a close that waits goes first between two (TXN-506).
+    internalWtx.beginChange();
+    try {
+      if (ldjsonMode) {
+        insertLdjsonContent();
+      } else {
+        insertNewContent();
+      }
+    } catch (final RuntimeException | Error failure) {
+      FailedLoad.forbidCommit(wtx, mutationSequence, failure);
+      throw failure;
+    } finally {
+      internalWtx.endChange();
     }
     commit.commit(wtx);
     return revision;
@@ -383,6 +379,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
       }
 
       while (token != null) {
+        internalWtx.letWaitingGoFirst();
         token = switch (token) {
           case START_OBJECT -> processBeginObject();
           case FIELD_NAME -> processName();
@@ -409,7 +406,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processString() throws IOException {
     encodeCurrentTextToUtf8();
-    final var next = parser.nextToken();
+    final var next = nextTokenBehindValue();
     final var nextIsParent = (next == JsonToken.FIELD_NAME || next == JsonToken.END_OBJECT);
     final var key = insertStringValue(nextIsParent);
     markRootIfUnset(key);
@@ -418,7 +415,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processNumber() throws IOException {
     final var number = JsonNumber.fromJsonParser(parser);
-    final var next = parser.nextToken();
+    final var next = nextTokenBehindValue();
     final var nextIsParent = (next == JsonToken.FIELD_NAME || next == JsonToken.END_OBJECT);
     final var key = insertNumberValue(number, nextIsParent);
     markRootIfUnset(key);
@@ -427,7 +424,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processBoolean() throws IOException {
     final var bool = parser.getBooleanValue();
-    final var next = parser.nextToken();
+    final var next = nextTokenBehindValue();
     final var nextIsParent = (next == JsonToken.FIELD_NAME || next == JsonToken.END_OBJECT);
     final var key = insertBooleanValue(bool, nextIsParent);
     markRootIfUnset(key);
@@ -435,18 +432,28 @@ public final class JacksonJsonShredder implements Callable<Long> {
   }
 
   private JsonToken processNull() throws IOException {
-    final var next = parser.nextToken();
+    final var next = nextTokenBehindValue();
     final var nextIsParent = (next == JsonToken.FIELD_NAME || next == JsonToken.END_OBJECT);
     final var key = insertNullValue(nextIsParent);
     markRootIfUnset(key);
     return next;
   }
 
+  /**
+   * The token behind a single value. One that is the whole document has nothing behind it (TXN-922).
+   */
+  private @Nullable JsonToken nextTokenBehindValue() throws IOException {
+    if (level > 0) {
+      return parser.nextToken();
+    }
+    if (parser.getParsingContext().inRoot() && parser.nextToken() != null) {
+      throw new IOException("JSON input goes on behind its document");
+    }
+    return null;
+  }
+
   private JsonToken processBeginObject() throws IOException {
     level++;
-    if (level > MAX_NESTING_DEPTH) {
-      throw new IllegalStateException("JSON nesting depth exceeds maximum of " + MAX_NESTING_DEPTH);
-    }
     if (!(level == 1 && skipRootJson)) {
       final var key = addObject();
       markRootIfUnset(key);
@@ -456,9 +463,6 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processBeginArray() throws IOException {
     level++;
-    if (level > MAX_NESTING_DEPTH) {
-      throw new IllegalStateException("JSON nesting depth exceeds maximum of " + MAX_NESTING_DEPTH);
-    }
     if (!(level == 1 && skipRootJson)) {
       final var key = insertArray();
       markRootIfUnset(key);
@@ -468,7 +472,11 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processEndObject() throws IOException {
     level--;
+    final boolean isDocument = level == 0 && !ldjsonMode && parser.getParsingContext().inRoot();
     final var next = parser.nextToken();
+    if (isDocument && next != null) {
+      throw new IOException("JSON input goes on behind its document");
+    }
     processTrxMovement(next);
     if (level == 0) {
       if (ldjsonMode) {
@@ -485,7 +493,11 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processEndArray() throws IOException {
     level--;
+    final boolean isDocument = level == 0 && !ldjsonMode && parser.getParsingContext().inRoot();
     final var next = parser.nextToken();
+    if (isDocument && next != null) {
+      throw new IOException("JSON input goes on behind its document");
+    }
     processTrxMovement(next);
     if (level == 0) {
       if (ldjsonMode) {
@@ -530,14 +542,14 @@ public final class JacksonJsonShredder implements Callable<Long> {
    * <p>
    * Uses Jackson's {@code getTextCharacters()} which returns the internal char buffer without String
    * allocation. For ASCII-only content (the common case in JSON), this performs a direct 1:1
-   * char-to-byte copy into the reusable buffer (zero allocation). Non-ASCII content falls back to the
-   * JDK's {@link StandardCharsets#UTF_8} encoder for correctness with surrogates, BMP multi-byte, and
-   * emoji.
+   * char-to-byte copy into the reusable buffer (zero allocation). Other content takes the general
+   * encoder into the same buffer, which refuses half a surrogate pair (TXN-921).
    *
    * <p>
    * After this call, the encoded data is in {@code encodeBuf[0..encodeLen)}.
    *
    * @throws IOException if the parser cannot provide text
+   * @throws SirixUsageException if the text holds half a surrogate pair
    */
   private void encodeCurrentTextToUtf8() throws IOException {
     final var chars = parser.getTextCharacters();
@@ -564,14 +576,11 @@ public final class JacksonJsonShredder implements Callable<Long> {
       return;
     }
 
-    // Non-ASCII fallback: delegate to JDK for correctness (surrogates, BMP multi-byte, emoji)
-    final byte[] fallback = new String(chars, off, len).getBytes(StandardCharsets.UTF_8);
-    if (encodeBuf.length < fallback.length) {
-      encodeBuf = fallback;
-    } else {
-      System.arraycopy(fallback, 0, encodeBuf, 0, fallback.length);
+    final int worstCase = Utf8.maxLength(len);
+    if (encodeBuf.length < worstCase) {
+      encodeBuf = new byte[worstCase];
     }
-    encodeLen = fallback.length;
+    encodeLen = Utf8.encode(chars, off, len, encodeBuf, 0);
   }
 
   // ==================== Insert Methods ====================
@@ -854,6 +863,10 @@ public final class JacksonJsonShredder implements Callable<Long> {
       case AS_RIGHT_SIBLING -> key = wtx.insertObjectRecordAsRightSibling(name, value).getNodeKey();
       default -> throw new AssertionError("Unknown insert position: " + insert);
     }
+    if (insert == InsertPosition.AS_LEFT_SIBLING || insert == InsertPosition.AS_RIGHT_SIBLING) {
+      // Only the first member stands beside the node of the call, the others follow it (TXN-923).
+      insert = InsertPosition.AS_FIRST_CHILD;
+    }
 
     if (isContainerValue) {
       // P2: Object/Array-valued fields emit a single fused OBJECT_NAMED_OBJECT/ARRAY record.
@@ -907,7 +920,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
     requireNonNull(path, "path must not be null");
 
     try {
-      return JSON_FACTORY.createParser(path.toFile());
+      return JSON_FACTORY.createParser(JsonText.withoutByteOrderMark(Utf8.reader(Files.newInputStream(path))));
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -924,7 +937,9 @@ public final class JacksonJsonShredder implements Callable<Long> {
     requireNonNull(json, "json must not be null");
 
     try {
-      return JSON_FACTORY.createParser(json);
+      return JSON_FACTORY.createParser(json.isEmpty() || json.charAt(0) != JsonText.BYTE_ORDER_MARK
+          ? json
+          : json.substring(1));
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -941,7 +956,8 @@ public final class JacksonJsonShredder implements Callable<Long> {
     requireNonNull(inputStream, "inputStream must not be null");
 
     try {
-      return JSON_FACTORY.createParser(inputStream);
+      // By this decoder and not by that of the parser, which takes bytes for UTF-8 that are none.
+      return JSON_FACTORY.createParser(JsonText.withoutByteOrderMark(Utf8.reader(inputStream)));
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -958,7 +974,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
     requireNonNull(reader, "reader must not be null");
 
     try {
-      return JSON_FACTORY.createParser(reader);
+      return JSON_FACTORY.createParser(JsonText.withoutByteOrderMark(reader));
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }

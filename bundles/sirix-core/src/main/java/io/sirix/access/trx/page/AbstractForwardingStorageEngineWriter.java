@@ -12,6 +12,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.exception.SirixIOException;
@@ -83,6 +84,16 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   }
 
   @Override
+  public void enterFirstName(final String name, final NodeKind kind) {
+    delegate().enterFirstName(name, kind);
+  }
+
+  @Override
+  public int reserveNameKey(final String name, final NodeKind kind) {
+    return delegate().reserveNameKey(name, kind);
+  }
+
+  @Override
   public int keyForName(String name, NodeKind kind) {
     return delegate().keyForName(name, kind);
   }
@@ -150,6 +161,11 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   @Override
   public <P extends Page> P prepareSecondaryIndexPage(final IndexType indexType) {
     return delegate().prepareSecondaryIndexPage(indexType);
+  }
+
+  @Override
+  public @Nullable PageContainer getChangedDocumentPage(final long recordPageKey) {
+    return delegate().getChangedDocumentPage(recordPageKey);
   }
 
   @Override
@@ -251,6 +267,11 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   @Override
   public void installLiveDocumentStringReadView(final @Nullable GlobalStringDictionaries live) {
     delegate().installLiveDocumentStringReadView(live);
+  }
+
+  @Override
+  public ValuePage prepareValuePage() {
+    return delegate().prepareValuePage();
   }
 
   @Override

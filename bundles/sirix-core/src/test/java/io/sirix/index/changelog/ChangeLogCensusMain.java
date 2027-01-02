@@ -3,6 +3,7 @@ package io.sirix.index.changelog;
 import io.sirix.index.IndexType;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Writer;
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.PageKind;
 
 import java.io.IOException;
@@ -134,6 +135,9 @@ public final class ChangeLogCensusMain {
       throw new IllegalStateException("Census reads leaves without extensions, flags " + flags);
     }
     page.position(3);
+    if ((flags & OlderFragmentChecksums.FLAG) != 0) {
+      page.position(4 + Byte.toUnsignedInt(page.get(3)) * Long.BYTES);
+    }
     stopBit(page);
     final int revision = page.getInt();
     if (page.get() != CHANGE_LOG) {

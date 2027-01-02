@@ -1,5 +1,6 @@
 package io.sirix.query.function.jn.index.find;
 
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.json.JsonDBItem;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
@@ -12,7 +13,6 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.path.Path;
-import io.brackit.query.util.path.PathParser;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.index.IndexDef;
@@ -58,7 +58,7 @@ public final class FindPathIndex extends AbstractFunction {
       throw new QueryException(new QNm("Document not found: " + ((Str) args[1]).stringValue()));
     }
 
-    final Path<QNm> path = Path.parse(((Str) args[1]).stringValue(), PathParser.Type.JSON);
+    final Path<QNm> path = JsonPathText.parse(((Str) args[1]).stringValue());
     final Optional<IndexDef> pathIndex = controller.getIndexes().findPathIndex(path);
 
     return pathIndex.map(IndexDef::getID).map(Int32::new).orElse(new Int32(-1));

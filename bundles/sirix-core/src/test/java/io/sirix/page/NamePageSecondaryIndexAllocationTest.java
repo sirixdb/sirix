@@ -114,9 +114,7 @@ final class NamePageSecondaryIndexAllocationTest {
     final NamePage page = new NamePage();
     final int referencesBefore = page.getReferencesCount();
 
-    assertFalse(page.hasProjectionValueDictionary(DatabaseType.JSON));
-    assertNull(
-        page.getNameDictionaryReference(DatabaseType.JSON, NamePage.JSON_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET));
+    assertNull(page.getNameDictionaryReference(DatabaseType.JSON, 0));
     assertNull(page.getIndexReference(DatabaseType.JSON, PageConstants.JSON_NAME_INDEX_OFFSET));
     assertThrows(IllegalArgumentException.class,
         () -> page.getNameDictionaryReference(DatabaseType.JSON, PageConstants.JSON_NAME_INDEX_OFFSET));

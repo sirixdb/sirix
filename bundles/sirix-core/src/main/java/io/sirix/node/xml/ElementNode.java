@@ -298,6 +298,12 @@ public final class ElementNode extends AbstractFlyweightNode
   }
 
   @Override
+  public void moveToFrame(final MemorySegment frame) {
+    assert page != null : "not bound";
+    this.page = frame;
+  }
+
+  @Override
   public int getSlotIndex() {
     return slotIndex;
   }
@@ -1375,8 +1381,6 @@ public final class ElementNode extends AbstractFlyweightNode
     if (getLastChildKey() != Fixed.INVALID_KEY_FOR_TYPE_CHECK.getStandardProperty()) {
       bytes.writeLong(getLastChildKey());
     }
-
-    bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
 
     return bytes.hashDirect(hashFunction);
   }

@@ -2,7 +2,6 @@ package io.sirix.access.trx.page;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
@@ -15,7 +14,6 @@ import io.sirix.index.projection.GlobalValueDictionary;
 import io.sirix.index.projection.GlobalValueDictionaryWriter;
 import io.sirix.node.ValueDictionaryValueBlockNode;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -48,7 +46,9 @@ final class OverflowPageSwizzleTest {
   private static final String RESOURCE_NAME = "overflowSwizzleResource";
   private static final Path DATABASE_PATH = JsonTestHelper.PATHS.PATH1.getFile();
 
-  /** Enough dictionary entries for several 64 KiB value blocks, every one an overlong NAME record. */
+  /**
+   * Enough dictionary entries for several 64 KiB value blocks, every one an overlong VALUE record.
+   */
   private static final int ENTRIES = 3_000;
 
   /** A string value far past the inline record limit, so the DOCUMENT record is overlong too. */
@@ -84,8 +84,7 @@ final class OverflowPageSwizzleTest {
         dictionary.intern(utf8, 0, utf8.length);
       }
       final var writer = wtx.getStorageEngineWriter();
-      final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-      final long headerKey = dictionary.flush(namePage, DatabaseType.JSON, writer, writer.getLog());
+      final long headerKey = dictionary.flush(writer);
       wtx.commit();
       return headerKey;
     }
@@ -100,7 +99,7 @@ final class OverflowPageSwizzleTest {
       try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         final var reader = rtx.getStorageEngineReader();
 
-        // Every dictionary value, so every value block (an overlong NAME record) is read from storage
+        // Every dictionary value, so every value block (an overlong VALUE record) is read from storage
         // at least once — through the bounded record cache, never pinned on the page's reference.
         final long unpinnedBefore = NodeStorageEngineReader.overflowPagesReadUnpinned();
         long totalBytes = 0;
@@ -113,7 +112,7 @@ final class OverflowPageSwizzleTest {
             "the fixture must span more than one value block: " + totalBytes + " B");
         final long unpinnedByDictionary = NodeStorageEngineReader.overflowPagesReadUnpinned() - unpinnedBefore;
         assertTrue(unpinnedByDictionary >= 1,
-            "dictionary blocks are overlong NAME records and must have been read unpinned: " + unpinnedByDictionary);
+            "dictionary blocks are overlong VALUE records and must have been read unpinned: " + unpinnedByDictionary);
         // Document reads can retain the carrier within the byte budget.
         final long unpinnedBeforeDocument = NodeStorageEngineReader.overflowPagesReadUnpinned();
         rtx.moveToDocumentRoot();

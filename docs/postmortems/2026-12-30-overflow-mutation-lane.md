@@ -35,6 +35,8 @@
   clean-JVM storage-epoch equivalence suites guard this distinction. Preserve the existing
   inline-only field-resize cleanup without the extra account hooks; retained payload ownership is
   retired at whole-record replacement, inline installation and page retirement boundaries.
+  The merge into the storage base later gave the field-resize paths and the overwriting of a history
+  run the same release as every other removal of a reference, so that no removal has to be judged by itself.
 - Validation: final-source scoped PIT killed all 85 changed-line mutants, with no uncovered
   mutants or dispositions. The filtered core run completed 682 tests with zero failures and two
   existing skips; the clean allocation fork passed 67 tests and storage-epoch equivalence passed

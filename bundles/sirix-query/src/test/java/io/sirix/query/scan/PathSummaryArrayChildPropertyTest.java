@@ -194,7 +194,7 @@ final class PathSummaryArrayChildPropertyTest {
   private static void verify(final JsonResourceSession session, final int revision) {
     try (final var document = session.beginNodeReadOnlyTrx(revision);
         final var summary = session.openPathSummary(revision)) {
-      final Map<Long, Integer> references = new HashMap<>();
+      final Map<Long, Long> references = new HashMap<>();
       document.moveToDocumentRoot();
       countDocumentPaths(document, summary, 0L, references);
       summary.moveToDocumentRoot();
@@ -230,18 +230,18 @@ final class PathSummaryArrayChildPropertyTest {
 
   /** Independently reconstruct path classes from document structure and names, not record PCRs. */
   private static void countDocumentPaths(final JsonNodeReadOnlyTrx document, final PathSummaryReader summary,
-      long parent, final Map<Long, Integer> references) {
+      long parent, final Map<Long, Long> references) {
     final long key = document.getNodeKey();
     final NodeKind kind = document.getKind();
     if (kind.playsObjectKeyRole()) {
       parent = summary.findChild(parent, document.getName(), NodeKind.OBJECT_NAMED_OBJECT);
       assertTrue(parent > 0L, "missing named path for document record " + key);
-      references.merge(parent, 1, Integer::sum);
+      references.merge(parent, 1L, Long::sum);
     }
     if (kind == NodeKind.ARRAY || kind == NodeKind.OBJECT_NAMED_ARRAY) {
       parent = summary.findChild(parent, PathSummaryWriter.ARRAY_PATH_QNM, NodeKind.ARRAY);
       assertTrue(parent > 0L, "missing array path for document record " + key);
-      references.merge(parent, 1, Integer::sum);
+      references.merge(parent, 1L, Long::sum);
     }
     if (document.moveToFirstChild()) {
       do {
@@ -252,11 +252,10 @@ final class PathSummaryArrayChildPropertyTest {
   }
 
   /** Walk actual sibling links to check uniqueness independently of the lookup being tested. */
-  private static void verifySummaryChildren(final PathSummaryReader summary, final Map<Long, Integer> references) {
+  private static void verifySummaryChildren(final PathSummaryReader summary, final Map<Long, Long> references) {
     final long parent = summary.getNodeKey();
     if (parent > 0L) {
-      assertEquals(references.remove(parent), Integer.valueOf(Math.toIntExact(summary.getReferences())),
-          "path " + parent);
+      assertEquals(references.remove(parent), Long.valueOf(summary.getReferences()), "path " + parent);
     }
     long arrayChild = -1L;
     if (summary.moveToFirstChild()) {

@@ -79,15 +79,30 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     parents.push(wtx.getNodeKey());
   }
 
+  /**
+   * A handler may be driven by its caller, without {@link #beginContent()}: a node that fails then
+   * takes the nodes before it with it ({@code spec: TXN-315}).
+   */
+  private void contentFailed(final Throwable failure) {
+    if (parents.getLong(0) != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      wtx.markRollbackOnly(failure);
+    }
+  }
+
   // spec: JAPI-318 -- an empty comment is an item as well
   @Override
   public void processComment(final String commentValue) throws SirixException {
     final String value = requireNonNull(commentValue);
-    switch (nextPosition()) {
-      case AS_FIRST_CHILD -> wtx.insertCommentAsFirstChild(value);
-      case AS_LEFT_SIBLING -> wtx.insertCommentAsLeftSibling(value);
-      case AS_RIGHT_SIBLING -> wtx.insertCommentAsRightSibling(value);
-      default -> throw new AssertionError();// Must not happen.
+    try {
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertCommentAsFirstChild(value);
+        case AS_LEFT_SIBLING -> wtx.insertCommentAsLeftSibling(value);
+        case AS_RIGHT_SIBLING -> wtx.insertCommentAsRightSibling(value);
+        default -> throw new AssertionError();// Must not happen.
+      }
+    } catch (final RuntimeException | Error failure) {
+      contentFailed(failure);
+      throw failure;
     }
     inserted();
   }
@@ -98,11 +113,16 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     final String target = requireNonNull(processingTarget);
 
     if (!target.isEmpty()) {
-      switch (nextPosition()) {
-        case AS_FIRST_CHILD -> wtx.insertPIAsFirstChild(target, content);
-        case AS_LEFT_SIBLING -> wtx.insertPIAsLeftSibling(target, content);
-        case AS_RIGHT_SIBLING -> wtx.insertPIAsRightSibling(target, content);
-        default -> throw new AssertionError();// Must not happen.
+      try {
+        switch (nextPosition()) {
+          case AS_FIRST_CHILD -> wtx.insertPIAsFirstChild(target, content);
+          case AS_LEFT_SIBLING -> wtx.insertPIAsLeftSibling(target, content);
+          case AS_RIGHT_SIBLING -> wtx.insertPIAsRightSibling(target, content);
+          default -> throw new AssertionError();// Must not happen.
+        }
+      } catch (final RuntimeException | Error failure) {
+        contentFailed(failure);
+        throw failure;
       }
       inserted();
     }
@@ -112,11 +132,16 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   public void processText(final String textValue) throws SirixException {
     final String text = requireNonNull(textValue);
     if (!text.isEmpty()) {
-      switch (nextPosition()) {
-        case AS_FIRST_CHILD -> wtx.insertTextAsFirstChild(text);
-        case AS_LEFT_SIBLING -> wtx.insertTextAsLeftSibling(text);
-        case AS_RIGHT_SIBLING -> wtx.insertTextAsRightSibling(text);
-        default -> throw new AssertionError();// Must not happen.
+      try {
+        switch (nextPosition()) {
+          case AS_FIRST_CHILD -> wtx.insertTextAsFirstChild(text);
+          case AS_LEFT_SIBLING -> wtx.insertTextAsLeftSibling(text);
+          case AS_RIGHT_SIBLING -> wtx.insertTextAsRightSibling(text);
+          default -> throw new AssertionError();// Must not happen.
+        }
+      } catch (final RuntimeException | Error failure) {
+        contentFailed(failure);
+        throw failure;
       }
       inserted();
     }
@@ -125,11 +150,16 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   @Override
   public void processStartTag(final QNm elementName) throws SirixException {
     final QNm name = requireNonNull(elementName);
-    switch (nextPosition()) {
-      case AS_FIRST_CHILD -> wtx.insertElementAsFirstChild(name);
-      case AS_LEFT_SIBLING -> wtx.insertElementAsLeftSibling(name);
-      case AS_RIGHT_SIBLING -> wtx.insertElementAsRightSibling(name);
-      default -> throw new AssertionError();// Must not happen.
+    try {
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertElementAsFirstChild(name);
+        case AS_LEFT_SIBLING -> wtx.insertElementAsLeftSibling(name);
+        case AS_RIGHT_SIBLING -> wtx.insertElementAsRightSibling(name);
+        default -> throw new AssertionError();// Must not happen.
+      }
+    } catch (final RuntimeException | Error failure) {
+      contentFailed(failure);
+      throw failure;
     }
     inserted();
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());

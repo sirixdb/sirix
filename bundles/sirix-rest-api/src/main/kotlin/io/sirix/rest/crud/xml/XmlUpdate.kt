@@ -3,15 +3,16 @@ package io.sirix.rest.crud.xml
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
-import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.api.xml.XmlNodeTrx
-import io.sirix.rest.crud.AbstractCreateHandler.Companion.dropsWhitespaceOnlyText
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.xmlLoadOptions
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.beginSessionOrNotFound
 import io.sirix.rest.crud.openDatabaseOrNotFound
+import io.sirix.rest.crud.WriteTurns
+import io.sirix.rest.crud.stageAt
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
@@ -26,24 +27,26 @@ import io.sirix.rest.crud.moveToOrNotFound
 /**
  * The insertion modes of an XML update. A mode only stages its change; [insert] is the one place that
  * commits, so no mode can publish a revision without the commit metadata of the request (REST-223).
+ *
+ * @property parameter the value of the parameter `insert`, as the description of the API writes it
  */
-enum class XmlInsertionMode {
-    ASFIRSTCHILD {
+enum class XmlInsertionMode(val parameter: String) {
+    ASFIRSTCHILD("asFirstChild") {
         override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.insertSubtreeAsFirstChild(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
-    ASRIGHTSIBLING {
+    ASRIGHTSIBLING("asRightSibling") {
         override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.insertSubtreeAsRightSibling(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
-    ASLEFTSIBLING {
+    ASLEFTSIBLING("asLeftSibling") {
         override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.insertSubtreeAsLeftSibling(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
-    REPLACE {
+    REPLACE("replace") {
         override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.replaceNode(xmlReader)
         }
@@ -54,7 +57,7 @@ enum class XmlInsertionMode {
 
     /** Applies the change at the cursor and publishes it as one revision. */
     fun insert(wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?, commitTimestamp: Instant?) {
-        stage(wtx, xmlReader)
+        stageAt(wtx, parameter) { stage(wtx, xmlReader) }
         wtx.commit(commitMessage, commitTimestamp)
     }
 
@@ -69,9 +72,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
         document: Buffer, ctx: RoutingContext
     ) {
-        val vertxContext = ctx.vertx().orCreateContext
-
-        vertxContext.executeBlocking {
+        WriteTurns.inTurn(location.resolve(databaseName).resolve(resPathName)) {
             val sirixDBUser = SirixDBUser.create(ctx)
             val dbFile = location.resolve(databaseName)
 
@@ -85,7 +86,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
                     val commitTimestamp = getCommitTimestamp(ctx, manager.resourceConfig)
-                    val dropWhitespaceOnlyText = dropsWhitespaceOnlyText(ctx)
+                    val xmlOptions = xmlLoadOptions(ctx)
 
                     // An unknown insertion mode is refused before the writer is admitted; none at
                     // all replaces the addressed node.
@@ -105,9 +106,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         moveToTarget(wtx, nodeId)
 
                         // The document itself says how its bytes are decoded (JAPI-318).
-                        val content = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes))
-                        val xmlReader =
-                            if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
+                        val xmlReader = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes), xmlOptions)
 
                         mode.insert(wtx, xmlReader, commitMessage, commitTimestamp)
 
@@ -134,11 +133,12 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
             } else {
                 ctx.response().end()
             }
-        }.coAwait()
+        }
     }
 
     /**
-     * Moves to the node to update: the addressed one, or the first child of the document root.
+     * Moves to the node to update: the addressed one. For the document root and without an address that is the
+     * root element, or the first node of a document that has none (REST-223).
      *
      * @throws IllegalArgumentException (400) for an attribute or a namespace. The subtree inserts leave
      *   such a target unchanged without an error, which would publish a revision that contains no change.
@@ -152,6 +152,13 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
         }
         if (wtx.isDocumentRoot && wtx.hasFirstChild()) {
             wtx.moveToFirstChild()
+            val firstChild = wtx.nodeKey
+            while (!wtx.isElement) {
+                if (!wtx.moveToRightSibling()) {
+                    wtx.moveTo(firstChild)
+                    return
+                }
+            }
         }
     }
 }

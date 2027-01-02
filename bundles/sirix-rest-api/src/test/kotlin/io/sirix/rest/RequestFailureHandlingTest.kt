@@ -3,7 +3,10 @@ package io.sirix.rest
 import io.brackit.query.QueryException
 import io.brackit.query.atomic.QNm
 import io.sirix.exception.CommitOutcomeUnknownException
+import io.sirix.exception.SirixCorruptionException
+import io.sirix.exception.SirixIOException
 import io.sirix.rest.crud.PreconditionFailureException
+import io.sirix.spec.Verifies
 import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.params.ParameterizedTest
@@ -25,9 +28,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import java.io.CharConversionException
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import javax.xml.stream.XMLStreamException
 
 /**
  * Verifies the request-scoped failure mapping against [java.lang.Error]s using the EXACT
@@ -71,6 +76,37 @@ class RequestFailureHandlingTest {
             } catch (failure: Throwable) {
                 testContext.failNow(failure)
             }
+        }
+    }
+
+    @Test
+    @Verifies("REST-209")
+    @Verifies("FMT-248")
+    fun unreadablePageIsAServerErrorThatNamesThePage(vertx: Vertx) = runBlocking {
+        val page = SirixCorruptionException(4711, "Page at offset 4711 of resource 'r' in database 'd' cannot be read")
+        val failures = mapOf(
+            "/direct" to page,
+            "/index" to IllegalStateException("wrapped", page),
+            "/query" to QueryException(IllegalStateException("wrapped", page), QNm("outer")),
+            "/argument" to IllegalArgumentException("wrapped", page)
+        )
+        val router = Router.router(vertx)
+        failures.forEach { (path, failure) ->
+            router.get(path).coroutineHandler(CoroutineScope(vertx.dispatcher())) { throw failure }
+        }
+        router.route().failureHandler(routerFailureHandler())
+        val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
+        val client = WebClient.create(vertx)
+        try {
+            for (path in failures.keys) {
+                val response = client.get(server.actualPort(), "localhost", path).send().coAwait()
+                assertEquals(500, response.statusCode(), path)
+                assertEquals(500, response.bodyAsJsonObject()!!.getInteger("statusCode"), path)
+                assertEquals(page.message, response.bodyAsJsonObject()!!.getString("message"), path)
+            }
+        } finally {
+            client.close()
+            server.close().coAwait()
         }
     }
 
@@ -283,5 +319,29 @@ class RequestFailureHandlingTest {
                 testContext.failNow(t)
             }
         }
+    }
+
+    /** A refused document is the client's fault; a disk of the server that fails while it is read is not. */
+    @Test
+    @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
+    @Verifies("REST-209")
+    fun aRefusedXmlDocumentIsABadRequestAndAFailedReadIsNot(vertx: Vertx) = runBlocking {
+        val router = Router.router(vertx)
+        val scope = CoroutineScope(vertx.dispatcher())
+        val refused = XMLStreamException("The entity is refused.")
+        val undecodable = XMLStreamException("No such character.", CharConversionException("byte 1"))
+        val unread = XMLStreamException("/data/upload", IOException("disk"))
+        for ((path, failure) in listOf("refused" to refused, "undecodable" to undecodable, "unread" to unread)) {
+            router.get("/$path").coroutineHandler(scope) { throw SirixIOException(failure) }
+        }
+        router.route().failureHandler(routerFailureHandler())
+        val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
+        val client = WebClient.create(vertx)
+        val answers = listOf("refused", "undecodable", "unread").map { path ->
+            val body = client.get(server.actualPort(), "localhost", "/$path").send().coAwait().bodyAsJsonObject()!!
+            body.getInteger("statusCode") to body.getString("message")
+        }
+        assertEquals(listOf(400 to "The entity is refused.", 400 to "No such character.",
+            500 to "Internal server error"), answers)
     }
 }

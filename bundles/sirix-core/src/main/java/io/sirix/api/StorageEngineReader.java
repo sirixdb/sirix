@@ -1,5 +1,6 @@
 package io.sirix.api;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.hot.reader.HOTReadIntent;
 import io.sirix.index.hot.cache.HOTMiniPageCache.ReadScope;
 import io.sirix.access.trx.node.CommitCredentials;
@@ -13,6 +14,7 @@ import io.sirix.page.ValidTimeIndexPage;
 import io.sirix.page.TemporalAggregateIndexPage;
 import io.sirix.page.ChangeLogIndexPage;
 import io.sirix.page.DeweyIDPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.VectorPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.page.HOTIndirectPage;
@@ -62,17 +64,17 @@ public interface StorageEngineReader extends AutoCloseable {
    * Writer-side memo hooks for the projection value dictionary's record reads.
    *
    * <p>
-   * The dictionary radix resolves every node it touches through
-   * {@code NamePage#getProjectionValueDictionaryRecord}, and in a WRITER whose intent log no longer
-   * holds the page (async flush released it) each such read decodes a whole durable page — IO,
-   * checksum verify, LZ77 decode, version combine — to detach one record. The radix walks revisit the
-   * same few upper-level nodes constantly (a generation append re-reads the shared path per new
-   * entry), which measured as ~16% of a bulk load's CPU. These hooks let the writer memoize the
-   * DETACHED records by node key, which is sound because the dictionary sub-trie is copy-on-write
-   * with freshly minted keys — the ONE record rewritten under a stable key (the generation header) is
-   * evicted by the put hook. Default no-ops keep read-only transactions — which may share pages and
-   * threads — entirely out of it. A memo is a CACHE, not a side table: every read here must remain
-   * correct when it misses, because the writer override bounds its retention and evicts.
+   * The dictionary radix resolves every node it touches through {@code ValuePage#projectionValue},
+   * and in a WRITER whose intent log no longer holds the page (async flush released it) each such
+   * read decodes a whole durable page — IO, checksum verify, LZ77 decode, version combine — to detach
+   * one record. The radix walks revisit the same few upper-level nodes constantly (a generation
+   * append re-reads the shared path per new entry), which measured as ~16% of a bulk load's CPU.
+   * These hooks let the writer memoize the DETACHED records by node key, which is sound because the
+   * dictionary sub-trie is copy-on-write with freshly minted keys — the ONE record rewritten under a
+   * stable key (the generation header) is evicted by the put hook. Default no-ops keep read-only
+   * transactions — which may share pages and threads — entirely out of it. A memo is a CACHE, not a
+   * side table: every read here must remain correct when it misses, because the writer override
+   * bounds its retention and evicts.
    *
    * @param key the dictionary record's node key
    * @return the memoized record, or {@code null} when absent or unsupported
@@ -169,9 +171,12 @@ public interface StorageEngineReader extends AutoCloseable {
   long getDatabaseId();
 
   /**
-   * Get the resource ID for this transaction.
+   * What stands for the resource in the keys of the process-wide caches: the
+   * {@linkplain ResourceConfiguration#getCacheIdentity() cache identity} the resource had when this
+   * transaction opened. Every cache entry this transaction reads or writes is keyed by it, never by
+   * the persistent {@link ResourceConfiguration#getID()} (TXN-404).
    *
-   * @return the resource ID
+   * @return the cache identity of the resource
    */
   long getResourceId();
 
@@ -234,6 +239,20 @@ public interface StorageEngineReader extends AutoCloseable {
   long getNameCount(int nameKey, NodeKind recordKind);
 
   /**
+   * The key the name owns in the dictionary of the kind, without counting an occurrence. Names with
+   * one hash have keys of their own, so a stored key is compared with this one and never with a hash.
+   * A name that no node carries gets the key {@link StorageEngineWriter#createNameKey} would give it
+   * next, which no node carries either.
+   *
+   * @param name the name to resolve
+   * @param kind kind of node, selecting the dictionary
+   * @return the key for the name
+   */
+  default int keyForName(final String name, final NodeKind kind) {
+    return getNamePage(getActualRevisionRootPage()).keyForName(name, kind, this);
+  }
+
+  /**
    * Getting the raw name related to the name key and the record kind.
    *
    * @param nameKey name key for the term to search
@@ -242,6 +261,17 @@ public interface StorageEngineReader extends AutoCloseable {
    * @throws NullPointerException if {@code kind} is {@code null}
    */
   byte[] getRawName(int nameKey, NodeKind recordKind);
+
+  /**
+   * The hash of the text of a name, which the hash of a record with this name covers (TXN-909 clause
+   * 7). Once the dictionary is loaded this is one probe of a map, without an allocation.
+   *
+   * @param nameKey the key of the name in this revision
+   * @param recordKind the kind of the record, which selects the dictionary
+   * @return the XXH3-64 of the name's UTF-8 bytes
+   * @throws IllegalStateException if the revision has no name with this key
+   */
+  long getNameHash(int nameKey, NodeKind recordKind);
 
   /**
    * Close transaction.
@@ -417,6 +447,22 @@ public interface StorageEngineReader extends AutoCloseable {
    * @throws SirixIOException if an I/O error occurs
    */
   VectorPage getVectorPage(RevisionRootPage revisionRoot);
+
+  /**
+   * Get the {@link ValuePage} of a revision (FMT-274).
+   *
+   * <p>
+   * A writer returns the page that this transaction changed, or else the one of the revision it is
+   * made from, which must not be changed: asking for the page does not make the commit write it. See
+   * {@link StorageEngineWriter#prepareValuePage()}.
+   *
+   * @param revisionRoot the root of the revision
+   * @return the page, or {@code null} if the revision has no symbol table and no whole text value of
+   *         a projection
+   * @throws SirixIOException if an I/O error occurs
+   */
+  @Nullable
+  ValuePage getValuePage(RevisionRootPage revisionRoot);
 
   /**
    * Get the {@link ProjectionIndexPage} associated with the current revision root.

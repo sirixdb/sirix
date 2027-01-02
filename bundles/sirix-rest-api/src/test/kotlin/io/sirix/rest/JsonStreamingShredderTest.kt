@@ -1,8 +1,8 @@
 package io.sirix.rest
 
+import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
-import io.vertx.core.parsetools.JsonParser
 import io.vertx.junit5.VertxExtension
 import io.vertx.junit5.VertxTestContext
 import io.vertx.kotlin.coroutines.coAwait
@@ -20,6 +20,9 @@ import org.junit.jupiter.api.extension.ExtendWith
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
+import io.sirix.api.json.JsonNodeTrx
+import io.sirix.spec.Verifies
+import io.sirix.api.json.JsonResourceSession
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.service.json.serialize.JsonRecordSerializer
 import org.skyscreamer.jsonassert.JSONAssert
@@ -27,8 +30,11 @@ import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import io.vertx.junit5.Timeout
 
@@ -293,7 +299,7 @@ class JsonStreamingShredderTest {
                     val wtx = manager.beginNodeTrx()
 
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -375,7 +381,7 @@ class JsonStreamingShredderTest {
                     val wtx = manager.beginNodeTrx()
 
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -444,7 +450,7 @@ class JsonStreamingShredderTest {
                             val wtx = manager.beginNodeTrx()
 
                             wtx.use {
-                                val parser = JsonParser.newParser()
+                                val parser = JsonBodyParser()
                                 // Use async path with real vertx
                                 val shredder = KotlinJsonStreamingShredder(wtx, parser, vertx)
 
@@ -509,7 +515,7 @@ class JsonStreamingShredderTest {
                     val wtx = manager.beginNodeTrx()
 
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -561,25 +567,21 @@ class JsonStreamingShredderTest {
     inner class RobustnessTests {
         
         @Test
-        @DisplayName("Empty input should not throw")
-        fun testEmptyInputDoesNotThrow() {
-            // Empty input will result in no nodes, but shouldn't crash
-            assertDoesNotThrow {
-                Databases.createJsonDatabase(DatabaseConfiguration(databaseDirectory))
-                val database = Databases.openJsonDatabase(databaseDirectory)
-                database.use {
-                    database.createResource(ResourceConfiguration.Builder("empty").build())
-                    val manager = database.beginResourceSession("empty")
-                    manager.use {
-                        val wtx = manager.beginNodeTrx()
-                        wtx.use {
-                            val parser = JsonParser.newParser()
-                            val shredder = KotlinJsonStreamingShredder(wtx, parser)
-                            shredder.call().result() // Sync mode returns already-completed Future
-                            // Don't send any data, just end
-                            parser.end()
-                        }
+        @DisplayName("TXN-922: a body without a value is refused, and nothing of it can be committed")
+        @Verifies("TXN-922")
+        fun aBodyWithoutAValueIsRefused() {
+            Databases.createJsonDatabase(DatabaseConfiguration(databaseDirectory))
+            Databases.openJsonDatabase(databaseDirectory).use { database ->
+                database.createResource(ResourceConfiguration.Builder("empty").build())
+                database.beginResourceSession("empty").use { session ->
+                    session.beginNodeTrx().use { wtx ->
+                        val parser = JsonBodyParser()
+                        KotlinJsonStreamingShredder(wtx, parser).call()
+                        assertThrows(IllegalArgumentException::class.java) { parser.end() }
+                        assertTrue(wtx.moveToDocumentRoot())
+                        assertFalse(wtx.hasFirstChild())
                     }
+                    assertEquals(0, session.mostRecentRevisionNumber)
                 }
             }
         }
@@ -728,7 +730,7 @@ class JsonStreamingShredderTest {
                         manager.use {
                             val wtx = manager.beginNodeTrx()
                             wtx.use {
-                                val parser = JsonParser.newParser()
+                                val parser = JsonBodyParser()
                                 val shredder = KotlinJsonStreamingShredder(wtx, parser, vertx)
                                 launch {
                                     delay(10)
@@ -779,7 +781,7 @@ class JsonStreamingShredderTest {
                             val wtx = manager.beginNodeTrx()
 
                             wtx.use {
-                                val parser = JsonParser.newParser()
+                                val parser = JsonBodyParser()
                                 // Pass the real vertx instance - this will use the async Channel path.
                                 // channelCapacity is parameterised so tests can force back-pressure
                                 // (a small capacity pauses on short inputs the default 100k never would).
@@ -850,7 +852,7 @@ class JsonStreamingShredderTest {
                 manager.use {
                     val wtx = manager.beginNodeTrx()
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -922,7 +924,7 @@ class JsonStreamingShredderTest {
                 manager.use {
                     val wtx = manager.beginNodeTrx()
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -999,7 +1001,7 @@ class JsonStreamingShredderTest {
                     // Create revision 1
                     val wtx = manager.beginNodeTrx()
                     wtx.use {
-                        val parser = JsonParser.newParser()
+                        val parser = JsonBodyParser()
                         val shredder = KotlinJsonStreamingShredder(wtx, parser)
                         shredder.call().result()
                         parser.handle(Buffer.buffer(json))
@@ -1069,6 +1071,83 @@ class JsonStreamingShredderTest {
         }
     }
 
+    /** An import on a worker thread, as the server runs it, beside other threads (TXN-506). */
+    @Nested
+    @DisplayName("Import beside a close")
+    inner class ImportBesideAClose {
+
+        @Test
+        @DisplayName("A stream that waits for the network holds up no close, and the import then fails")
+        @org.junit.jupiter.api.Timeout(60)
+        fun aCloseDoesNotWaitForTheNetwork() {
+            withResource { session, vertx ->
+                val wtx = session.beginNodeTrx()
+                val parser = JsonBodyParser()
+                val import = KotlinJsonStreamingShredder(wtx, parser, vertx).call()
+                parser.handle(Buffer.buffer("[1,2,3,"))
+                awaitNodes(wtx, 3)
+
+                session.close()
+                assertTrue(wtx.isClosed)
+
+                parser.handle(Buffer.buffer("4]"))
+                parser.end()
+                val failure = assertThrows(ExecutionException::class.java) { await(import) }
+                assertEquals(IllegalStateException::class.java, failure.cause!!.javaClass)
+            }
+            Databases.openJsonDatabase(databaseDirectory).use { database ->
+                database.beginResourceSession("shredded").use { assertEquals(0, it.mostRecentRevisionNumber) }
+            }
+        }
+
+        @Test
+        @DisplayName("After the import another thread commits what it has stored")
+        @org.junit.jupiter.api.Timeout(60)
+        fun anImportLeavesTheWriterFree() {
+            withResource { session, vertx ->
+                session.beginNodeTrx().use { wtx ->
+                    val parser = JsonBodyParser()
+                    val import = KotlinJsonStreamingShredder(wtx, parser, vertx).call()
+                    parser.handle(Buffer.buffer("[1,2,"))
+                    awaitNodes(wtx, 3)
+                    parser.handle(Buffer.buffer("3,4]"))
+                    parser.end()
+                    await(import)
+                    wtx.commit()
+                }
+                val stored = StringWriter()
+                JsonSerializer.Builder(session, stored).build().call()
+                assertEquals("[1,2,3,4]", stored.toString())
+            }
+        }
+
+        private fun withResource(work: (JsonResourceSession, Vertx) -> Unit) {
+            Databases.createJsonDatabase(DatabaseConfiguration(databaseDirectory))
+            val vertx = Vertx.vertx()
+            try {
+                Databases.openJsonDatabase(databaseDirectory).use { database ->
+                    database.createResource(ResourceConfiguration.Builder("shredded").build())
+                    database.beginResourceSession("shredded").use { work(it, vertx) }
+                }
+            } finally {
+                await(vertx.close())
+            }
+        }
+
+        /** The import holds the writer only while it has events, so this thread gets its turn in between. */
+        private fun awaitNodes(wtx: JsonNodeTrx, nodes: Long) {
+            var found = 0L
+            while (found < nodes) {
+                wtx.runLocked { found = wtx.maxNodeKey }
+                Thread.onSpinWait()
+            }
+        }
+
+        private fun await(future: Future<*>) {
+            future.toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS)
+        }
+    }
+
     private fun testString(json: String) {
         Databases.createJsonDatabase(
             DatabaseConfiguration(
@@ -1084,7 +1163,7 @@ class JsonStreamingShredderTest {
                 val wtx = manager.beginNodeTrx()
 
                 wtx.use {
-                            val parser = JsonParser.newParser()
+                            val parser = JsonBodyParser()
                     val shredder =
                         KotlinJsonStreamingShredder(wtx, parser)
                     shredder.call().result() // Sync mode returns already-completed Future

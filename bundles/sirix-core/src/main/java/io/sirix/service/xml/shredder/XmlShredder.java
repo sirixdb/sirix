@@ -25,6 +25,7 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -43,9 +44,9 @@ import org.slf4j.LoggerFactory;
 
 import javax.xml.namespace.QName;
 import javax.xml.stream.XMLEventReader;
-import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 import javax.xml.stream.XMLStreamReader;
 import javax.xml.stream.events.Attribute;
 import javax.xml.stream.events.Comment;
@@ -57,7 +58,6 @@ import javax.xml.stream.events.XMLEvent;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.StringReader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Iterator;
@@ -80,8 +80,6 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
 
   /** {@link LogWrapper} reference. */
   private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(XmlShredder.class));
-
-  private static final char BYTE_ORDER_MARK = '\uFEFF';
 
   /** {@link XmlNodeTrx}. */
   private final XmlNodeTrx wtx;
@@ -205,14 +203,27 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    final long previousBoundary = beginContent();
-    final long mutationSequence = wtx.getMutationSequence();
-    boolean success = false;
+    // One change, however many records follow; a close that waits goes first between two (TXN-506).
+    final InternalNodeTrx<?> writer = wtx instanceof final InternalNodeTrx<?> internal
+        ? internal
+        : null;
+    if (writer != null) {
+      writer.beginChange();
+    }
     try {
-      insertNewContent();
-      success = true;
+      final long previousBoundary = beginContent();
+      final long mutationSequence = wtx.getMutationSequence();
+      boolean success = false;
+      try {
+        insertNewContent(writer);
+        success = true;
+      } finally {
+        endContent(previousBoundary, mutationSequence, success);
+      }
     } finally {
-      endContent(previousBoundary, mutationSequence, success);
+      if (writer != null) {
+        writer.endChange();
+      }
     }
     commit.commit(wtx);
     return revision;
@@ -224,7 +235,7 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    *
    * @throws SirixException if something went wrong while inserting
    */
-  private void insertNewContent() {
+  private void insertNewContent(final @Nullable InternalNodeTrx<?> writer) {
     try {
       final boolean documentTarget = insert == InsertPosition.AS_FIRST_CHILD
           ? wtx.getKind() == NodeKind.XML_DOCUMENT
@@ -237,6 +248,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
 
       while (!finished && reader.hasNext()) {
         final XMLEvent event = reader.nextEvent();
+        if (writer != null) {
+          writer.letWaitingGoFirst();
+        }
 
         switch (event.getEventType()) {
           case XMLStreamConstants.START_DOCUMENT:
@@ -390,51 +404,84 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   }
 
   /**
+   * Create a new {@link XMLEventReader} instance on a file.
+   *
+   * @param fis the file input stream
+   * @param options what the caller chooses for the load
+   * @return an {@link XMLEventReader}
+   * @throws SirixException if creating the xml event reader fails.
+   */
+  public static XMLEventReader createFileReader(final FileInputStream fis, final XmlLoadOptions options) {
+    return createStreamReader(fis, options);
+  }
+
+  /**
    * Create a new {@link XMLEventReader} instance on the bytes of a document, which are decoded as the
-   * document declares.
+   * document declares. A document type definition has the meaning JAPI-320 gives it.
    *
    * @param in the bytes; the caller closes them
    * @return an {@link XMLEventReader}
    * @throws SirixException if creating the xml event reader fails.
    */
   public static XMLEventReader createStreamReader(final InputStream in) {
+    return createStreamReader(in, XmlLoadOptions.DEFAULT);
+  }
+
+  /**
+   * Create a new {@link XMLEventReader} instance on the bytes of a document as
+   * {@link #createStreamReader(InputStream)} does.
+   *
+   * @param in the bytes; the caller closes them
+   * @param options what the caller chooses for the load
+   * @return an {@link XMLEventReader}
+   * @throws SirixException if creating the xml event reader fails.
+   */
+  public static XMLEventReader createStreamReader(final InputStream in, final XmlLoadOptions options) {
     requireNonNull(in);
-    final XMLInputFactory factory = XMLInputFactory.newInstance();
-    setProperties(factory);
     try {
-      return factory.createXMLEventReader(in);
+      return chosen(XmlDocumentReaders.open(in, options.ignoreExternalDefinitions()), options);
     } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
   }
 
-  private static void setProperties(final XMLInputFactory factory) {
-    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-    factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-    factory.setProperty(XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES, true);
-  }
-
   /**
    * Create a new {@link XMLEventReader} instance on a string. Its characters are the document: an
-   * encoding it declares does not change them, and a byte order mark at its start is skipped.
+   * encoding it declares does not change them, and a byte order mark at its start is skipped. A
+   * document type definition has the meaning JAPI-320 gives it.
    *
    * @param xmlString the XML file as a string to parse
    * @return an {@link XMLEventReader}
    * @throws SirixException if creating the xml event reader fails.
    */
   public static XMLEventReader createStringReader(final String xmlString) {
+    return createStringReader(xmlString, XmlLoadOptions.DEFAULT);
+  }
+
+  /**
+   * Create a new {@link XMLEventReader} instance on a string as {@link #createStringReader(String)}
+   * does.
+   *
+   * @param xmlString the XML file as a string to parse
+   * @param options what the caller chooses for the load
+   * @return an {@link XMLEventReader}
+   * @throws SirixException if creating the xml event reader fails.
+   */
+  public static XMLEventReader createStringReader(final String xmlString, final XmlLoadOptions options) {
     requireNonNull(xmlString);
-    final XMLInputFactory factory = XMLInputFactory.newInstance();
-    setProperties(factory);
     try {
-      final StringReader characters = new StringReader(xmlString);
-      if (!xmlString.isEmpty() && xmlString.charAt(0) == BYTE_ORDER_MARK) {
-        characters.skip(1);
-      }
-      return factory.createXMLEventReader(characters);
-    } catch (IOException | XMLStreamException e) {
+      return chosen(XmlDocumentReaders.open(xmlString, options.ignoreExternalDefinitions()), options);
+    } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
+  }
+
+  private static XMLEventReader chosen(final XMLStreamReader document, final XmlLoadOptions options)
+      throws XMLStreamException {
+    final XMLEventReader events = XmlDocumentReaders.events(document);
+    return options.dropWhitespaceOnlyText()
+        ? dropWhitespaceOnlyText(events)
+        : events;
   }
 
   /**

@@ -796,17 +796,19 @@ public final class BufferManagerImpl implements BufferManager {
   }
 
   /**
-   * Drops this resource's dictionary-derived state: verdicts, decoded records and warm markers.
+   * Drops the state of this resource that is keyed by its ids and a revision number instead of a
+   * page: names, path summaries, verdicts, decoded dictionary records and warm markers.
    *
    * <p>
-   * All three are keyed by {@code (databaseId, resourceId, ...)}, so a resource recreated with the
-   * same ids would otherwise be served its predecessor's answers -- the pollution
-   * {@code clearCachesForResource}'s own comment exists to prevent. The marker is the worst of the
-   * three: surviving alone it reports "already warm" over caches that were just swept, and the warmer
-   * never runs again for that resource.
+   * A truncation lets later commits reuse the number of a removed revision (TXN-404), and a resource
+   * can be recreated with the same ids; either would otherwise be served its predecessor's answers.
+   * The marker is the worst of them: surviving alone it reports "already warm" over caches that were
+   * just swept, and the warmer never runs again for that resource.
    * </p>
    */
-  private void clearDictionaryCachesForResource(final long databaseId, final long resourceId) {
+  private void clearRevisionStateForResource(final long databaseId, final long resourceId) {
+    namesCache.removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
+    pathSummaryCache.removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
     globalVerdictCache.asMap()
                       .keySet()
                       .removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
@@ -819,6 +821,16 @@ public final class BufferManagerImpl implements BufferManager {
     globalDictionaryWarmMarkers.asMap()
                                .keySet()
                                .removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
+  }
+
+  /** {@link #clearRevisionStateForResource} for every resource of a database. */
+  private void clearRevisionStateForDatabase(final long databaseId) {
+    namesCache.removeIf(key -> key.databaseId() == databaseId);
+    pathSummaryCache.removeIf(key -> key.databaseId() == databaseId);
+    globalVerdictCache.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
+    segmentVerdictCache.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
+    globalDictionaryRecordCache.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
+    globalDictionaryWarmMarkers.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
   }
 
   @Override
@@ -1144,6 +1156,7 @@ public final class BufferManagerImpl implements BufferManager {
   @Override
   public void clearCachesForDatabase(long databaseId) {
     StoredOverflowPages.GLOBAL.clear(databaseId, Constants.NULL_ID_LONG);
+    clearRevisionStateForDatabase(databaseId);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is
@@ -1156,9 +1169,6 @@ public final class BufferManagerImpl implements BufferManager {
     // history, permanently. The page sweep failing is bad; the page sweep failing SILENTLY while the
     // answers derived from it survive is unrecoverable, so the second sweep must not depend on the
     // first one finishing. clearAllCaches has had this guarantee all along.
-    // As for one resource: a database made again under the same id must not be answered with the
-    // names of the one before it.
-    namesCache.removeIf(key -> key.databaseId() == databaseId);
     // CRITICAL FIX: Remove all pages belonging to this database from global caches
     // This prevents cache pollution when database is removed and recreated with same ID
     // THREAD-SAFE: Collect keys first, then remove atomically to avoid concurrent modification
@@ -1174,7 +1184,7 @@ public final class BufferManagerImpl implements BufferManager {
 
     try {
 
-      // Clear RecordPageCache - close pages BEFORE removing from cache
+      // Clear RecordPageCache - unmap, then retire
       var recordKeysToRemove = new ArrayList<PageReference>();
       for (var entry : recordPageCache.asMap().entrySet()) {
         if (entry.getKey().getDatabaseId() == databaseId) {
@@ -1182,7 +1192,8 @@ public final class BufferManagerImpl implements BufferManager {
         }
       }
       for (var key : recordKeysToRemove) {
-        KeyValueLeafPage page = recordPageCache.get(key);
+        // One step, so that what is retired is what was unmapped; see clearHotPageCache.
+        KeyValueLeafPage page = recordPageCache.removeAndGet(key);
         if (page != null && !page.isClosed()) {
           // Teardown/destructive-admin path. NEVER force-release guards this thread does not own:
           // the sweep is database-scoped while the truncation that triggers it is resource-scoped, so
@@ -1196,11 +1207,10 @@ public final class BufferManagerImpl implements BufferManager {
           }
           page.retire();
         }
-        recordPageCache.remove(key);
         removedFromRecordCache++;
       }
 
-      // Clear RecordPageFragmentCache - close fragments BEFORE removing from cache
+      // Clear RecordPageFragmentCache - unmap, then retire
       var fragmentKeysToRemove = new ArrayList<PageReference>();
       for (var entry : recordPageFragmentCache.asMap().entrySet()) {
         if (entry.getKey().getDatabaseId() == databaseId) {
@@ -1208,7 +1218,8 @@ public final class BufferManagerImpl implements BufferManager {
         }
       }
       for (var key : fragmentKeysToRemove) {
-        KeyValueLeafPage page = recordPageFragmentCache.get(key);
+        // One step, so that what is retired is what was unmapped; see clearHotPageCache.
+        KeyValueLeafPage page = recordPageFragmentCache.removeAndGet(key);
         if (page != null && !page.isClosed()) {
           // See above: unmap, never drain a guard this thread does not own.
           if (page.getGuardCount() > 0) {
@@ -1216,7 +1227,6 @@ public final class BufferManagerImpl implements BufferManager {
           }
           page.retire();
         }
-        recordPageFragmentCache.remove(key);
         removedFromFragmentCache++;
       }
 
@@ -1256,14 +1266,10 @@ public final class BufferManagerImpl implements BufferManager {
   @Override
   public void clearCachesForResource(long databaseId, long resourceId) {
     StoredOverflowPages.GLOBAL.clear(databaseId, resourceId);
-    // Before anything else, and unconditionally: the dictionary-derived caches are keyed by
-    // (databaseId, resourceId, ...) and a resource recreated with the same ids would otherwise be
-    // served its predecessor's verdicts, records and warm markers.
-    clearDictionaryCachesForResource(databaseId, resourceId);
-    // TXN-404: names are kept by revision number, and a truncate gives the numbers it frees to the
-    // next commits. Left here, the names of a removed revision answered for the one that took its
-    // number.
-    namesCache.removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
+    // Before anything else, and unconditionally: these caches are keyed by (databaseId, resourceId,
+    // revision, ...) and a reissued revision number or a resource recreated with the same ids would
+    // otherwise be served its predecessor's names, paths, verdicts, records and warm markers.
+    clearRevisionStateForResource(databaseId, resourceId);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is
@@ -1291,7 +1297,7 @@ public final class BufferManagerImpl implements BufferManager {
 
     try {
 
-      // Clear RecordPageCache - close pages BEFORE removing from cache
+      // Clear RecordPageCache - unmap, then retire
       var recordKeysToRemove = new ArrayList<PageReference>();
       for (var entry : recordPageCache.asMap().entrySet()) {
         var key = entry.getKey();
@@ -1300,7 +1306,8 @@ public final class BufferManagerImpl implements BufferManager {
         }
       }
       for (var key : recordKeysToRemove) {
-        KeyValueLeafPage page = recordPageCache.get(key);
+        // One step, so that what is retired is what was unmapped; see clearHotPageCache.
+        KeyValueLeafPage page = recordPageCache.removeAndGet(key);
         if (page != null && !page.isClosed()) {
           // Teardown/destructive-admin path. NEVER force-release guards this thread does not own:
           // the sweep is database-scoped while the truncation that triggers it is resource-scoped, so
@@ -1314,11 +1321,10 @@ public final class BufferManagerImpl implements BufferManager {
           }
           page.retire();
         }
-        recordPageCache.remove(key);
         removedFromRecordCache++;
       }
 
-      // Clear RecordPageFragmentCache - close fragments BEFORE removing from cache
+      // Clear RecordPageFragmentCache - unmap, then retire
       var fragmentKeysToRemove = new ArrayList<PageReference>();
       for (var entry : recordPageFragmentCache.asMap().entrySet()) {
         var key = entry.getKey();
@@ -1327,7 +1333,8 @@ public final class BufferManagerImpl implements BufferManager {
         }
       }
       for (var key : fragmentKeysToRemove) {
-        KeyValueLeafPage page = recordPageFragmentCache.get(key);
+        // One step, so that what is retired is what was unmapped; see clearHotPageCache.
+        KeyValueLeafPage page = recordPageFragmentCache.removeAndGet(key);
         if (page != null && !page.isClosed()) {
           // See above: unmap, never drain a guard this thread does not own.
           if (page.getGuardCount() > 0) {
@@ -1335,7 +1342,6 @@ public final class BufferManagerImpl implements BufferManager {
           }
           page.retire();
         }
-        recordPageFragmentCache.remove(key);
         removedFromFragmentCache++;
       }
 

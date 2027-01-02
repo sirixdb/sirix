@@ -10,6 +10,7 @@ import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.path.summary.PathSummaryOracle;
 import io.sirix.node.NodeKind;
@@ -38,6 +39,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 /**
  * JAPI-314: a replacement is one change. The children of a node are modelled as a list of texts:
@@ -168,6 +174,73 @@ final class XmlReplacementTest {
     }
   }
 
+  /**
+   * Clause 3 for a text beside the root element, which an element must not replace: a copy is refused
+   * before the text is removed, a reader when its element arrives, and neither loses the text.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aTextBesideTheRootElementIsNotReplacedByAnElement(final boolean before) {
+    try (final XmlResourceSession session = resource("target", HashType.ROLLING);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertElementAsFirstChild(new QNm("r"));
+      if (before) {
+        writer.insertTextAsLeftSibling("beside");
+      } else {
+        writer.insertTextAsRightSibling("beside");
+      }
+      final long text = writer.getNodeKey();
+      writer.commit();
+      final List<String> expected = before
+          ? List.of("beside", "<r/>")
+          : List.of("<r/>", "beside");
+      try (final XmlNodeReadOnlyTrx source = session.beginNodeReadOnlyTrx()) {
+        moveToRootElement(source);
+        assertRefused(IllegalStateException.class, writer, text, source);
+        assertEquals(expected, top(writer));
+        writer.commit();
+
+        writer.moveTo(text);
+        assertThrows(IllegalStateException.class, () -> writer.replaceNode(events(List.of("<new/>"))));
+        assertThrows(SirixUsageException.class, writer::commit);
+        writer.rollback();
+        assertEquals(expected, top(writer));
+        assertTrue(writer.moveTo(text));
+      }
+      assertEquals(2, session.getMostRecentRevisionNumber());
+    }
+  }
+
+  /** Clauses 1 and 3: the stored node that is to take the place cannot be read. */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2, 3})
+  void aNodeWhoseReplacementCannotBeReadIsNotLost(final int target) {
+    try (final XmlResourceSession session = resource("target", HashType.ROLLING);
+        final XmlResourceSession sources = resource("source", HashType.NONE)) {
+      write(session, TARGETS);
+      write(sources, List.of("<new/>"));
+      final int revision = session.getMostRecentRevisionNumber();
+      try (final XmlNodeTrx writer = session.beginNodeTrx();
+          final XmlNodeReadOnlyTrx source = sources.beginNodeReadOnlyTrx()) {
+        moveToChild(source, 0);
+        final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class, delegatesTo(sources.beginNodeReadOnlyTrx()));
+        final SirixIOException cause = new SirixIOException("the source cannot be read");
+        doThrow(cause).when(reader).getName();
+        final XmlResourceSession failing = mock(XmlResourceSession.class, delegatesTo(sources));
+        doReturn(reader).when(failing).beginNodeReadOnlyTrx(anyInt());
+        final XmlNodeReadOnlyTrx unreadable = mock(XmlNodeReadOnlyTrx.class, delegatesTo(source));
+        doReturn(failing).when(unreadable).getResourceSession();
+
+        moveToChild(writer, target);
+        assertSame(cause, assertThrows(SirixIOException.class, () -> writer.replaceNode(unreadable)));
+        assertThrows(SirixUsageException.class, writer::commit);
+        writer.rollback();
+        assertEquals(TARGETS, children(writer));
+      }
+      assertEquals(revision, session.getMostRecentRevisionNumber());
+    }
+  }
+
   /** Clauses 3 and 4: content that breaks off commits nothing, automatically or explicitly. */
   @ParameterizedTest
   @ValueSource(ints = {0, 1, 2, 3})
@@ -216,6 +289,59 @@ final class XmlReplacementTest {
           assertEquals(List.of("<e/>", "x"), children.subList(1, 3), "revision " + revision);
           assertEquals(3, children.size());
         }
+      }
+    }
+  }
+
+  /**
+   * Clause 3: an attribute or a namespace for an element is refused for its kind, also where the
+   * parent of the element could not take its name either.
+   */
+  @Test
+  void anAttributeOrANamespaceForAnElementIsRefusedForItsKind() {
+    try (final XmlResourceSession session = resource("target", HashType.ROLLING);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(
+          XmlShredder.createStringReader("<r xmlns:p=\"u\" k=\"v\"><a xmlns:p=\"w\" k=\"x\"/></r>"),
+          XmlNodeTrx.Commit.No);
+      writer.commit();
+      try (final XmlNodeReadOnlyTrx source = session.beginNodeReadOnlyTrx()) {
+        moveToChild(writer, 0);
+        final long element = writer.getNodeKey();
+        moveToChild(source, 0);
+        source.moveToAttribute(0);
+        assertRefused(IllegalStateException.class, writer, element, source);
+        source.moveToParent();
+        source.moveToNamespace(0);
+        assertRefused(IllegalStateException.class, writer, element, source);
+      }
+    }
+  }
+
+  /** Clauses 1 and 2 for a namespace declaration. */
+  @Test
+  void aNamespaceIsReplacedByACopy() {
+    try (final XmlResourceSession session = resource("target", HashType.ROLLING);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r xmlns:p=\"u\"><a xmlns:q=\"w\"/></r>"),
+          XmlNodeTrx.Commit.No);
+      writer.commit();
+      try (final XmlNodeReadOnlyTrx source = session.beginNodeReadOnlyTrx()) {
+        moveToChild(source, 0);
+        source.moveToNamespace(0);
+        moveToRootElement(writer);
+        final long root = writer.getNodeKey();
+        writer.moveToNamespace(0);
+
+        assertSame(writer, writer.replaceNode(source));
+
+        assertEquals(NodeKind.NAMESPACE, writer.getKind());
+        assertEquals("q", writer.getName().getPrefix());
+        assertEquals("w", writer.getName().getNamespaceURI());
+        assertEquals(root, writer.getParentKey());
+        writer.moveToParent();
+        assertEquals(1, writer.getNamespaceCount());
+        writer.commit();
       }
     }
   }

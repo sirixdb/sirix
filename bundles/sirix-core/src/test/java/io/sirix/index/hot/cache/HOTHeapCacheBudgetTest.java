@@ -7,6 +7,7 @@ import io.sirix.cache.BufferManager;
 import io.sirix.cache.BufferManagerImpl;
 import io.sirix.cache.Cache;
 import io.sirix.cache.HeapCacheBudget;
+import io.sirix.cache.PoolReliefRestored;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -23,6 +24,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.foreign.MemorySegment;
@@ -39,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * Each HOT fragment residency must be bounded by the pool it actually consumes: allocator frames by
  * the off-heap-derived fragment share, compact decoded images by the retained-heap ceiling.
  */
+@ExtendWith(PoolReliefRestored.class)
 final class HOTHeapCacheBudgetTest {
   /** Far above any JVM max heap a test runs under, so a heap ceiling must be the smaller number. */
   private static final long RECORD_PAGE_BUDGET = 256L << 30;

@@ -1,13 +1,20 @@
 package io.sirix.crash;
 
 import io.sirix.access.Databases;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.OpKind;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
+import io.sirix.durability.ModelledHistory;
+import io.sirix.durability.Phrases;
+import io.sirix.durability.RepeatedNamesHistory;
 import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
-import io.sirix.durability.StoredHistoryCheck;
+import io.sirix.durability.StoredXmlHistory;
+import io.sirix.durability.XmlTypeNameHistory;
 import io.sirix.index.hot.ExhaustiveStructuralChecks;
+import io.sirix.index.name.CollidingNamesStore;
+import io.sirix.index.projection.BuildThenEditHistory;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -16,7 +23,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -26,6 +35,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -48,8 +58,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * The small files beside the two data files are taken as they were at the moment of the crash;
  * {@link DirectoryCrashModel} is about losing those. {@code -Dsirix.history.crashes=N} crashes
- * every step of N histories for each of the four stores, {@code -Dsirix.history.seed} is the first
- * seed.
+ * every step of N histories for JSON and XML with each versioning type and each of the windows 1,
+ * 2, 3 and 8, {@code -Dsirix.history.seed} is the first seed.
  */
 @Isolated
 @ExtendWith(ExhaustiveStructuralChecks.class)
@@ -61,6 +71,8 @@ final class StoredHistoryPowerLossTest {
       ? 3
       : 6);
   private static final int RECORDS = Integer.getInteger("sirix.history.records", 8);
+
+  private static final int[] EVERY_WINDOW = {1, 2, 3, 8};
 
   /** Stands for the content of a directory in {@link #smallFiles}. */
   private static final byte[] IS_DIRECTORY = new byte[0];
@@ -92,37 +104,200 @@ final class StoredHistoryPowerLossTest {
     Databases.clearGlobalCaches();
   }
 
-  @ParameterizedTest(name = "{0}, window {1}")
-  @CsvSource({"FULL, 1", "DIFFERENTIAL, 2", "INCREMENTAL, 3", "SLIDING_SNAPSHOT, 8"})
+  /** Four stores of each kind in every build; every type with every window when asked to. */
+  static Stream<Arguments> stores() {
+    return stores(new int[] {1, 2, 3, 8}, new int[] {1, 2, 3, 8});
+  }
+
+  static Stream<Arguments> storesWithValuePage() {
+    return stores(new int[] {1, 3, 8, 2}, new int[] {2, 8, 3, 3});
+  }
+
+  /** The windows of every build are in the order of the versioning types. */
+  private static Stream<Arguments> stores(final int[] jsonWindows, final int[] xmlWindows) {
+    final List<Arguments> stores = new ArrayList<>();
+    for (final boolean xml : new boolean[] {false, true}) {
+      for (final VersioningType versioning : VersioningType.values()) {
+        final int[] windows = COUNT > 0
+            ? EVERY_WINDOW
+            : new int[] {(xml
+                ? xmlWindows
+                : jsonWindows)[versioning.ordinal()]};
+        for (final int window : windows) {
+          stores.add(Arguments.of(versioning, window, xml));
+        }
+      }
+    }
+    return stores.stream();
+  }
+
+  @ParameterizedTest(name = "{0}, window {1}, XML {2}")
+  @MethodSource("stores")
   @Verifies("TXN-204")
   @Verifies("TXN-401")
-  void everyRevisionIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window) throws IOException {
+  void everyRevisionIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window, final boolean xml)
+      throws IOException {
+    histories(versioning, window, false, xml);
+  }
+
+  /** The same with compressed texts and with whole values of the projection below the value page. */
+  @ParameterizedTest(name = "{0}, window {1}, XML {2}")
+  @MethodSource("storesWithValuePage")
+  @Verifies("FMT-275")
+  @Verifies("FMT-276")
+  void everySymbolTableAndValueIsWholeAfterACrashAtAnyWrite(final VersioningType versioning, final int window,
+      final boolean xml) {
+    Phrases.withDictionaries(true, () -> {
+      try {
+        histories(versioning, window, true, xml);
+      } catch (final IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    });
+  }
+
+  /**
+   * The first commit, later ones, a return to the empty revision by a revert and by a truncation:
+   * each of them stopped at every write, because each could lose the type name or enter it twice.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-505")
+  void theTypeNameIsEnteredOnceAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-type-name");
+    record(recorded);
+    crash(versioning + ", type name", new XmlTypeNameHistory(versioning, 3, recorded), recorded,
+        XmlTypeNameHistory.STEPS, true);
+  }
+
+  /**
+   * The creation of the resource writes the type name. Stopped at any write it leaves no resource,
+   * one that is refused, or a whole one: never one that opens without the name.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-505")
+  void aResourceThatOpensAfterACrashOfItsCreationHasTheTypeName(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-creation");
+    record(recorded);
+    final XmlTypeNameHistory history = new XmlTypeNameHistory(versioning, 3, recorded);
+    history.create();
+    Databases.clearGlobalCaches();
+    final Map<Path, List<Op>> operations = new HashMap<>();
+    recorders.forEach((resource, recorder) -> operations.put(resource, recorder.snapshotOps()));
+    final Map<String, Integer> outcomes = new TreeMap<>();
+    for (final long instant : smallFiles.keySet()) {
+      for (final InFlight inFlight : InFlight.values()) {
+        final Path crashed = directory.resolve("crashed-" + states++);
+        materialize(operations, instant, 0, inFlight, crashed);
+        String outcome;
+        try {
+          outcome = "revision " + history.recoveredRevision(crashed);
+          history.continuedAt(crashed, 0).typeNameOfTheEmptyRevision(crashed);
+        } catch (final RuntimeException refused) {
+          outcome = "refused";
+        }
+        outcomes.merge(outcome, 1, Integer::sum);
+        Databases.clearGlobalCaches();
+        Databases.removeDatabase(crashed);
+      }
+    }
+    assertTrue(outcomes.containsKey("revision 0"), () -> "the whole resource opens: " + outcomes);
+    assertTrue(Set.of("refused", "revision 0").containsAll(outcomes.keySet()), outcomes::toString);
+  }
+
+  /** A path class has the names of its nodes in each revision, whichever write was the last one. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-504")
+  void collidingNamesAreWholeAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-names");
+    record(recorded);
+    crash(versioning + ", colliding names", new CollidingNamesStore(versioning, recorded), recorded,
+        CollidingNamesStore.STEPS, true);
+  }
+
+  /** A path class has the flag of a repeated name in the revisions that it was committed with. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-506")
+  @Verifies("TXN-915")
+  void theFlagOfARepeatedNameIsWholeAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-repeated-names");
+    record(recorded);
+    crash(versioning + ", repeated names", new RepeatedNamesHistory(versioning, recorded), recorded,
+        RepeatedNamesHistory.STEPS, true);
+  }
+
+  /**
+   * A projection whose build and first edits are one transaction is there as a whole, or not at all.
+   */
+  @ParameterizedTest
+  @MethodSource("buildThenEditHistories")
+  @Verifies("TXN-914")
+  void aProjectionEditedByItsBuildIsWholeAfterACrashAtAnyWrite(final VersioningType versioning,
+      final AfterCommitState afterCommit) throws IOException {
+    final Path recorded = directory.resolve("recorded-build-then-edit");
+    record(recorded);
+    crash(versioning + ", " + afterCommit + ", build then edit",
+        new BuildThenEditHistory(versioning, afterCommit, recorded), recorded, BuildThenEditHistory.STEPS, true);
+  }
+
+  private static Stream<Arguments> buildThenEditHistories() {
+    return Stream.of(VersioningType.values())
+                 .flatMap(versioning -> Stream.of(AfterCommitState.KEEP_OPEN, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
+                                              .map(afterCommit -> Arguments.of(versioning, afterCommit)));
+  }
+
+  private void histories(final VersioningType versioning, final int window, final boolean valuePage, final boolean xml)
+      throws IOException {
     for (int i = 0; i < Math.max(1, COUNT); i++) {
-      crash(new Plan(versioning, window, SEED + i, RECORDS, 9_000), directory.resolve("recorded-" + i));
+      crash(new Plan(versioning, window, SEED + i, RECORDS, 9_000, valuePage), xml, directory.resolve("recorded-" + i));
       PowerLossRecordingStorage.uninstall();
       Databases.clearGlobalCaches();
       recorders.clear();
       smallFiles.clear();
     }
-    System.out.printf("%s, window %d: %d histories from seed %d, %d steps, %d crashed stores read%n", versioning,
-        window, Math.max(1, COUNT), SEED, STEPS, states);
+    System.out.printf("%s, %s, window %d, value page %b: %d histories from seed %d, %d steps, %d crashed stores read%n",
+        xml
+            ? "XML"
+            : "JSON",
+        versioning, window, valuePage, Math.max(1, COUNT), SEED, STEPS, states);
   }
 
-  private void crash(final Plan plan, final Path recorded) throws IOException {
+  /** Keeps every write and every force of the stores below {@code recorded} from now on. */
+  private void record(final Path recorded) {
     PowerLossRecordingStorage.install(recorded, resource -> recorders.computeIfAbsent(
         recorded.toAbsolutePath().normalize().relativize(resource.toAbsolutePath().normalize()), ignored -> {
           final PowerLossRecorder recorder = new PowerLossRecorder(sequence);
           recorder.setOpListener(op -> remember(recorded, op.seq));
           return recorder;
         }));
-    final StoredHistory history = new StoredHistory(plan, recorded);
+  }
+
+  private void crash(final Plan plan, final boolean xml, final Path recorded) throws IOException {
+    record(recorded);
+    final ModelledHistory history = xml
+        ? new StoredXmlHistory(plan, plan.symbolTables(), recorded)
+        : new StoredHistory(plan, recorded);
+    crash(plan.toString(), history, recorded, STEPS, COUNT > 0);
+    if (plan.symbolTables()) {
+      final Phrases.Use use = history.valuePageUse();
+      assertTrue((xml || use.symbolTables() > 0) && use.valueKeys() > 0,
+          plan + ": the store uses its value page, " + use);
+    }
+  }
+
+  /** Writes a history of {@code steps} steps and crashes the last of them, or every one. */
+  private void crash(final String plan, final ModelledHistory history, final Path recorded, final int steps,
+      final boolean every) throws IOException {
     history.create();
-    for (int step = 1; step <= STEPS; step++) {
+    for (int step = 1; step <= steps; step++) {
       Databases.clearGlobalCaches();
-      final StoredHistory before = history.continuedAt(recorded, history.newestRevision());
+      final ModelledHistory before = history.continuedAt(recorded, history.newestRevision());
       final long start = sequence.get();
       final String what = history.step();
-      if (COUNT > 0 || step == STEPS) {
+      if (every || step == steps) {
         crashDuring(plan + ", step " + step + ": " + what, start, before, history);
       }
     }
@@ -184,8 +359,8 @@ final class StoredHistoryPowerLossTest {
     };
   }
 
-  private void crashDuring(final String what, final long start, final StoredHistory before, final StoredHistory after)
-      throws IOException {
+  private void crashDuring(final String what, final long start, final ModelledHistory before,
+      final ModelledHistory after) throws IOException {
     final Map<Path, List<Op>> operations = new HashMap<>();
     recorders.forEach((resource, recorder) -> operations.put(resource, recorder.snapshotOps()));
     final Set<Integer> stored = new HashSet<>();
@@ -250,20 +425,20 @@ final class StoredHistoryPowerLossTest {
     return content;
   }
 
-  private static int recover(final String what, final Path crashed, final StoredHistory before,
-      final StoredHistory after) {
+  private static int recover(final String what, final Path crashed, final ModelledHistory before,
+      final ModelledHistory after) {
     try {
-      final int newest = StoredHistory.recoveredRevision(crashed);
+      final int newest = after.recoveredRevision(crashed);
       assertTrue(newest == before.newestRevision() || newest == after.newestRevision(),
           what + ": the store opened at revision " + newest + " instead of " + before.newestRevision() + " or "
               + after.newestRevision());
-      final StoredHistory history = (newest == after.newestRevision()
+      final ModelledHistory history = (newest == after.newestRevision()
           ? after
           : before).continuedAt(crashed, newest);
-      StoredHistoryCheck.everyRevision(history, crashed, newest, what, true);
+      history.everyRevision(crashed, newest, what, true);
       Databases.clearGlobalCaches();
       final String next = history.step();
-      StoredHistoryCheck.everyRevision(history, crashed, history.newestRevision(), what + ", then " + next, true);
+      history.everyRevision(crashed, history.newestRevision(), what + ", then " + next, true);
       return newest;
     } catch (final RuntimeException e) {
       throw new AssertionError(what + ": the store failed", e);

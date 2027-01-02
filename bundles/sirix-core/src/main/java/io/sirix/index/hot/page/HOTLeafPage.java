@@ -28,12 +28,16 @@
 
 package io.sirix.index.hot.page;
 
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.cache.CacheablePage;
 import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.FrameReusedException;
 import io.sirix.settings.VersioningType;
+import io.sirix.exception.SirixIOException;
+import io.sirix.io.PageHasher;
+import io.sirix.io.Writer;
 import io.sirix.node.LE;
 import io.sirix.node.SegmentAccess;
 import io.sirix.api.StorageEngineReader;
@@ -130,6 +134,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public static final byte FLAG_OVERFLOW_PAGE_REFS = 0x01;
 
+  /** Every envelope flag of a stored leaf; behind {@code 0x40} its checksum list stands (FMT-249). */
+  public static final byte ENVELOPE_FLAGS = FLAG_OVERFLOW_PAGE_REFS | OlderFragmentChecksums.FLAG;
+
   /** Maximum sub-id in a side-map composite key (occupies the low 16 bits). */
   public static final int MAX_OVERFLOW_PAGE_REF_SUB_ID = 0xFFFF;
 
@@ -208,12 +215,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
     return (char) offset;
   }
-
-  /**
-   * Unaligned short layout for zero-copy deserialization. When slotMemory is a slice, it may not be
-   * 2-byte aligned.
-   */
-  private static final ValueLayout.OfShort JAVA_SHORT_UNALIGNED = LE.SHORT;
 
   private static final boolean READ_WORK_DIAG = Boolean.getBoolean("sirix.hot.mergeDiag");
   private static final LongAdder SUFFIX_PROBE_READS = new LongAdder();
@@ -376,11 +377,10 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   // SIMD equality search finds entries with matching partial key; verify with full suffix comparison.
   private int discBytePos; // Starting byte position in suffix for disc bits
   private long discBitMask; // 64-bit PEXT mask over suffix bytes (BE word layout)
-  private int discBitCount; // Number of discriminative bits (= Long.bitCount(discBitMask))
+  private byte discBitCount; // Long.bitCount(discBitMask), 1 to 32; 0 while there is no current PEXT index
   private byte[] densePKBytes; // Dense partial keys per entry (for ≤8 disc bits)
   private short[] densePKShorts; // Dense partial keys per entry (for 9-16 disc bits)
   private int[] densePKInts; // Dense partial keys per entry (for 17-32 disc bits)
-  private boolean pextValid; // True if PEXT index is current
 
   // ===== Guard-based lifetime management (LeanStore/Umbra pattern) =====
   // Note: For production, consider using @Contended annotation to avoid false sharing
@@ -455,15 +455,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /** ACTIVE -> RETIRED -> RELEASING -> RELEASED; retirement prevents any new map access. */
   private final AtomicInteger sideReferenceLifecycle = new AtomicInteger(SIDE_REFERENCES_ACTIVE);
 
-  /** Expected side references of a compact raw image; fastutil resizes past it on demand. */
-  private static final int COMPACT_SIDE_REFERENCE_CAPACITY = 2;
+  /**
+   * Side references a leaf is made for. Few leaves have any, and every commit makes some leaves for
+   * each page it changes; the table grows past it on demand.
+   */
+  private static final int SIDE_REFERENCE_CAPACITY = 2;
 
   /** Fastutil table scan with no values-view, iterator, list, or lambda allocation per epoch. */
   private static final class SideReferenceMap extends Long2ObjectOpenHashMap<PageReference> {
-    SideReferenceMap() {
-      super();
-    }
-
     SideReferenceMap(final int expected) {
       super(expected);
     }
@@ -604,6 +603,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /** Whether a segment reference was put or removed since this leaf was copied or built (TXN-313). */
   private boolean segmentReferencesChanged;
 
+  /** The checksums of the older fragments of this page, newest first; shared and never changed. */
+  private long @Nullable [] olderFragmentChecksums;
+
   // ===== Phase 7a — leaf-owned-bits metadata =====
   // Tracks which absolute MSB-first bit positions are captured by ANY ancestor mask on the
   // path that descends to this leaf. Keys in this leaf MUST have a constant value at each
@@ -650,7 +652,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     this.usedSlotMemorySize = 0;
     this.commonPrefix = EMPTY_PREFIX;
     this.commonPrefixLen = 0;
-    this.pageReferences = new SideReferenceMap();
+    this.pageReferences = new SideReferenceMap(SIDE_REFERENCE_CAPACITY);
 
     // Every Java-heap object needed to own the frame is allocated before allocator.allocate().
     // From acquisition through publication, only primitive/field stores remain.
@@ -730,10 +732,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         ? commonPrefix
         : EMPTY_PREFIX;
     this.commonPrefixLen = commonPrefixLen;
-    // A decoder-only image rarely carries side references; the map still grows on demand.
-    this.pageReferences = binarySearchOnly
-        ? new SideReferenceMap(COMPACT_SIDE_REFERENCE_CAPACITY)
-        : new SideReferenceMap();
+    this.pageReferences = new SideReferenceMap(SIDE_REFERENCE_CAPACITY);
     final MemorySegment suppliedMemory = Objects.requireNonNull(slotMemory);
     // Compute the allocator binding before entering the seqlock publication window. A zero-copy
     // leaf then corrects the binding through setStampBaseSegment before it is published.
@@ -798,6 +797,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * extracted and stored in a type-appropriate array for SIMD equality search.
    * </p>
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void buildPextIndex() {
     // Collect all discriminative bit positions among adjacent suffix pairs.
     // Bit positions are in MSB-first convention (byte 0, bit 0 = MSB of first suffix byte).
@@ -831,14 +833,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
 
     if (!hasDiffBits) {
-      pextValid = false;
+      discBitCount = 0;
       return;
     }
 
     // Check if disc bits span ≤ 8 bytes (fits in single long for PEXT)
     if (maxBytePos - minBytePos >= 8) {
       // Disc bits too spread out — fall back to binary search
-      pextValid = false;
+      discBitCount = 0;
       return;
     }
 
@@ -861,23 +863,23 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
 
     discBitMask = mask;
-    discBitCount = Long.bitCount(mask);
+    final int bits = Long.bitCount(mask);
 
-    if (discBitCount > 32) {
+    if (bits > 32) {
       // Too many disc bits for int partial key — fall back
-      pextValid = false;
+      discBitCount = 0;
       return;
     }
 
     // Compute dense partial key for each entry
-    if (discBitCount <= 8) {
+    if (bits <= 8) {
       densePKBytes = new byte[PEXT_MAX_ENTRIES]; // Pad to 32 for SIMD alignment
       densePKShorts = null;
       densePKInts = null;
       for (int i = 0; i < entryCount; i++) {
         densePKBytes[i] = (byte) computeSuffixPartialKey(i);
       }
-    } else if (discBitCount <= 16) {
+    } else if (bits <= 16) {
       densePKBytes = null;
       densePKShorts = new short[PEXT_MAX_ENTRIES];
       densePKInts = null;
@@ -893,7 +895,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       }
     }
 
-    pextValid = true;
+    discBitCount = (byte) bits;
   }
 
   /**
@@ -990,7 +992,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       }
     }
 
-    if (useRoutingIndex && pextValid) {
+    if (useRoutingIndex && discBitCount != 0) {
       return pextSearch(key, keyLen);
     }
 
@@ -2324,13 +2326,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     int offset = usedSlotMemorySize;
     slotOffsets[pos] = slotStart(offset);
 
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) suffixLen);
+    slotMemory.set(LE.SHORT, offset, (short) suffixLen);
     offset += 2;
     if (suffixLen > 0) {
       MemorySegment.copy(keyBuf, suffixOffset, slotMemory, ValueLayout.JAVA_BYTE, offset, suffixLen);
     }
     offset += suffixLen;
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) valueLen);
+    slotMemory.set(LE.SHORT, offset, (short) valueLen);
     offset += 2;
     if (valueLen > 0) {
       MemorySegment.copy(valueBuf, valueOff, slotMemory, ValueLayout.JAVA_BYTE, offset, valueLen);
@@ -2339,7 +2341,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     usedSlotMemorySize += entrySize;
     entryCount++;
     markEntryDirty(pos);
-    pextValid = false;
+    discBitCount = 0;
 
     return true;
   }
@@ -2431,19 +2433,19 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     int offset = usedSlotMemorySize;
     slotOffsets[pos] = slotStart(offset);
 
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) suffixLen);
+    slotMemory.set(LE.SHORT, offset, (short) suffixLen);
     offset += 2;
     if (suffixLen > 0) {
       MemorySegment.copy(keyBuf, suffixOffset, slotMemory, ValueLayout.JAVA_BYTE, offset, suffixLen);
     }
     offset += suffixLen;
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) valueLen);
+    slotMemory.set(LE.SHORT, offset, (short) valueLen);
     offset += 2;
 
     usedSlotMemorySize += entrySize;
     entryCount++;
     markEntryDirty(pos);
-    pextValid = false;
+    discBitCount = 0;
 
     return offset;
   }
@@ -2533,13 +2535,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       // Fast non-tail growth: append a fully formed replacement and publish its offset only after
       // both suffix and value copies have completed.
       final int newEntryOffset = usedSlotMemorySize;
-      slotMemory.set(JAVA_SHORT_UNALIGNED, newEntryOffset, (short) suffixLen);
+      slotMemory.set(LE.SHORT, newEntryOffset, (short) suffixLen);
       if (suffixLen > 0) {
         MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, entryOffset + 2, slotMemory, ValueLayout.JAVA_BYTE,
             newEntryOffset + 2, suffixLen);
       }
       final int newValueLenOffset = newEntryOffset + 2 + suffixLen;
-      slotMemory.set(JAVA_SHORT_UNALIGNED, newValueLenOffset, (short) valueLen);
+      slotMemory.set(LE.SHORT, newValueLenOffset, (short) valueLen);
       MemorySegment.copy(valueBuf, valueOff, slotMemory, ValueLayout.JAVA_BYTE, newValueLenOffset + 2, valueLen);
       slotOffsets[index] = slotStart(newEntryOffset);
       usedSlotMemorySize += newEntrySize;
@@ -2640,7 +2642,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private void finishValueRangeUpdate(final int index, final int valueLenOffset, final int oldValueLen,
       final int valueLen) {
     // Copying precedes the length store, so an exception cannot publish a shorter, incomplete value.
-    slotMemory.set(JAVA_SHORT_UNALIGNED, valueLenOffset, (short) valueLen);
+    slotMemory.set(LE.SHORT, valueLenOffset, (short) valueLen);
     final int oldValueEnd = valueLenOffset + 2 + oldValueLen;
     if (oldValueEnd == usedSlotMemorySize) {
       // Adjust a resized tail immediately. A non-tail shrink remains a harmless hole that the
@@ -2648,7 +2650,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       usedSlotMemorySize -= oldValueLen - valueLen;
     }
     markEntryDirty(index);
-    pextValid = false;
+    discBitCount = 0;
   }
 
   /**
@@ -2842,7 +2844,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     commonPrefixLen = newPrefixLen;
 
     // Invalidate PEXT index (disc bits over suffixes changed)
-    pextValid = false;
+    discBitCount = 0;
     return true;
   }
 
@@ -2917,13 +2919,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     int offset = usedSlotMemorySize;
     slotOffsets[pos] = slotStart(offset);
 
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) suffixLen);
+    slotMemory.set(LE.SHORT, offset, (short) suffixLen);
     offset += 2;
     if (suffixLen > 0) {
       MemorySegment.copy(keyBuf, suffixOffset, slotMemory, ValueLayout.JAVA_BYTE, offset, suffixLen);
     }
     offset += suffixLen;
-    slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) value.length);
+    slotMemory.set(LE.SHORT, offset, (short) value.length);
     offset += 2;
     if (value.length > 0) {
       MemorySegment.copy(value, 0, slotMemory, ValueLayout.JAVA_BYTE, offset, value.length);
@@ -2934,7 +2936,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     markEntryDirty(pos);
 
     // Invalidate PEXT index
-    pextValid = false;
+    discBitCount = 0;
 
     return true;
   }
@@ -3404,7 +3406,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
     // If new value same size or smaller, update in-place
     if (newValue.length <= oldValueLen) {
-      slotMemory.set(JAVA_SHORT_UNALIGNED, valueOffset, (short) newValue.length);
+      slotMemory.set(LE.SHORT, valueOffset, (short) newValue.length);
       MemorySegment.copy(newValue, 0, slotMemory, ValueLayout.JAVA_BYTE, valueOffset + 2, newValue.length);
       markEntryDirty(index);
       return true;
@@ -3421,12 +3423,12 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     // Copy suffix and new value to end of used space
     final int newOffset = usedSlotMemorySize;
 
-    slotMemory.set(JAVA_SHORT_UNALIGNED, newOffset, (short) suffixLen);
+    slotMemory.set(LE.SHORT, newOffset, (short) suffixLen);
     if (suffixLen > 0) {
       MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, offset + 2, slotMemory, ValueLayout.JAVA_BYTE,
           newOffset + 2, suffixLen);
     }
-    slotMemory.set(JAVA_SHORT_UNALIGNED, newOffset + 2 + suffixLen, (short) newValue.length);
+    slotMemory.set(LE.SHORT, newOffset + 2 + suffixLen, (short) newValue.length);
     MemorySegment.copy(newValue, 0, slotMemory, ValueLayout.JAVA_BYTE, newOffset + 2 + suffixLen + 2, newValue.length);
 
     slotOffsets[index] = slotStart(newOffset);
@@ -3737,6 +3739,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public HOTLeafPage copyForRead() {
     final HOTLeafPage copy = copyInternal(recordPageKey, revision, false);
     copy.completeDump = completeDump;
+    copy.olderFragmentChecksums = olderFragmentChecksums;
     return copy;
   }
 
@@ -3782,6 +3785,21 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     return copyInternal(newPageKey, newRevision, false);
   }
 
+  @Override
+  public long @Nullable [] getOlderFragmentChecksums() {
+    return olderFragmentChecksums;
+  }
+
+  /**
+   * Take the list the page is stored with (FMT-249); {@code null} for a page without older fragments.
+   */
+  public void setOlderFragmentChecksums(final long @Nullable [] checksums) {
+    olderFragmentChecksums = checksums;
+  }
+
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private HOTLeafPage copyInternal(final long targetPageKey, final int targetRevision, final boolean cowCopy) {
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     final MemorySegment newSlotMemory = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));
@@ -3820,6 +3838,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       // page can never contain this marker, and map replacement/removal does not mutate the shared ref.
       beginSideReferenceRead();
       try {
+        if (pageReferences.size() > SIDE_REFERENCE_CAPACITY) {
+          copy.pageReferences = new SideReferenceMap(pageReferences.size());
+        }
         for (var entry : pageReferences.long2ObjectEntrySet()) {
           final PageReference reference = entry.getValue();
           if (reference.hasPendingPageWrite()) {
@@ -3849,6 +3870,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
           : ancestorOwnedValues.clone();
       if (cowCopy) {
         copy.completePageRef = this;
+        copy.olderFragmentChecksums = olderFragmentChecksums;
       } else {
         copy.completePageRef = null;
         copy.completeDump = true;
@@ -3956,7 +3978,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     recomputePrefix();
 
     // Invalidate PEXT
-    pextValid = false;
+    discBitCount = 0;
 
     moveOverflowPageRefsAfterSplit(target);
 
@@ -4206,7 +4228,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       System.arraycopy(savedSlotOffsets, 0, slotOffsets, 0, savedEntryCount);
       MemorySegment.copy(savedSlotMemory, 0, slotMemory, ValueLayout.JAVA_BYTE, 0, savedUsedMemory);
       restoreDirtyBitmap(savedDirtyBitmap);
-      pextValid = false;
+      discBitCount = 0;
       // Clear target
       target.entryCount = 0;
       target.usedSlotMemorySize = 0;
@@ -4220,7 +4242,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     completeDump = true;
 
     recomputePrefix();
-    pextValid = false;
+    discBitCount = 0;
     propagateOwnedBitsAfterSplit(target, msdb);
     moveOverflowPageRefsAfterSplit(target);
     if (insertOk && newSideOut != null && newSideOut.length > 0) {
@@ -4436,14 +4458,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         // Read value BEFORE changing slotOffsets — copyStoredValue uses slotOffsets[0].
         final byte[] value = copyStoredValue(0);
         slotOffsets[0] = 0;
-        slotMemory.set(JAVA_SHORT_UNALIGNED, 0, (short) 0); // suffixLen = 0
-        slotMemory.set(JAVA_SHORT_UNALIGNED, 2, (short) value.length);
+        slotMemory.set(LE.SHORT, 0, (short) 0); // suffixLen = 0
+        slotMemory.set(LE.SHORT, 2, (short) value.length);
         if (value.length > 0) {
           MemorySegment.copy(value, 0, slotMemory, ValueLayout.JAVA_BYTE, 4, value.length);
         }
         usedSlotMemorySize = 4 + value.length;
       }
-      pextValid = false;
+      discBitCount = 0;
       return;
     }
 
@@ -4492,7 +4514,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       commonPrefixLen = newPrefixLen;
     }
 
-    pextValid = false;
+    discBitCount = 0;
 
   }
 
@@ -4941,7 +4963,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (remaining < 0) {
       throw new IllegalStateException("Guard count underflow for page " + recordPageKey);
     }
-    if (remaining == 0 && isOrphaned) {
+    // MEM-104: a second reader may have taken its guard between the count and the mark. Behind the mark
+    // no guard succeeds any more, so only a zero seen after it is final.
+    if (remaining == 0 && isOrphaned && guardCount.get() == 0) {
       if (closed.compareAndSet(false, true)) {
         releaseMemory();
       }
@@ -5128,7 +5152,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /** Claim and perform exactly-once reclamation when no published side-map reader remains. */
   private @Nullable Throwable tryReleaseRetiredSideReferences() {
-    if (sideReferenceReaders.get() != 0
+    // The mark first: a zero seen before it may already be outdated by a reader that entered since.
+    if (sideReferenceLifecycle.get() != SIDE_REFERENCES_RETIRED || sideReferenceReaders.get() != 0
         || !sideReferenceLifecycle.compareAndSet(SIDE_REFERENCES_RETIRED, SIDE_REFERENCES_RELEASING)) {
       return null;
     }
@@ -5266,9 +5291,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       final long value = packedBody.valueRef(slotNumber);
       final byte[] slot = new byte[2 * Short.BYTES + keyLength + refLength(value)];
       final MemorySegment ordinary = MemorySegment.ofArray(slot);
-      ordinary.set(JAVA_SHORT_UNALIGNED, 0, (short) keyLength);
+      ordinary.set(LE.SHORT, 0, (short) keyLength);
       packedBody.copyKeyTail(slotNumber, keyLength, slot, Short.BYTES);
-      ordinary.set(JAVA_SHORT_UNALIGNED, Short.BYTES + (long) keyLength, (short) refLength(value));
+      ordinary.set(LE.SHORT, Short.BYTES + (long) keyLength, (short) refLength(value));
       copyRefInto(value, 0, slot, 2 * Short.BYTES + keyLength, refLength(value));
       return ordinary;
     }
@@ -5900,6 +5925,85 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public void setCompletePageRef(final @Nullable HOTLeafPage completePage) {
     this.completePageRef = completePage;
+  }
+
+  /**
+   * Whether the transaction log may take the slots of this leaf out of memory: nobody reads it, it
+   * can change, and it has no side pages, which a background write may still have to complete.
+   */
+  public boolean canBeParked() {
+    return packedBody == null && !binarySearchOnly && !isClosed() && !isOrphaned() && guardCount.get() == 0
+        && segmentRefCount() == 0;
+  }
+
+  /**
+   * What a leaf leaves behind when its slots are written out: the leaf itself, closed, for what it
+   * has on the heap, and where and what the bytes are. It is no part of the leaf, so that a leaf that
+   * never leaves the memory is no larger for it.
+   */
+  public static final class ParkedSlots {
+    private static final long NOT_WRITTEN = -1L;
+
+    private long place = NOT_WRITTEN;
+    private long checksum;
+    private boolean isCopy;
+  }
+
+  /**
+   * Write the slots out and give their memory back. The leaf is closed after this; what it has on the
+   * heap stays for {@link #restoreParked}.
+   *
+   * @param store takes the bytes
+   * @param parked what an earlier call for the same entry left; its place in the file is used again
+   */
+  public void park(final Writer store, final ParkedSlots parked) {
+    if (!canBeParked()) {
+      throw new IllegalStateException("HOT leaf " + recordPageKey + " cannot leave the memory");
+    }
+    parked.checksum = slotChecksum(slotMemory, usedSlotMemorySize);
+    parked.isCopy = completePageRef != null;
+    parked.place = store.writeSpilledBytes(parked.place, slotMemory, usedSlotMemorySize, DEFAULT_SIZE);
+    close();
+  }
+
+  /**
+   * This parked leaf as it was, in a new page: the same slots, the same changed entries, the same
+   * relation to the stored leaf. The commit writes the bytes it would have written without the pause.
+   */
+  public HOTLeafPage restoreParked(final Writer store, final ParkedSlots parked) {
+    if (!isClosed()) {
+      throw new IllegalStateException("HOT leaf " + recordPageKey + " is not parked");
+    }
+    final MemorySegmentAllocator allocator = Allocators.getInstance();
+    final AllocatorSegmentReleaser frame = new AllocatorSegmentReleaser(allocator);
+    try {
+      final MemorySegment slots = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));
+      frame.bind(slots);
+      store.readSpilledBytes(parked.place, slots, usedSlotMemorySize);
+      if (slotChecksum(slots, usedSlotMemorySize) != parked.checksum) {
+        throw new SirixIOException("The spilled slots of HOT leaf " + recordPageKey + " are damaged");
+      }
+      final HOTLeafPage leaf = new HOTLeafPage(recordPageKey, revision, indexType, slots, frame, slotOffsets,
+          entryCount, usedSlotMemorySize, commonPrefix, commonPrefixLen, false, null, false);
+      System.arraycopy(dirtyBitmap, 0, leaf.dirtyBitmap, 0, DIRTY_BITMAP_WORDS);
+      leaf.completeDump = completeDump;
+      leaf.segmentReferencesChanged = segmentReferencesChanged;
+      leaf.olderFragmentChecksums = olderFragmentChecksums;
+      leaf.ancestorOwnedBits = ancestorOwnedBits;
+      leaf.ancestorOwnedValues = ancestorOwnedValues;
+      if (parked.isCopy) {
+        // Only its presence is asked for: the leaf already holds every entry of the stored one.
+        leaf.completePageRef = leaf;
+      }
+      return leaf;
+    } catch (final RuntimeException | Error failure) {
+      releaseAfterFailure(failure, frame);
+      throw failure;
+    }
+  }
+
+  private static long slotChecksum(final MemorySegment slots, final int used) {
+    return PageHasher.computeLong(slots.asSlice(0L, used), PageHasher.DEFAULT_ALGORITHM);
   }
 
   /**

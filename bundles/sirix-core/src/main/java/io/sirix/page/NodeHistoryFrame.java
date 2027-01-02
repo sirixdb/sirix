@@ -626,9 +626,10 @@ final class NodeHistoryFrame {
   static final byte FLAG_LONG_LISTS = 0x02;
   static final byte FLAG_OVERFLOW = 0x04;
   static final byte FLAG_JOINED_LISTS = 0x08;
-  static final byte ALLOWED_FLAGS = FLAG_REMOVED | FLAG_LONG_LISTS | FLAG_OVERFLOW | FLAG_JOINED_LISTS;
+  static final byte ALLOWED_FLAGS =
+      FLAG_REMOVED | FLAG_LONG_LISTS | FLAG_OVERFLOW | FLAG_JOINED_LISTS | OlderFragmentChecksums.FLAG;
 
-  /** Read a page image from behind its flags and check it (FMT-242). */
+  /** Read a page image from behind its envelope and checksum list and check it (FMT-242). */
   // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
   // is rethrown.
   @SuppressWarnings("java:S1181")
@@ -850,14 +851,17 @@ final class NodeHistoryFrame {
     }
     requireRemaining(source, pageKey, 1);
     final int form = source.readByte() & 0xFF;
-    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64) {
+    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_CRC32C) {
       throw new SirixIOException(damage(pageKey, "the hash form of its overflow pages is "
-          + FormatReservations.refusedHashFormMessage(form, form + ", which is unknown")));
+          + FormatReservations.refusedHashFormMessage(form, form + ", supported forms are 0 and 4 (CRC32C)")));
     }
-    requireRemaining(source, pageKey, count * (Short.BYTES + Long.BYTES + OverflowReferences.hashBytes(form)));
+    requireRemaining(source, pageKey, 1);
+    final int width = OverflowReferences.readKeyWidth(source, "node-history page", pageKey);
+    requireRemaining(source, pageKey, count * (Short.BYTES + width + OverflowReferences.hashBytes(form)));
     final long slotsAt = source.position();
     final long keysAt = slotsAt + (long) count * Short.BYTES;
-    final long hashesAt = keysAt + (long) count * Long.BYTES;
+    final long hashesAt = keysAt + (long) count * width;
+    long keyBits = 0;
     int previous = -1;
     for (int i = 0; i < count; i++) {
       source.position(slotsAt + (long) i * Short.BYTES);
@@ -866,14 +870,17 @@ final class NodeHistoryFrame {
         throw new SirixIOException(damage(pageKey, "slot " + slot + " cannot have an overflow page"));
       }
       previous = slot;
-      source.position(keysAt + (long) i * Long.BYTES);
-      final PageReference reference = new PageReference().setKey(source.readLong());
+      source.position(keysAt + (long) i * width);
+      final long key = OverflowReferences.readKey(source, width, "node-history page", pageKey);
+      keyBits |= key;
+      final PageReference reference = new PageReference().setKey(key);
       if (form != SerializationType.HASH_FORM_NONE) {
-        source.position(hashesAt + (long) i * Long.BYTES);
+        source.position(hashesAt + (long) i * Integer.BYTES);
         OverflowReferences.readHash(source, form, reference);
       }
       references.put((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot, reference);
     }
+    OverflowReferences.checkKeyWidth(width, keyBits, "node-history page", pageKey);
   }
 
   private static int readWidth(final BytesIn<?> source, final long pageKey) {

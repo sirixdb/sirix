@@ -3,6 +3,7 @@
  */
 package io.sirix.index.hot.page;
 
+import io.sirix.ClosingExtension;
 import io.sirix.page.PageReference;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameReusedException;
@@ -11,6 +12,7 @@ import io.sirix.index.IndexType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
@@ -47,6 +49,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class HOTLeafPageStampTest {
 
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
+
   /** Smaller than {@link HOTLeafPage#DEFAULT_SIZE}, so the first mutation must grow and re-bind. */
   private static final int UNDERSIZED = 4 * 1024;
 
@@ -67,6 +72,7 @@ final class HOTLeafPageStampTest {
    */
   private static HOTLeafPage undersizedLeaf() {
     final MemorySegment memory = Allocators.getInstance().allocate(UNDERSIZED);
+    OWNED.own(() -> Allocators.getInstance().release(memory)); // the leaf has no releaser
     return new HOTLeafPage(1L, 1, IndexType.CAS, memory, null, new char[HOTLeafPage.MAX_ENTRIES], 0, 0);
   }
 

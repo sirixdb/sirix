@@ -3,12 +3,12 @@
  */
 package io.sirix.index.hot.page;
 
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.index.IndexType;
-import io.sirix.io.HashAlgorithm;
 import io.sirix.io.PageHasher;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.BytesIn;
@@ -48,7 +48,8 @@ public final class HOTProjectionImage {
     final ByteArrayBytesIn source = new ByteArrayBytesIn(bytes);
     source.position(start);
     try {
-      final byte flags = PageKind.readVersionAndFlagsAllowing(source, HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);
+      final byte flags = PageKind.readVersionAndFlagsAllowing(source, HOTLeafPage.ENVELOPE_FLAGS);
+      OlderFragmentChecksums.requireNone(source, flags);
       final long pageKey = HOTLeafBody.readPageKey(source);
       final int revision = source.readInt();
       if (pageKey < 0 || revision < 0 || IndexType.getType(source.readByte()) != IndexType.PROJECTION) {
@@ -113,8 +114,7 @@ public final class HOTProjectionImage {
       final long actual = PageHasher.computeLong(bytes, configuration.hashAlgorithm);
       final long expected = reference.getHashAsLong();
       if (actual != expected) {
-        throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expected),
-            HashAlgorithm.longToBytes(actual));
+        throw SirixCorruptionException.checksumMismatch(reference.getKey(), configuration, expected, actual);
       }
     }
     if (PageKind.getKind(bytes[0]) != PageKind.HOT_LEAF_PAGE) {

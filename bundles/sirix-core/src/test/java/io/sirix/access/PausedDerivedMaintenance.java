@@ -38,7 +38,7 @@ public final class PausedDerivedMaintenance {
       synchronized (local) {
         DerivedIndexMaintainer maintainer = (DerivedIndexMaintainer) field.get(local);
         if (maintainer == null) {
-          maintainer = new DerivedIndexMaintainer(local.getName());
+          maintainer = new DerivedIndexMaintainer(local.getName(), local.getNotifications().getCommitsInProgress());
           field.set(local, maintainer);
         }
         maintainer.pause();

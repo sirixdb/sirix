@@ -572,19 +572,14 @@ public final class TypedGroupByDifferentialTest {
   }
 
   @Test
-  void multiKeyAbsentFirstKeyFailsLoudEvenWithDenseSecond() {
-    // First key is absent on EVERY record (ghost). The interpreter has an
-    // order-dependent quirk: an empty FIRST grouping variable collapses the
-    // whole grouping to ONE all-null tuple ({g:null,d:null,n:N}) rather than
-    // per-dept groups. A dense-anchored scan would produce per-dept groups, so
-    // the dense-anchor selector VETOES re-anchoring here and the path fails
-    // LOUDLY (fail-closed) instead of returning a divergent result.
-    final var ex = org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
-        () -> run("for $u in " + SRC + " let $g := $u.ghost, $d := $u.dept group by $g, $d "
-            + "return {\"g\": $g, \"d\": $d, \"n\": count($u)}", true));
-    final String msg = String.valueOf(ex.getMessage()) + " " + String.valueOf(ex.getCause());
-    org.junit.jupiter.api.Assertions.assertTrue(msg.contains("ghost"),
-        "loud error should name the absent first group field, got: " + msg);
+  void multiKeyAbsentFirstKeyAnswersLikeTheInterpreter() throws Exception {
+    // First key is absent on EVERY record (ghost). The interpreter collapses the whole grouping to ONE
+    // all-null tuple ({g:null,d:null,n:N}) rather than per-dept groups, which a dense-anchored scan
+    // does
+    // not reproduce. The dense-anchor selector VETOES re-anchoring, and the route refuses, so that the
+    // generic pipeline behind it answers.
+    assertDifferential("for $u in " + SRC + " let $g := $u.ghost, $d := $u.dept group by $g, $d "
+        + "return {\"g\": $g, \"d\": $d, \"n\": count($u)}");
   }
 
   @Test
@@ -643,9 +638,9 @@ public final class TypedGroupByDifferentialTest {
 
   @Test
   void multiKeyBothSparseFallbackViaProjectionStaysCorrect() throws Exception {
-    // The SAME both-sparse query that fails loud on the bare scan path returns
+    // The SAME both-sparse query that needs a pass per key on the bare scan path returns
     // the CORRECT (interpreter-identical) result once a covering projection is
-    // installed — proving the loud bail is a fail-closed gate, not a dead end.
+    // installed.
     // Both tier and region are sparse STRING_DICT columns in the projection.
     assertDifferentialWithSparseProjection("for $u in " + SRC + " let $t := $u.tier, $r := $u.region "
         + "group by $t, $r return {\"t\": $t, \"r\": $r, \"n\": count($u)}");
@@ -1292,22 +1287,17 @@ public final class TypedGroupByDifferentialTest {
   void projectionNumericGroupKeyDeclinesOnStringSetColumn() throws Exception {
     ensureNumericResource();
     final String query = groupByCount("tags");
-    // Grouping by an ARRAY is UNDEFINED in JSONiq — the interpreter raises FOTY0012 — so this
-    // shape has no correct answer for a fast path to reproduce, and the differential comparison
-    // the other decline tests make is not available here. What is asserted is the gate: the
-    // numeric route must not claim a STRING_SET column. The arm itself is pinned at kernel level
-    // by ProjectionIndexByteScanTest#numericGroupByRejectsAStringSetColumn.
-    //
-    // NOT blessed here: the vectorized run ANSWERS this query (the typed slot-walk kernel
-    // flattens a one-element array to its element) where the interpreter errors. That divergence
-    // predates the numeric group-by route and reproduces with no projection installed at all —
-    // it belongs to the typed kernel, not to this gate, so this test deliberately does not
-    // compare the two outputs.
+    // Grouping by an ARRAY is UNDEFINED in JSONiq — the interpreter raises FOTY0012 — so both chains
+    // must raise it, and the numeric route must not claim a STRING_SET column on the way. The arm
+    // itself is pinned at kernel level by
+    // ProjectionIndexByteScanTest#numericGroupByRejectsAStringSetColumn.
     final Exception interpreted =
         org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> run2On(RES3, query, false));
     assertTrue(causeChain(interpreted).contains("FOTY0012"), causeChain(interpreted));
     final long before = SirixVectorizedExecutor.numericGroupByServedCount();
-    run2On(RES3, query, true);
+    final Exception routed =
+        org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> run2On(RES3, query, true));
+    assertTrue(causeChain(routed).contains("FOTY0012"), causeChain(routed));
     assertEquals(before, SirixVectorizedExecutor.numericGroupByServedCount(),
         "the numeric group-by route must never claim a STRING_SET column");
   }

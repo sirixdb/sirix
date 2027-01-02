@@ -631,7 +631,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx commit(@Nullable String commitMessage, @Nullable Instant commitTimestamp);
 
   /**
-   * Rollback all modifications of the exclusive write transaction.
+   * Rollback all modifications of the exclusive write transaction. The cursor stays on its node if
+   * the last committed revision has it, and is on the document node otherwise.
    *
    * @throws SirixException if the changes in this revision couldn't be rollbacked
    */
@@ -639,8 +640,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx rollback();
 
   /**
-   * Reverting all changes to the revision defined. This command has to be finalized with a commit. A
-   * revert is always bound to a {@link XmlNodeReadOnlyTrx#moveToDocumentRoot()}.
+   * Reverting all changes to the revision defined. This command has to be finalized with a commit.
+   * Afterwards the cursor stands on the document node.
    *
    * @param revision revert to the revision
    */

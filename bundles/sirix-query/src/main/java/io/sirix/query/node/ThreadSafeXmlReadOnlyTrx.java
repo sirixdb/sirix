@@ -8,16 +8,18 @@ import io.sirix.node.SirixDeweyID;
 import java.time.Instant;
 
 /**
- * Thread-safe proxy for {@link XmlNodeReadOnlyTrx} that transparently delegates
- * to a per-thread transaction obtained from the resource session's shared pool.
+ * Thread-safe proxy for {@link XmlNodeReadOnlyTrx} that transparently delegates to a per-thread
+ * transaction obtained from the resource session's shared pool.
  *
- * <p>Extends {@link ForwardingXmlNodeReadOnlyTrx} — all methods delegate via
- * {@link #nodeReadOnlyTrxDelegate()}, which returns the owner trx on the creating
- * thread (~1-2 ns fast-path) or a per-thread trx from the session pool on worker
- * threads (~20 ns after first access).
+ * <p>
+ * Extends {@link ForwardingXmlNodeReadOnlyTrx} — all methods delegate via
+ * {@link #nodeReadOnlyTrxDelegate()}, which returns the owner trx on the creating thread (~1-2 ns
+ * fast-path) or a per-thread trx from the session pool on worker threads (~20 ns after first
+ * access).
  *
- * <p>Only {@code close()}, {@code isClosed()}, and session/revision metadata are
- * overridden to always use the owner trx directly.
+ * <p>
+ * Only {@code close()}, {@code isClosed()}, and session/revision metadata are overridden to always
+ * use the owner trx directly.
  */
 public final class ThreadSafeXmlReadOnlyTrx implements ForwardingXmlNodeReadOnlyTrx {
 
@@ -43,6 +45,16 @@ public final class ThreadSafeXmlReadOnlyTrx implements ForwardingXmlNodeReadOnly
   @Override
   public XmlResourceSession getResourceSession() {
     return ownerTrx.getResourceSession();
+  }
+
+  @Override
+  public boolean isRevisionRequested() {
+    return ownerTrx.isRevisionRequested();
+  }
+
+  @Override
+  public void markRevisionRequested() {
+    ownerTrx.markRevisionRequested();
   }
 
   @Override

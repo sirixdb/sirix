@@ -3,9 +3,17 @@ package io.sirix.service.json;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 
+import io.brackit.query.atomic.DblNumeric;
+import io.brackit.query.atomic.FltNumeric;
+import io.brackit.query.atomic.Int32;
+import io.brackit.query.atomic.Int64;
+import io.brackit.query.atomic.IntNumeric;
+import io.brackit.query.atomic.Numeric;
+import io.sirix.exception.UnstorableValueException;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.Objects;
 
 public final class JsonNumber {
 
@@ -32,6 +40,58 @@ public final class JsonNumber {
       return !isFinite(first) && !isFinite(second) && Double.compare(first.doubleValue(), second.doubleValue()) == 0;
     }
     return decimal(first).compareTo(decimal(second)) == 0;
+  }
+
+  /**
+   * Refuses a number that JSON has no text for and a number of a class that a store has no form for,
+   * before anything is changed (TXN-921).
+   *
+   * @param number the number to store
+   * @return {@code number}
+   * @throws UnstorableValueException if the number cannot be stored
+   */
+  public static Number requireStorable(final Number number) {
+    if (number instanceof Integer || number instanceof Long || number instanceof BigDecimal
+        || number instanceof BigInteger) {
+      return number;
+    }
+    if (number instanceof Double || number instanceof Float) {
+      if (isFinite(number)) {
+        return number;
+      }
+      throw new UnstorableValueException("JSON has no text for the number " + number + ", so it cannot be stored");
+    }
+    throw new UnstorableValueException("A number of the class " + Objects.requireNonNull(number).getClass().getName()
+        + " cannot be stored; use Integer, Long, Float, Double, BigInteger or BigDecimal");
+  }
+
+  /**
+   * The number to store for a number of a query, exactly. Its text is no way to it: Brackit prints
+   * another number for many doubles.
+   *
+   * @param number the number of a query, computed or stored
+   * @return the same number in a class that can be stored
+   */
+  public static Number of(final Numeric number) {
+    return switch (number) {
+      case DblNumeric value -> value.doubleValue();
+      case FltNumeric value -> value.floatValue();
+      case Int32 value -> value.intValue();
+      case Int64 value -> value.longValue();
+      case IntNumeric value -> narrowest(value.integerValue().toBigIntegerExact());
+      default -> number.decimalValue();
+    };
+  }
+
+  private static Number narrowest(final BigInteger value) {
+    final int bits = value.bitLength();
+    if (bits < Integer.SIZE) {
+      return value.intValue();
+    }
+    if (bits < Long.SIZE) {
+      return value.longValue();
+    }
+    return value;
   }
 
   private static boolean isLongIntegral(final Number number) {
@@ -193,6 +253,10 @@ public final class JsonNumber {
    */
   public static Number fromJsonParser(final JsonParser parser) throws IOException {
     final JsonToken token = parser.currentToken();
+    // Jackson's own limit counts the digits only.
+    if (parser.getTextLength() > JsonText.MAX_NUMBER_LENGTH) {
+      throw new IOException("a number of more than " + JsonText.MAX_NUMBER_LENGTH + " characters in JSON input");
+    }
     if (token == JsonToken.VALUE_NUMBER_INT) {
       return switch (parser.getNumberType()) {
         case INT -> Integer.valueOf(parser.getIntValue());

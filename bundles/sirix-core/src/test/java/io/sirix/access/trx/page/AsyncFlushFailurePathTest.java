@@ -21,13 +21,16 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.Allocators;
 import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexType;
 import io.sirix.index.projection.ProjectionIndexHOTStorage;
 import io.sirix.io.StorageType;
 import io.sirix.page.IndirectPage;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -133,6 +136,31 @@ final class AsyncFlushFailurePathTest {
             : engineWriter.stageUncommittedOverflowPage(reference));
         assertSame(page, reference.getPage());
         assertFalse(reference.hasPendingPageWrite());
+        assertFalse(reference.usesOverflowChecksum(), "CRC32C belongs to the overflow pages of record pages");
+        wtx.rollback();
+      }
+    }
+  }
+
+  @Test
+  @Verifies("FMT-249")
+  @DisplayName("An overflow page staged for a record page is checked with CRC32C, whoever made its reference")
+  void anOverflowPageStagedForARecordPageSelectsCrc32c() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx = session.beginNodeTrx();
+          final KeyValueLeafPage leaf =
+              new KeyValueLeafPage(3, IndexType.DOCUMENT, session.getResourceConfig(), 1, null, null, false)) {
+        final PageReference reference = new PageReference();
+        reference.setPage(new OverflowPage(new byte[4096]));
+        leaf.setPageReference(3L << Constants.NDP_NODE_COUNT_EXPONENT, reference);
+
+        wtx.getStorageEngineWriter().stageOverflowCarriersOfLiveLeaf(leaf);
+
+        assertTrue(reference.hasPendingPageWrite());
+        assertTrue(reference.usesOverflowChecksum());
         wtx.rollback();
       }
     }
@@ -169,6 +197,7 @@ final class AsyncFlushFailurePathTest {
             : engineWriter.stageUncommittedOverflowPage(reference));
         final OverflowPage stagedPage = (OverflowPage) reference.getPage();
         assertNotSame(producerPage, stagedPage);
+        assertFalse(reference.usesOverflowChecksum(), "CRC32C belongs to the overflow pages of record pages");
         assertFalse(stagedPage.isHeapBacked(),
             "the pending reference must not retain the producer's segment byte[] across young GCs");
         assertArrayEquals(payload, stagedPage.getDataBytes());
@@ -704,6 +733,50 @@ final class AsyncFlushFailurePathTest {
             assertFalse(reader.moveToFirstChild());
           }
         }
+      }
+    }
+  }
+
+  /**
+   * The next write goes to the offsets of the pages that a rollback abandons, so no cache may hold
+   * them.
+   */
+  @Test
+  @Verifies("TXN-702")
+  void aRollbackDropsTheCachedPagesOfItsAbandonedTail() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                             .buildPathSummary(false)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final StorageEngineWriter opened = session.beginStorageEngineWriter()) {
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) opened;
+        final PageReference written =
+            new PageReference().setDatabaseId(writer.getDatabaseId()).setResourceId(writer.getResourceId());
+        final IndirectPage page = new IndirectPage();
+        writer.getLog().put(written, PageContainer.getInstance(page, page));
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+        assertTrue(written.getKey() != Constants.NULL_ID_LONG, "the flush wrote the page");
+        final PageReference offset = new PageReference().setDatabaseId(writer.getDatabaseId())
+                                                        .setResourceId(writer.getResourceId())
+                                                        .setKey(written.getKey());
+        final PageReference ofAnotherResource = new PageReference().setDatabaseId(writer.getDatabaseId())
+                                                                   .setResourceId(writer.getResourceId() + 1)
+                                                                   .setKey(written.getKey());
+        final var cache = Databases.getGlobalBufferManager().getPageCache();
+        final IndirectPage kept = new IndirectPage();
+        cache.put(offset, new IndirectPage());
+        cache.put(ofAnotherResource, kept);
+
+        writer.rollback();
+
+        assertNull(cache.get(offset));
+        assertSame(kept, cache.get(ofAnotherResource));
       }
     }
   }

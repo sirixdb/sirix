@@ -32,9 +32,9 @@ import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
-import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDocumentParser;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.query.shell.ShellHighlighter;
 import io.sirix.query.shell.ShellOutput;
 import io.sirix.query.shell.ShellPalette;
@@ -44,11 +44,10 @@ import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.Query;
 import io.brackit.query.compiler.CompileChain;
-import io.brackit.query.jdm.node.Node;
 import io.brackit.query.jdm.node.TemporalNodeCollection;
-import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.util.io.URIHandler;
-import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.utils.Utf8;
+import com.google.gson.stream.JsonReader;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Console;
@@ -105,6 +104,13 @@ public final class Main {
    * (QRY-806).
    */
   private static final Duration TASK_WAIT = Duration.ofSeconds(2);
+
+  /** The option of JAPI-320 for the document of {@code -f}. */
+  private static final String IGNORE_EXTERNAL_DEFINITIONS = "--ignore-external-definitions";
+
+  private static final String XML_TYPE = "xml";
+
+  private static final String JSON_TYPE = "json";
 
   private static final List<Option> options = initializeOptions();
 
@@ -167,43 +173,52 @@ public final class Main {
       Config config) throws IOException, QueryException, URISyntaxException {
     SirixQueryContext ctx = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(nodeStore, jsonStore,
         SirixQueryContext.CommitStrategy.AUTO);
-    initializeContextWithFile(config, ctx, nodeStore, jsonStore);
+    loadDefaultDocument(config, ctx, nodeStore, jsonStore);
     return ctx;
   }
 
-  private static void initializeContextWithFile(Config config, QueryContext ctx, BasicXmlDBStore nodeStore,
-      BasicJsonDBStore jsonStore) throws IOException, QueryException, URISyntaxException {
-    String file = config.getValue("-f");
-    String fileType = config.getValue("-f");
-
-    if (file != null) {
-      if ("json".equals(fileType)) {
-        initializeJsonContext(file, ctx, jsonStore);
+  /** Loads the document of {@code -f} as the type of {@code -fType} and makes it the context item. */
+  // spec: QRY-807
+  private static void loadDefaultDocument(final Config config, final QueryContext ctx, final BasicXmlDBStore nodeStore,
+      final BasicJsonDBStore jsonStore) throws IOException, QueryException, URISyntaxException {
+    final String type = config.isSet("-fType")
+        ? config.getValue("-fType")
+        : XML_TYPE;
+    if (!XML_TYPE.equals(type) && !JSON_TYPE.equals(type)) {
+      throw new IllegalArgumentException(
+          "Unknown value of parameter -fType: '" + type + "'. It is " + XML_TYPE + " or " + JSON_TYPE + ".");
+    }
+    final String document = config.getValue("-f");
+    if (document == null) {
+      return;
+    }
+    final URI uri = locationOf(document);
+    // The last segment: a path of its own would make the database of the file it is read from.
+    final String path = uri.isOpaque()
+        ? uri.getSchemeSpecificPart()
+        : uri.getPath();
+    final String name = path.substring(path.lastIndexOf('/') + 1);
+    if (name.isEmpty()) {
+      throw new IllegalArgumentException("Parameter -f names no document: '" + document + "'");
+    }
+    try (InputStream in = URIHandler.getInputStream(uri)) {
+      if (JSON_TYPE.equals(type)) {
+        final JsonDBCollection collection = jsonStore.create(name, Set.of(new JsonReader(Utf8.reader(in))));
+        ctx.setContextItem(collection.getDocument());
       } else {
-        initializeXmlContext(file, ctx, nodeStore);
+        final XmlLoadOptions loadOptions =
+            XmlLoadOptions.DEFAULT.withIgnoreExternalDefinitions(config.isSet(IGNORE_EXTERNAL_DEFINITIONS));
+        final TemporalNodeCollection<?> collection = nodeStore.create(name, new XmlDocumentParser(in, loadOptions));
+        ctx.setContextItem(collection.getDocument());
       }
     }
   }
 
-  private static void initializeJsonContext(String file, QueryContext ctx, BasicJsonDBStore jsonStore)
-      throws IOException, QueryException {
-    try (var reader = JsonShredder.createFileReader(Path.of(file))) {
-      JsonDBCollection coll = jsonStore.create(file, Set.of(reader));
-      JsonDBItem doc = coll.getDocument();
-      ctx.setContextItem(doc);
-    }
-  }
-
-  private static void initializeXmlContext(String file, QueryContext ctx, BasicXmlDBStore nodeStore)
-      throws IOException, QueryException, URISyntaxException {
-    URI uri = new URI(file);
-    try (InputStream in = URIHandler.getInputStream(uri)) {
-      NodeSubtreeParser parser = new XmlDocumentParser(in, false);
-      String name = uri.toURL().getFile();
-      TemporalNodeCollection<?> coll = nodeStore.create(name, parser);
-      Node<?> doc = coll.getDocument();
-      ctx.setContextItem(doc);
-    }
+  /** A URI has a scheme of at least two letters; one letter is a drive of Windows. */
+  private static URI locationOf(final String document) throws URISyntaxException {
+    return document.matches("\\p{Alpha}[\\p{Alnum}+.-]+:.*")
+        ? new URI(document)
+        : Path.of(document).toUri();
   }
 
   /** Runs the requested queries; false when a query script had a failing query. */
@@ -477,8 +492,10 @@ public final class Main {
     opts.add(new Option("-q", "query string", true));
     opts.add(new Option("-iqf", "query script, queries separated by blank lines [use '-' for stdin]", true));
     opts.add(new Option("-iq", "query strings", false));
-    opts.add(new Option("-fType", "default document type", true));
-    opts.add(new Option("-f", "default document", true));
+    opts.add(new Option("-fType", "default document type [xml (default) or json]", true));
+    opts.add(new Option("-f", "default document [path or URI]", true));
+    opts.add(new Option(IGNORE_EXTERNAL_DEFINITIONS,
+        "load the default XML document without the definitions it names outside itself", false));
     opts.add(new Option("--no-color", "disable terminal colours and presentation", false));
     opts.add(new Option("-p", "pretty print", false));
     opts.add(new Option("-d", "debug", false));

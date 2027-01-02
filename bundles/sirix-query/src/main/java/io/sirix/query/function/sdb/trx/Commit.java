@@ -11,7 +11,9 @@ import io.brackit.query.module.StaticContext;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.StructuredDBItem;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.function.sdb.SDBFun;
@@ -70,24 +72,16 @@ public final class Commit extends AbstractFunction {
       wtx.commit(commitMessage, commitTimestamp);
       return new Int64(revision);
     } else {
-      final ResourceSession<?, ?> resourceSession = document.getTrx().getResourceSession();
+      final ResourceSession<?, ?> resourceSession = document.getTrxUnpositioned().getResourceSession();
       boolean newTrxOpened = false;
       NodeTrx wtx = null;
       try {
-        if (resourceSession.getNodeTrx().isPresent()) {
-          wtx = resourceSession.getNodeTrx().get();
-        } else {
-          newTrxOpened = true;
-          wtx = resourceSession.beginNodeTrx();
-        }
+        newTrxOpened = resourceSession.getNodeTrx().isEmpty();
+        wtx = WriterAdmission.admit(ctx, resourceSession, document.getTrxUnpositioned());
         wtx.awaitPendingAsyncCommit();
-        final int revision = document.getTrx().getRevisionNumber();
-        if (revision < resourceSession.getMostRecentRevisionNumber()
-            && wtx.getStorageEngineWriter().getRevisionToRepresent() != revision) {
-          wtx.revertTo(revision);
-        }
         final int revisionToCommit = wtx.getRevisionNumber();
         wtx.commit(commitMessage, commitTimestamp);
+        RevisionOrigin.committed(ctx, resourceSession);
         return new Int64(revisionToCommit);
       } finally {
         if (newTrxOpened && wtx != null) {

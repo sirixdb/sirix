@@ -25,7 +25,7 @@ final class ValidTimeColdInitializationTest {
     final JsonNodeReadOnlyTrx transaction = mock(JsonNodeReadOnlyTrx.class);
     when(transaction.getStorageEngineReader()).thenReturn(storage);
     final JsonDBItem document = mock(JsonDBItem.class);
-    when(document.getTrx()).thenReturn(transaction);
+    when(document.getTrxUnpositioned()).thenReturn(transaction);
     final AtomicInteger intervalLoads = new AtomicInteger();
     final String indexClass = ValidTimeIntervalIndex.class.getName();
     final URL classes = ValidTimeIntervalIndex.class.getProtectionDomain().getCodeSource().getLocation();

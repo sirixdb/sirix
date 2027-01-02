@@ -32,6 +32,7 @@ import io.sirix.page.CASPage;
 import io.sirix.page.NamePage;
 import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.interfaces.Page;
 
@@ -119,6 +120,11 @@ public final class RevisionRootPageCache implements Cache<RevisionRootPageCacheK
     if (nameRef != null && nameRef.getPage() instanceof NamePage namePage) {
       // Unswizzle the NamePage's index tree references (hold KeyValueLeafPage Page 0s)
       unswizzleIndexPageReferences(namePage);
+    }
+
+    var valueRef = revisionRootPage.getValuePageReference();
+    if (valueRef != null && valueRef.getPage() instanceof ValuePage valuePage) {
+      unswizzleIndexPageReferences(valuePage);
     }
 
     var pathSummaryRef = revisionRootPage.getPathSummaryPageReference();

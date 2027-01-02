@@ -12,6 +12,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
@@ -20,6 +21,7 @@ import io.sirix.io.fault.FaultyFileSystem.Fault;
 import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
 import io.sirix.io.fault.ForceFaults.Loss;
+import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.OS;
 import org.junit.jupiter.api.AfterEach;
@@ -29,7 +31,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.Isolated;
-import org.opentest4j.AssertionFailedError;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,13 +38,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -51,10 +50,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * An explicit truncation whose storage fails at any of its file operations ({@code spec: TXN-705}
- * clause 1, {@code TXN-404}): the resource holds the whole history or the truncated one, in the
- * same process and after a reopen. The next writer, of the same process or after the reopen,
- * commits on top of the one it holds. After a failed barrier the same process writes nothing more.
+ * An explicit truncation that succeeds, or whose storage fails at any of its file operations
+ * ({@code spec: TXN-705} clause 1, {@code TXN-404}): the resource holds the whole history or the
+ * truncated one, in the same process and after a reopen. The next writer, of the same process or
+ * after the reopen, commits on top of the one it holds. After a failure of the beacons the same
+ * process writes nothing more. Whatever happened, the process answers for every revision as a new
+ * process does, out of whichever memory it has.
  */
 @Isolated
 @Timeout(600)
@@ -65,23 +66,6 @@ final class FailedTruncationConformanceTest {
   private static final int COMMITTED = 4;
 
   private static final int TARGET = 2;
-
-  /**
-   * Open fault, {@code spec: TXN-404}: after these ordinary failures the next commit <em>of the same
-   * process</em> does not extend the history the resource showed. Either it extends the truncated
-   * history although the resource showed the whole one, or the reissued revision answers with the
-   * content of the revision that was truncated away until the process ends. The files hold the
-   * truncated history with the new commit on top, which each case checks after a reopen. A case that
-   * stops failing makes the test fail: the repair empties this list.
-   */
-  private static final Set<String> OPEN_FAULT_TXN_404 =
-      Set.of("FILE_CHANNEL 2: WRITE sirix.data CUT_SHORT", "FILE_CHANNEL 2: WRITE sirix.data DISK_FULL",
-          "FILE_CHANNEL 1: TRUNCATE sirix.data REFUSED", "FILE_CHANNEL 1: TRUNCATE sirix.data CUT_SHORT",
-          "FILE_CHANNEL 1: TRUNCATE sirix.data DISK_FULL", "FILE_CHANNEL 1: TRUNCATE sirix.revisions REFUSED",
-          "FILE_CHANNEL 1: TRUNCATE sirix.revisions CUT_SHORT", "FILE_CHANNEL 1: TRUNCATE sirix.revisions DISK_FULL",
-          "MEMORY_MAPPED 1: TRUNCATE sirix.data REFUSED", "MEMORY_MAPPED 1: TRUNCATE sirix.data CUT_SHORT",
-          "MEMORY_MAPPED 1: TRUNCATE sirix.data DISK_FULL", "MEMORY_MAPPED 1: TRUNCATE sirix.revisions REFUSED",
-          "MEMORY_MAPPED 1: TRUNCATE sirix.revisions CUT_SHORT", "MEMORY_MAPPED 1: TRUNCATE sirix.revisions DISK_FULL");
 
   /** Who writes first after the failure. */
   private enum Next {
@@ -100,42 +84,156 @@ final class FailedTruncationConformanceTest {
     FaultedStore.deleteRecursive(workRoot);
   }
 
-  @TestFactory
-  List<DynamicTest> aFailedTruncationLeavesAHistoryThatCanGrow() throws IOException {
-    final List<DynamicTest> cases = new ArrayList<>();
-    final Set<String> listed = new HashSet<>();
-    for (final StorageType storage : List.of(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED)) {
-      if (storage == StorageType.MEMORY_MAPPED && OS.isWindows()) {
-        continue;
+  /** What happens at one file operation of a truncation; operation 0 is none, so it succeeds. */
+  private record Attempt(int operation, String name, Fault fault) {
+  }
+
+  @FunctionalInterface
+  private interface Truncation {
+    /** Truncates one store under {@code attempt} and returns the file operations. */
+    List<String> run(Attempt attempt, Next next) throws IOException;
+  }
+
+  private static final Attempt UNDISTURBED = new Attempt(0, "undisturbed", Fault.REFUSED);
+
+  private static List<StorageType> storages() {
+    return OS.isWindows()
+        ? List.of(StorageType.FILE_CHANNEL)
+        : List.of(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED);
+  }
+
+  /**
+   * The undisturbed truncation, and every fault at every file operation of it, before each next
+   * writer.
+   */
+  private static List<DynamicTest> sweep(final String store, final Truncation truncation) throws IOException {
+    final List<String> operations = truncation.run(UNDISTURBED, Next.NEW_PROCESS);
+    assertFalse(operations.isEmpty(), "a truncation changes files");
+    final List<Attempt> attempts = new ArrayList<>(List.of(UNDISTURBED));
+    for (int operation = 1; operation <= operations.size(); operation++) {
+      for (final Fault fault : Fault.values()) {
+        attempts.add(new Attempt(operation, operations.get(operation - 1) + " " + fault, fault));
       }
-      final List<String> operations = truncate(storage, 0, Fault.REFUSED, Next.NEW_PROCESS, false);
-      assertFalse(operations.isEmpty(), "a truncation changes files");
-      // Settings renames and directory barriers bypass the Java provider on Windows. Identify
-      // storage faults by their occurrence on that file, independent of those extra POSIX calls.
-      final Map<String, Integer> occurrences = new HashMap<>();
-      for (int operation = 1; operation <= operations.size(); operation++) {
-        final String action = operations.get(operation - 1).split(": ", 2)[1];
-        final int occurrence = occurrences.merge(action, 1, Integer::sum);
-        for (final Fault fault : List.of(Fault.REFUSED, Fault.CUT_SHORT, Fault.DISK_FULL)) {
-          final int failed = operation;
-          final String name = storage + " " + operations.get(operation - 1) + " " + fault;
-          final String identity = storage + " " + occurrence + ": " + action + " " + fault;
-          final boolean openFault = OPEN_FAULT_TXN_404.contains(identity);
-          if (openFault) {
-            listed.add(identity);
-          }
-          for (final Next next : Next.values()) {
-            cases.add(DynamicTest.dynamicTest(name + " then " + next,
-                () -> truncate(storage, failed, fault, next, openFault && next != Next.NEW_PROCESS)));
-          }
+    }
+    final List<DynamicTest> cases = new ArrayList<>();
+    for (final Attempt attempt : attempts) {
+      for (final Next next : Next.values()) {
+        cases.add(DynamicTest.dynamicTest(store + " " + attempt.name() + " then " + next,
+            () -> truncation.run(attempt, next)));
+      }
+    }
+    return cases;
+  }
+
+  @TestFactory
+  List<DynamicTest> aTruncationLeavesAHistoryThatCanGrow() throws IOException {
+    final List<DynamicTest> cases = new ArrayList<>();
+    for (final StorageType storage : storages()) {
+      cases.addAll(sweep(storage.toString(), (attempt, next) -> truncate(storage, attempt, next)));
+    }
+    return cases;
+  }
+
+  /**
+   * Every revision was read through every handle before the truncation, so each memory of the process
+   * holds the revisions that it removes. {@link RevisionAnswers} lists what is asked.
+   */
+  @TestFactory
+  List<DynamicTest> aRevisionNumberAnswersAsInANewProcessAfterATruncation() throws IOException {
+    final List<DynamicTest> cases = new ArrayList<>();
+    for (final Flavor flavor : Flavor.values()) {
+      for (final StorageType storage : storages()) {
+        cases.addAll(sweep(flavor + " " + storage,
+            (attempt, next) -> truncateWarm(flavor, storage, VersioningType.SLIDING_SNAPSHOT, attempt, next)));
+      }
+    }
+    return cases;
+  }
+
+  /**
+   * The same for the other kinds of page versions, whose pages hold other parts of the older
+   * revisions.
+   */
+  @TestFactory
+  List<DynamicTest> everyVersioningTypeAnswersAsInANewProcess() {
+    final List<DynamicTest> cases = new ArrayList<>();
+    for (final VersioningType versioning : VersioningType.values()) {
+      for (final Flavor flavor : Flavor.values()) {
+        for (final Next next : Next.values()) {
+          cases.add(DynamicTest.dynamicTest(versioning + " " + flavor + " then " + next,
+              () -> truncateWarm(flavor, StorageType.FILE_CHANNEL, versioning, UNDISTURBED, next)));
         }
       }
     }
-    assertEquals(OPEN_FAULT_TXN_404.stream()
-                                   .filter(name -> !OS.isWindows() || name.startsWith("FILE_CHANNEL"))
-                                   .collect(Collectors.toSet()),
-        listed, "every listed operation still exists");
     return cases;
+  }
+
+  private List<String> truncateWarm(final Flavor flavor, final StorageType storage, final VersioningType versioning,
+      final Attempt attempt, final Next next) throws IOException {
+    final FaultyFileSystem files = new FaultyFileSystem();
+    final Path store = files.path(Files.createTempDirectory(workRoot, "db-").resolve("db"));
+    RevisionAnswers.create(store, flavor, storage, versioning);
+    final List<String> operations;
+    final List<List<String>> answers;
+    boolean committed = false;
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, flavor);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final Database<? extends ResourceSession<?, ?>> otherDb = FaultedStore.open(store, flavor);
+        final ResourceSession<?, ?> other = otherDb.beginResourceSession(FaultedStore.RESOURCE)) {
+      final NodeTrx wtx = session.beginNodeTrx();
+      for (int value = 2; value <= COMMITTED; value++) {
+        RevisionAnswers.commit(session, wtx, value);
+      }
+      final List<List<String>> before = RevisionAnswers.of(session);
+      assertEquals(COMMITTED, before.size());
+      assertEquals(before, RevisionAnswers.of(other), "the other handle, before the truncation");
+
+      files.arm(attempt.operation(), attempt.fault());
+      try {
+        wtx.truncateTo(TARGET);
+      } catch (final RuntimeException _) {
+        // The resource says below which history it has.
+      }
+      operations = files.trace();
+      files.free();
+      final int kept = session.getMostRecentRevisionNumber();
+      assertTrue(kept == TARGET || kept == COMMITTED, () -> "newest revision " + kept);
+      assertEquals(before.subList(0, kept), RevisionAnswers.of(session), "what stays");
+      assertEquals(before.subList(0, kept), RevisionAnswers.of(other), "what stays, the other handle");
+
+      if (next != Next.NEW_PROCESS && !((InternalResourceSession<?, ?>) session).isHistoryInDoubt()) {
+        if (next == Next.SAME_WRITER) {
+          wtx.rollback();
+          RevisionAnswers.commit(session, wtx, 100);
+        } else {
+          wtx.close();
+          try (final NodeTrx writer = other.beginNodeTrx()) {
+            RevisionAnswers.commit(other, writer, 200);
+          }
+        }
+        committed = true;
+        assertEquals(kept + 1, session.getMostRecentRevisionNumber());
+        assertEquals(before.subList(0, kept), RevisionAnswers.of(session).subList(0, kept), "what is older");
+      }
+      answers = RevisionAnswers.of(session);
+      assertEquals(answers, RevisionAnswers.of(other), "the other handle");
+      wtx.close();
+    }
+    Databases.clearGlobalCaches();
+    ProjectionIndexCatalog.clearCache();
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, flavor);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final List<List<String>> cold = RevisionAnswers.of(session);
+      if (!committed && cold.size() != answers.size()) {
+        // A beacon in doubt: the new process settles which history it is.
+        assertEquals(TARGET, cold.size());
+        assertEquals(answers.subList(0, TARGET), cold);
+      } else {
+        assertEquals(cold, answers, "what a new process answers, and what this one did");
+      }
+    }
+    Databases.clearGlobalCaches();
+    return operations;
   }
 
   /**
@@ -301,8 +399,95 @@ final class FailedTruncationConformanceTest {
     Databases.clearGlobalCaches();
   }
 
-  private List<String> truncate(final StorageType storage, final int operation, final Fault fault, final Next next,
-      final boolean openFault) throws IOException {
+  /**
+   * Clauses 2 and 3 for the files: a truncation that is in doubt, or that could not remove
+   * everything, leaves the recovery marker; the next writer that is admitted then removes the rest.
+   * An undisturbed one leaves nothing to do.
+   */
+  @TestFactory
+  List<DynamicTest> theNextAdmittedWriterFindsWhatATruncationLeft() throws IOException {
+    final FaultyFileSystem files = new FaultyFileSystem();
+    final Path store = committed(files);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      files.arm(0, Fault.REFUSED);
+      wtx.truncateTo(TARGET);
+    }
+    final List<String> operations = files.trace();
+    final List<DynamicTest> cases = new ArrayList<>();
+    cases.add(DynamicTest.dynamicTest("undisturbed", () -> assertTheRestIsRemoved(UNDISTURBED)));
+    for (int operation = 1; operation <= operations.size(); operation++) {
+      final Attempt attempt = new Attempt(operation, operations.get(operation - 1), Fault.REFUSED);
+      cases.add(DynamicTest.dynamicTest(attempt.name(), () -> assertTheRestIsRemoved(attempt)));
+    }
+    return cases;
+  }
+
+  private Path committed(final FaultyFileSystem files) throws IOException {
+    final Path store = files.path(Files.createTempDirectory(workRoot, "db-").resolve("db"));
+    FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      for (int value = 1; value < COMMITTED; value++) {
+        FaultedStore.insert(wtx, value);
+        wtx.commit();
+      }
+    }
+    return store;
+  }
+
+  private void assertTheRestIsRemoved(final Attempt attempt) throws IOException {
+    final FaultyFileSystem files = new FaultyFileSystem();
+    final Path store = committed(files);
+    final Path marker;
+    final boolean inDoubt;
+    final int kept;
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      marker = ((InternalResourceSession<?, ?>) session).getCommitFile();
+      assertFalse(Files.exists(marker));
+      files.arm(attempt.operation(), attempt.fault());
+      boolean failed = false;
+      try {
+        wtx.truncateTo(TARGET);
+      } catch (final RuntimeException _) {
+        failed = true;
+      }
+      files.free();
+      kept = session.getMostRecentRevisionNumber();
+      inDoubt = ((InternalResourceSession<?, ?>) session).isHistoryInDoubt();
+      assertEquals(failed, kept == COMMITTED);
+      if (inDoubt) {
+        assertTrue(Files.exists(marker), "clause 2: the recovery marker");
+      }
+      if (attempt.operation() == 0) {
+        assertFalse(Files.exists(marker), "nothing is left to recover");
+      }
+    }
+    if (!inDoubt && kept == TARGET) {
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+          final NodeTrx wtx = session.beginNodeTrx()) {
+        final long[] admitted = lengths(store);
+        wtx.truncateTo(TARGET);
+        assertArrayEquals(lengths(store), admitted, "clause 3: what is left is removed before a write");
+      }
+    }
+  }
+
+  /** The lengths of the data file and the revisions file. */
+  private static long[] lengths(final Path store) throws IOException {
+    return new long[] {Files.size(dataFile(store, "sirix.data")), Files.size(dataFile(store, "sirix.revisions"))};
+  }
+
+  private static Path dataFile(final Path store, final String name) {
+    return store.resolve("resources").resolve(FaultedStore.RESOURCE).resolve("data").resolve(name);
+  }
+
+  private List<String> truncate(final StorageType storage, final Attempt attempt, final Next next) throws IOException {
     final FaultyFileSystem files = new FaultyFileSystem();
     final Path store = files.path(Files.createTempDirectory(workRoot, "db-").resolve("db"));
     FaultedStore.create(store, Flavor.JSON, storage);
@@ -317,7 +502,7 @@ final class FailedTruncationConformanceTest {
       }
       assertHistory(contents, session, "before the truncation");
 
-      files.arm(operation, fault);
+      files.arm(attempt.operation(), attempt.fault());
       RuntimeException failure = null;
       try {
         wtx.truncateTo(TARGET);
@@ -325,21 +510,24 @@ final class FailedTruncationConformanceTest {
         failure = reported;
       }
       operations = files.trace();
-      assertEquals(operation != 0, files.fired() != null, () -> "operations: " + operations);
+      assertEquals(attempt.operation() != 0, files.fired() != null, () -> "operations: " + operations);
       final List<String> published = new ArrayList<>(contents);
       keepTheHistoryOf(session, published);
       assertHistory(published, session, "with the fault, after " + failure);
+      assertTrue(failure == null || published.size() == contents.size(),
+          "a truncation that has truncated returns, and one that has not reports it");
       if (failure == null) {
         assertEquals(TARGET, published.size(), "a truncation that returned has truncated");
         contents.subList(TARGET, contents.size()).clear();
       }
+      assertTrue(failure == null || attempt.fault() != Fault.SPLIT, "a write in two parts is no failure");
       files.free();
 
       if (next != Next.NEW_PROCESS) {
-        if (((InternalResourceSession<?, ?>) session).durabilityBarrierFailed()) {
+        if (((InternalResourceSession<?, ?>) session).isHistoryInDoubt()) {
           assertTheNextWriterIsRefused(store, session, wtx, next, published);
         } else {
-          commitInTheSameProcess(session, wtx, next, published, openFault);
+          commitInTheSameProcess(session, wtx, next, published);
           contents.clear();
           contents.addAll(published);
           committedAfterwards = true;
@@ -366,7 +554,7 @@ final class FailedTruncationConformanceTest {
   }
 
   private static void commitInTheSameProcess(final ResourceSession<?, ?> session, final NodeTrx failed, final Next next,
-      final List<String> history, final boolean openFault) {
+      final List<String> history) {
     final int committed;
     if (next == Next.SAME_WRITER) {
       failed.rollback();
@@ -383,16 +571,9 @@ final class FailedTruncationConformanceTest {
     }
     final List<String> expected = new ArrayList<>(history);
     append(expected, committed);
-    if (openFault) {
-      assertThrows(AssertionFailedError.class, () -> assertHistory(expected, session, "after the commit of " + next),
-          "TXN-404 holds for this case now: remove it from OPEN_FAULT_TXN_404");
-      history.subList(TARGET, history.size()).clear();
-      append(history, committed);
-    } else {
-      assertHistory(expected, session, "after the commit of " + next);
-      history.clear();
-      history.addAll(expected);
-    }
+    assertHistory(expected, session, "after the commit of " + next);
+    history.clear();
+    history.addAll(expected);
   }
 
   /**

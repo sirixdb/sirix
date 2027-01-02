@@ -1959,7 +1959,7 @@ public final class ProjectionColumnScan {
         sink.acceptString(slice.dictBytes(), slice.dictOffset(dictId), slice.dictLength(dictId));
       }
       // The cell is a resource-wide dictionary ID, and this kernel has no dictionary to resolve it
-      // against — that lives in the NamePage sub-trie, one layer up. So the id is handed out as a
+      // against — that lives below the value page, one layer up. So the id is handed out as a
       // long and the caller reverse-maps the whole run in ONE batch, which is the only shape in
       // which the reverse direction is affordable. A sink that does not expect that must not have
       // been given a global column: the executor gates the kind before it gets here.

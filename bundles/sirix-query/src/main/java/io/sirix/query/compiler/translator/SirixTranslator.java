@@ -37,6 +37,7 @@ import io.sirix.query.function.sdb.trx.Commit;
 import io.brackit.query.function.ConstructorFunction;
 import io.brackit.query.jdm.Type;
 import io.sirix.query.compiler.expression.MaterializeExpr;
+import io.sirix.query.compiler.expression.TextComparisonExpr;
 import io.sirix.query.compiler.optimizer.LetMaterializationStage;
 import io.sirix.query.compiler.expression.SirixReplaceValue;
 import io.sirix.query.compiler.expression.GuardedConjunctExpr;
@@ -61,6 +62,7 @@ import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.XQ;
 import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.brackit.query.compiler.optimizer.SourceRef;
+import io.brackit.query.compiler.optimizer.VectorizedScanAnnotation;
 import io.brackit.query.compiler.translator.PipelineStrategy;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.compiler.translator.TopDownTranslator;
@@ -177,7 +179,7 @@ public class SirixTranslator extends TopDownTranslator {
     } else if (node.getType() == XQ.DerefDescendantExpr) {
       return derefDescendantExpr(node);
     }
-    final Expr translated = super.anyExpr(node);
+    final Expr translated = ScanReadExpr.around(super.anyExpr(node), node);
     return Boolean.TRUE.equals(node.getProperty(LetMaterializationStage.MATERIALIZE))
         ? new MaterializeExpr(translated, (QNm[]) node.getProperty(LetMaterializationStage.GLOBAL_DEFAULTS),
             new ConjunctInputs(new QNm[0], (QNm[]) node.getProperty(LetMaterializationStage.CAPTURED), new QNm[0],
@@ -238,6 +240,17 @@ public class SirixTranslator extends TopDownTranslator {
                 (QNm[]) node.getProperty(CheapFirstConjunctStage.CAPTURED),
                 (QNm[]) node.getProperty(CheapFirstConjunctStage.DEFAULTS), table,
                 Boolean.TRUE.equals(node.getProperty(CheapFirstConjunctStage.NATIVE_STORE))));
+  }
+
+  /** {@code ne} and {@code !=} raise the type error of the other operators (QRY-208). */
+  @Override
+  protected Expr comparisonExpr(final AST node) throws QueryException {
+    final int operator = node.getChild(0).getType();
+    if (operator != XQ.ValueCompNE && operator != XQ.GeneralCompNE) {
+      return super.comparisonExpr(node);
+    }
+    return new TextComparisonExpr(expr(node.getChild(1), true), expr(node.getChild(2), true),
+        operator == XQ.GeneralCompNE);
   }
 
   @Override
@@ -364,11 +377,7 @@ public class SirixTranslator extends TopDownTranslator {
         && Boolean.TRUE.equals(node.getChild(0).getProperty("VECTORIZED_AGGREGATE"))
         && node.getChild(0).getProperty("VECTORIZED_AGGREGATE_BINARY") == null
         && SequentialPipelineStrategy.getVectorizedExecutor() != null) {
-      final Expr routed = super.functionCall(node);
-      final AST genericCall = node.copyTree();
-      // Disable only this scalar SPI annotation; nested expressions keep their own routing.
-      genericCall.getChild(0).setProperty("VECTORIZED_AGGREGATE", false);
-      return new VectorizedFallbackExpr(routed, super.functionCall(genericCall));
+      return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_AGGREGATE);
     }
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm fn && node.getChild(0).getType() == XQ.PipeExpr
         && Boolean.TRUE.equals(node.getChild(0).getProperty(ComputedAggregateDetectionStage.COMPUTED_AGG))
@@ -395,7 +404,37 @@ public class SirixTranslator extends TopDownTranslator {
         }
       }
     }
+    if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
+        && "count".equals(function.getLocalName()) && SequentialPipelineStrategy.getVectorizedExecutor() != null) {
+      final AST argument = node.getChild(0);
+      if (argument.getType() == XQ.PipeExpr) {
+        if (Boolean.TRUE.equals(argument.getProperty(VectorizedScanAnnotation.VECTORIZED_COUNT))) {
+          return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_COUNT);
+        }
+        if (Boolean.TRUE.equals(argument.getProperty(VectorizedScanAnnotation.VECTORIZED_COUNT_DISTINCT))) {
+          return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_COUNT_DISTINCT);
+        }
+      } else if (argument.getType() == XQ.FunctionCall && argument.getChildCount() == 1
+          && argument.getValue() instanceof QNm inner && "distinct-values".equals(inner.getLocalName())
+          && argument.getChild(0).getType() == XQ.PipeExpr
+          && Boolean.TRUE.equals(argument.getChild(0).getProperty(VectorizedScanAnnotation.VECTORIZED_AGGREGATE))) {
+        return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_AGGREGATE);
+      }
+    }
     return super.functionCall(node);
+  }
+
+  /** The routed call with the ordinary one behind it, for a route that refuses while it runs. */
+  private Expr withGenericCall(final AST node, final String annotation) {
+    final Expr routed = super.functionCall(node);
+    final AST genericCall = node.copyTree();
+    // Disable only this scalar SPI annotation; nested expressions keep their own routing.
+    AST pipe = genericCall.getChild(0);
+    while (pipe.getType() != XQ.PipeExpr) {
+      pipe = pipe.getChild(0); // the argument of distinct-values
+    }
+    pipe.setProperty(annotation, false);
+    return new VectorizedFallbackExpr(ScanReadExpr.around(routed, node), super.functionCall(genericCall));
   }
 
   private static boolean builtinAggregate(final QNm fn) {
@@ -414,12 +453,9 @@ public class SirixTranslator extends TopDownTranslator {
   }
 
   private Expr indexExpr(AST node) {
-    return new IndexExpr(node.getProperties(), node.getChildCount() == 0
+    return new IndexExpr(node.getProperties(), expr(node.getChild(0), true), node.getChildCount() < 2
         ? null
-        : expr(node.getChild(0), true),
-        node.getChildCount() < 2
-            ? null
-            : expr(node.getChild(1), true));
+        : expr(node.getChild(1), true));
   }
 
   @Override

@@ -3,6 +3,7 @@
  */
 package io.sirix.page.chunked;
 
+import io.sirix.ClosingExtension;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.exception.SirixIOException;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.lang.foreign.MemorySegment;
 import java.util.LinkedHashMap;
@@ -51,6 +53,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("Chunk-framed record-page body")
 final class ChunkedBodyWireFormatTest {
+
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
 
   private static final long PAGE_KEY = 7L;
 
@@ -248,7 +253,7 @@ final class ChunkedBodyWireFormatTest {
     final MemorySegment wire = serialize(config, original, true);
 
     // 1. the probe: page identity plus, on a chunked page only, the dictionary id.
-    final long[] probe = new long[5];
+    final long[] probe = new long[6];
     final long[] bitmap = new long[PageLayout.BITMAP_WORDS];
     final MemorySegmentBytesIn probeIn = new MemorySegmentBytesIn(wire);
     probeIn.readByte(); // page-kind id
@@ -303,7 +308,7 @@ final class ChunkedBodyWireFormatTest {
     legacyLike[innerFlagsOffset] &= (byte) ~PageLayout.FLAG_COMPLETE_COLUMN_COVERAGE;
     final MemorySegment wire = MemorySegment.ofArray(legacyLike);
 
-    final long[] probe = new long[5];
+    final long[] probe = new long[6];
     final long[] bitmap = new long[PageLayout.BITMAP_WORDS];
     final MemorySegmentBytesIn probeIn = new MemorySegmentBytesIn(wire);
     probeIn.readByte();
@@ -407,12 +412,12 @@ final class ChunkedBodyWireFormatTest {
   }
 
   private static KeyValueLeafPage deserialize(final ResourceConfiguration config, final MemorySegment wire) {
-    return ChunkedPageHarness.deserialize(config, wire);
+    return OWNED.own(ChunkedPageHarness.deserialize(config, wire));
   }
 
   private static KeyValueLeafPage emptyPage(final ResourceConfiguration config) {
-    return new KeyValueLeafPage(PAGE_KEY, 0, IndexType.DOCUMENT, config, false, null, new LinkedHashMap<>(),
-        Allocators.getInstance().allocate(1), null, -1);
+    return OWNED.own(new KeyValueLeafPage(PAGE_KEY, 0, IndexType.DOCUMENT, config, false, null, new LinkedHashMap<>(),
+        Allocators.getInstance().allocate(1), null, -1));
   }
 
   /**
@@ -420,8 +425,8 @@ final class ChunkedBodyWireFormatTest {
    * has something to choose between and some frames end up stored verbatim.
    */
   private static KeyValueLeafPage populatedPage(final ResourceConfiguration config) {
-    final KeyValueLeafPage page = new KeyValueLeafPage(PAGE_KEY, 0, IndexType.DOCUMENT, config, false, null,
-        new LinkedHashMap<>(), Allocators.getInstance().allocate(64 * 1024), null, -1);
+    final KeyValueLeafPage page = OWNED.own(new KeyValueLeafPage(PAGE_KEY, 0, IndexType.DOCUMENT, config, false, null,
+        new LinkedHashMap<>(), Allocators.getInstance().allocate(64 * 1024), null, -1));
     final Random random = new Random(20260816L);
     for (int slot = 0; slot < 120; slot++) {
       final byte[] data;

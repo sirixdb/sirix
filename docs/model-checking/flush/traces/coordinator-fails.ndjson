@@ -1,0 +1,4 @@
+{"tag":"trace","ts":1,"event":{"name":"AcquireStart","state":{"permit":0,"running":false,"task":"idle"}}}
+{"tag":"trace","ts":2,"event":{"name":"CoordinatorFails","state":{"permit":0,"running":true,"task":"enqueued"}}}
+{"tag":"trace","ts":3,"event":{"name":"Reported","state":{"permit":1,"running":false,"task":"cancelled"}}}
+{"tag":"trace","ts":4,"event":{"name":"Ended","state":{"permit":1,"running":false,"task":"idle"}}}

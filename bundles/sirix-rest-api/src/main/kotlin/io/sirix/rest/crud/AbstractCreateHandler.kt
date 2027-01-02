@@ -1,14 +1,11 @@
 package io.sirix.rest.crud
 
-import io.vertx.core.Context
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
-import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import io.netty.handler.codec.http.HttpResponseStatus
@@ -25,6 +22,7 @@ import io.sirix.api.ResourceSession
 import io.sirix.exception.SirixPreconditionFailedException
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
+import io.sirix.service.xml.shredder.XmlLoadOptions
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -52,7 +50,6 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     }
 
     companion object {
-        private const val DROP_WHITESPACE_ONLY_TEXT_PARAMETER = "dropWhitespaceOnlyText"
 
         protected const val MAX_NODES_TO_SERIALIZE = 5000
 
@@ -99,16 +96,21 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         /**
-         * The `dropWhitespaceOnlyText` parameter (REST-227): false when omitted, otherwise exactly
+         * How a request asks for its XML document to be read: the parameters `dropWhitespaceOnlyText`
+         * and `ignoreExternalDefinitions` (REST-227). Each is false when omitted, otherwise exactly
          * `true` or `false`. Every other value is a client error naming the parameter.
          */
-        internal fun dropsWhitespaceOnlyText(ctx: RoutingContext): Boolean =
-            when (val value = ctx.queryParam(DROP_WHITESPACE_ONLY_TEXT_PARAMETER).getOrNull(0)) {
+        internal fun xmlLoadOptions(ctx: RoutingContext): XmlLoadOptions = XmlLoadOptions(
+            strictBoolean(ctx, XmlLoadOptions.DROP_WHITESPACE_ONLY_TEXT),
+            strictBoolean(ctx, XmlLoadOptions.IGNORE_EXTERNAL_DEFINITIONS)
+        )
+
+        private fun strictBoolean(ctx: RoutingContext, parameter: String): Boolean =
+            when (val value = ctx.queryParam(parameter).getOrNull(0)) {
                 null, "false" -> false
                 "true" -> true
                 else -> throw IllegalArgumentException(
-                    "Unsupported $DROP_WHITESPACE_ONLY_TEXT_PARAMETER '$value': " +
-                            "the supported values are true and false"
+                    "Unsupported $parameter '$value': the supported values are true and false"
                 )
             }
 
@@ -288,7 +290,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             // REST-223: an instant that no commit can record is refused here for the same reason.
             requestedCommitTimestamp(ctx)
             // REST-227: an unsupported value is refused here too.
-            dropsWhitespaceOnlyText(ctx)
+            xmlLoadOptions(ctx)
         }
 
         if (resource == null) {
@@ -296,8 +298,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             // REST-212: it names no resource a token could be about, so a supplied one is refused.
             requireNoPreconditionHeader(ctx.request(), "a creation of a whole database")
             val dbFile = location.resolve(databaseName)
-            val vertxContext = ctx.vertx().orCreateContext
-            createDatabaseIfNotExists(dbFile, vertxContext)
+            createDatabaseIfNotExists(dbFile)
             ctx.response().setStatusCode(201).end()
             return ctx.currentRoute()!!
         }
@@ -319,11 +320,12 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      *
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
      * before accessing the database filesystem (REST-202). The operation declares `hashType`
-     * (REST-216), `descendantCounts` (REST-214), `useDeweyIDs` and `dropWhitespaceOnlyText`
-     * (REST-227); all four are read before the database is created. This route builds no name index, so the route refuses a `nameIndex`
+     * (REST-216), `descendantCounts` (REST-214), `useDeweyIDs`, and
+     * `dropWhitespaceOnlyText` and `ignoreExternalDefinitions` (REST-227); all of them are read before
+     * the database is created. This route builds no name index, so the route refuses a `nameIndex`
      * parameter with [requireNoNameIndexes] before the body handler stages anything, rather than
      * ignoring it (REST-221). A request refused for an unsupported value creates nothing, and all
-     * four apply to every resource of the request. Files are imported in order under the
+     * of them apply to every resource of the request. Files are imported in order under the
      * create-or-replace policy of [createAndWriteResource], which removes a file's own half-built
      * resource when its import fails. The route is therefore ordered rather than atomic across
      * files: a file that replaced an existing resource has already discarded that resource's
@@ -350,7 +352,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         val hashKind = requestedHashKind(ctx)
         val descendantCounts = requestedDescendantCounts(ctx)
         val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
-        val dropWhitespaceOnlyText = dropsWhitespaceOnlyText(ctx)
+        val xmlOptions = xmlLoadOptions(ctx)
 
         val dbFile = location.resolve(databaseName)
         // CONF-109: an upload that would replace a resource requiring a precondition states none,
@@ -358,10 +360,10 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         for (index in resourceNames.indices) {
             requireNoStrictReplacement(dbFile, resourceNames[index])
         }
-        createDatabaseIfNotExists(dbFile, ctx.vertx().orCreateContext)
+        createDatabaseIfNotExists(dbFile)
 
         val user = ctx.get<VertxUser>("user")!!
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             openDatabase(dbFile, SirixDBUser.create(ctx)).use { database ->
                 for (index in uploads.indices) {
                     val upload = uploads[index]
@@ -375,7 +377,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                     }
                     createAndWriteResource(database, resConfigOf, resPathName, user, databaseName) { target ->
                         database.beginResourceSession(target).use { manager ->
-                            insertUploadedResource(manager, Path.of(upload.uploadedFileName()), dropWhitespaceOnlyText)
+                            insertUploadedResource(manager, Path.of(upload.uploadedFileName()), xmlOptions)
                         }
                     }
                 }
@@ -385,26 +387,13 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         return ctx.currentRoute()!!
     }
 
-    suspend fun prepareDatabasePath(dbFile: Path, context: Context): DatabaseConfiguration? {
-
-        return context.executeBlocking {
-            val dbExists = Files.exists(dbFile)
-
-            if (!dbExists) {
-                Files.createDirectories(dbFile.parent)
-            }
-
-            DatabaseConfiguration(dbFile)
-        }.coAwait()
-    }
-
     private suspend fun shredder(
         databaseName: String, resPathName: String = databaseName,
         ctx: RoutingContext
     ) {
         val dbFile = location.resolve(databaseName)
         ctx.request().pause()
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             if (!Databases.existsDatabase(dbFile)) {
                 MutationGate.acquireDatabase(dbFile).use {
                     if (!Databases.existsDatabase(dbFile)) {
@@ -418,17 +407,13 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         insertResource(dbFile, resPathName, ctx)
     }
 
-    private suspend fun createDatabaseIfNotExists(
-        dbFile: Path,
-        context: Context
-    ): DatabaseConfiguration? {
-        val dbConfig = prepareDatabasePath(dbFile, context)
-        return context.executeBlocking {
-            if (dbConfig != null && !Databases.existsDatabase(dbFile)) {
-                createDatabase(dbConfig)
+    /** Creating a database waits for every request that holds it (REST-228), and finds it created or not. */
+    private suspend fun createDatabaseIfNotExists(dbFile: Path) {
+        withContext(RequestDispatchers.writes) {
+            if (!Databases.existsDatabase(dbFile)) {
+                createDatabase(DatabaseConfiguration(dbFile))
             }
-            dbConfig
-        }.coAwait()
+        }
     }
 
     /**
@@ -455,7 +440,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     /**
      * Imports one file staged by the route's body handler into [manager] as its first child.
      *
-     * @param dropWhitespaceOnlyText whether an XML document loses its texts of white space only
+     * @param xmlOptions how the file is read if it is an XML document
      */
-    protected abstract fun insertUploadedResource(manager: T, file: Path, dropWhitespaceOnlyText: Boolean)
+    protected abstract fun insertUploadedResource(manager: T, file: Path, xmlOptions: XmlLoadOptions)
 }

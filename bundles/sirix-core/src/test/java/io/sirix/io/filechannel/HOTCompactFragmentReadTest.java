@@ -391,7 +391,7 @@ final class HOTCompactFragmentReadTest {
       assertNotNull(result.image());
       assertArrayEquals(value(250), Objects.requireNonNull(result.entry()).value());
       assertEquals(777, Objects.requireNonNull(result.entry().sideReference()).getKey());
-      assertEquals(configuration.getID(), result.entry().sideReference().getResourceId());
+      assertEquals(configuration.getCacheIdentity(), result.entry().sideReference().getResourceId());
       assertTrue(result.image().retainedSizeBytes() <= HOTProjectionImage.MAX_BYTES + 48);
       final ReadScope scope = new ReadScope();
       scope.rememberImage(reader, reference, result.image(), 1);

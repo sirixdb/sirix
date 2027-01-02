@@ -3,13 +3,17 @@ package io.sirix.access.trx.node;
 import io.sirix.utils.CommitTimestamps;
 
 import io.sirix.utils.ReplayWorkDiagnostics;
+import io.sirix.utils.Utf8;
 import io.sirix.utils.WorkerTermination;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.diff.DiagnosticDiffMap;
 import io.sirix.utils.ToStringHelper;
 import io.sirix.access.DatabaseNotifications.RetirementInProgressException;
 import io.sirix.access.User;
+import io.sirix.access.trx.page.CommitStallTime;
 import io.sirix.access.trx.node.json.InternalJsonNodeReadOnlyTrx;
+import io.sirix.access.ResourceAccessScope;
+import io.sirix.api.ChangeBasis;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
@@ -60,7 +64,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.Lock;
 import java.util.function.Consumer;
 
 import static io.sirix.utils.Preconditions.checkArgument;
@@ -107,7 +110,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private final ScheduledExecutorService commitScheduler;
 
-  private final TransactionExecutionLock executionLock;
+  /** The milliseconds between two timed commits; zero if the transaction makes none. */
+  private final long timedCommitMillis;
 
   private final int transactionId;
 
@@ -148,16 +152,21 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   protected final Long2ObjectMap<DiffTuple> updateOperationsUnordered;
 
   /**
-   * An optional lock for all methods, if an automatic commit is issued.
+   * Held by every change, commit and close, so that a close frees nothing a change still writes to.
+   * The outermost change takes it; what it calls only counts. {@code spec: TXN-506}
    */
-  @Nullable
-  protected final Lock lock;
+  protected final TransactionExecutionLock lock;
 
   /**
    * Transaction state.
    */
   private volatile State state;
 
+  /**
+   * Whether this writer accepts nothing but its close: after a cleanup failure behind the commit
+   * point, an unknown commit outcome, a truncation that left the history in doubt, or a pipelined
+   * commit that failed in the background. {@code spec: TXN-307, TXN-705, TXN-707}
+   */
   private volatile boolean postDurableFailureTerminal;
 
   /**
@@ -190,6 +199,20 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * {@link #modificationCount}, this value is never reset at an intermediate flush.
    */
   private long mutationSequence;
+
+  /** The value of {@link #mutationSequence} at the last commit or rollback (QRY-814). */
+  private long committedMutationSequence;
+
+  /**
+   * The newest revision when this writer was taken: only this writer has committed since (QRY-814).
+   */
+  private int headWhenTaken;
+
+  /**
+   * The revision the changes of this writer start from (QRY-814). An intermediate commit does not end
+   * a change, so it stays; an explicit commit ends it.
+   */
+  private int baseRevision;
 
   /**
    * Monotonic sequence of changes to document order and transaction lineage.
@@ -292,21 +315,21 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       final R typeSpecificTrx, final InternalResourceSession<R, W> resourceSession,
       final AfterCommitState afterCommitState, final AbstractNodeHashing<N, R> nodeHashing,
       final PathSummaryWriter<R> pathSummaryWriter, final NF nodeFactory,
-      final RecordToRevisionsIndex nodeToRevisionsIndex, @Nullable final TransactionExecutionLock transactionLock,
+      final RecordToRevisionsIndex nodeToRevisionsIndex, final TransactionExecutionLock transactionLock,
       final Duration afterCommitDelay, final int maxNodeCount) {
     // Do not accept negative values.
     checkArgument(maxNodeCount >= 0, "Negative argument for maxNodeCount is not accepted.");
     checkArgument(!afterCommitDelay.isNegative(), "After commit delay cannot be negative");
-    this.executionLock = transactionLock == null
-        ? new TransactionExecutionLock()
-        : transactionLock;
-    this.commitScheduler = executionLock.newScheduler(threadFactory);
+    checkArgument(afterCommitDelay.isZero() || afterCommitDelay.toMillis() > 0,
+        "After commit delay cannot be shorter than a millisecond");
+    this.lock = requireNonNull(transactionLock);
+    this.commitScheduler = lock.newScheduler(threadFactory);
+    this.timedCommitMillis = afterCommitDelay.toMillis();
     this.hashType = hashType;
     this.nodeReadOnlyTrx = requireNonNull(nodeReadOnlyTrx);
     this.transactionId = nodeReadOnlyTrx.getId();
     this.typeSpecificTrx = typeSpecificTrx;
     this.resourceSession = requireNonNull(resourceSession);
-    this.lock = transactionLock;
     this.afterCommitState = requireNonNull(afterCommitState);
     this.storageEpochRotationSupported =
         supportsStorageEpochRotation(afterCommitState, resourceSession.getResourceConfig().getStorageType());
@@ -330,6 +353,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         : new Long2ObjectOpenHashMap<>();
 
     this.storageEngineWriter = (StorageEngineWriter) nodeReadOnlyTrx.getStorageEngineReader();
+    this.headWhenTaken = storageEngineWriter.getRevisionToRepresent();
+    this.baseRevision = headWhenTaken;
     storageEngineWriter.setStorageEpochSpilling(
         storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
 
@@ -340,15 +365,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     this.modificationCount = 0L;
 
     this.state = State.RUNNING;
+  }
 
-    if (!afterCommitDelay.isZero()) {
+  @Override
+  public final void startTimedCommits() {
+    if (timedCommitMillis > 0) {
       commitScheduler.scheduleWithFixedDelay(() -> {
         try {
           runLocked(this::commitForTimer);
         } catch (final RetirementInProgressException refused) {
           LOGGER.debug("Timed commit deferred while database notifications retire");
         }
-      }, afterCommitDelay.toMillis(), afterCommitDelay.toMillis(), TimeUnit.MILLISECONDS);
+      }, timedCommitMillis, timedCommitMillis, TimeUnit.MILLISECONDS);
     }
   }
 
@@ -366,8 +394,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       return;
     }
     final boolean reported = commitOutcomeUnknownReported;
+    final int base = baseRevision;
     try {
       commit(AUTO_COMMIT, null);
+      baseRevision = base;
     } catch (final RetirementInProgressException refused) {
       throw refused;
     } catch (final RuntimeException | Error failure) {
@@ -390,7 +420,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * accepted: on the FILE_CHANNEL and MEMORY_MAPPED backends. Its page bound is the writer's
    * {@code isStorageEpochLogBoundaryReached()}, sized from the off-heap budget rather than the small
    * import bound of the async-flush mode. {@link AfterCommitState#KEEP_OPEN_ASYNC_COMMIT} owns its
-   * own pipelined revision epochs and keeps them.
+   * own pipelined revision epochs and keeps them, except where nothing may be published:
+   * {@link #isLoadStepDue()}.
    * </p>
    */
   static boolean supportsStorageEpochRotation(final AfterCommitState afterCommitState, final StorageType storageType) {
@@ -439,7 +470,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     assertNotTerminal();
     if (rollbackOnlyCause != null) {
       throw new SirixUsageException(
-          "Transaction is rollback-only after a failed atomic operation; rollback is required");
+          "Transaction is rollback-only after a failed atomic operation or a truncation; rollback is required: ",
+          rollbackOnlyCause.toString());
     }
   }
 
@@ -450,6 +482,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // spec: TXN-705 clause 3 -- a failed truncation refuses every write as well; the close, which
       // must succeed, does not come here.
       resourceSession.requireSettledHistory();
+      reportBackgroundCommitFailure();
       throw new IllegalStateException("Transaction is terminal after a durable commit cleanup failure");
     }
   }
@@ -533,6 +566,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         final StructNode container = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
         container.setDescendantCount(count);
         DescendantCountDiagnostics.containerCountModified(key);
+        flushChangedPagesIfDue();
         // The wider count field may have moved the record inside its page: bind the cursor anew.
         nodeReadOnlyTrx.moveTo(key);
       }
@@ -542,16 +576,37 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   @Override
+  public final void beginChange() {
+    lock.lock();
+  }
+
+  @Override
+  public final void letWaitingGoFirst() {
+    lock.letWaitingGoFirst();
+  }
+
+  @Override
+  public final boolean pauseChange() {
+    return lock.pause();
+  }
+
+  @Override
+  public final void resumeChange() {
+    lock.resume();
+  }
+
+  @Override
+  public final void endChange() {
+    lock.unlock();
+  }
+
+  @Override
   public void runLocked(final Runnable runnable) {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
     try {
       runnable.run();
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -560,9 +615,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * is defined by {@code XmlNodeTrx.beginAtomicOperation()}; the lock excludes timed publication.
    */
   public final void beginAtomicOperation() {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
     try {
       nodeReadOnlyTrx.assertNotClosed();
       awaitPendingAsyncCommit();
@@ -572,9 +625,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
       publicationScopeDepth++;
     } catch (final RuntimeException | Error failure) {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
       throw failure;
     }
   }
@@ -589,9 +640,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         publicationScopeOwner = null;
       }
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -608,9 +657,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @Override
   public final void checkPrecondition(final WritePrecondition precondition) {
     requireNonNull(precondition, "precondition");
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
     try {
       // Also refuses a closed writer: closing ends the running state.
       assertRunning();
@@ -624,9 +671,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         throw new SirixPreconditionFailedException(precondition, failure, currentIncarnationId, headRevision);
       }
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -796,8 +841,22 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       CommitTimestamps.toEpochMicros(commitTimestamp);
     }
 
+    if (commitMessage != null) {
+      Utf8.check(commitMessage);
+    }
+
     // Public commit() is always a final (non-intermediate) commit.
     return commitInternal(commitMessage, commitTimestamp, false, false);
+  }
+
+  @Override
+  public final void commitImported(final ImportedCommit commit) {
+    requireNonNull(commit);
+    if (commit.reverted()) {
+      storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
+    }
+    storageEngineWriter.adoptCommitCredentials(commit.author(), commit.message());
+    commitInternal(null, commit.committed(), false, false);
   }
 
   /** Internal sequential coordinator entry point, with explicit pre-publication failure evidence. */
@@ -816,9 +875,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   /** A known durable commit whose terminal writer refuses truncation before changing history. */
   public final boolean hasTerminalDurableCommit() {
-    // A writer that is terminal because its commit outcome is unknown, or because a truncation failed,
-    // has no known durable commit.
-    return postDurableFailureTerminal && !resourceSession.isCommitOutcomeUnknown()
+    // A writer that is terminal because its commit outcome is unknown, because its commit failed in the
+    // background, or because a truncation failed, has no known durable commit.
+    return postDurableFailureTerminal && asyncCommitFailure == null && !resourceSession.isCommitOutcomeUnknown()
         && !resourceSession.isHistoryInDoubt();
   }
 
@@ -830,6 +889,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   private final Semaphore asyncCommitPermit = new Semaphore(1);
 
   private volatile @Nullable Throwable asyncCommitFailure;
+
+  /** What the slot is taken by after phase 1; the last one stays until the next is handed over. */
+  private volatile @Nullable BackgroundCommit backgroundCommit;
+
+  /** One object for every commit of this writer. */
+  private final Consumer<BackgroundCommit> backgroundPart = this::runBackgroundPart;
 
   private @Nullable Indexes pendingIndexCatalogue;
 
@@ -852,22 +917,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @SuppressWarnings("java:S1181")
   public final void awaitPendingAsyncCommit() {
     resourceSession.assertNotInCommitCallback();
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
     try {
-      asyncCommitPermit.acquireUninterruptibly();
+      acquireAsyncCommitSlot();
       asyncCommitPermit.release();
-      final Throwable failure = asyncCommitFailure;
-      if (failure != null) {
-        pendingIndexCatalogue = null;
-        if (!terminalIfCommitOutcomeUnknown()) {
-          throw new SirixIOException("Async commit hardening failed", failure);
-        }
-      }
       // spec: TXN-705 clause 2 -- a normal return says that the commit is durable, so an unknown outcome
       // is reported by every wait, however often it was reported before.
       reportUnknownCommitOutcome();
+      if (postDurableFailureTerminal) {
+        reportBackgroundCommitFailure();
+      }
       final Indexes predecessor = pendingIndexCatalogue;
       if (predecessor != null) {
         pendingIndexCatalogue = null;
@@ -880,9 +939,216 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         }
       }
     } finally {
-      if (lock != null) {
-        lock.unlock();
+      lock.unlock();
+    }
+  }
+
+  /** Tells the database that a commit is on its way to its syncs. {@code spec: TXN-620} */
+  private int announceCommit() {
+    return resourceSession.getNotifications().getCommitsInProgress().announce();
+  }
+
+  private void withdrawCommit(final int announcement) {
+    if (announcement != BackgroundCommit.WITHDRAWN) {
+      resourceSession.getNotifications().getCommitsInProgress().release(announcement);
+    }
+  }
+
+  /**
+   * Takes the async slot, which is free once the background part of the last pipelined commit has
+   * ended. A part that no thread has started runs here; one that stands still, or whose thread has
+   * ended without finishing it, is given up. If the thread of a part that was given up may still be
+   * inside it, the slot stays with it, and the call ends with the error of the part.
+   * {@code spec: TXN-707}
+   */
+  private void acquireAsyncCommitSlot() {
+    if (asyncCommitPermit.tryAcquire()) {
+      return;
+    }
+    BackgroundCommit pending = backgroundCommit;
+    // Interrupts wait: neither may one that is pending close the channels under the commit, nor may one
+    // end a wait whose outcome the caller has to learn.
+    boolean interrupted = Thread.interrupted();
+    try {
+      if (pending != null && pending.claim()) {
+        runBackgroundPart(pending);
       }
+      final long stallNanos = CommitStallTime.nanos();
+      final long lookNanos = CommitStallTime.lookNanos(stallNanos);
+      BackgroundCommit.@Nullable Step step = null;
+      long stepNanos = System.nanoTime();
+      while (true) {
+        if (pending != null && pending.isFinished()) {
+          // The slot is free in a moment, or taken by the page writes of a commit on another thread.
+          pending = null;
+        }
+        notifyAsyncCommitTestHook("slot-look");
+        if (pending != null && pending.isAbandoned()) {
+          // Nobody gives the slot back.
+          giveUpBackgroundCommit(pending, pending.step(), "its thread has ended");
+          retireAbandonedBackgroundCommit(pending);
+          return;
+        }
+        final BackgroundCommit.@Nullable Step reached = pending == null
+            ? null
+            : pending.step();
+        final long now = System.nanoTime();
+        if (reached != step) {
+          step = reached;
+          stepNanos = now;
+        }
+        if (pending != null && pending.isGivenUp()) {
+          reportBackgroundCommitFailure();
+          // Nothing to report: the part has ended after all, and gives the slot back.
+          continue;
+        }
+        if (now - stepNanos >= stallNanos) {
+          final String reason = "it made no progress for " + TimeUnit.NANOSECONDS.toMillis(stallNanos) + " ms";
+          if (pending == null) {
+            throw new SirixIOException("Another thread commits through this transaction: " + reason);
+          }
+          notifyAsyncCommitTestHook("slot-give-up");
+          // If the part has gone on or finished by now, the next look sees it.
+          giveUpBackgroundCommit(pending, reached, reason);
+          continue;
+        }
+        try {
+          if (asyncCommitPermit.tryAcquire(lookNanos, TimeUnit.NANOSECONDS)) {
+            return;
+          }
+        } catch (final InterruptedException _) {
+          interrupted = true;
+        }
+      }
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  /**
+   * Ends the wait for a background part, which goes on to no further step, and this writer. Nothing
+   * happens if the part has left the step meanwhile.
+   */
+  private void giveUpBackgroundCommit(final BackgroundCommit pending, final BackgroundCommit.Step stalled,
+      final String reason) {
+    if (pending.isGivenUp()) {
+      return;
+    }
+    final SirixIOException failure = new SirixIOException("The background part of the commit of revision "
+        + pending.revision() + " was given up in step " + stalled + ": " + reason);
+    // The part cannot pass on to its next step or finish in here, so whoever sees it given up sees why.
+    // If the outcome is unknown, the call that reports it fences the resource, and so does the part if
+    // it goes on; the storage writer stays open until one of them has.
+    synchronized (pending) {
+      if (!pending.giveUp(stalled)) {
+        return;
+      }
+      if (stalled != BackgroundCommit.Step.DURABLE) {
+        asyncCommitFailure = failure;
+      }
+      postDurableFailureTerminal = true;
+      state = State.COMMITTED;
+    }
+    withdrawCommit(pending.takeAnnouncement());
+    LOGGER.error("Pipelined commit given up; this transaction accepts nothing but its close.", failure);
+  }
+
+  /** Does for a thread that ended inside the background part what the part does at its end. */
+  // The thread is gone and so is its slot: whatever the cleanup does, the writer has to be released.
+  @SuppressWarnings("java:S1181")
+  private void retireAbandonedBackgroundCommit(final BackgroundCommit pending) {
+    try {
+      // The marker of the commit is still there: only the hardening that has ended removes it.
+      resourceSession.clearPendingRevisionRoot(pending.revision());
+      closeCommittingWriter(pending);
+    } catch (final RuntimeException | Error failure) {
+      LOGGER.error("Cleanup after revision {}, whose background thread has ended, failed.", pending.revision(),
+          failure);
+    }
+  }
+
+  /**
+   * Reports what became of a pipelined commit that did not end as it should: its known failure, its
+   * unknown outcome, or that its publication has not ended. Returns if there is nothing to report.
+   */
+  private void reportBackgroundCommitFailure() {
+    final BackgroundCommit pending = backgroundCommit;
+    final Throwable failure = asyncCommitFailure;
+    if (failure != null) {
+      pendingIndexCatalogue = null;
+      if (pending != null) {
+        fenceIfOutcomeUnknown(pending, failure);
+        if (!pending.isRunning()) {
+          closeCommittingWriter(pending);
+        }
+      }
+      reportUnknownCommitOutcome();
+      throw new SirixIOException("Async commit hardening failed", failure);
+    }
+    if (pending != null && pending.isGivenUp() && !pending.isFinished()) {
+      throw new SirixIOException("Revision " + pending.revision()
+          + " is durable, but the thread that publishes it stands still or has ended; close the transaction");
+    }
+  }
+
+  /**
+   * Fences the resource if the pipelined commit failed between the start of its hardening and its
+   * commit point and the storage writer has not done so. {@code spec: TXN-705} clause 1
+   */
+  private void fenceIfOutcomeUnknown(final BackgroundCommit pending, final Throwable failure) {
+    if (isOutcomeUnfenced(pending)) {
+      notifyAsyncCommitTestHook("before-outcome-fence");
+      resourceSession.commitOutcomeUnknown(pending.revision(), pending.commitTimestampMicros(), failure);
+    }
+  }
+
+  /** Whether the background part must keep this writer open. {@code spec: TXN-707} clause 5 */
+  private boolean backgroundCommitNeedsOwner() {
+    final BackgroundCommit pending = backgroundCommit;
+    // A resource that could not be fenced would admit a writer that forces its files again.
+    return pending != null && (pending.isRunning() || asyncCommitFailure != null && isOutcomeUnfenced(pending));
+  }
+
+  /** The background part, run by whichever thread has claimed it. It always gives the slot back. */
+  // Whatever ends the part ends this writer; there is no caller to throw to.
+  @SuppressWarnings("java:S1181")
+  private void runBackgroundPart(final BackgroundCommit commit) {
+    try {
+      hardenAndPublish(commit);
+    } catch (final Throwable failure) {
+      backgroundCommitFailed(commit, failure);
+    } finally {
+      commit.finish();
+      try {
+        notifyAsyncCommitTestHook("part-finished");
+      } finally {
+        asyncCommitPermit.release();
+      }
+    }
+  }
+
+  /** Records first, without an allocation: whatever fails behind that, the writer is terminal. */
+  @SuppressWarnings("java:S1181")
+  private void backgroundCommitFailed(final BackgroundCommit commit, final Throwable failure) {
+    // A part that was given up has its failure from the call that gave it up, and behind the commit
+    // point the commit has not failed.
+    if (!commit.isGivenUp() && commit.step() != BackgroundCommit.Step.DURABLE) {
+      asyncCommitFailure = failure;
+    }
+    // spec: TXN-705 -- fence the writer at once: a mutation may come before any wait. The reason goes
+    // first, so that a mutation which sees the state also sees what to report.
+    postDurableFailureTerminal = true;
+    state = State.COMMITTED;
+    try {
+      notifyAsyncCommitTestHook("failure-recorded");
+      fenceIfOutcomeUnknown(commit, failure);
+      // An unknown outcome kept it open up to the fence.
+      closeCommittingWriter(commit);
+    } catch (final Throwable fenceFailure) {
+      // The next call that reports the failure tries again; until then no close releases the writer.
+      ShardedPageCache.retainCleanupFailure(failure, fenceFailure);
     }
   }
 
@@ -903,8 +1169,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
       final var preCommitRevision = getRevisionNumber();
 
+      ResourceAccessScope.commitBegins();
       state = State.COMMITTING;
 
+      final Runnable publishUpdateDiffs;
+      final List<PostCommitHook> committingHooks;
+      int announcement = BackgroundCommit.WITHDRAWN;
       try {
         notifyAsyncCommitTestHook("attempt");
         notifyAsyncCommitTestHook("predecessor-wait");
@@ -915,6 +1185,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           pathSummaryWriter.flushPendingStats();
         }
         invokePreCommitHooks();
+        announcement = announceCommit();
 
         // Apply commit-time index maintenance (incremental projection
         // updates) while index writes can still ride this commit.
@@ -922,100 +1193,109 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
         // Drain any pending async flush of THIS writer before serializing.
         storageEngineWriter.awaitPendingAsyncFlush();
+
+        // Freeze presentation data while the committing writer still owns readable pages. Page
+        // serialization retires those buffers. Publish the immutable cache only after hardening.
+        publishUpdateDiffs = prepareAsyncUpdateDiffs(preCommitRevision);
+        committingHooks = List.copyOf(postCommitHooks);
+        acquireAsyncCommitSlot();
       } catch (final RuntimeException | Error e) {
-        state = State.RUNNING;
-        // spec: TXN-705 -- unless a durability barrier failed: then the writer is terminal.
-        terminalIfCommitOutcomeUnknown();
+        withdrawCommit(announcement);
+        resumeAfterKnownFailure();
         throw e;
       }
-
-      // Freeze presentation data while the committing writer still owns readable pages. Page
-      // serialization retires those buffers. Publish the immutable cache only after hardening.
-      final Runnable publishUpdateDiffs = prepareAsyncUpdateDiffs(preCommitRevision);
-      final List<PostCommitHook> committingHooks = List.copyOf(postCommitHooks);
-      asyncCommitPermit.acquireUninterruptibly();
 
       final StorageEngineWriter committingWriter = storageEngineWriter;
       final Indexes committingCatalogue = indexController.getIndexes();
       final UberPage pendingUberPage;
+      final BackgroundCommit commit;
       try {
         pendingUberPage = committingWriter.commitWritePages(commitMessage, null, true);
+        commit = new BackgroundCommit(backgroundPart, committingWriter, pendingUberPage,
+            committingWriter.getActualRevisionRootPage().getRevisionTimestampMicros(), announcement, publishUpdateDiffs,
+            committingHooks);
       } catch (final RuntimeException | Error e) {
+        withdrawCommit(announcement);
         asyncCommitPermit.release();
         // Nothing is durable yet — keep the transaction usable, mirroring commitInternal.
-        state = State.RUNNING;
-        // spec: TXN-705 -- unless a durability barrier failed in phase 1: that is not a failure to
-        // retry, and the writer is terminal.
-        terminalIfCommitOutcomeUnknown();
+        resumeAfterKnownFailure();
         throw e;
       }
 
       // Phase 1 succeeded: the epoch will become durable (or the pipeline poisons the trx).
       // Expose the pending revision root so the successor epoch (the only reader that can reach
       // the unpublished revision) resolves it from memory.
+      backgroundCommit = commit;
       try {
         resourceSession.putPendingRevisionRoot(pendingUberPage.getRevisionNumber(),
             committingWriter.getActualRevisionRootPage());
         modificationCount = 0L;
+        committedMutationSequence = mutationSequence;
         clearUpdateDiffsAfterAsyncCommit();
         reInstantiate(getId(), pendingUberPage.getRevisionNumber(), pendingUberPage);
         pendingIndexCatalogue = committingCatalogue;
         state = State.RUNNING;
       } catch (final RuntimeException | Error failure) {
-        try {
-          hardenAfterForegroundFailure(committingWriter, pendingUberPage, publishUpdateDiffs, committingHooks, failure);
-        } finally {
-          asyncCommitPermit.release();
-          state = State.COMMITTED;
-        }
+        hardenAfterForegroundFailure(commit, failure);
         return;
       }
 
       try {
         notifyAsyncCommitTestHook("before-submission");
-        CompletableFuture.runAsync(() -> {
-          try {
-            hardenAndPublish(committingWriter, pendingUberPage, publishUpdateDiffs, committingHooks);
-          } catch (final Throwable failure) {
-            asyncCommitFailure = failure;
-            // spec: TXN-705 -- fence the writer at once: a mutation may come before any wait. The reason
-            // goes first, so that a mutation which sees the state also sees what to report.
-            terminalIfCommitOutcomeUnknown();
-            state = State.COMMITTED;
-          } finally {
-            asyncCommitPermit.release();
-          }
-        });
+        CompletableFuture.runAsync(commit);
       } catch (final RuntimeException | Error failure) {
-        try {
-          hardenAfterForegroundFailure(committingWriter, pendingUberPage, publishUpdateDiffs, committingHooks, failure);
-        } finally {
-          asyncCommitPermit.release();
-        }
+        hardenAfterForegroundFailure(commit, failure);
       }
     });
   }
 
+  /**
+   * After a failure in front of the commit point the transaction goes on, unless it is terminal: an
+   * earlier pipelined commit failed, or a durability barrier did. {@code spec: TXN-305, TXN-705}
+   */
+  private void resumeAfterKnownFailure() {
+    state = postDurableFailureTerminal
+        ? State.COMMITTED
+        : State.RUNNING;
+    terminalIfCommitOutcomeUnknown();
+  }
+
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
-  private void hardenAfterForegroundFailure(final StorageEngineWriter writer, final UberPage pending,
-      final @Nullable Runnable publish, final List<PostCommitHook> hooks, final Throwable failure) {
-    try {
-      hardenAndPublish(writer, pending, publish, hooks);
-    } catch (final RuntimeException | Error hardeningFailure) {
-      if (terminalIfCommitOutcomeUnknown()) {
-        // spec: TXN-705 -- the unknown outcome is what the caller must learn; the foreground
-        // failure that led here rides along and must not be reported in its place.
-        hardeningFailure.addSuppressed(failure);
-        throw hardeningFailure;
+  private void hardenAfterForegroundFailure(final BackgroundCommit commit, final Throwable failure) {
+    if (commit.claim()) {
+      try {
+        hardenAndPublish(commit);
+      } catch (final RuntimeException | Error hardeningFailure) {
+        backgroundCommitFailed(commit, hardeningFailure);
+        if (terminalIfCommitOutcomeUnknown()) {
+          // spec: TXN-705 clause 2 -- the unknown outcome is what the caller must learn, whatever kind of
+          // failure it has; the foreground failure that led here rides along.
+          final CommitOutcomeUnknownException unknown = requireNonNull(resourceSession.unknownCommitOutcome());
+          commitOutcomeUnknownReported = true;
+          unknown.addSuppressed(failure);
+          throw unknown;
+        }
+        ShardedPageCache.retainCleanupFailure(failure, hardeningFailure);
+        asyncCommitFailure = failure;
+        ShardedPageCache.rethrowCleanupFailure(failure);
+      } finally {
+        commit.finish();
+        asyncCommitPermit.release();
+        state = State.COMMITTED;
       }
-      ShardedPageCache.retainCleanupFailure(failure, hardeningFailure);
-      asyncCommitFailure = failure;
-      state = State.COMMITTED;
-      ShardedPageCache.rethrowCleanupFailure(failure);
+    } else {
+      // The executor reported a failure and ran the part all the same: it runs once, and its outcome
+      // counts.
+      try {
+        awaitPendingAsyncCommit();
+      } catch (final RuntimeException | Error backgroundFailure) {
+        ShardedPageCache.retainCleanupFailure(backgroundFailure, failure);
+        throw backgroundFailure;
+      }
     }
     modificationCount = 0L;
-    completeCommitAfterPostDurableCleanupFailure(pending.getRevisionNumber(), failure);
+    completeCommitAfterPostDurableCleanupFailure(commit.revision(), failure);
   }
 
   /**
@@ -1024,52 +1304,89 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   // Keep retirement inside writer ownership and preserve the first failure, including Error.
   @SuppressWarnings("java:S1181")
-  private void hardenAndPublish(final StorageEngineWriter committingWriter, final UberPage pendingUberPage,
-      final @Nullable Runnable publishUpdateDiffs, final List<PostCommitHook> hooks) {
+  private void hardenAndPublish(final BackgroundCommit commit) {
+    final StorageEngineWriter committingWriter = requireNonNull(commit.committingWriter());
+    final UberPage pendingUberPage = commit.pendingUberPage();
+    final Runnable publishUpdateDiffs = commit.publishUpdateDiffs();
+    final List<PostCommitHook> hooks = commit.hooks();
     boolean durable = false;
-    try (committingWriter) {
-      Throwable failure = null;
+    Throwable failure = null;
+    try {
       try {
         notifyAsyncCommitTestHook("before-harden");
+        requireNotGivenUp(commit.startHardening(), commit);
+        notifyAsyncCommitTestHook("hardening-started");
         committingWriter.hardenCommit(pendingUberPage, true);
-        durable = true;
-        failure = committingWriter.postCommitCleanupFailure();
-        resourceSession.setLastCommittedUberPage(pendingUberPage);
-        notifyAsyncCommitTestHook("after-publication");
-        enqueuePostCommitHooks(hooks, pendingUberPage.getRevisionNumber());
-      } catch (final RuntimeException | Error hardeningFailure) {
-        failure = ShardedPageCache.retainCleanupFailure(failure, hardeningFailure);
+      } finally {
+        withdrawCommit(commit.takeAnnouncement());
       }
-      try {
-        notifyAsyncCommitTestHook("before-pending-root-cleanup");
-        resourceSession.clearPendingRevisionRoot(pendingUberPage.getRevisionNumber());
-      } catch (final RuntimeException | Error cleanupFailure) {
-        failure = ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
-      }
-      if (durable && failure != null) {
+      notifyAsyncCommitTestHook("hardened");
+      requireNotGivenUp(commit.reachCommitPoint(), commit);
+      durable = true;
+      failure = committingWriter.postCommitCleanupFailure();
+      resourceSession.setLastCommittedUberPage(pendingUberPage);
+      notifyAsyncCommitTestHook("after-publication");
+      enqueuePostCommitHooks(hooks, pendingUberPage.getRevisionNumber());
+    } catch (final Throwable hardeningFailure) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, hardeningFailure);
+    }
+    try {
+      notifyAsyncCommitTestHook("before-pending-root-cleanup");
+      resourceSession.clearPendingRevisionRoot(pendingUberPage.getRevisionNumber());
+    } catch (final Throwable cleanupFailure) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+    }
+    try {
+      // If the outcome is unknown, this waits for the fence; see backgroundCommitFailed.
+      closeCommittingWriter(commit);
+    } catch (final Throwable cleanupFailure) {
+      failure = ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+    }
+    if (durable) {
+      if (failure != null) {
         completeCommitAfterPostDurableCleanupFailure(pendingUberPage.getRevisionNumber(), failure);
         return;
       }
-      ShardedPageCache.rethrowCleanupFailure(failure);
-    } catch (final RuntimeException | Error failure) {
-      if (durable) {
-        completeCommitAfterPostDurableCleanupFailure(pendingUberPage.getRevisionNumber(), failure);
-        return;
-      }
+    } else {
       try {
         resourceSession.requireCommitRecovery();
-      } catch (final RuntimeException | Error markerFailure) {
+      } catch (final Throwable markerFailure) {
         ShardedPageCache.retainCleanupFailure(failure, markerFailure);
       }
-      throw failure;
+      ShardedPageCache.rethrowCleanupFailure(failure);
     }
     if (publishUpdateDiffs != null) {
       try {
         notifyAsyncCommitTestHook("before-diff-publication");
         publishUpdateDiffs.run();
-      } catch (final RuntimeException | Error failure) {
-        completeCommitAfterPostDurableCleanupFailure(pendingUberPage.getRevisionNumber(), failure);
+      } catch (final Throwable diffFailure) {
+        completeCommitAfterPostDurableCleanupFailure(pendingUberPage.getRevisionNumber(), diffFailure);
       }
+    }
+  }
+
+  /**
+   * Closes the storage writer of a pipelined commit once. Its close publishes the revision that the
+   * beacons name, unless the resource is fenced: the writer of a commit whose outcome is unknown
+   * stays open until the resource is.
+   */
+  private void closeCommittingWriter(final BackgroundCommit commit) {
+    if (!isOutcomeUnfenced(commit)) {
+      final StorageEngineWriter writer = commit.takeCommittingWriter();
+      if (writer != null) {
+        writer.close();
+      }
+    }
+  }
+
+  /** Whether the pipelined commit ended between the start of its hardening and its commit point. */
+  private boolean isOutcomeUnfenced(final BackgroundCommit commit) {
+    return commit.step() == BackgroundCommit.Step.HARDENING && !resourceSession.isCommitOutcomeUnknown();
+  }
+
+  private static void requireNotGivenUp(final boolean goesOn, final BackgroundCommit commit) {
+    if (!goesOn) {
+      throw new IllegalStateException("The commit of revision " + commit.revision() + " was given up");
     }
   }
 
@@ -1131,10 +1448,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       awaitPendingAsyncCommit();
       assertNotTerminal();
 
+      ResourceAccessScope.commitBegins();
       state = State.COMMITTING;
 
       final UberPage uberPage;
       boolean storageCommitStarted = false;
+      int announcement = BackgroundCommit.WITHDRAWN;
       try {
         // Flush deferred PathSummary statistics into real PathNodes before
         // commit. Each recordValue() call during the transaction buffered its
@@ -1149,6 +1468,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
         // Execute pre-commit hooks.
         invokePreCommitHooks();
+        announcement = announceCommit();
 
         // Apply commit-time index maintenance (incremental projection
         // updates) while index writes can still ride this commit. A final
@@ -1176,12 +1496,19 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           throw new PrePublicationCommitFailure(e);
         }
         throw e;
+      } finally {
+        withdrawCommit(announcement);
       }
 
       // The revision is durable from this point on. Clear the dirty counter only now: resetting
       // it before the storage commit let a failed commit followed by close() silently discard
       // uncommitted work (close() only refuses when modificationCount > 0).
       modificationCount = 0L;
+      committedMutationSequence = mutationSequence;
+      if (!isIntermediateCommit) {
+        baseRevision = uberPage.getRevisionNumber();
+      }
+      ResourceAccessScope.saved(this);
 
       // A cleanup step AFTER the commit point may have failed. Revision N exists, so the caller is
       // told the truth — the commit succeeded — and this writer goes terminal instead of back to
@@ -1324,33 +1651,77 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     pathCountMaintenance.applyCollected(storageEngineWriter);
   }
 
-  /**
-   * Checking write access and intermediate commit.
-   *
-   * @throws SirixException if anything weird happens
-   */
-  protected void checkAccessAndCommit() {
+  /** Check admission before preflight reads any of the writer's mutable state. */
+  protected final void checkMutationAccess() {
     nodeReadOnlyTrx.assertNotClosed();
     assertRunning();
+  }
+
+  /** Rotate and count only after admission and all refusal checks have succeeded. */
+  protected final void accountMutation() {
     // Rotate the completed epoch before accounting for the mutation that is about to run. Doing
     // this after incrementing loses that mutation when commit/reset clears modificationCount and
     // lets every successor epoch contain maxNodeCount + 1 actual mutations.
-    intermediateCommitIfRequired();
-    mutationSequence++;
-    modificationCount++;
-  }
-
-  /**
-   * Fast-path for bulk insert: skips assertNotClosed/assertRunning (always true mid-shredder), keeps
-   * mod count + auto-commit logic. Uses intermediate commit to skip redundant I/O.
-   */
-  protected final void checkAccessAndCommitBulk() {
-    assertNotRollbackOnly();
     if (shouldRotateIntermediateEpoch()) {
       rotateIntermediateEpoch();
     }
     mutationSequence++;
     modificationCount++;
+  }
+
+  /** Check write access and account for a mutation with no intervening preflight. */
+  protected void checkAccessAndCommit() {
+    checkMutationAccess();
+    accountMutation();
+  }
+
+  /** A shredder has already established that its writer is open and running. */
+  protected final void checkAccessAndCommitBulk() {
+    assertNotRollbackOnly();
+    accountMutation();
+  }
+
+  /**
+   * Keeps the intent log within its bound during the pass that stores the counts and hashes of an
+   * import. That pass changes nearly every page of the import once more without a mutation of its
+   * own, so {@link #accountMutation()} never sees it. It asks here after each container it stored,
+   * when it holds no record of a page. Nothing is published: the pass runs only where no intermediate
+   * commit can fall due ({@link #maintainsPerInsert()}).
+   *
+   * <p>
+   * {@code spec: TXN-709}
+   * </p>
+   */
+  protected final void flushChangedPagesIfDue() {
+    if (compoundOperationDepth == 0) {
+      flushChangedPagesInOperationIfDue();
+    }
+  }
+
+  /**
+   * Keeps the intent log within its bound while the descendants of one subtree are removed. The
+   * removal asks here before each of them, with the cursor on it. It is one operation, so no commit
+   * can fall in between, also inside of a compound operation: a flush publishes nothing. Records read
+   * before may have lost their frame: the caller MUST read the removed root again after its last
+   * call.
+   *
+   * <p>
+   * The creation of an index asks as well, before it goes on in the document and after each node of
+   * the new index that is complete, also where a bulk load builds it.
+   * </p>
+   *
+   * <p>
+   * {@code spec: TXN-309, TXN-710, TXN-711}
+   * </p>
+   */
+  @Override
+  public final void flushChangedPagesInOperationIfDue() {
+    final boolean asyncFlush = afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH;
+    if (asyncFlush
+        ? storageEngineWriter.isAsyncFlushLogBoundaryReached()
+        : isStorageEpochDue() || isLoadStepDue()) {
+      flushIntermediateAsyncEpoch(asyncFlush);
+    }
   }
 
   /**
@@ -1377,16 +1748,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   /**
-   * Shared insertion preflight. A subtree shredder already established that the transaction is open
-   * and running before enabling bulk mode, so its per-node inserts retain count-based rotation while
-   * avoiding two redundant state checks. Standalone JSON/XML insertions keep the full public-mutator
-   * validation path.
+   * Admission for insertion preflight. The subtree shredder already established that the writer is
+   * open and running; the per-node insert still checks the terminal and rollback-only states.
    */
-  protected final void checkAccessAndCommitForInsert() {
+  protected final void checkMutationAccessForInsert() {
     if (nodeHashing.isBulkInsert()) {
-      checkAccessAndCommitBulk();
+      assertNotRollbackOnly();
     } else {
-      checkAccessAndCommit();
+      checkMutationAccess();
     }
   }
 
@@ -1468,18 +1837,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     storageEngineWriter.persistRecord(record, IndexType.DOCUMENT, -1);
   }
 
-  /**
-   * Rotate a completed count-based epoch before the caller accounts for its next mutation.
-   *
-   * @throws SirixException if commit fails
-   */
-  private void intermediateCommitIfRequired() {
-    nodeReadOnlyTrx.assertNotClosed();
-    if (shouldRotateIntermediateEpoch()) {
-      rotateIntermediateEpoch();
-    }
-  }
-
   /** Test the epoch bounds only at a compound-operation-safe mutation boundary. */
   private boolean shouldRotateIntermediateEpoch() {
     if (compoundOperationDepth != 0) {
@@ -1490,7 +1847,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // which grows whether or not the caller asked for count-based auto-commit.
       return modificationCount >= autoCommitNodeCountThreshold || storageEngineWriter.isAsyncFlushLogBoundaryReached();
     }
-    return isCountBasedCommitDue() || isStorageEpochDue();
+    return isCountBasedCommitDue() || isStorageEpochDue() || isLoadStepDue();
   }
 
   /** A count-based auto-commit publishes a revision, so it never splits a publication scope. */
@@ -1504,6 +1861,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private boolean isStorageEpochDue() {
     return storageEpochRotationSupported && storageEngineWriter.isStorageEpochLogBoundaryReached();
+  }
+
+  /**
+   * The pipelined mode bounds its log by revisions, and a publication scope, a bulk load for one,
+   * allows none. In a scope it therefore writes its pages as the async-flush mode does. No commit is
+   * in the pipeline then: {@link #beginAtomicOperation()} waited for it. {@code spec: TXN-309}
+   */
+  private boolean isLoadStepDue() {
+    return publicationScopeDepth != 0 && afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_COMMIT
+        && storageEngineWriter.isStorageEpochLogBoundaryReached();
   }
 
   /** Dispatch the rotation {@link #shouldRotateIntermediateEpoch()} found due. */
@@ -1538,11 +1905,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         ? System.nanoTime()
         : 0L;
     try {
+      // A plain transaction spills; the other two modes write into the data file.
+      final boolean spills =
+          storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH;
       // An import collects its count deltas in one bracket. Store what this epoch collected while its
       // records are still in the intent log: left to the end of the import, the collected deltas grow
       // with the import and every container is read back from storage to store its count (TXN-907).
       applyCollectedCounts();
-      if (afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH) {
+      if (!spills) {
         // The async-flush import mode streams its index maintenance per epoch (a projection bulk load
         // drains the records it has closed so far; incremental maintenance publishes its dirty set)
         // so that neither the dirty bookkeeping nor the bulk-load row builder grows with the load.
@@ -1554,7 +1924,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // onto the applying thread and rewrite the open projection units once per epoch.
         indexController.notifyBeforeStorageEpoch();
       }
-      if (afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH) {
+      if (!spills) {
         storageEngineWriter.asyncFlush();
       } else {
         storageEngineWriter.asyncFlushStorageEpoch();
@@ -1729,14 +2099,21 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     resourceSession.assertNotInCommitCallback();
     lockForLifecycle();
     try {
-      return rollbackInMemory();
+      rollbackInMemory(false);
+      return self();
     } finally {
-      executionLock.unlock();
+      lock.unlock();
     }
   }
 
+  /**
+   * Discard the changes and go on, on the newest revision.
+   *
+   * @param closing whether the transaction ends with this call, so that nothing is made ready for a
+   *        next change ({@code TXN-506} clause 8)
+   */
   @SuppressWarnings("java:S1181")
-  private W rollbackInMemory() {
+  private void rollbackInMemory(final boolean closing) {
     nodeReadOnlyTrx.assertNotClosed();
     try {
       // Drain the async-commit pipeline: rolling back on top of an un-hardened (or failed)
@@ -1773,10 +2150,20 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
 
       resourceSession.closeNodePageWriteTransaction(getId());
-      nodeReadOnlyTrx.setPageReadTransaction(null);
+      if (!closing) {
+        nodeReadOnlyTrx.setPageReadTransaction(null);
+      }
 
+      // Also at a close: the new writer takes the discarded pages out of the file.
       storageEngineWriter =
           resourceSession.createPageTransaction(trxID, revNumber, revNumber, InternalResourceSession.Abort.YES, true);
+      if (closing) {
+        // The cursor stays on the closed writer: its owner may move it meanwhile, and a move takes no lock.
+        resourceSession.setNodePageWriteTransaction(getId(), storageEngineWriter);
+        removeCommitFile();
+        rollbackOnlyCause = null;
+        return;
+      }
       storageEngineWriter.setStorageEpochSpilling(
           storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
       nodeReadOnlyTrx.setPageReadTransaction(storageEngineWriter);
@@ -1810,24 +2197,50 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       updateOperationsUnordered.clear();
 
       // Re-read the current node from the new page transaction (FlyweightNode binding is stale).
-      nodeReadOnlyTrx.moveTo(rollbackNodeKey);
+      // TXN-401: a node that the discarded revision alone had is gone, the document node never is.
+      if (!nodeReadOnlyTrx.moveTo(rollbackNodeKey)) {
+        moveToDocumentRoot();
+      }
       mutationSequence++;
+      committedMutationSequence = mutationSequence;
+      baseRevision = revNumber;
       markStructuralMutation();
       afterRollback();
-
-      return self();
     } catch (final RuntimeException | Error failure) {
-      rollbackOnlyCause = failure;
-      try {
-        resourceSession.requireCommitRecovery();
-      } catch (final RuntimeException | Error markerFailure) {
-        ShardedPageCache.retainCleanupFailure(failure, markerFailure);
-      }
+      replacementFailed(failure);
       throw failure;
     }
   }
 
+  /**
+   * The storage writer of this transaction was given up and its replacement is not complete: only a
+   * rollback or a close may follow.
+   */
+  @SuppressWarnings("java:S1181")
+  private void replacementFailed(final Throwable failure) {
+    rollbackOnlyCause = failure;
+    try {
+      resourceSession.requireCommitRecovery();
+    } catch (final RuntimeException | Error markerFailure) {
+      ShardedPageCache.retainCleanupFailure(failure, markerFailure);
+    }
+  }
+
   protected void afterRollback() {}
+
+  /**
+   * TXN-401: asked once by every insertion of a whole subtree, before it changes anything. Such an
+   * insertion walks from the cursor; from a node that does not exist the walk would not end.
+   *
+   * @throws IllegalStateException if the cursor stands on no node
+   */
+  protected final void requireNodeAtCursor() {
+    final long nodeKey = nodeReadOnlyTrx.getNodeKey();
+    if (storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1) == null) {
+      throw new IllegalStateException("The cursor stands on no node: revision " + getRevisionNumber() + " has no node "
+          + nodeKey + ". Move it to a node before inserting a subtree.");
+    }
+  }
 
   private void removeCommitFile() {
     try {
@@ -1838,102 +2251,127 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   @Override
+  @SuppressWarnings("java:S1181")
   public W revertTo(final int revision) {
     resourceSession.assertNotInCommitCallback();
-    executionLock.lock();
+    lock.lock();
 
     try {
       nodeReadOnlyTrx.assertNotClosed();
       awaitPendingAsyncCommit();
       assertNotTerminal();
       resourceSession.assertAccess(revision);
-
-      // Revert severs the current write lineage just like rollback; a load-time builder may not
-      // resume against the replacement writer with counters from discarded row groups.
-      indexController.notifyTransactionAbort();
-
-      // Save the current cursor position before closing the old page transaction.
-      final long revertNodeKey = nodeReadOnlyTrx.getNodeKey();
-
-      // Close current page transaction.
-      final int trxID = getId();
-      final int revNumber = getRevisionNumber();
-
-      // Reset internal transaction state to new uber page.
-      resourceSession.closeNodePageWriteTransaction(getId());
-      storageEngineWriter =
-          resourceSession.createPageTransaction(trxID, revision, revNumber - 1, InternalResourceSession.Abort.NO, true);
-      storageEngineWriter.setStorageEpochSpilling(
-          storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
-      // FMT-209: the commit of this revision publishes a revert; it becomes the last-revert revision.
-      storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
-      nodeReadOnlyTrx.setPageReadTransaction(null);
-      nodeReadOnlyTrx.setPageReadTransaction(storageEngineWriter);
-      resourceSession.setNodePageWriteTransaction(getId(), storageEngineWriter);
-
-      nodeHashing = reInstantiateNodeHashing(storageEngineWriter);
-      // Deliberately redundant today (TXN-906): only the removals leave a count bracket open, they
-      // mark the transaction rollback-only, a revert keeps that marker and the rollback discards.
-      // The discard stays as a guard for a later bracket site that fails without marking.
-      countMaintenance.discard();
-      pathCountMaintenance.discard();
-      nodeHashing.setCountMaintenance(countMaintenance);
-
-      // Reset node factory.
-      nodeFactory = reInstantiateNodeFactory(storageEngineWriter);
-
-      // New index instances.
-      reInstantiateIndexes(false);
-
-      // Discard update-operation tuples recorded against the reverted-from revision.
-      updateOperationsUnordered.clear();
-
-      // Reset modification counter.
-      modificationCount = 0L;
-
-      // Move to document root.
-      moveToDocumentRoot();
-      mutationSequence++;
-      markStructuralMutation();
-      afterRevert();
+      try {
+        revertInMemory(revision);
+      } catch (final RuntimeException | Error failure) {
+        // spec: TXN-403 -- the work staged before is gone, so nothing may be committed.
+        replacementFailed(failure);
+        throw failure;
+      }
     } finally {
-      executionLock.unlock();
+      lock.unlock();
     }
 
     return self();
   }
 
+  private void revertInMemory(final int revision) {
+    // Revert severs the current write lineage just like rollback; a load-time builder may not
+    // resume against the replacement writer with counters from discarded row groups.
+    indexController.notifyTransactionAbort();
+
+    // Save the current cursor position before closing the old page transaction.
+    final long revertNodeKey = nodeReadOnlyTrx.getNodeKey();
+
+    // Close current page transaction.
+    final int trxID = getId();
+    final int revNumber = getRevisionNumber();
+
+    // Reset internal transaction state to new uber page.
+    resourceSession.closeNodePageWriteTransaction(getId());
+    storageEngineWriter =
+        resourceSession.createPageTransaction(trxID, revision, revNumber - 1, InternalResourceSession.Abort.NO, true);
+    storageEngineWriter.setStorageEpochSpilling(
+        storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
+    // FMT-209: the commit of this revision publishes a revert; it becomes the last-revert revision.
+    storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
+    nodeReadOnlyTrx.setPageReadTransaction(null);
+    nodeReadOnlyTrx.setPageReadTransaction(storageEngineWriter);
+    resourceSession.setNodePageWriteTransaction(getId(), storageEngineWriter);
+
+    nodeHashing = reInstantiateNodeHashing(storageEngineWriter);
+    // Deliberately redundant today (TXN-906): only the removals leave a count bracket open, they
+    // mark the transaction rollback-only, a revert keeps that marker and the rollback discards.
+    // The discard stays as a guard for a later bracket site that fails without marking.
+    countMaintenance.discard();
+    pathCountMaintenance.discard();
+    nodeHashing.setCountMaintenance(countMaintenance);
+
+    // Reset node factory.
+    nodeFactory = reInstantiateNodeFactory(storageEngineWriter);
+
+    // New index instances.
+    reInstantiateIndexes(false);
+
+    // Discard update-operation tuples recorded against the reverted-from revision.
+    updateOperationsUnordered.clear();
+
+    // Reset modification counter.
+    modificationCount = 0L;
+
+    // Move to document root.
+    moveToDocumentRoot();
+    mutationSequence++;
+    baseRevision = revision;
+    markStructuralMutation();
+    afterRevert();
+  }
+
   protected void afterRevert() {}
 
   @Override
-  public W addPreCommitHook(final PreCommitHook hook) {
-    if (lock != null) {
-      lock.lock();
+  public ChangeBasis basisFor(final int revision, final boolean requested) {
+    // A timed commit must not run in between.
+    lock.lock();
+    try {
+      if (revision == baseRevision || revision == getRevisionNumber()) {
+        return ChangeBasis.CONTINUES;
+      }
+      if (!requested && revision < headWhenTaken) {
+        return ChangeBasis.OVERTAKEN;
+      }
+      if (!requested && baseRevision >= headWhenTaken) {
+        return ChangeBasis.CONTINUES;
+      }
+      return mutationSequence == committedMutationSequence && !indexController.getIndexes().differsFromPersisted()
+          ? ChangeBasis.REVERTS
+          : ChangeBasis.MIXED;
+    } finally {
+      lock.unlock();
     }
+  }
+
+  @Override
+  public W addPreCommitHook(final PreCommitHook hook) {
+    lock.lock();
 
     try {
       preCommitHooks.add(requireNonNull(hook));
       return self();
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
   @Override
   public W addPostCommitHook(final PostCommitHook hook) {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
 
     try {
       postCommitHooks.add(requireNonNull(hook));
       return self();
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -1950,6 +2388,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       checkArgument(revision >= 0 && revision < currentRevision, "revision %s must be in [0, current revision %s).",
           revision, currentRevision);
       storageEngineWriter.truncateTo(revision);
+      headWhenTaken = Math.min(headWhenTaken, revision);
     });
     return self();
   }
@@ -1979,22 +2418,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         resourceSession.exitHistoryRetirement(previous);
       }
     } finally {
-      executionLock.unlock();
+      lock.unlock();
     }
   }
 
   @Override
   public PathSummaryReader getPathSummary() {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
 
     try {
       return pathSummaryWriter.getPathSummary();
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -2015,27 +2450,49 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   @Override
-  public final void assertCanClose() {
-    resourceSession.assertNotInCommitCallback();
-    executionLock.assertCanClose();
+  public final boolean commitsByItself() {
+    return isAutoCommitting;
   }
 
-  private void lockForLifecycle() {
+  @Override
+  public final void assertCanClose() {
+    resourceSession.assertNotInCommitCallback();
+    lock.assertCanClose();
+  }
+
+  /**
+   * Waits for the change that runs, at most for the close timeout. {@code spec: TXN-506} clause 2
+   *
+   * @param toClose whether a change that waits for its input may be taken over, as only a close may
+   * @return {@code false} if the transaction was closed meanwhile; then the lock is not held
+   */
+  private boolean lockWithinTimeout(final boolean toClose) {
+    final long nanos = resourceSession.getNotifications().getCloseTimeout().toNanos();
     try {
-      if (!executionLock.tryLock(resourceSession.getNotifications().getCloseTimeout().toNanos(),
-          TimeUnit.NANOSECONDS)) {
-        throw resourceSession.getNotifications().timeoutFailure();
-      }
+      final TransactionExecutionLock.Admission admission = toClose
+          ? lock.tryLockToClose(nanos)
+          : lock.tryLock(nanos);
+      return switch (admission) {
+        case TAKEN -> true;
+        case CLOSED -> false;
+        case TIMED_OUT -> throw resourceSession.getNotifications().timeoutFailure();
+      };
     } catch (final InterruptedException failure) {
       Thread.currentThread().interrupt();
       throw new SirixThreadedException(failure);
     }
   }
 
+  private void lockForLifecycle() {
+    if (!lockWithinTimeout(false)) {
+      throw new IllegalStateException("Transaction is already closed.");
+    }
+  }
+
   // An Error of a commit tells the caller as much as an exception does; it is rethrown.
   @SuppressWarnings("java:S1181")
   private void runCommit(final Runnable work) {
-    executionLock.lock();
+    lock.lock();
     try {
       work.run();
     } catch (final RuntimeException | Error failure) {
@@ -2045,7 +2502,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
       throw failure;
     } finally {
-      executionLock.unlock();
+      lock.unlock();
     }
   }
 
@@ -2086,16 +2543,17 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     assertCanClose();
     Throwable failure = null;
     try {
-      lockForLifecycle();
-      try {
-        closeInMemory(abort);
-      } catch (final RuntimeException | Error e) {
-        failure = e;
-      } finally {
+      if (lockWithinTimeout(true)) {
         try {
-          executionLock.unlock();
+          closeInMemory(abort);
         } catch (final RuntimeException | Error e) {
-          failure = ShardedPageCache.retainCleanupFailure(failure, e);
+          failure = e;
+        } finally {
+          if (isClosed()) {
+            lock.close();
+          } else {
+            lock.endClose();
+          }
         }
       }
     } catch (final RuntimeException | Error e) {
@@ -2127,6 +2585,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     try {
       awaitPendingAsyncCommit();
     } catch (final RuntimeException | Error e) {
+      if (backgroundCommitNeedsOwner()) {
+        // spec: TXN-504, TXN-707 clause 5 -- a close after the thread has ended releases the writer.
+        throw e;
+      }
       // spec: TXN-705 clause 4 -- a close reports an unknown outcome that nobody was told of, a timed
       // commit's for example, and does not repeat what an earlier operation has reported.
       if (!(outcomeReportedBefore && e instanceof CommitOutcomeUnknownException)) {
@@ -2137,7 +2599,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     final boolean outcomeUnknown = resourceSession.isCommitOutcomeUnknown();
     if (abort && !postDurableFailureTerminal && !outcomeUnknown) {
       try {
-        rollbackInMemory();
+        rollbackInMemory(true);
       } catch (final RuntimeException | Error e) {
         cleanupFailure = ShardedPageCache.retainCleanupFailure(cleanupFailure, e);
       }

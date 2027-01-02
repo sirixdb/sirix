@@ -5,7 +5,6 @@ package io.sirix.index.projection;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
@@ -17,7 +16,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.ValueDictionaryRankTableNode;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -274,15 +273,13 @@ final class SegmentDictionarySealTest {
           assertEquals(new String(valuesById[probes[i] - 1], StandardCharsets.UTF_8), bulk[i], "bulk of " + probes[i]);
         }
         // Six records on disk: forward at tableKey + 0..2, inverse at tableKey + 3..5, nothing behind.
-        final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
         final int bits = ValueDictionaryRankTableNode.bitsFor(count);
         for (int i = 0; i < 2 * records; i++) {
           final int withinRun = i < records
               ? i
               : i - records;
           final ValueDictionaryRankTableNode record =
-              (ValueDictionaryRankTableNode) namePage.getProjectionValueDictionaryRecord(sealed.rankTableKey() + i,
-                  DatabaseType.JSON, reader);
+              (ValueDictionaryRankTableNode) ValuePage.projectionValue(sealed.rankTableKey() + i, reader);
           assertNotNull(record, "record " + i);
           assertEquals(1 + withinRun * ValueDictionaryRankTableNode.ENTRIES_PER_RECORD, record.firstKey(),
               "record " + i);
@@ -294,8 +291,8 @@ final class SegmentDictionarySealTest {
           final int probeKey = record.firstKey();
           assertEquals(count + 1 - probeKey, record.entryOf(probeKey));
         }
-        assertNull(namePage.getProjectionValueDictionaryRecord(sealed.rankTableKey() + 2L * records, DatabaseType.JSON,
-            reader), "nothing is written behind the inverse run");
+        assertNull(ValuePage.projectionValue(sealed.rankTableKey() + 2L * records, reader),
+            "nothing is written behind the inverse run");
       }
     }
   }
@@ -309,9 +306,7 @@ final class SegmentDictionarySealTest {
         final JsonNodeTrx wtx = session.beginNodeTrx()) {
       wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
       final StorageEngineWriter writer = wtx.getStorageEngineWriter();
-      final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-      namePage.createProjectionValueDictionaryTree(DatabaseType.JSON, writer, writer.getLog());
-      final long keyBefore = namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON, 1);
+      final long keyBefore = ValuePage.reserveProjectionValueKeys(1, writer);
 
       final byte[][] duplicated = sorted.toArray(new byte[0][]);
       duplicated[7] = duplicated[30].clone();
@@ -329,7 +324,7 @@ final class SegmentDictionarySealTest {
       assertThrows(NullPointerException.class, () -> SegmentDictionarySeal.write(writer, 0, null));
       assertSame(SegmentDictionarySeal.Sealed.NOTHING, SegmentDictionarySeal.write(writer, 0, new byte[0][]));
 
-      assertEquals(keyBefore + 1, namePage.reserveProjectionValueDictionaryKeys(DatabaseType.JSON, 1),
+      assertEquals(keyBefore + 1, ValuePage.reserveProjectionValueKeys(1, writer),
           "no refused or empty seal reserved a key");
       wtx.rollback();
     }

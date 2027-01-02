@@ -314,16 +314,6 @@ public final class PageLayout {
   /** Sentinel value indicating an empty directory entry. */
   public static final int DIR_ENTRY_EMPTY = -1;
 
-  // ==================== VALUE LAYOUTS ====================
-
-  // Little-endian pinned (see io.sirix.node.LE): the header/bitmap block is bulk-copied to disk
-  // verbatim, so its scalar byte order IS on-disk format, not an in-memory detail.
-  private static final ValueLayout.OfLong JAVA_LONG_UNALIGNED = LE.LONG;
-
-  private static final ValueLayout.OfInt JAVA_INT_UNALIGNED = LE.INT;
-
-  private static final ValueLayout.OfShort JAVA_SHORT_UNALIGNED = LE.SHORT;
-
   // ==================== STATIC ASSERTIONS ====================
 
   static {
@@ -333,13 +323,16 @@ public final class PageLayout {
 
   // ==================== HEADER ACCESSORS ====================
 
+  // Little-endian pinned (io.sirix.node.LE): the header/bitmap block is bulk-copied to disk
+  // verbatim, so its scalar byte order IS on-disk format, not an in-memory detail.
+
   /**
    * Initialize the salt on the write path only. A nonzero header salt survives copying, cache
    * invalidation and reload without any reader work. Zero denotes an unsalted page, so map the random
    * source's zero to one with no retry.
    */
   static void initializeSalt(final MemorySegment page, final boolean enabled) {
-    page.set(JAVA_LONG_UNALIGNED, OFF_SALT, saltForWrite(page, enabled));
+    page.set(LE.LONG, OFF_SALT, saltForWrite(page, enabled));
   }
 
   /** Select a wire salt without mutating a speculative disposable frame. */
@@ -347,7 +340,7 @@ public final class PageLayout {
     if (!enabled) {
       return 0L;
     }
-    final long salt = page.get(JAVA_LONG_UNALIGNED, OFF_SALT);
+    final long salt = page.get(LE.LONG, OFF_SALT);
     return salt == 0L
         ? nonzeroSalt(RecordPageSaltSource.current().nextSalt())
         : salt;
@@ -362,52 +355,52 @@ public final class PageLayout {
 
   /** Read the recordPageKey from the page header. */
   public static long getRecordPageKey(final MemorySegment page) {
-    return page.get(JAVA_LONG_UNALIGNED, OFF_RECORD_PAGE_KEY);
+    return page.get(LE.LONG, OFF_RECORD_PAGE_KEY);
   }
 
   /** Write the recordPageKey into the page header. */
   public static void setRecordPageKey(final MemorySegment page, final long key) {
-    page.set(JAVA_LONG_UNALIGNED, OFF_RECORD_PAGE_KEY, key);
+    page.set(LE.LONG, OFF_RECORD_PAGE_KEY, key);
   }
 
   /** Read the revision from the page header. */
   public static int getRevision(final MemorySegment page) {
-    return page.get(JAVA_INT_UNALIGNED, OFF_REVISION);
+    return page.get(LE.INT, OFF_REVISION);
   }
 
   /** Write the revision into the page header. */
   public static void setRevision(final MemorySegment page, final int revision) {
-    page.set(JAVA_INT_UNALIGNED, OFF_REVISION, revision);
+    page.set(LE.INT, OFF_REVISION, revision);
   }
 
   /** Read the populated slot count from the page header. */
   public static int getPopulatedCount(final MemorySegment page) {
-    return Short.toUnsignedInt(page.get(JAVA_SHORT_UNALIGNED, OFF_POPULATED_COUNT));
+    return Short.toUnsignedInt(page.get(LE.SHORT, OFF_POPULATED_COUNT));
   }
 
   /** Write the populated slot count into the page header. */
   public static void setPopulatedCount(final MemorySegment page, final int count) {
-    page.set(JAVA_SHORT_UNALIGNED, OFF_POPULATED_COUNT, (short) count);
+    page.set(LE.SHORT, OFF_POPULATED_COUNT, (short) count);
   }
 
   /** Read the heap end position (relative to HEAP_START) from the page header. */
   public static int getHeapEnd(final MemorySegment page) {
-    return page.get(JAVA_INT_UNALIGNED, OFF_HEAP_END);
+    return page.get(LE.INT, OFF_HEAP_END);
   }
 
   /** Write the heap end position (relative to HEAP_START) into the page header. */
   public static void setHeapEnd(final MemorySegment page, final int heapEnd) {
-    page.set(JAVA_INT_UNALIGNED, OFF_HEAP_END, heapEnd);
+    page.set(LE.INT, OFF_HEAP_END, heapEnd);
   }
 
   /** Read the heap used bytes from the page header. */
   public static int getHeapUsed(final MemorySegment page) {
-    return page.get(JAVA_INT_UNALIGNED, OFF_HEAP_USED);
+    return page.get(LE.INT, OFF_HEAP_USED);
   }
 
   /** Write the heap used bytes into the page header. */
   public static void setHeapUsed(final MemorySegment page, final int heapUsed) {
-    page.set(JAVA_INT_UNALIGNED, OFF_HEAP_USED, heapUsed);
+    page.set(LE.INT, OFF_HEAP_USED, heapUsed);
   }
 
   /** Read the index type byte from the page header. */
@@ -449,7 +442,7 @@ public final class PageLayout {
 
   /** Read a bitmap word (one of 16 longs). */
   public static long getBitmapWord(final MemorySegment page, final int wordIndex) {
-    return page.get(JAVA_LONG_UNALIGNED, BITMAP_OFF + ((long) wordIndex << 3));
+    return page.get(LE.LONG, BITMAP_OFF + ((long) wordIndex << 3));
   }
 
   // ==================== ON-DISK HEADER HELD IN A BYTE ARRAY ====================
@@ -520,7 +513,7 @@ public final class PageLayout {
 
   /** Write a bitmap word (one of 16 longs). */
   public static void setBitmapWord(final MemorySegment page, final int wordIndex, final long word) {
-    page.set(JAVA_LONG_UNALIGNED, BITMAP_OFF + ((long) wordIndex << 3), word);
+    page.set(LE.LONG, BITMAP_OFF + ((long) wordIndex << 3), word);
   }
 
   /** Check if a slot is populated in the bitmap. */
@@ -582,7 +575,7 @@ public final class PageLayout {
    * DIFFERENTIAL/INCREMENTAL/SLIDING_SNAPSHOT versioning at commit time.
    */
   public static boolean isSlotPreserved(final MemorySegment page, final int slotIndex) {
-    final long word = page.get(JAVA_LONG_UNALIGNED, PRESERVATION_BITMAP_OFF + ((long) (slotIndex >>> 6) << 3));
+    final long word = page.get(LE.LONG, PRESERVATION_BITMAP_OFF + ((long) (slotIndex >>> 6) << 3));
     return (word & (1L << (slotIndex & 63))) != 0;
   }
 
@@ -592,8 +585,8 @@ public final class PageLayout {
   public static void markSlotPreserved(final MemorySegment page, final int slotIndex) {
     final int wordIndex = slotIndex >>> 6;
     final long offset = PRESERVATION_BITMAP_OFF + ((long) wordIndex << 3);
-    final long word = page.get(JAVA_LONG_UNALIGNED, offset);
-    page.set(JAVA_LONG_UNALIGNED, offset, word | (1L << (slotIndex & 63)));
+    final long word = page.get(LE.LONG, offset);
+    page.set(LE.LONG, offset, word | (1L << (slotIndex & 63)));
   }
 
   /**
@@ -608,7 +601,7 @@ public final class PageLayout {
    */
   public static boolean hasPreservedSlots(final MemorySegment page) {
     for (int i = 0; i < BITMAP_WORDS; i++) {
-      if (page.get(JAVA_LONG_UNALIGNED, PRESERVATION_BITMAP_OFF + ((long) i << 3)) != 0) {
+      if (page.get(LE.LONG, PRESERVATION_BITMAP_OFF + ((long) i << 3)) != 0) {
         return true;
       }
     }
@@ -629,7 +622,20 @@ public final class PageLayout {
    * not populated (caller must check bitmap first for correctness).
    */
   public static int getDirHeapOffset(final MemorySegment page, final int slotIndex) {
-    return page.get(JAVA_INT_UNALIGNED, dirEntryOffset(slotIndex) + DIRENTRY_OFF_HEAP_OFFSET);
+    return page.get(LE.INT, dirEntryOffset(slotIndex) + DIRENTRY_OFF_HEAP_OFFSET);
+  }
+
+  /**
+   * Where the record of a populated slot starts, counted from the start of its page, for a loop that
+   * checks the place itself.
+   *
+   * @param memory a segment that has the whole page
+   * @param pageAt where the page starts in it
+   * @param slotIndex the slot index (0-1023)
+   */
+  public static long getRecordOffset(final MemorySegment memory, final long pageAt, final int slotIndex) {
+    return HEAP_START
+        + Integer.toUnsignedLong(memory.get(LE.INT, pageAt + (DIRENTRY_OFF_HEAP_OFFSET + dirEntryOffset(slotIndex))));
   }
 
   /**
@@ -642,7 +648,7 @@ public final class PageLayout {
   public static int getDirDataLength(final MemorySegment page, final int slotIndex) {
     final long base = dirEntryOffset(slotIndex) + DIRENTRY_OFF_LENGTH_AND_KIND;
     // Read 4 bytes as int, mask off the lowest byte (nodeKindId)
-    final int packed = page.get(JAVA_INT_UNALIGNED, base);
+    final int packed = page.get(LE.INT, base);
     return packed >>> 8; // top 3 bytes = data length
   }
 
@@ -653,7 +659,7 @@ public final class PageLayout {
    */
   public static int getDirNodeKindId(final MemorySegment page, final int slotIndex) {
     final long base = dirEntryOffset(slotIndex) + DIRENTRY_OFF_LENGTH_AND_KIND;
-    final int packed = page.get(JAVA_INT_UNALIGNED, base);
+    final int packed = page.get(LE.INT, base);
     return packed & 0xFF;
   }
 
@@ -677,7 +683,7 @@ public final class PageLayout {
   public static long getDirEntry(final MemorySegment page, final int slotIndex) {
     assert DIRENTRY_OFF_HEAP_OFFSET == 0 && DIRENTRY_OFF_LENGTH_AND_KIND == 4
         : "packed getDirEntry assumes hot-then-cold field order";
-    return page.get(JAVA_LONG_UNALIGNED, dirEntryOffset(slotIndex));
+    return page.get(LE.LONG, dirEntryOffset(slotIndex));
   }
 
   /** Heap offset out of a {@link #getDirEntry} result. */
@@ -717,7 +723,7 @@ public final class PageLayout {
         : "packed setDirEntry assumes hot-then-cold field order";
     final int packed = (dataLength << 8) | (nodeKindId & 0xFF);
     final long entry = ((long) heapOffset & 0xFFFFFFFFL) | (((long) packed) << 32);
-    page.set(JAVA_LONG_UNALIGNED, base, entry);
+    page.set(LE.LONG, base, entry);
   }
 
   /**
@@ -725,7 +731,7 @@ public final class PageLayout {
    */
   public static void clearDirEntry(final MemorySegment page, final int slotIndex) {
     final long base = dirEntryOffset(slotIndex);
-    page.set(JAVA_LONG_UNALIGNED, base, 0L);
+    page.set(LE.LONG, base, 0L);
   }
 
   // ==================== HEAP MANAGEMENT ====================
@@ -948,7 +954,7 @@ public final class PageLayout {
     }
     final int heapOffset = getDirHeapOffset(page, slotIndex);
     final long trailerPos = heapAbsoluteOffset(heapOffset) + dataLength - DEWEY_ID_TRAILER_SIZE;
-    return Short.toUnsignedInt(page.get(JAVA_SHORT_UNALIGNED, trailerPos));
+    return Short.toUnsignedInt(page.get(LE.SHORT, trailerPos));
   }
 
   /**
@@ -999,7 +1005,7 @@ public final class PageLayout {
    * @param deweyIdLen length of the DeweyID data (0 if none)
    */
   public static void writeDeweyIdTrailer(final MemorySegment page, final long absEnd, final int deweyIdLen) {
-    page.set(JAVA_SHORT_UNALIGNED, absEnd - DEWEY_ID_TRAILER_SIZE, (short) deweyIdLen);
+    page.set(LE.SHORT, absEnd - DEWEY_ID_TRAILER_SIZE, (short) deweyIdLen);
   }
 
   // ==================== COMPACTION ====================

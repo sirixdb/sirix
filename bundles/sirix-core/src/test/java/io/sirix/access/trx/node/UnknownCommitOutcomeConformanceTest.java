@@ -791,6 +791,7 @@ final class UnknownCommitOutcomeConformanceTest {
       assertTrue(barriers > 0, "an import issues a durability barrier");
 
       int rolledBack = 0;
+      int reported = 0;
       for (int barrier = 1; barrier <= barriers; barrier++) {
         final String name = "imported-" + barrier;
         faults.arm(barrier, Loss.LOST);
@@ -811,12 +812,20 @@ final class UnknownCommitOutcomeConformanceTest {
         rolledBack++;
         assertNull(CommitOutcomeUnknownException.findIn(failure), "the import was removed: " + failure);
         assertInstanceOf(InjectedBarrierFailure.class, rootCause(failure));
-        assertTrue(carriesTheReportForDiagnosis(failure), "the report of the removed commit is lost: " + failure);
+        if (carriesTheReportForDiagnosis(failure)) {
+          reported++;
+        } else {
+          // The creation of the resource could not force its files: refused before there was a commit to
+          // report.
+          assertTrue(failure.getMessage().contains("The operation was refused and wrote nothing"),
+              "the report of the removed commit is lost: " + failure);
+        }
         assertFalse(db.existsResource(name), "the failed import left its resource behind");
         importInParallel(db, name);
         assertTrue(db.existsResource(name));
       }
       assertTrue(rolledBack > 0, "no barrier of the import failed it");
+      assertTrue(reported > 0, "no barrier failed the commit of the import");
     } finally {
       Databases.removeDatabase(database);
     }

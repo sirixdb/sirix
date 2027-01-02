@@ -73,6 +73,7 @@ public final class PathNode implements StructNode, NameNode {
   private QNm name;
   private long references;
   private final int level;
+  private boolean nameRepeated;
 
   /** In-memory tree pointers — populated only by the cached PathSummaryReader graph. */
   private @Nullable PathNode firstChild;
@@ -131,6 +132,27 @@ public final class PathNode implements StructNode, NameNode {
   // ---------------------------------------------------------------------
   // Path-node-specific accessors.
   // ---------------------------------------------------------------------
+
+  /**
+   * Whether an object of this revision may have two members of this path class (FMT-506).
+   * {@code false} says that none has.
+   */
+  public boolean isNameRepeated() {
+    return nameRepeated;
+  }
+
+  /**
+   * Note that an object may have two members of this path class. Nothing takes the note back
+   * (TXN-915).
+   *
+   * @throws IllegalStateException if this is not the path class of an object member
+   */
+  public void setNameRepeated() {
+    if (kind != NodeKind.OBJECT_NAMED_OBJECT) {
+      throw new IllegalStateException("Only the path class of an object member has a repeated name, not " + kind);
+    }
+    nameRepeated = true;
+  }
 
   public @Nullable Path<QNm> getPath() {
     return path;

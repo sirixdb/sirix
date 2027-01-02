@@ -64,7 +64,7 @@ final class FailedRecoveryConformanceTest {
 
   /** The step of the recovery that fails. */
   private enum Step {
-    FIRST_FORCE_KEPT, FIRST_FORCE_LOST, SECOND_FORCE_KEPT, SECOND_FORCE_LOST, DATA_TRUNCATION, REVISIONS_TRUNCATION, NONE;
+    FIRST_FORCE_KEPT, FIRST_FORCE_LOST, SECOND_FORCE_KEPT, SECOND_FORCE_LOST, THIRD_FORCE_KEPT, THIRD_FORCE_LOST, DATA_TRUNCATION, REVISIONS_TRUNCATION, NONE;
 
     void arm(final ForceFaults faults) {
       switch (this) {
@@ -72,15 +72,23 @@ final class FailedRecoveryConformanceTest {
         case FIRST_FORCE_LOST -> faults.arm(1, Loss.LOST);
         case SECOND_FORCE_KEPT -> faults.arm(2, Loss.KEPT);
         case SECOND_FORCE_LOST -> faults.arm(2, Loss.LOST);
+        case THIRD_FORCE_KEPT -> faults.arm(3, Loss.KEPT);
+        case THIRD_FORCE_LOST -> faults.arm(3, Loss.LOST);
         case DATA_TRUNCATION -> faults.armTruncation(1);
         case REVISIONS_TRUNCATION -> faults.armTruncation(2);
         case NONE -> faults.arm(0, Loss.KEPT);
       }
     }
 
+    boolean isThirdForce() {
+      return this == THIRD_FORCE_KEPT || this == THIRD_FORCE_LOST;
+    }
+
     boolean isForce() {
       return switch (this) {
-        case FIRST_FORCE_KEPT, FIRST_FORCE_LOST, SECOND_FORCE_KEPT, SECOND_FORCE_LOST -> true;
+        case FIRST_FORCE_KEPT, FIRST_FORCE_LOST, SECOND_FORCE_KEPT, SECOND_FORCE_LOST, THIRD_FORCE_KEPT,
+            THIRD_FORCE_LOST ->
+          true;
         case DATA_TRUNCATION, REVISIONS_TRUNCATION, NONE -> false;
       };
     }
@@ -130,7 +138,16 @@ final class FailedRecoveryConformanceTest {
       for (final Origin origin : Origin.values()) {
         final int barriers = barriers(storage, origin);
         for (int barrier = 1; barrier <= barriers; barrier++) {
+          // Recovery writes the revision records again, under a force that comes first, unless it finds
+          // none in the tail log: MEMORY_MAPPED has no tail log, and the beacons of a truncation, forced by
+          // its last
+          // barrier, follow a force of the records and carry none.
+          final boolean rewritesRecords =
+              storage == StorageType.FILE_CHANNEL && (origin == Origin.COMMIT || barrier < barriers);
           for (final Step step : Step.values()) {
+            if (step.isThirdForce() && !rewritesRecords) {
+              continue;
+            }
             final int failed = barrier;
             cases.add(DynamicTest.dynamicTest(storage + " " + origin + " barrier " + barrier + " then " + step,
                 () -> everyPowerLoss(storage, origin, failed, step)));

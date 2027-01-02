@@ -155,8 +155,8 @@ final class KeySerializerUtf8Test {
   @DisplayName("NAME local names encode exactly as getBytes(UTF_8)")
   void nameLocalNamesMatchReferenceEncoding() {
     for (final String name : samples()) {
-      if (name.isEmpty()) {
-        continue; // NameKeySerializer rejects an empty local name
+      if (name.isEmpty() || name.indexOf('\0') >= 0 || name.startsWith("unpaired") || name.startsWith("low")) {
+        continue; // These have a form of their own (FMT-305), see NameKeyEveryNamePropertyTest.
       }
       final byte[] dest = new byte[2048];
       final int length = NameKeySerializer.INSTANCE.serialize(new QNm(name), dest, 0);

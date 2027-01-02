@@ -8,8 +8,10 @@ import io.brackit.query.jsonitem.object.ArrayObject;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AbstractNodeHashing;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.RollingHashOracle;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -351,6 +353,18 @@ public final class JsonStructuralHashInvariantTest {
     }
   }
 
+  /**
+   * What a parent holds for a record: the stored hash, or of a record that stores none its own hash.
+   */
+  private static long contribution(final JsonNodeReadOnlyTrx reader, final StructNode node) {
+    if (!AbstractNodeHashing.isValueNode(node.getKind())) {
+      return node.getHash();
+    }
+    try (final var bytes = Bytes.elasticHeapByteBuffer()) {
+      return RollingHashOracle.ownHash(reader.getStorageEngineReader(), node, bytes);
+    }
+  }
+
   private static long validate(final JsonNodeReadOnlyTrx reader, final long key, final long parent, final HashType hash,
       final BytesOut<?> bytes, final LongSet seen) {
     assertTrue(seen.add(key), "cycle or duplicate key " + key);
@@ -359,15 +373,15 @@ public final class JsonStructuralHashInvariantTest {
     long descendants = 0;
     long children = 0;
     long previous = -1;
-    long combinedHash = node.computeHash(bytes);
+    long combinedHash = RollingHashOracle.ownHash(reader.getStorageEngineReader(), node, bytes);
     long child = node.getFirstChildKey();
     while (child != -1) {
       final StructNode childNode = reader.getStorageEngineReader().getRecord(child, IndexType.DOCUMENT, -1);
       assertEquals(previous, childNode.getLeftSiblingKey(), "left link at " + child);
       descendants += 1 + validate(reader, child, key, hash, bytes, seen);
       combinedHash = hash == HashType.ROLLING
-          ? combinedHash + childNode.getHash() * PRIME
-          : combinedHash * PRIME + childNode.getHash();
+          ? combinedHash + contribution(reader, childNode) * PRIME
+          : combinedHash * PRIME + contribution(reader, childNode);
       children++;
       previous = child;
       child = childNode.getRightSiblingKey();
@@ -376,7 +390,7 @@ public final class JsonStructuralHashInvariantTest {
     assertEquals(children, node.getChildCount(), "child count at " + key);
     if (hash != HashType.NONE) {
       assertEquals(descendants, node.getDescendantCount(), "descendant count at " + key);
-      assertEquals(combinedHash, node.getHash(), "canonical hash at " + key);
+      assertEquals(combinedHash, contribution(reader, node), "canonical hash at " + key);
     }
     // NONE does not maintain aggregate hashes/counts; leaf getHash() can still compute
     // a local payload hash lazily. Links and physical child counts remain mandatory.

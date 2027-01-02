@@ -19,7 +19,7 @@ resource cannot be re-created in place, so make these choices when you create it
 |---|---|---|
 | Node hashes (`hashType`) | `NONE`, the default | A stored container hash lets a guessed value be confirmed after it is gone; see [the decision](#the-decision). |
 | Record-page salt (`saltRecordPages`) | `true`, the default | A page checksum in the parent is the same kind of oracle for anyone who can rebuild the page; the salt makes the page unreproducible, and an eraser destroys it with the data. Switch it off only for byte-reproducible test fixtures. |
-| String compression (`stringCompressionType`) | `NONE`, the default | FSST symbol tables hold substrings sampled from the stored strings, and the pages cannot be decoded without them. |
+| String compression (`stringCompressionType`) | `NONE`, the default | FSST symbol tables hold substrings sampled from the stored strings, and the pages cannot be decoded without them. They stand below the [value page](VALUE_PAGE.md), which a resource without them does not have. |
 | Path statistics (`buildPathStatistics`) | off, the builder's default; the query store turns them on unless `-DbuildPathStatistics=false` is given | They keep the raw smallest and largest value of a path, and a delete does not remove them. |
 
 Three more things are worth deciding before personal data goes in:
@@ -28,6 +28,9 @@ Three more things are worth deciding before personal data goes in:
   log and temporal aggregates store columns and summaries of it. A first eraser will drop these
   structures for old revisions and rebuild them for the current one, so analytical queries over old
   revisions will be slower until they are rebuilt. Index only the fields you need.
+* **A projection can keep whole texts.** For a column with many equal texts it stores each text once in a
+  dictionary below the value page. The texts stay there for the old revisions when their records are gone;
+  an eraser has to rewrite those records ([FMT-276](../spec/FMT-disk-format.md#fmt-276--recovery-export-page-tools-and-erasure-with-a-value-page)).
 * **Commit messages and author names** are stored with every revision. Do not put personal data in
   them.
 * **Copies outside the store** are yours to remove: backups, exports, logs, replicas.

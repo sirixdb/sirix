@@ -6,6 +6,8 @@ import io.sirix.index.IndexType;
 import org.jspecify.annotations.Nullable;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.hot.page.HOTLeafPage.ParkedSlots;
+import io.sirix.io.Writer;
 import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.interfaces.Page;
@@ -22,6 +24,7 @@ import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 
 import java.util.AbstractList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -31,6 +34,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Transaction intent log (TIL) for caching all changes made by a read/write transaction.
@@ -446,6 +450,33 @@ public final class TransactionIntentLog implements AutoCloseable {
    */
   private static final boolean PINNING_ENABLED = !Boolean.getBoolean("sirix.til.disablePinning");
 
+  /**
+   * The most record pages a flush keeps in the log because the transaction goes on changing them
+   * (TXN-314): as many as one epoch of an import has pages.
+   */
+  public static final int MAX_HELD_RECORD_PAGES = 16;
+
+  /** The transaction changed the entry's page since the last flush. */
+  private static final byte ENTRY_CHANGED = 1;
+
+  /** The transaction wrote the entry's page before and then came back to change it. */
+  private static final byte ENTRY_WRITTEN_BEFORE = 2;
+
+  /** The last flush held the entry back and nothing changed it since, so it does not count. */
+  private static final byte ENTRY_HELD = 4;
+
+  /** The next snapshot holds the entry back. */
+  private static final byte ENTRY_TO_HOLD = 8;
+
+  /**
+   * What the log knows of the entry with the same index, a set of the {@code ENTRY_} bits; null until
+   * a flush or a page written before needs it, so that a commit without a flush does not pay for it.
+   */
+  private byte @Nullable [] entryStates;
+
+  /** Entries of the current generation with {@link #ENTRY_HELD}: they rest in the log. */
+  private int heldEntryCount;
+
   /** Containers that no background flush can write, indexed by their pinned log key. */
   private PageContainer[] pinnedEntries = new PageContainer[64];
 
@@ -485,6 +516,24 @@ public final class TransactionIntentLog implements AutoCloseable {
    * rebinds to the existing slot instead of pinning the same page twice.
    */
   private final Reference2IntMap<Page> pinnedSlotByPage = new Reference2IntOpenHashMap<>();
+
+  /** Takes the slots of changed index leaves out of memory (TXN-710), {@code null} if none does. */
+  private @Nullable Writer leafStore;
+
+  /** Per pinned slot: what its leaf left when it was written out, null if it never was. */
+  private @Nullable ParkedSlots[] parkedLeaves = NO_PARKED_LEAVES;
+  private static final @Nullable ParkedSlots[] NO_PARKED_LEAVES = new ParkedSlots[0];
+
+  /**
+   * The pinned slots whose leaf is out of memory now. Made with the first of them, as each commit
+   * makes a log.
+   */
+  private BitSet parkedSlots = NO_PARKED_SLOTS;
+  private static final BitSet NO_PARKED_SLOTS = new BitSet(0);
+  private int parkedCount;
+
+  /** Leaves the last {@link #parkHOTLeaves()} had to leave in memory. */
+  private int unparkableCount;
 
   {
     pinnedSlotByPage.defaultReturnValue(-1);
@@ -726,7 +775,7 @@ public final class TransactionIntentLog implements AutoCloseable {
           // Terminal identity is a pinned slot — rebind so this copy never walks the chain again.
           ref.setLogKey(logKey);
           ref.setActiveTilGeneration(PINNED_GENERATION);
-          return resolvableContainer(pinnedEntries[logKey]);
+          return resolvableContainer(residentPinnedContainer(logKey));
         }
         if (generation == currentGeneration && logKey < size) {
           // Rebind the stale copy to its terminal identity so later lookups take the fast path.
@@ -836,6 +885,9 @@ public final class TransactionIntentLog implements AutoCloseable {
    * @param ref the page reference key
    * @param value the page container with complete and modified versions
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public void put(final PageReference ref, final PageContainer value) {
     HftBoundaryTelemetry.tilWrite();
     noteDocumentPagePut(value);
@@ -917,6 +969,9 @@ public final class TransactionIntentLog implements AutoCloseable {
       // the same logKey will resolve to the latest container.
       entries[existingKey] = value;
       entryRefs[existingKey] = ref;
+      if (entryStates != null) {
+        noteEntry(existingKey, ENTRY_CHANGED);
+      }
       value.setTransactionLogIdentity(currentGeneration, existingKey);
       ref.setActiveTilGeneration(currentGeneration);
     } else {
@@ -941,6 +996,12 @@ public final class TransactionIntentLog implements AutoCloseable {
       }
       entries[size] = value;
       entryRefs[size] = ref;
+      if (supersedesPriorEntry) {
+        // The frozen image of the page is on its way into the file, so this is its second one.
+        entryStates()[size] = ENTRY_CHANGED | ENTRY_WRITTEN_BEFORE;
+      } else if (entryStates != null) {
+        entryStates[size] = ENTRY_CHANGED;
+      }
       value.setTransactionLogIdentity(currentGeneration, size);
       final int newEntryIndex = size++;
 
@@ -1060,6 +1121,9 @@ public final class TransactionIntentLog implements AutoCloseable {
       final int newCap = entries.length << 1;
       entries = Arrays.copyOf(entries, newCap);
       entryRefs = Arrays.copyOf(entryRefs, newCap);
+      if (entryStates != null) {
+        entryStates = Arrays.copyOf(entryStates, newCap);
+      }
     }
   }
 
@@ -1176,7 +1240,8 @@ public final class TransactionIntentLog implements AutoCloseable {
     }
     final PageContainer entry;
     if (generation == PINNED_GENERATION) {
-      entry = isLivePinnedSlot(logKey)
+      // A parked leaf is closed as well, but it comes back.
+      entry = isLivePinnedSlot(logKey) && !isParked(logKey)
           ? pinnedEntries[logKey]
           : null;
     } else if (generation == currentGeneration && logKey < size) {
@@ -1346,7 +1411,7 @@ public final class TransactionIntentLog implements AutoCloseable {
     }
     if (generation == PINNED_GENERATION) {
       return isLivePinnedSlot(logKey)
-          ? resolvableContainer(pinnedEntries[logKey])
+          ? resolvableContainer(residentPinnedContainer(logKey))
           : null;
     }
     if (generation == currentGeneration && logKey < size) {
@@ -1474,15 +1539,109 @@ public final class TransactionIntentLog implements AutoCloseable {
   }
 
   /**
-   * The generation the document record page {@code recordPageKey} was last put into this log in, or
-   * {@code -1} if it never was.
+   * A pinned page is changed in place until the commit, without another put, so that no copy of its
+   * records counts from now on: {@link #PINNED_GENERATION} is later than every capture.
+   * {@code spec: TXN-314}
+   */
+  private void noteDocumentPagePinned(final KeyValueLeafPage page) {
+    if (page.getIndexType() == IndexType.DOCUMENT) {
+      documentPagePutGeneration.put(page.getPageKey(), PINNED_GENERATION);
+    }
+  }
+
+  /**
+   * The generation the document record page {@code recordPageKey} was last put into this log in,
+   * {@link #PINNED_GENERATION} if a flush pinned it since, or {@code -1} if it never was put.
    */
   public int documentPagePutGeneration(final long recordPageKey) {
     return documentPagePutGeneration.get(recordPageKey);
   }
 
   /**
+   * Note that the transaction is about to change the page of {@code ref}. Called once for a page and
+   * epoch, where the writer resolves the page; a reference this generation does not own is ignored.
+   */
+  public void noteRecordPageChanged(final PageReference ref) {
+    noteRecordPage(ref, ENTRY_CHANGED);
+  }
+
+  /** Note that the page of {@code ref} was read back from an image this transaction wrote. */
+  public void noteRecordPageWrittenBefore(final PageReference ref) {
+    noteRecordPage(ref, ENTRY_WRITTEN_BEFORE);
+  }
+
+  /** Whether the last flush held the page of {@code ref} back and nothing changed it since. */
+  public boolean isHeldUnchanged(final PageReference ref) {
+    final int logKey = ref.getLogKey();
+    // Entries are held from the start of a generation on, so a key of this one is inside the log.
+    return heldEntryCount != 0 && ref.getActiveTilGeneration() == currentGeneration && logKey >= 0
+        && (entryStates()[logKey] & ENTRY_HELD) != 0;
+  }
+
+  /** The states, from now on kept for every entry; the transaction changed all there are. */
+  private byte[] entryStates() {
+    if (entryStates == null) {
+      entryStates = new byte[entries.length];
+      Arrays.fill(entryStates, 0, size, ENTRY_CHANGED);
+    }
+    return entryStates;
+  }
+
+  private void noteRecordPage(final PageReference ref, final byte state) {
+    if (entryStates == null && state == ENTRY_CHANGED) {
+      return;
+    }
+    final int logKey = ref.getLogKey();
+    if (ref.getActiveTilGeneration() == currentGeneration && logKey >= 0 && logKey < size) {
+      noteEntry(logKey, state);
+    }
+  }
+
+  private void noteEntry(final int index, final byte state) {
+    final byte[] states = entryStates();
+    if ((state & ENTRY_CHANGED) != 0 && (states[index] & ENTRY_HELD) != 0) {
+      states[index] &= ~ENTRY_HELD;
+      heldEntryCount--;
+    }
+    states[index] |= state;
+  }
+
+  /**
+   * Choose the record pages the next {@link #snapshot()} holds back (TXN-314): those the transaction
+   * changed since the last flush and will change again, as far as {@link #MAX_HELD_RECORD_PAGES}
+   * allows. The choice is lost with the next snapshot.
+   *
+   * @param insertsContinue whether the next inserts change a page
+   */
+  public void holdChangingRecordPages(final Predicate<KeyValueLeafPage> insertsContinue) {
+    final byte[] states = entryStates();
+    int held = 0;
+    for (int i = 0; i < size; i++) {
+      final int state = states[i];
+      states[i] = (byte) (state & ~ENTRY_TO_HOLD);
+      if (held == MAX_HELD_RECORD_PAGES || (state & ENTRY_CHANGED) == 0 || !isActiveEntry(i)
+          || !(entries[i].getModified() instanceof final KeyValueLeafPage page) || page.isClosed() || page.isOrphaned()
+          || page.isAdoptedImmutableForFlush()) {
+        continue;
+      }
+      if ((state & ENTRY_WRITTEN_BEFORE) != 0 || insertsContinue.test(page)) {
+        states[i] |= ENTRY_TO_HOLD;
+        held++;
+      }
+    }
+  }
+
+  /** Whether the slot holds a container that its reference still identifies. */
+  private boolean isActiveEntry(final int index) {
+    final PageReference reference = entryRefs[index];
+    return entries[index] != null && reference != null && reference.getLogKey() == index
+        && reference.getActiveTilGeneration() == currentGeneration
+        && !PageReference.isSupersededTransactionLogReference(reference.transactionLogReference());
+  }
+
+  /**
    * Freeze current entries for background flush. O(1) — array reference swap + generation increment.
+   * Entries chosen by {@link #holdChangingRecordPages(Predicate)} move into the new generation.
    * <p>
    * After this call, the insert thread continues with fresh empty arrays. The frozen arrays are
    * available to the background thread via {@link #getSnapshotEntry(int)} etc.
@@ -1525,8 +1684,34 @@ public final class TransactionIntentLog implements AutoCloseable {
     entries = new PageContainer[snapshotEntries.length];
     entryRefs = new PageReference[snapshotRefs.length];
     size = 0;
+    moveHeldEntries();
 
     return snapshotSize;
+  }
+
+  /**
+   * Take the entries to hold out of the frozen arrays and put them into the new generation. The put
+   * forwards the former identity, so every copy of the reference finds the page. The states are read
+   * from the array the puts write to: an entry never moves behind its former slot.
+   */
+  private void moveHeldEntries() {
+    heldEntryCount = 0;
+    if (entryStates == null) {
+      return;
+    }
+    for (int i = 0; i < snapshotSize; i++) {
+      final byte state = entryStates[i];
+      if ((state & ENTRY_TO_HOLD) == 0) {
+        continue;
+      }
+      final PageContainer container = snapshotEntries[i];
+      final PageReference reference = snapshotRefs[i];
+      snapshotEntries[i] = null;
+      snapshotRefs[i] = null;
+      put(reference, container);
+      entryStates[size - 1] = (byte) (ENTRY_HELD | state & ENTRY_WRITTEN_BEFORE);
+      heldEntryCount++;
+    }
   }
 
   /**
@@ -1626,6 +1811,10 @@ public final class TransactionIntentLog implements AutoCloseable {
     }
     final PageContainer oldContainer = pinnedEntries[slot];
     if (oldContainer != value) {
+      if (isParked(slot)) {
+        parkedSlots.clear(slot);
+        parkedCount--;
+      }
       // Make all allocation in the exact owner index pre-publication. It also records reuse by the
       // incoming container while the old one is inspected, so a shared frame cannot be retired.
       noteHOTLeafOwners(value);
@@ -1710,6 +1899,93 @@ public final class TransactionIntentLog implements AutoCloseable {
     final int position = livePinnedPositionBySlot[slot];
     return position >= 0 && position < pinnedLiveCount && livePinnedSlots[position] == slot
         && pinnedEntries[slot] != null && pinnedRefs[slot] != null;
+  }
+
+  /** The writer whose spill file takes changed index leaves; {@code null} keeps them in memory. */
+  public void setLeafStore(final @Nullable Writer store) {
+    leafStore = store;
+  }
+
+  /**
+   * Index leaves in memory that {@link #parkHOTLeaves()} may be able to write out: every one the
+   * current and the pinned entries hold, the stored one under a changed one included, without those
+   * the last call had to leave.
+   */
+  public int parkableHOTLeafCount() {
+    return leafStore == null
+        ? 0
+        : hotLeafOwnerCounts.size() - parkedCount - unparkableCount;
+  }
+
+  /** Index leaves whose slots are in the spill file now. */
+  public int parkedHOTLeafCount() {
+    return parkedCount;
+  }
+
+  /**
+   * Write the slots of every changed index leaf out and give their memory back (TXN-710). An entry
+   * keeps its identity: {@link #get} reads the leaf back when somebody asks for it. The caller owns
+   * the append permit, runs no operation on an index, and ends the epoch right after this or has just
+   * done it: a leaf leaves the current entries, and a commit does not expect a gap there.
+   */
+  public void parkHOTLeaves() {
+    final Writer store = leafStore;
+    if (store == null || !PINNING_ENABLED) {
+      return;
+    }
+    pinUnflushableEntries();
+    if (parkedLeaves.length != pinnedEntries.length) {
+      parkedLeaves = Arrays.copyOf(parkedLeaves, pinnedEntries.length);
+    }
+    for (int position = 0; position < pinnedLiveCount; position++) {
+      final int slot = livePinnedSlots[position];
+      final PageContainer container = pinnedEntries[slot];
+      if (!(container.getModified() instanceof final HOTLeafPage leaf) || isHOTLeafInOtherEntry(leaf)
+          || !leaf.canBeParked()) {
+        continue;
+      }
+      if (container.getComplete() != leaf) {
+        // The stored leaf under it is not read again: the changed one has all of its entries.
+        replacePinnedContainer(slot, pinnedRefs[slot], PageContainer.getInstance(leaf, leaf));
+      }
+      ParkedSlots parked = parkedLeaves[slot];
+      if (parked == null) {
+        parked = new ParkedSlots();
+        parkedLeaves[slot] = parked;
+      }
+      leaf.park(store, parked);
+      if (parkedSlots == NO_PARKED_SLOTS) {
+        parkedSlots = new BitSet();
+      }
+      parkedSlots.set(slot);
+      parkedCount++;
+    }
+    unparkableCount = hotLeafOwnerCounts.size() - parkedCount;
+  }
+
+  private boolean isParked(final int slot) {
+    return parkedCount != 0 && parkedSlots.get(slot);
+  }
+
+  /** Whether {@code ref} names an index leaf that is out of memory; asking does not bring it back. */
+  public boolean isParkedHOTLeaf(final PageReference ref) {
+    if (parkedCount == 0) {
+      return false;
+    }
+    ref.refreshTransactionLogReference();
+    final int logKey = ref.getLogKey();
+    return logKey >= 0 && ref.getActiveTilGeneration() == PINNED_GENERATION && parkedSlots.get(logKey);
+  }
+
+  /** The container of a live pinned slot, with its leaf in memory. */
+  private PageContainer residentPinnedContainer(final int slot) {
+    if (isParked(slot)) {
+      final HOTLeafPage parked = (HOTLeafPage) pinnedEntries[slot].getModified();
+      final HOTLeafPage leaf =
+          parked.restoreParked(Objects.requireNonNull(leafStore), Objects.requireNonNull(parkedLeaves[slot]));
+      replacePinnedContainer(slot, pinnedRefs[slot], PageContainer.getInstance(leaf, leaf));
+    }
+    return pinnedEntries[slot];
   }
 
   /** Number of live pinned entries, for diagnostics and tests. */
@@ -1876,7 +2152,9 @@ public final class TransactionIntentLog implements AutoCloseable {
   }
 
   /**
-   * Number of entries in the generation-scoped region alone — the ones a snapshot freezes.
+   * Number of entries in the generation-scoped region alone — the ones a snapshot freezes. Pages the
+   * last flush held back are left out until the transaction changes them again: they stay however
+   * often the log is flushed.
    *
    * <p>
    * Distinct from {@link #size()}, which counts the whole log. This is what must stay bounded as a
@@ -1884,7 +2162,22 @@ public final class TransactionIntentLog implements AutoCloseable {
    * </p>
    */
   public int liveEntryCount() {
-    return size;
+    return size - heldEntryCount;
+  }
+
+  /**
+   * Record pages the last flush held back (TXN-314) and nothing changed since, at most
+   * {@link #MAX_HELD_RECORD_PAGES}.
+   */
+  public int heldEntryCount() {
+    return heldEntryCount;
+  }
+
+  /**
+   * Like {@link #forEachActiveRecordPage(Consumer)}, without the pages the next snapshot holds back.
+   */
+  public void forEachRecordPageToWrite(final Consumer<KeyValueLeafPage> visitor) {
+    visitActiveRecordPages(visitor, ENTRY_TO_HOLD);
   }
 
   /**
@@ -1894,18 +2187,18 @@ public final class TransactionIntentLog implements AutoCloseable {
    * during that publication are left for the next visit.
    */
   public void forEachActiveRecordPage(final Consumer<KeyValueLeafPage> visitor) {
+    visitActiveRecordPages(visitor, (byte) 0);
+  }
+
+  private void visitActiveRecordPages(final Consumer<KeyValueLeafPage> visitor, final byte excludedStates) {
     Objects.requireNonNull(visitor, "visitor");
     final int limit = size;
     final int generation = currentGeneration;
     for (int index = 0; index < limit; index++) {
-      final PageContainer container = entries[index];
-      final PageReference reference = entryRefs[index];
-      if (container == null || reference == null || reference.getLogKey() != index
-          || reference.getActiveTilGeneration() != generation
-          || PageReference.isSupersededTransactionLogReference(reference.transactionLogReference())) {
+      if (entryStates != null && (entryStates[index] & excludedStates) != 0 || !isActiveEntry(index)) {
         continue;
       }
-      if (container.getModified() instanceof KeyValueLeafPage page && !page.isClosed() && !page.isOrphaned()) {
+      if (entries[index].getModified() instanceof KeyValueLeafPage page && !page.isClosed() && !page.isOrphaned()) {
         visitor.accept(page);
         if (currentGeneration != generation) {
           throw new IllegalStateException("An active-record-page visitor must not rotate the storage epoch");
@@ -2027,6 +2320,9 @@ public final class TransactionIntentLog implements AutoCloseable {
    *
    * @throws SirixIOException if any KVL entry is missing a disk offset (background write incomplete)
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public void cleanupSnapshot() {
     if (snapshotEntries == null) {
       return;
@@ -2072,6 +2368,7 @@ public final class TransactionIntentLog implements AutoCloseable {
             if (refStillIdentifiesSlot && ref.getActiveTilGeneration() != currentGeneration) {
               if (PINNING_ENABLED) {
                 pin(ref, container, i);
+                noteDocumentPagePinned((KeyValueLeafPage) modified);
                 KVL_PAGES_PINNED_BY_PROMOTION.increment();
               } else {
                 put(ref, container);
@@ -2090,6 +2387,10 @@ public final class TransactionIntentLog implements AutoCloseable {
             // forwarding link exactly as a pre-pinning promotion did.
             if (refStillIdentifiesSlot && ref.getActiveTilGeneration() != currentGeneration) {
               put(ref, container);
+              // Not written yet: the coming flush writes it, unless the transaction changes it.
+              if (entryStates != null) {
+                entryStates[size - 1] = ENTRY_CHANGED;
+              }
               KVL_PAGES_RETRIED_NEXT_EPOCH.increment();
             } else {
               closePageContainer(container);
@@ -2286,6 +2587,7 @@ public final class TransactionIntentLog implements AutoCloseable {
       }
     }
     size = 0;
+    heldEntryCount = 0;
     try {
       clearPinnedEntries();
     } catch (final RuntimeException | Error failure) {
@@ -2357,6 +2659,10 @@ public final class TransactionIntentLog implements AutoCloseable {
     pinnedLiveCount = 0;
     pinnedSpillScanCursor = 0;
     pinnedSlotByPage.clear();
+    parkedLeaves = NO_PARKED_LEAVES;
+    parkedSlots = NO_PARKED_SLOTS;
+    parkedCount = 0;
+    unparkableCount = 0;
     if (allSurvivingHandlesDurable && !pinnedSlotReusePermanentlyDisabled) {
       // Every tombstoned slot was retired only by publishPinnedSpillCandidate, which first completed
       // its handle. Together with the live pre-pass above this covers the whole [0, highWater) epoch.
@@ -2641,7 +2947,7 @@ public final class TransactionIntentLog implements AutoCloseable {
       final PageContainer container;
       if (ref.getActiveTilGeneration() == PINNED_GENERATION) {
         container = isLivePinnedSlot(logKey)
-            ? pinnedEntries[logKey]
+            ? residentPinnedContainer(logKey)
             : null;
       } else {
         container = ref.getActiveTilGeneration() == currentGeneration && logKey < size

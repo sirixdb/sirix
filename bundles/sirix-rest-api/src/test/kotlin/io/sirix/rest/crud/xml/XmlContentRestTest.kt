@@ -1,5 +1,6 @@
 package io.sirix.rest.crud.xml
 
+import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.rest.crud.DescendantCountRestSupport
 import io.sirix.rest.crud.DescendantCountRestSupport.Route
@@ -65,6 +66,89 @@ class XmlContentRestTest {
         }
     }
 
+    /** What a client cannot have stored is its mistake to correct, so the answer is 400 with the reason. */
+    @ParameterizedTest
+    @EnumSource(Route::class)
+    @Verifies("JAPI-320")
+    fun aDocumentTypeThatIsNotSupportedIsRefusedByName(route: Route) = runBlocking {
+        val secret = Files.writeString(directory.resolve("secret-of-the-server"), "treasure").toUri().toString()
+        OfflineRestServer.withHttp(directory) { client, port ->
+            for ((index, refused) in XmlContent.refusedDocuments(secret).withIndex()) {
+                val answer = DescendantCountRestSupport.create(client, port, directory, route, true, DB, "doc$index",
+                    "", refused.document)
+                DescendantCountRestSupport.assertBadRequestNaming(answer, refused.document.take(200), refused.named)
+                assertTrue(!answer.bodyAsString()!!.contains("treasure"), answer.bodyAsString())
+                assertTrue(!Files.exists(directory.resolve(DB).resolve(DatabaseConfiguration.DatabasePaths.DATA.file)
+                    .resolve("doc$index")), refused.document.take(200))
+                val chosen = DescendantCountRestSupport.create(client, port, directory, route, true, DB, "doc$index",
+                    "${XmlContent.OPTION}=true", refused.document)
+                val loadable = refused.withoutDefinitions
+                if (loadable == null) {
+                    DescendantCountRestSupport.assertBadRequestNaming(chosen, refused.document.take(200), refused.stillNamed)
+                } else {
+                    assertTrue(chosen.statusCode() in 200..201, chosen.bodyAsString())
+                    assertEquals(XmlContent.of(loadable), stored("doc$index"))
+                }
+            }
+        }
+    }
+
+    /** Whatever the parser has against a document is told to the client that sent it. */
+    @ParameterizedTest
+    @ValueSource(strings = ["<r>", "<r a='1' a='2'/>", "\u0000", "<?xml version='1.0' encoding='UTF-8'?><r>\u00e4</r>"])
+    @Verifies("REST-209")
+    fun aDocumentThatIsNotWellFormedIsABadRequest(document: String) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val answer = client.put(port, "localhost", "/$DB/doc").putHeader("Content-Type", XML)
+                .putHeader("Accept", XML).sendBuffer(Buffer.buffer(document.toByteArray(Charsets.ISO_8859_1))).coAwait()
+            assertEquals(400, answer.statusCode(), answer.bodyAsString())
+            assertTrue(answer.bodyAsJsonObject()!!.getString("message").length > 20, answer.bodyAsString())
+        }
+    }
+
+    @Test
+    @Verifies("JAPI-320")
+    fun anInsertedPartIsReadByTheSameRules() = runBlocking {
+        val secret = Files.writeString(directory.resolve("secret-of-the-server"), "treasure").toUri().toString()
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val created = DescendantCountRestSupport.create(client, port, directory, Route.PUT_RESOURCE, true, DB, "doc",
+                "", "<r/>")
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            for (refused in XmlContent.refusedDocuments(secret)) {
+                val answer = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild")
+                    .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
+                    .sendBuffer(Buffer.buffer(refused.document)).coAwait()
+                DescendantCountRestSupport.assertBadRequestNaming(answer, refused.document.take(200), refused.named)
+                assertEquals(XmlContent.of("<r/>"), stored("doc"))
+                if (refused.withoutDefinitions == null) {
+                    val chosen = insert(client, port, "&${XmlContent.OPTION}=true", refused.document)
+                    assertEquals(400, chosen.first, chosen.second)
+                    assertTrue(chosen.second.contains(refused.stillNamed), chosen.second)
+                    assertEquals(XmlContent.of("<r/>"), stored("doc"))
+                }
+            }
+            for (value in listOf("TRUE", "", "1")) {
+                val answer = insert(client, port, "&${XmlContent.OPTION}=$value", "<p/>")
+                assertEquals(400, answer.first, answer.second)
+                assertTrue(answer.second.contains(XmlContent.OPTION), answer.second)
+            }
+            val undecodable = client.post(port, "localhost",
+                "/$DB/doc?nodeId=1&insert=asFirstChild&${XmlContent.OPTION}=true")
+                .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
+                .sendBuffer(Buffer.buffer("<!DOCTYPE q SYSTEM 'q'><q>\u00e4</q>".toByteArray(Charsets.ISO_8859_1))).coAwait()
+            assertEquals(400, undecodable.statusCode(), undecodable.bodyAsString())
+            val named = "<!DOCTYPE q SYSTEM '$secret'><q> </q>"
+            assertEquals(400, insert(client, port, "&${XmlContent.OPTION}=false", named).first)
+            assertEquals(200, insert(client, port, "&${XmlContent.OPTION}=true", named).first)
+            assertEquals(XmlContent.of("<r><q> </q></r>"), stored("doc"))
+            val updated = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild")
+                .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
+                .sendBuffer(Buffer.buffer(XmlContent.DECLARED)).coAwait()
+            assertEquals(200, updated.statusCode(), updated.bodyAsString())
+            assertEquals(listOf("element r {} [] []") + XmlContent.DECLARED_ITEMS + XmlContent.of("<q> </q>") + "end", stored("doc"))
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(Route::class)
     @Verifies("REST-227")
@@ -79,6 +163,10 @@ class XmlContentRestTest {
                 assertTrue(created.statusCode() in 200..201, created.bodyAsString())
                 assertEquals(XmlContent.of(expected), stored(name), name)
             }
+            val declared = DescendantCountRestSupport.create(client, port, directory, route, true, DB, "declared",
+                "dropWhitespaceOnlyText=true", XmlContent.DECLARED)
+            assertTrue(declared.statusCode() in 200..201, declared.bodyAsString())
+            assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE, stored("declared"))
         }
     }
 
@@ -93,6 +181,9 @@ class XmlContentRestTest {
                     val refused = DescendantCountRestSupport.create(client, port, directory, route, xml, DB, "doc",
                         "dropWhitespaceOnlyText=$value", if (xml) INDENTED else "[1]")
                     DescendantCountRestSupport.assertBadRequestNaming(refused, "'$value' xml=$xml", "dropWhitespaceOnlyText")
+                    val other = DescendantCountRestSupport.create(client, port, directory, route, xml, DB, "doc",
+                        "${XmlContent.OPTION}=$value", if (xml) INDENTED else "[1]")
+                    DescendantCountRestSupport.assertBadRequestNaming(other, "'$value' xml=$xml", XmlContent.OPTION)
                 }
                 DescendantCountRestSupport.assertNothingCreated(directory, DB, uploads, "'$value' xml=$xml")
             }
@@ -230,10 +321,10 @@ class XmlContentRestTest {
         }
     }
 
-    private suspend fun insert(client: WebClient, port: Int, parameter: String): Pair<Int, String> {
+    private suspend fun insert(client: WebClient, port: Int, parameter: String, document: String = INDENTED): Pair<Int, String> {
         val inserted = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild$parameter")
             .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
-            .sendBuffer(Buffer.buffer(INDENTED)).coAwait()
+            .sendBuffer(Buffer.buffer(document)).coAwait()
         return inserted.statusCode() to (inserted.bodyAsString() ?: "")
     }
 

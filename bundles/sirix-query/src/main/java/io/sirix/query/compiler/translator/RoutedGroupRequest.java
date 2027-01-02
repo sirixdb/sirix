@@ -133,9 +133,9 @@ record RoutedGroupRequest(String[] sourcePath, @Nullable PredicateNode predicate
       }
       try {
         return new RoutedRows(ValidTimeIntervalIndex.keys(document, validInstant, true),
-            document.getTrx().getRevisionNumber());
+            document.getTrxUnpositioned().getRevisionNumber());
       } finally {
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
       }
     } catch (final RuntimeException notServable) {
       diag("row resolution failed: " + notServable);
@@ -157,7 +157,7 @@ record RoutedGroupRequest(String[] sourcePath, @Nullable PredicateNode predicate
     }
     try {
       return new RoutedRows(ValidTimeIntervalIndex.keys(point.document(), point.instant(), true),
-          point.document().getTrx().getRevisionNumber());
+          point.document().getTrxUnpositioned().getRevisionNumber());
     } catch (final RuntimeException notServable) {
       diag("row resolution failed: " + notServable);
       return null;

@@ -108,6 +108,7 @@ TOOLS = ('gh', 'docker', 'python3', 'curl', 'gpg', 'objdump')
 # An instrumented binary writes the profile it is told to write; what it computes does not matter
 # to the workflow, only that the profile of this run reaches the second compilation.
 INSTRUMENTED = '#!' + sys.executable + r''' -I
+# CX8, CMOV, FXSR, MMX, SSE, SSE2, SSE4_2, AVX2, CLMUL
 import sys
 option = '-XX:ProfilesDumpFile='
 open([a[len(option):] for a in sys.argv if a.startswith(option)][0], 'w').write('{}')
@@ -330,7 +331,7 @@ class WorkflowCase(unittest.TestCase):
         self.release.mkdir(parents=True)
         for entry in (ROOT / 'tests/release').iterdir():
             (self.release / entry.name).symlink_to(entry)
-        for name in ['.github', 'LICENSE']:
+        for name in ['.github', 'LICENSE', 'tests/native']:
             (self.workspace / name).symlink_to(ROOT / name)
         self.binaries = self.directory / 'bin'
         self.binaries.mkdir()
