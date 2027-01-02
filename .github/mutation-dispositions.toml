@@ -4236,7 +4236,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-core:test'.
-> There were failing tests. See the report at: file:///home/user/sirix/bundles/sirix-core/build/reports/tests/test/index.html
+> There were failing tests. See the report at: bundles/sirix-core/build/reports/tests/test/index.html
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
@@ -4310,7 +4310,7 @@ warning: [incubating] using incubating module(s): jdk.incubator.vector
 OpenJDK 64-Bit Server VM warning: Option UseCompressedClassPointers was deprecated in version 25.0 and will likely be removed in a future release.
 WARNING: Using incubator modules: jdk.incubator.vector
 WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
-WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:/root/.gradle/caches/modules-2/files-2.1/net.openhft/zero-allocation-hashing/2026.0/2447494f7842ca377b4ccdba2089a8da5c1d1b50/zero-allocation-hashing-2026.0.jar)
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (zero-allocation-hashing-2026.0.jar)
 WARNING: Please consider reporting this to the maintainers of class net.openhft.hashing.UnsafeAccess
 WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
 
@@ -4320,7 +4320,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-query:topTierAllocationBudgetTest'.
-> There were failing tests. See the report at: file:///home/user/sirix/bundles/sirix-query/build/reports/tests/test/top-tier-allocation/index.html
+> There were failing tests. See the report at: bundles/sirix-query/build/reports/tests/test/top-tier-allocation/index.html
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
@@ -4370,7 +4370,7 @@ warning: [incubating] using incubating module(s): jdk.incubator.vector
 OpenJDK 64-Bit Server VM warning: Option UseCompressedClassPointers was deprecated in version 25.0 and will likely be removed in a future release.
 WARNING: Using incubator modules: jdk.incubator.vector
 WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
-WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (file:/root/.gradle/caches/modules-2/files-2.1/net.openhft/zero-allocation-hashing/2026.0/2447494f7842ca377b4ccdba2089a8da5c1d1b50/zero-allocation-hashing-2026.0.jar)
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by net.openhft.hashing.UnsafeAccess (zero-allocation-hashing-2026.0.jar)
 WARNING: Please consider reporting this to the maintainers of class net.openhft.hashing.UnsafeAccess
 WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
 
@@ -4380,7 +4380,7 @@ FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':sirix-query:topTierAllocationBudgetTest'.
-> There were failing tests. See the report at: file:///home/user/sirix/bundles/sirix-query/build/reports/tests/test/top-tier-allocation/index.html
+> There were failing tests. See the report at: bundles/sirix-query/build/reports/tests/test/top-tier-allocation/index.html
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
