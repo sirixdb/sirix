@@ -8728,6 +8728,16 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         || record instanceof ObjectNamedStringNode fusedStringNode && fusedStringNode.isCompressed();
   }
 
+  /** The state of a record this page holds unwritten, or else the one read from an overflow page. */
+  private @Nullable DataRecord recordToSample(final DataRecord @Nullable [] overflowRecords, final int slot) {
+    final DataRecord held = records == null
+        ? null
+        : records[slot];
+    return held != null || overflowRecords == null
+        ? held
+        : overflowRecords[slot];
+  }
+
   /**
    * Append this page's raw string values to {@code samples}, stopping once {@code cap} samples have
    * been gathered in total.
@@ -8746,8 +8756,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    *
    * @param samples the list to append to; not cleared first
    * @param cap the total size {@code samples} may reach, bounding the cost of a commit-wide sweep
+   * @param overflowRecords records of this page that the caller has read from overflow pages, by their
+   *        slots, or {@code null}; sampled like records the page holds, and not kept
    */
-  public void collectFsstStringSamples(final java.util.List<byte[]> samples, final int cap) {
+  public void collectFsstStringSamples(final List<byte[]> samples, final int cap,
+      final DataRecord @Nullable [] overflowRecords) {
     final int stringValueId = NodeKind.STRING_VALUE.getId();
 
     // Collect string values from StringNode (the only on-disk string carrier
@@ -8755,11 +8768,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // their FSST integration is handled by the fused write path itself.
 
     // Scan records[] for non-FlyweightNode string records (legacy path)
-    if (records != null) {
-      for (final DataRecord record : records) {
+    if (records != null || overflowRecords != null) {
+      for (int i = 0; i < Constants.NDP_NODE_COUNT; i++) {
         if (samples.size() >= cap) {
           return;
         }
+        final DataRecord record = recordToSample(overflowRecords, i);
         if (record == null) {
           continue;
         }
@@ -8791,7 +8805,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         if (samples.size() >= cap) {
           return;
         }
-        if (records != null && records[i] != null)
+        if (recordToSample(overflowRecords, i) != null)
           continue; // Already scanned above
         if (!PageLayout.isSlotPopulated(slottedPage, i))
           continue;
