@@ -28,6 +28,7 @@ another process compares every revision with the model. Product code is not chan
 | 13 | A rename below a projection index reads its record from memory that is no longer its own, and goes on with a foreign name key, path class and neighbours; the transaction breaks off | since the first repair of case 3, repaired | no, case 3 comes first |
 | 14 | A field that leaves its object is counted for the object directly before it: the name gets the mark of a repeated name, which no object has. Answers stay right, queries over the field read more than they must | yes, repaired | no such mark |
 | 15 | A record gets a wrong number of descendants, hash or link: an old copy of it answers after a background flush could not write its page. Needs a projection index and a value that the flush cannot write ahead | yes, repaired | yes |
+| 16 | A transaction that commits in the background refuses everything but its close, because a commit that has just finished is taken for one whose thread has died. What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
 
 ## Which cases still fail
 
@@ -315,6 +316,15 @@ released. When the old name goes first, the new one gets its key, and neither ha
   page the flush cannot write stays in the log and is changed without another put, so the next change starts from the
   copy. Repaired (TXN-314, [write-up](docs/postmortems/copy-of-a-record-on-a-pinned-page.md)). The form of the
   stored bytes is the same.
+
+### 16. A finished background commit is taken for one whose thread has died
+
+- Wrong: no stored data. The transaction ends with "Transaction is terminal after a durable commit cleanup failure"
+  although its commit is durable and nothing failed.
+- History: seed 59500340, `KEEP_OPEN_ASYNC_COMMIT` with a commit after every 2 changes, three writers side by side, once.
+  `BackgroundCommitTest.aPartThatFinishesDuringALookIsNotGivenUp` brings it about every time.
+- Cause: the part finishes between two reads of the call that waits for it. Repaired (TXN-707,
+  [write-up](docs/postmortems/finished-part-taken-for-a-dead-thread.md)).
 
 ## Seen, and not a fault by the specification
 
