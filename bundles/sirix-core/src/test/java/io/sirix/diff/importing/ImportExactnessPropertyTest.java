@@ -14,7 +14,6 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
-import io.sirix.index.IndexType;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
@@ -181,7 +180,7 @@ final class ImportExactnessPropertyTest {
   }
 
   private static void assertHashes(final NodeReadOnlyTrx reader) {
-    assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+    assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
         "after the import");
   }
 

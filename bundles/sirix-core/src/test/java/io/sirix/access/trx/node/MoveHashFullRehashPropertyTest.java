@@ -5,15 +5,14 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.axis.DescendantAxis;
-import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
-import io.sirix.node.interfaces.DataRecord;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -27,7 +26,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
-import java.util.function.LongFunction;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
@@ -109,12 +107,12 @@ final class MoveHashFullRehashPropertyTest {
 
   // ------------------------------------------------------------------ the oracle
 
-  private static LongFunction<DataRecord> records(final XmlNodeTrx writer) {
-    return key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1);
+  private static StorageEngineReader records(final XmlNodeTrx writer) {
+    return writer.getStorageEngineWriter();
   }
 
-  private static LongFunction<DataRecord> records(final JsonNodeTrx writer) {
-    return key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1);
+  private static StorageEngineReader records(final JsonNodeTrx writer) {
+    return writer.getStorageEngineWriter();
   }
 
   // ------------------------------------------------------------------ XML
@@ -190,7 +188,7 @@ final class MoveHashFullRehashPropertyTest {
         writer.commit();
       }
       try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
             name + ", committed");
       }
     }
@@ -219,7 +217,7 @@ final class MoveHashFullRehashPropertyTest {
         writer.commit();
       }
       try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
             "seed " + seed + ", committed, document " + document + ", moves " + history);
       }
     }
@@ -418,7 +416,7 @@ final class MoveHashFullRehashPropertyTest {
         writer.commit();
       }
       try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
             name + ", committed");
       }
     }
@@ -447,7 +445,7 @@ final class MoveHashFullRehashPropertyTest {
         writer.commit();
       }
       try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
             "seed " + seed + ", committed, document " + document + ", moves " + history);
       }
     }

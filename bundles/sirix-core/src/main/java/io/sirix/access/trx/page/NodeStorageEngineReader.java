@@ -72,6 +72,7 @@ import io.sirix.io.Reader;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.DeletedNode;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.index.name.NameHash;
 import io.sirix.index.name.Names;
 import io.sirix.node.NodeKind;
 import io.sirix.node.RevisionReferencesNode;
@@ -302,13 +303,23 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /**
    * This revision's name dictionaries, indexed by dictionary offset, memoized as they are reached
    * through {@link #alreadyBuiltNames(NodeKind)}. Sized to cover every offset
-   * {@link NamePage#dictionaryOffset(NodeKind)} can return (0–3), with headroom.
+   * {@link NamePage#dictionaryOffset(NodeKind)} can return.
    *
    * <p>
    * Entries are the shared, immutable {@code NamesCache} copies for this reader's revision, so
    * holding them for the reader's lifetime is a reference, not a copy.
    */
-  private final Names[] namesByOffset = new Names[5];
+  private final Names[] namesByOffset = new Names[NamePage.DICTIONARIES];
+
+  /** Marks a place of {@link #nameHashes} that is filled: the key 0 is a name's too. */
+  private static final long NAME_HASH_PRESENT = 1L << Integer.SIZE;
+
+  /**
+   * The hashes of names this reader was asked for, as pairs of the marked key and the hash, with
+   * {@link NameHash#PLACES} places for each dictionary. A committed revision does not change, so an
+   * entry is never wrong. {@code null} until the first one.
+   */
+  private long @Nullable [] nameHashes;
 
   /**
    * Most recently read pages by type and index. Using specific fields instead of generic cache for
@@ -1814,6 +1825,32 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return names.getRawName(nameKey);
     }
     return namePage().getRawName(nameKey, nodeKind, this);
+  }
+
+  @Override
+  public long getNameHash(final int nameKey, final NodeKind nodeKind) {
+    assertNotClosed();
+    final int dictionary = NamePage.dictionaryOffset(nodeKind);
+    if (trxIntentLog != null || dictionary < 0) {
+      return namePage().getNameHash(nameKey, nodeKind, this);
+    }
+    long[] known = nameHashes;
+    if (known == null) {
+      known = new long[NamePage.DICTIONARIES * NameHash.PLACES * 2];
+      nameHashes = known;
+    }
+    final int place = (dictionary * NameHash.PLACES + NameHash.place(nameKey)) * 2;
+    final long present = NAME_HASH_PRESENT | Integer.toUnsignedLong(nameKey);
+    if (known[place] == present) {
+      return known[place + 1];
+    }
+    final Names names = alreadyBuiltNames(nodeKind);
+    final long hash = names != null
+        ? names.getNameHash(nameKey)
+        : namePage().getNameHash(nameKey, nodeKind, this);
+    known[place] = present;
+    known[place + 1] = hash;
+    return hash;
   }
 
   /**

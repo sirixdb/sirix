@@ -2176,6 +2176,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   @Override
+  public long getNameHash(final int nameKey, final NodeKind nodeKind) {
+    storageEngineReader.assertNotClosed();
+    // No answer of the committed revision for a missing key: it could name another text.
+    return namePageForLookup().getNameHash(nameKey, nodeKind, storageEngineReader);
+  }
+
+  @Override
   public int createNameKey(final @Nullable String name, final NodeKind nodeKind) {
     storageEngineReader.assertNotClosed();
     requireNonNull(nodeKind);

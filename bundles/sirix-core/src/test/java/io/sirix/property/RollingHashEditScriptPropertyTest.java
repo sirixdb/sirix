@@ -16,10 +16,8 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.axis.DescendantAxis;
-import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
-import io.sirix.node.interfaces.DataRecord;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.brackit.query.atomic.QNm;
@@ -40,7 +38,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntPredicate;
-import java.util.function.LongFunction;
 
 import static io.sirix.access.trx.node.RollingHashOracle.assertStoredHashesEqualFullRehash;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -192,10 +189,8 @@ class RollingHashEditScriptPropertyTest {
         database.createResource(configuration());
         try (final var session = database.beginResourceSession(RESOURCE)) {
           try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-            final LongFunction<DataRecord> records =
-                key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1);
             writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document), JsonNodeTrx.Commit.NO);
-            assertStoredHashesEqualFullRehash(records, "after the import");
+            assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), "after the import");
             for (int i = 0; i < edits.size(); i++) {
               final Edit edit = edits.get(i);
               final boolean applied = applyJson(writer, edit);
@@ -204,19 +199,17 @@ class RollingHashEditScriptPropertyTest {
                             ? "applied"
                             : "left out");
               if (applied) {
-                assertStoredHashesEqualFullRehash(records, "after edit " + i + " " + edit);
+                assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), "after edit " + i + " " + edit);
               }
               if (edit.commit()) {
                 writer.commit();
-                assertStoredHashesEqualFullRehash(records, "after the commit behind edit " + i);
+                assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), "after the commit behind edit " + i);
               }
             }
             writer.commit();
           }
           try (final var reader = session.beginNodeReadOnlyTrx()) {
-            assertStoredHashesEqualFullRehash(
-                key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
-                "in the committed revision");
+            assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "in the committed revision");
           }
         }
       }
@@ -533,10 +526,8 @@ class RollingHashEditScriptPropertyTest {
         database.createResource(configuration());
         try (final var session = database.beginResourceSession(RESOURCE)) {
           try (final XmlNodeTrx writer = session.beginNodeTrx()) {
-            final LongFunction<DataRecord> records =
-                key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1);
             writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
-            assertStoredHashesEqualFullRehash(records, "after the import");
+            assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), "after the import");
             for (int i = 0; i < edits.size(); i++) {
               final Edit edit = edits.get(i);
               final boolean applied = applyXml(writer, edit);
@@ -545,19 +536,17 @@ class RollingHashEditScriptPropertyTest {
                             ? "applied"
                             : "left out");
               if (applied) {
-                assertStoredHashesEqualFullRehash(records, "after edit " + i + " " + edit);
+                assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), "after edit " + i + " " + edit);
               }
               if (edit.commit()) {
                 writer.commit();
-                assertStoredHashesEqualFullRehash(records, "after the commit behind edit " + i);
+                assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), "after the commit behind edit " + i);
               }
             }
             writer.commit();
           }
           try (final var reader = session.beginNodeReadOnlyTrx()) {
-            assertStoredHashesEqualFullRehash(
-                key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
-                "in the committed revision");
+            assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "in the committed revision");
           }
         }
       }

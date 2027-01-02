@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) with clauses 7 to 9, and TXN-910. The
+  hash of a named record covers the text of its name and no longer the key of the name, which another name can get
+  later. Comparisons of two revisions compare names and not keys. Stored hashes of named records change.
 - Amend [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity). A change file holds every change of its
   commit, also what a bulk import has built, or the commit writes none.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
