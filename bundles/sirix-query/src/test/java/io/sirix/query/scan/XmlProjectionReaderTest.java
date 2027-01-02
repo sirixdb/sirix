@@ -36,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * QRY-912, item 4: which way of its plan answers a query, and when the index has to decline. Ways are
- * numbered in the order of the plan, which XmlProjectionPlanTest checks; -1 is the document.
+ * QRY-912, item 4: which way of its plan answers a query, and when the index has to decline. Ways
+ * are numbered in the order of the plan, which XmlProjectionPlanTest checks; -1 is the document.
  */
 @Verifies("QRY-912")
 @TestInstance(Lifecycle.PER_CLASS)
@@ -57,8 +57,9 @@ final class XmlProjectionReaderTest {
       <rs><r id="1"><n>a</n><s>x</s><d>1.5</d></r><r id="2"><n>b</n><s>2</s><d/></r></rs>""";
 
   /** Added as doubles these give 2^53, added exactly 2^53 + 2. */
-  private static final String LARGE = """
-      <rs><r id="1"><n>a</n><s>9007199254740992</s></r><r id="2"><n>a</n><s>1</s></r><r id="3"><n>a</n><s>1</s></r></rs>""";
+  private static final String LARGE =
+      """
+          <rs><r id="1"><n>a</n><s>9007199254740992</s></r><r id="2"><n>a</n><s>1</s></r><r id="3"><n>a</n><s>1</s></r></rs>""";
 
   @TempDir
   static Path directory;
@@ -109,7 +110,7 @@ final class XmlProjectionReaderTest {
       "plain | count(R[?n = 2]) | -1", "plain | count(R[?s = '2']) | -1", "plain | sum(R/n) | 1",
       "plain | count(R[?b = 'true']) | -1", "plain | count(R[?missing = 1]) | -1",
       "plain | count(R[?contains(n, 'a')]) | 0", "plain | count(R[?contains(s, '1')]) | -1",
-      "plain | count(R[?s > 1 or s = '2']) | -1", 
+      "plain | count(R[?s > 1 or s = '2']) | -1",
       // The kernel that counts under `or` and `not` takes whole numbers only.
       "plain | count(R[?n = 'a' or n = 'b']) | -1", "plain | count(R[?d > 1 or s > 1]) | -1",
       "plain | count(R[?not(s > 1)]) | 0", "plain | sum(for $r in R where $r/s > 1 or $r/@id > 1 return $r/s) | 0",

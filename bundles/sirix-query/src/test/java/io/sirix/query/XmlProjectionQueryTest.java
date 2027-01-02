@@ -456,8 +456,8 @@ final class XmlProjectionQueryTest {
 
   /**
    * A parallel chain leaves the order of groups and of equal sort keys open, with and without an
-   * index, so the contents are compared. A limit may cut equal keys differently and is left out. So is
-   * a condition behind a sort whose key is an error: there Brackit's parallel sort throws a
+   * index, so the contents are compared. A limit may cut equal keys differently and is left out. So
+   * is a condition behind a sort whose key is an error: there Brackit's parallel sort throws a
    * NullPointerException, without an index too.
    */
   @ParameterizedTest
@@ -473,7 +473,8 @@ final class XmlProjectionQueryTest {
 
   private static Stream<String> queriesWithoutALimit() {
     return queries().map(line -> line.substring(2))
-                    .filter(query -> !query.contains("subsequence") && !query.contains("order by xs:double($r/n) where"));
+                    .filter(
+                        query -> !query.contains("subsequence") && !query.contains("order by xs:double($r/n) where"));
   }
 
   private static char[] sortedText(final String answer) {
