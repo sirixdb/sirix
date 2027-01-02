@@ -199,8 +199,8 @@ final class PackedGapsPropertyTest {
       assertTrue(length <= PackedGaps.MAX_LENGTH);
       assertEquals(after, read(target, length));
       if (target[0] == PackedGaps.BITMAP_FORMAT) {
-        // Blocks that keep a width which is too great may make a list longer than the bitmap. The next change packs it again.
-        // A few wide gaps do the same to a list that was packed anew.
+        // Blocks that are not full have more heads, which may make a list longer than the bitmap. The next change packs it
+        // again. A few wide gaps do the same to a list that was packed anew.
         assertTrue(after.cardinality() >= length - 3 || list[0] == PackedGaps.GAPS_FORMAT
             || stored(after)[0] == PackedGaps.BITMAP_FORMAT, "a bitmap of few ordinals");
       } else {
@@ -245,7 +245,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 1_500)
-  @Label("FMT-290: one change keeps the least gap and the width of its block where its gaps fit, and packs the block again elsewhere")
+  @Label("FMT-290: the block of a change has the least gap and the width that its gaps need, whatever it had before")
   void oneChangeOfABlock(@ForAll @IntRange(min = 65, max = 255) final int count,
       @ForAll @IntRange(min = 0, max = 15) final int widthOfNumbers, @ForAll @IntRange(min = 1, max = 200) final int least,
       @ForAll final long seed) {
@@ -290,14 +290,8 @@ final class PackedGapsPropertyTest {
     final int length = PackedGaps.change(list, 0, list.length, new char[] {(char) key}, new boolean[] {remove}, 1, target,
         new char[PackedGaps.SCRATCH_LENGTH], SHORTEST);
 
-    final boolean fits = storedWidth > 0 && changed[0] == old[0] && gaps(changed).allMatch(
-        gap -> gap >= storedLeast && gap - storedLeast < 1 << storedWidth);
-    final int newLeast = fits
-        ? storedLeast
-        : gaps(changed).min().getAsInt();
-    final byte[] packed = list(changed, block(changed, newLeast, fits
-        ? storedWidth
-        : widthFor(changed, newLeast)));
+    final int newLeast = gaps(changed).min().getAsInt();
+    final byte[] packed = list(changed, block(changed, newLeast, widthFor(changed, newLeast)));
     final byte[] bits = after.toByteArray();
     final byte[] expected = packed.length <= 3 + bits.length
         ? packed
@@ -308,6 +302,44 @@ final class PackedGapsPropertyTest {
                     .put(bits)
                     .array();
     assertArrayEquals(expected, Arrays.copyOf(target, length));
+  }
+
+  /** An update of a value takes its key out of a list and puts it back. The list must not grow by that for good. */
+  @Property(tries = 500)
+  @Label("FMT-290: an ordinal that is removed and added again leaves the bytes that were there")
+  void anOrdinalThatComesBackLeavesTheList(@ForAll("shapes") final Shape shape, @ForAll final long seed) {
+    final BitSet keys = shape.keys();
+    if (keys.cardinality() <= SHORTEST + 1) {
+      return;
+    }
+    final int[] all = keys.stream().toArray();
+    final Random random = new Random(seed);
+    final byte[] first = stored(keys);
+    byte[] list = first;
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    for (int round = 0; round < 20; round++) {
+      final char[] key = {(char) all[random.nextInt(all.length)]};
+      for (final boolean remove : new boolean[] {true, false}) {
+        final int length = PackedGaps.change(list, 0, list.length, key, new boolean[] {remove}, 1, target,
+            new char[PackedGaps.SCRATCH_LENGTH], SHORTEST);
+        list = Arrays.copyOf(target, length);
+      }
+      if (list[0] != first[0] || first[0] == PackedGaps.GAPS_FORMAT && isFirstOfABlock(first, key[0])) {
+        // A list on the edge of a bitmap stays one, and a block may get another first ordinal.
+        list = first;
+      }
+      assertArrayEquals(first, list);
+    }
+  }
+
+  private static boolean isFirstOfABlock(final byte[] list, final int key) {
+    final int directory = list[7] & 0xFF | (list[8] & 0xFF) << 8;
+    for (int entry = 0; entry < directory; entry += 4) {
+      if ((list[5 + entry] & 0xFF | (list[6 + entry] & 0xFF) << 8) == key) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** A block of the model: its ordinals, and the least gap and the width that it is stored with. */
@@ -328,11 +360,6 @@ final class PackedGapsPropertyTest {
       }
       final int lower = Math.max(1, least - Math.max(0, random.nextInt(6) - 3));
       return new Block(keys, lower, Math.min(16, widthFor(array(keys), lower) + random.nextInt(3)));
-    }
-
-    boolean fits(final TreeSet<Integer> others) {
-      return keys.size() > 1 && !others.isEmpty() && others.first().equals(keys.first()) && gaps(array(others)).allMatch(
-          gap -> gap >= least && gap - least < 1 << width);
     }
 
     byte[] bytes() {
@@ -390,18 +417,12 @@ final class PackedGapsPropertyTest {
         continue;
       }
       final TreeSet<Integer> keys = new TreeSet<>(block.keys());
-      boolean kept = held.isEmpty() && block.width() > 0;
       for (final var change : here.entrySet()) {
         if (change.getValue()) {
           keys.remove(change.getKey());
         } else {
           keys.add(change.getKey());
         }
-        kept &= block.fits(keys);
-      }
-      if (kept && keys.size() > 1 && keys.size() <= 256 && (keys.size() >= 64 || last)) {
-        after.add(new Block(keys, block.least(), block.width()));
-        continue;
       }
       held.addAll(keys);
       if (held.size() < 64 && !last) {
@@ -419,7 +440,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 3_000)
-  @Label("FMT-290: changes of blocks of any size keep, pack, join and cut them as the text says, byte for byte")
+  @Label("FMT-290: changes of blocks of any size pack, join and cut them as the text says, byte for byte")
   void changesOfBlocksOfAnySize(@ForAll @IntRange(min = 1, max = 6) final int count,
       @ForAll @IntRange(min = 1, max = 300) final int greatestGap,
       @ForAll @IntRange(min = 1, max = PackedGaps.MAX_CHANGES) final int mostChanges, @ForAll final long seed) {

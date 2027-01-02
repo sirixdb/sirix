@@ -856,7 +856,8 @@ public final class PackedGaps {
 
   /**
    * Change a block where it lies. A key that is added cuts a gap in two, and one that is removed joins two gaps; only
-   * the bits behind it move. That needs no key of the block, but the new gaps must go into its width.
+   * the bits behind it move. That needs no key of the block, but the block must end as if it was packed again: its new
+   * gaps go into its width, and it still has one that needs the width and one that is the least.
    *
    * @param target holds the block, with two bytes free behind it for each change and sixteen more
    * @return by how many keys the block grew, or {@link #REPACK}; the block is then no more to be used
@@ -877,11 +878,31 @@ public final class PackedGaps {
         return REPACK;
       }
     }
-    if (gaps == 0 || gaps >= MAX_BLOCK) {
+    if (gaps == 0 || gaps >= MAX_BLOCK || !hasLeastAndWidest(target, bits, gaps, width)) {
       return REPACK;
     }
     target[block] = (byte) gaps;
     return gaps - before;
+  }
+
+  /**
+   * Whether one of the numbers of a block is 0 and one needs all bits of its width, as in each block that was packed.
+   * Without this, a gap that two joined ones left behind would keep the block wide for good.
+   */
+  private static boolean hasLeastAndWidest(final byte[] block, final int bits, final int gaps, final int width) {
+    final int inWord = WORD_BITS / width;
+    boolean least = false;
+    boolean widest = false;
+    for (int index = 0; index < gaps && !(least && widest); index += inWord) {
+      final int bit = index * width;
+      final long word = (long) LONG.get(block, bits + (bit >>> 3)) >>> (bit & 7);
+      final long lowest = FIELD_ONES[width] & (1L << Math.min(inWord, gaps - index) * width) - 1;
+      final long highest = lowest << width - 1;
+      widest |= (word & highest) != 0;
+      // Taking 1 from each number borrows from its highest bit only where the number, or one before it, was 0.
+      least |= (word - lowest & ~word & highest) != 0;
+    }
+    return least && widest;
   }
 
   /** Adds or removes one key and returns the number of gaps then, or -1 if the block has to be packed again. */
