@@ -64,6 +64,9 @@ required for 1.0**; module visibility is not the compatibility classification.
 - `io.sirix.query.node.XmlStoreOptions#ofLoad(Object, String)`
 - `io.sirix.query.node.XmlStoreOptions#ofLoad(XmlLoadOptions)`
 - `io.sirix.query.node.XmlStoreOptions#ofReplacement(Object, String)`
+- `io.sirix.settings.VersioningType#copySlotsNotTaken(KeyValueLeafPage, KeyValueLeafPage, long[], long[])`
+- `io.sirix.settings.VersioningType#requireCompleteChain(List, int)`
+- `io.sirix.settings.VersioningType#requireWithinRestoreWindow(List, int)`
 
 ## Explicit type inventory (JAPI-101, JAPI-109)
 
@@ -1047,6 +1050,7 @@ import io.sirix.page.ValuePage;
 import io.sirix.page.VectorPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.Page;
+import io.sirix.page.row.ShapeTable;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 [internal] public interface StorageEngineReader extends AutoCloseable
@@ -1079,6 +1083,7 @@ import org.jspecify.annotations.Nullable;
 [internal] <V extends DataRecord> V getRecord(long, IndexType, int);
 [internal] NodeStorageEngineReader.PageReferenceToPage getRecordPage(IndexLogKey);
 [internal] default RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(IndexLogKey, int);
+[internal] default RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(IndexLogKey, int, boolean);
 [internal] default @Nullable RegionsOnlyPage getRecordPageRegionsOnly(IndexLogKey, int, int);
 [internal] @Nullable PageReference getReferenceToLeafOfSubtree(PageReference, long, int, IndexType, RevisionRootPage);
 [internal] long getResourceId();
@@ -1093,11 +1098,13 @@ import org.jspecify.annotations.Nullable;
 [internal] @Nullable ValuePage getValuePage(RevisionRootPage);
 [internal] VectorPage getVectorPage(RevisionRootPage);
 [internal] boolean hasTrxIntentLog();
+[internal] default long hotPagesReadAlone();
 [internal] boolean isClosed();
 [internal] default int keyForName(String, NodeKind);
 [internal] List<HOTLeafPage> loadHOTLeafFragments(PageReference);
 [internal] @Nullable Page loadHOTPage(PageReference);
 [internal] @Nullable Page loadHOTPageAndGuard(PageReference);
+[internal] default int loadHOTPagesTogether(PageReference[], int);
 [internal] RevisionRootPage loadRevRoot(int);
 [internal] long pageKey(long, IndexType);
 [internal] default void prefetchPageSpans(PageReference[], int);
@@ -1106,11 +1113,13 @@ import org.jspecify.annotations.Nullable;
 [internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(PageReference, byte[], long);
 [internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(PageReference, byte[], long, HOTReadIntent);
 [internal] default @Nullable HOTLeafEntry readHOTProjectionEntry(PageReference, byte[], long, HOTReadIntent, @Nullable HOTMiniPageCache.ReadScope);
+[internal] default void readPathSummaryWithNames();
 [internal] default @Nullable OverflowPage readSideOverflowPage(PageReference);
 [internal] default OverflowPage @Nullable [] readSideOverflowPageBatch(long[]);
 [internal] static int recordPageOffset(long);
 [internal] default int recordPagePrefetchBatch();
 [internal] void releaseHOTLeafFragments(List<HOTLeafPage>, @Nullable HOTLeafPage);
+[internal] ShapeTable shapes();
 ```
 
 ### io.sirix.api.StorageEngineReader.RecordPageGuard
@@ -1134,10 +1143,12 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
+import io.sirix.page.RevisionRootPage;
 import io.sirix.page.UberPage;
 import io.sirix.page.ValuePage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.pax.GlobalStringDictionaries;
+import io.sirix.page.row.ShapeAppender;
 import java.time.Instant;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
@@ -1160,6 +1171,7 @@ import org.jspecify.annotations.Nullable;
 [internal] default UberPage commit(@Nullable String, @Nullable Instant);
 [internal] default UberPage commit(@Nullable String, @Nullable Instant, boolean);
 [internal] UberPage commit(@Nullable String, @Nullable Instant, boolean, boolean);
+[internal] void commitShapeTable(RevisionRootPage);
 [internal] default UberPage commitWritePages(@Nullable String, @Nullable Instant, boolean);
 [internal] int createNameKey(String, NodeKind);
 [internal] <V extends DataRecord> V createRecord(V, IndexType, int);
@@ -1202,6 +1214,7 @@ import org.jspecify.annotations.Nullable;
 [internal] UberPage rollback();
 [internal] default void setStorageEpochSpilling(boolean);
 [internal] default void setWriteSingletonBinder(WriteSingletonBinder);
+[internal] ShapeAppender shapeAppender();
 [internal] default void stageOverflowCarriersOfLiveLeaf(KeyValueLeafPage);
 [internal] default boolean stageUncommittedOverflowPage(PageReference);
 [internal] default boolean stageUncommittedOverflowPage(PageReference, long);
@@ -3008,6 +3021,7 @@ import org.jspecify.annotations.Nullable;
 [internal] public static long completeDumpShortCircuits();
 [internal] public static long completeDumpsWalkedPast();
 [internal] protected static void copySlotPreservingMetadata(KeyValueLeafPage, KeyValueLeafPage, int, @Nullable FsstAwareSlotCopier);
+[undecided] public static void copySlotsNotTaken(KeyValueLeafPage, KeyValueLeafPage, long[], long[]);
 [internal] public static long fragmentsWalked();
 [internal] public static VersioningType fromString(String);
 [internal] public abstract int[] getRevisionRoots(int, int);
@@ -3019,6 +3033,8 @@ import org.jspecify.annotations.Nullable;
 [internal] public static long pointLeafReads();
 [internal] protected static <V extends DataRecord, T extends KeyValuePage<V>> void propagateFsstSymbolTable(T, T);
 [internal] public static void recordHOTPointRead(int);
+[undecided] public void requireCompleteChain(List<? extends KeyValuePage<?>>, int);
+[undecided] public static void requireWithinRestoreWindow(List<? extends KeyValuePage<?>>, int);
 [internal] public static void resetCombineDiag();
 [internal] public static void resetFragmentMergeCounters();
 [internal] public static long singleFragmentReads();
@@ -3122,6 +3138,8 @@ import java.util.List;
 | `io.sirix.node.json.ObjectNamedNumberNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedNumberNode)` |
 | `io.sirix.node.json.ObjectNamedObjectNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedObjectNode)` |
 | `io.sirix.node.json.ObjectNamedStringNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedStringNode)` |
+| `io.sirix.page.KeyValueLeafPage` | none | undecided | `io.sirix.settings.VersioningType#copySlotsNotTaken(KeyValueLeafPage, KeyValueLeafPage, long[], long[])` |
+| `io.sirix.page.interfaces.KeyValuePage` | none | undecided | `io.sirix.settings.VersioningType#requireCompleteChain(List, int)`, `io.sirix.settings.VersioningType#requireWithinRestoreWindow(List, int)` |
 | `io.sirix.query.json.JsonItemPaths` | none | undecided | `io.sirix.query.SirixQueryContext#jsonItemPaths()` |
 | `io.sirix.service.xml.shredder.XmlLoadOptions` | none | undecided | `io.sirix.query.node.XmlStoreOptions#loadOptions()`, `io.sirix.query.node.XmlStoreOptions#ofLoad(XmlLoadOptions)` |
 
