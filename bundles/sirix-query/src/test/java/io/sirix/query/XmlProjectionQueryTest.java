@@ -264,6 +264,13 @@ final class XmlProjectionQueryTest {
       ? DOC/rs/r[?s > 1]/*
       ? DOC/rs/r[?s > 1]/n/text()
       ? for $r in DOC/rs/r where $r/n/text() = "a" return string($r/@id)
+      + fn:count(DOC/rs/r[?s > 1])
+      + for $r in DOC/rs/r where fn:not(fn:empty($r/s)) return fn:string($r/n)
+      ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
+      ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
+      ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
+      ? declare function local:not($x) { $x }; count(DOC/rs/r[?local:not(s = 10)])
+      ? declare function local:exists($x) { name($x) }; for $r in DOC/rs/r return local:exists($r/n)
       """;
 
   @TempDir

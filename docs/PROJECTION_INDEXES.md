@@ -42,6 +42,13 @@ An array-element root with no matching array can be created as an empty projecti
 For an unavailable projection, follow the explicit rebuild procedure under
 [Building during the load](#building-during-the-load-one-pass).
 
+## XML records
+
+A projection index works on an XML resource too: one row for each element that a record path such as `/orders/order`
+selects, with attributes and elements below it as fields. The functions are `xn:create-projection-index`,
+`xn:find-projection-index` and `xn:drop-projection-index`. What the cells hold, which queries read the index, and what
+it costs is in [PROJECTION_INDEX_XML.md](PROJECTION_INDEX_XML.md).
+
 ## Creating a projection
 
 Create one with JSONiq — the resource must be created with a path summary

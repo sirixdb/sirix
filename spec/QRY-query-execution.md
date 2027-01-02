@@ -1000,7 +1000,7 @@ for a JSON document, with the same arguments in the same order:
    |---|---|---|
    | general comparison with a number, arithmetic, `sum`, `avg`, `min`, `max`, `xs:double()` | the text cast to `xs:double` | long or double |
    | comparison with a string, grouping, `order by` without a cast, output, string functions | the text | string; or a number whose text is the plain form in every row (FMT-312) |
-   | value comparison (`eq`, `lt`, …) with a number | no cast takes place | read from the document |
+   | value comparison (`eq`, `lt`, …) with a number | no cast takes place; the engine compares the text | as for the text |
 
    A column with a cell that is present without a value MUST NOT answer any of these. So a text that is no
    number keeps its error, and several values in one field keep the meaning of a general comparison.
