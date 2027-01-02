@@ -15,7 +15,7 @@
 - Why tests missed it: the tests of renames used names with different string hashes, where the key tells them apart. The
   tests of colliding names checked the dictionary and the path classes within a revision, and never compared two
   revisions. The recomputation that the hash tests use read the same keys as the code.
-- Regression test: `NameInNodeHashTest` (81 cases) and
+- Regression test: `NameInNodeHashTest` (89 cases) and
   `LossSearchFindingsTest.aNameThatGetsTheKeyOfARemovedOneIsADifference`. The recomputation in `RollingHashOracle`
   now takes the texts of the names from the dictionary and the formula from the specification.
 - Lesson: a key that can be given away again identifies something only together with its revision. Whatever is stored for
@@ -40,3 +40,18 @@ the same code differ by about 2 percent, some of these loads by more.
 | scan that asks each XML node for its hash | 87.3 | 83.0 |
 | full diff of two revisions | 311.0 | 323.2 |
 | hashed diff of two revisions | 25.1 | 22.1 |
+
+The two that read names and nothing else, a scan that only asks for hashes and a full diff, take about 3 to 4 percent
+more. Loads, commits and single edits stay within the difference between two processes.
+
+## Mutations
+
+21 changes were made by hand to the new logic. 14 were caught at once. Three showed a gap and got a test: a name that
+gains or loses a prefix or a namespace, and a key that stands for two names in two dictionaries, once in a diff and once
+in a reader. Four change no answer:
+
+- `NameHash.place` always 0: the two small tables then hold one name for each dictionary, and the rest is looked up.
+- The memo of hashes used with an intent log: a writer answers `getNameHash` itself and never gets there.
+- The hash of a namespace computed although it is stored: both are the same value.
+- No name part in the captured hash of a removed leaf: only a text gets there, when a move merges it into its neighbour,
+  and a text has no name.
