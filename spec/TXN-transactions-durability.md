@@ -2044,7 +2044,7 @@ neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
 - **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java)
 - **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java); [XmlNumberTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlNumberTextTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** No XML query reads such an index yet, and some edits still fail or leave wrong cells; see [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
+- **Gap/note:** No XML query reads such an index yet; see [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
 
 An XML projection is declared by a record path, and by field paths that each begin with the record
 path and end at an element or an attribute. Two names are equal when their namespace URI and their

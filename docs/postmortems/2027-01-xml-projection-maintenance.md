@@ -38,3 +38,9 @@ bug with a repair of its own; the rule is
 - Symptom: the creation failed, or the inner row was missing after a move.
 - Root cause: a JSON record set does not nest, so the listener stopped at the outermost record, and fields were found by their class alone.
 - Regression test: `NESTED_RECORDS`, `NEST_A_RECORD`.
+
+## An edit behind an armed load
+
+- Symptom: an edit of an earlier record in the transaction of the load failed the commit, or the edit was missed.
+- Root cause: the load builds each row once and refused what reached back. XML field changes that the class filter skips were not noticed.
+- Regression test: `ProjectionIndexXmlLoadTest`.

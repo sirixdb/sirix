@@ -832,7 +832,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
 
   @Override
   public void beforeStructuralChange(final long movedNodeKey) {
-    if (activeBulkLoad() != null) {
+    final ProjectionBulkLoad load = activeBulkLoad();
+    if (load != null && xml) {
+      abandonXmlLoad(load, "node " + movedNodeKey + " was moved or renamed");
+    } else if (load != null) {
       throw new IllegalStateException("Subtree move rejected: projection index " + indexDef.getID()
           + " is being built by the running load; load-time projection construction is append-only");
     }
@@ -1480,6 +1483,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
             ? ProjectionBulkLoad.DIAG_SKIPPED_NAMED_KIND
             : ProjectionBulkLoad.DIAG_SKIPPED_PATH_CLASS);
       }
+      if (xml && load.mayReachBehind(parentKey) && !irrelevantPcrs.contains(pathNodeKey)) {
+        abandonXmlLoadAfterEditBehind(load, nodeKey);
+      }
       return;
     }
     final long recordKey = resolveRecordKeyDuringBulkLoad(load, nodeKey, kind, parentKey, pathNodeKey);
@@ -1513,9 +1519,34 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       }
     }
     if (!load.observeXmlRecord(outermost, recordKey)) {
-      throw new IllegalStateException("Projection index " + indexDef.getID() + " is being built by the running load; "
-          + "record " + recordKey + " was changed after later records had begun");
+      abandonXmlLoad(load, "record " + recordKey + " was changed after later records had begun");
     }
+  }
+
+  /** The load builds each row once. A field that changes in a record read before would be missed. */
+  private void abandonXmlLoadAfterEditBehind(final ProjectionBulkLoad load, final long nodeKey) {
+    long outermost = NO_RECORD_KEY;
+    for (long record = xmlRecordAround(nodeKey); record >= 0; record =
+        xmlRecordAround(readNode(record).getParentKey())) {
+      outermost = record;
+    }
+    if (outermost >= 0 && load.isExtracted(outermost)) {
+      abandonXmlLoad(load, "record " + outermost + " was changed after its row had been built");
+    }
+  }
+
+  /**
+   * The load goes on without its index (TXN-916, item 6): queries read the document until the
+   * definition is dropped and created again.
+   */
+  private void abandonXmlLoad(final ProjectionBulkLoad load, final String cause) {
+    // As for an oversized dictionary: a lost index must be told even where the log level hides it.
+    System.err.println("[proj] PROJECTION ABANDONED during the load: index " + indexDef.getID() + ", " + cause
+        + ". The load completes; queries read the document until the index is dropped and created again.");
+    LOGGER.warn("Projection index " + indexDef.getID() + " ABANDONED during the load: " + cause + ". "
+        + ProjectionIndexMetadata.StaleReason.UNSPECIFIED.remedy());
+    load.abort();
+    invalidate(ProjectionIndexMetadata.StaleReason.UNSPECIFIED);
   }
 
   /**
@@ -2439,6 +2470,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         }
       } catch (final GlobalDictionaryBudgetExceededException tooBig) {
         abandonForOversizedDictionary(load, tooBig);
+      } catch (final XmlLoadOrderException outOfOrder) {
+        abandonXmlLoad(load, outOfOrder.getMessage());
       } catch (final RuntimeException | Error failure) {
         failMaintenance(failure);
         throw failure;
@@ -2531,6 +2564,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
         load.drain(storageEngineWriter, pathSummary, maintenanceTrx);
       } catch (final GlobalDictionaryBudgetExceededException tooBig) {
         abandonForOversizedDictionary(load, tooBig);
+      } catch (final XmlLoadOrderException outOfOrder) {
+        abandonXmlLoad(load, outOfOrder.getMessage());
       } catch (final RuntimeException | Error failure) {
         failMaintenance(failure);
         throw failure;
