@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-502](FMT-disk-format.md#fmt-502--reference-counts-of-paths-and-names). The counts of names and paths are
+  the same whichever way the nodes were written, also after a bulk import with any number of names.
 - Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). One
   transaction may build a projection and edit the document; the size of a value does not decide whether it can commit.
 - Amend [TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) with clauses 7 to 9, and TXN-910. The
