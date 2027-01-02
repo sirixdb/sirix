@@ -771,45 +771,49 @@ The first 50 XML histories with forms found cases 19 and 20.
 
 ## What the search does not reach
 
-As of 2 January 2027, sorted by how likely a loss is there. The order follows what the search has shown so far: nearly every case came within
-the first hundred histories of a kind that had never been drawn before, and hardly one from more seeds of an old kind. The XML
-projection indexes of every form gave cases 19 and 20 in the first 50 histories, the updating queries gave cases 24, 25 and 26 in the
-first 300. So an area that no random history has entered ranks above a rare combination in a known area. "Random tests" counts
-the test classes of the project that work with seeds or properties there.
+As of the evening of 2 January 2027, sorted by how likely a loss is there. The order follows what the search has shown: nearly every case
+came within the first hundred histories of a kind that had never been drawn before, and few from more seeds of an old kind. Case 28 is the
+exception: it needed 27 commits in a store with every index form. So an area that no random history has entered ranks first, and rare shapes of
+a structure that is searched already come next. "Random tests" counts the test classes of the project that work with seeds or properties there.
+
+Done since the first version of this list: export, import, backup and restore with a writer that goes on; updating queries over XML; every
+way in, also in partitions; periods of validity in queries; the calls that no history made (case 27 came from them); conditional writes
+and commits that a hook refuses.
 
 | No. | Not reached | Why a loss is likely there | Random tests | Proposal for the week from 10 January |
 | --- | --- | --- | --- | --- |
-| 1 | **A resource made from another one**: export and import of a history, copy of a resource, replacement and creation of a resource as one step, backup and restore | Every page or node is written anew by code that only these calls use, and a fault in it is found after the original is gone | 1 to 5 each, none for the creation | Must. A step of the histories: make the second resource, compare all revisions with the model, and go on writing in it. Power loss during the replacement |
-| 2 | **XML changed by updating queries** | The same route gave three cases in JSON | 4 | Must. The counterpart of `UpdateQuerySearch` |
-| 3 | **Other ways in**: LDJSON, items, the second parser, the import in partitions, the parallel shredder; changes between a bulk import and its commit | Cases 10, 11, 12 and 17 all came from a bulk import | 0 to 3 each | Must. The same document by every way, the results compared with each other and with the model |
-| 4 | **Valid time in queries**: `jn:valid-at` and `jn:open-bitemporal` with and without the index, temporal aggregates over a bulk load | The histories compare the index with the records, not what a query makes of it. The split of a period is only specified so far; no operation performs it | 28, most of them for one layer | Should. Periods in the records of `UpdateQuerySearch`. As soon as the split exists, it needs a model of its own |
-| 5 | **Calls that no history makes**: `copyNodeWithKey`, `replaceNode` in XML, `insertObjectRecordWithPrimitive`, atomic operations, hooks before and after a commit, commits by time, `AfterCommitState.CLOSE`, preconditions, `resolveCommitOutcome`, `repairBulkInsertHashes` | Each is one more way to the same pages. Most share their code with calls that are searched | 0 to 4 each | Should. Each call becomes a step; a few hours of writing for all of them |
-| 6 | **Queries that use an index** in XML, in old revisions, and through each function that scans one | The search compares the indexes themselves, and counts only through JSON queries. An XML projection index is read by no query at all | many, with fixed documents | Should. Random queries with and without the index, the answers compared |
-| 7 | **Many writers in one process for hours**: several databases, small caches and a small memory limit, each thread checked by its own model | Case 9 came from two threads. The longest run with several threads lasted minutes | 8 | Should. One of the four processes of the week does nothing else |
-| 8 | **Sizes**: more than 2^31 nodes, documents of some GB, over 5,000 revisions, one record page with thousands of versions | The counters have 64 bits in the file, and 32 bits in some arrays in memory. Seed 6300075 with 4,111 commits could not be compared | none | Should, two runs: one document of 20 GB, one resource with 100,000 commits. They need a machine with 64 GB of memory |
-| 9 | **A disk that fails or loses power** | Power losses are made from the recorded writes. The recorder takes the order of the system calls, and a real disk may keep less than it says | the simulator | Should. A virtual machine that is switched off, some hundred times. Not possible in this environment |
-| 10 | **Errors of the disk in the middle of a history**: no space, a failed barrier, a short read | The project tests each place once. In a history they meet caches and background commits | some | Should. The preloaded recorder can return errors, too |
-| 11 | **Switches of the process** (`sirix.*`, 210 names in the code; how many of them change how pages are written has not been counted) | The defaults are searched, and seven others. The project promises the same answers for all of them | few | May. Draw one switch for each history |
-| 12 | **Value kinds**: an empty name, names and texts with control characters, numbers beyond the range of a double, 1,000 digits, the same name twice in an object | 44 such documents were stored and read once, with and without FSST and five indexes: all came back or were refused with the reason. No history has changed them | some | May. Added to the values of the histories in an hour |
-| 13 | **Vector index, encryption with a change of the key, `LevelOrderAxis`, `xn:diff` with names that hold a dot** | Small areas with few users. Encrypted pages themselves are in the histories with rare settings | 12 for vectors | May |
-| 14 | **What lies on top**: REST server, Kotlin API, MCP server, command line, SAX and Jackson adapters | They write through the same calls. A loss there would be a wrong call | few | May. One run of the end-to-end tests per day |
-| 15 | **Back ends `IO_URING` and `S3`** | Their modules are not in this repository | 1 each | No, unless 1.0 ships them |
+| 1 | **A resource replaced or created as one step, and a power loss in it**, also during an import in partitions, which promises all or nothing | Every page is written anew and the old resource goes away. Export, import, backup and restore are searched now, but without a power loss | 1 to 5 each, none for the creation | Must. The step in the histories with the recorded writes; every state has to show the old resource or the new one |
+| 2 | **Rare shapes of an index tree**: several full nodes above each other, one child alone on its side, a tree of four levels | Case 28. `HOTTrieSearch` builds such trees on purpose, but it did not find case 28 again in some 700 histories when the repair was taken out | 13 | Must. One process for the whole week, with more weight on full nodes, until it finds case 28 by itself |
+| 3 | **Queries that use an index** in old revisions, in XML beside the scans, and through each function that scans one | The search compares the indexes themselves, and answers only through a few kinds of queries. An XML projection index is read by no query at all | many, with fixed documents | Must. Random queries with and without the index, the answers compared |
+| 4 | **Many writers in one process for hours**: several databases, small caches and a small memory limit, each thread checked by its own model | Case 9 came from two threads. The longest run with several threads lasted minutes | 8 | Must. One process does nothing else |
+| 5 | **Errors of the disk in the middle of a history**: no space, a failed barrier, a short read | The project tests each place once. In a history they meet caches and commits in the background, where cases 16, 18 and 20 were | some | Should. The preloaded recorder can return errors, too |
+| 6 | **Sizes**: more than 2^31 nodes, documents of some GB, over 5,000 revisions, one record page with thousands of versions | The counters have 64 bits in the file, and 32 bits in some arrays in memory. Seed 6300075 with 4,111 commits could not be compared | none | Should, two runs: one document of 20 GB, one resource with 100,000 commits. They need a machine with 64 GB of memory |
+| 7 | **A disk that loses power** | Power losses are made from the recorded writes. The recorder takes the order of the system calls, and a real disk may keep less than it says | the simulator | Should. A virtual machine that is switched off, some hundred times. Not possible in this environment |
+| 8 | **Switches of the process** (`sirix.*`, 210 names in the code; how many of them change how pages are written has not been counted) | The defaults are searched, and seven others. The project promises the same answers for all of them | few | Should. Draw one switch for each history |
+| 9 | **Calls that are still missing**: commits by time, `AfterCommitState.CLOSE`, `truncateTo` between commits in the background, hooks after a commit that write into another resource | Each is one more way to the same code. Most of their neighbours are searched now | 0 to 4 each | May |
+| 10 | **Value kinds**: an empty name, names and texts with control characters, numbers beyond the range of a double, 1,000 digits, the same name twice in an object | 44 such documents were stored and read once, with and without FSST and five indexes: all came back or were refused with the reason. The partition search has some of them, no history has changed them | some | May. Added to the values of the histories in an hour |
+| 11 | **The split of a period of validity** | Specified, and no operation performs it yet | the layers below it | As soon as it exists: must, with a model of its own |
+| 12 | **Vector index, encryption with a change of the key, `LevelOrderAxis`, `xn:diff` with names that hold a dot** | Small areas with few users. Encrypted pages themselves are in the histories with rare settings | 12 for vectors | May |
+| 13 | **What lies on top**: REST server, Kotlin API, MCP server, command line, SAX and Jackson adapters | They write through the same calls. A loss there would be a wrong call | few | May. One run of the end-to-end tests per day |
+| 14 | **Back ends `IO_URING` and `S3`** | Their modules are not in this repository | 1 each | No, unless 1.0 ships them |
 
 Old revisions cannot be pruned in this version: only the error and the reading of such a record exist. Once there is such an operation, it
 belongs beside No. 1, since cases 5 and 7 came from truncation, its nearest relative.
 
 ### Proposal for the week
 
-Nos. 1 to 4 have to be in the search before the week starts. A week of more seeds for what is searched today would mostly repeat what is known.
-Nos. 5 to 8 should be in it from the third day at the latest, and a fault found in them starts the week again only if it loses or falsifies data.
-No. 9 needs another machine. Nos. 10 to 14 can follow after the release.
+Nos. 1 to 4 have to be in the search before the week starts; each is a day of work or less. A week of more seeds for what is searched today would
+mostly repeat what is known. Nos. 5 to 8 should be in it from the third day at the latest, and a fault found in them starts the week again only if
+it loses or falsifies data. No. 7 needs another machine, No. 6 a larger one. Nos. 9 to 14 can follow after the release.
 
-- **Share of the time**, for four processes: one for Nos. 1 to 4, one for all kinds that found cases so far with new seeds, one for power loss and
-  killed processes, one for No. 7 with small caches. This machine writes and compares 90 to 400 histories an hour in one process, by kind.
-- **What counts as a clean week**: no new case, at least 2,000 histories for each of Nos. 1 to 4 and at least 500 for each of the four versioning types
-  in each of them. Hours alone say little: a kind that fails at once and is skipped also runs for a week.
+- **Share of the time**, for four processes: one for Nos. 1 and 3, one for No. 2, one for No. 4 with small caches, and one for all kinds that
+  found cases so far with new seeds, among them the long histories with every index form. This machine writes and compares 90 to 400 histories
+  an hour in one process, by kind.
+- **What counts as a clean week**: no new case, at least 2,000 histories for each of Nos. 1, 3 and 4, at least 20,000 for No. 2, and at least 500
+  for each of the four versioning types in each of them. Of the long histories at least 200 with more than 500 steps, because of case 28. Hours
+  alone say little: a kind that fails at once and is skipped also runs for a week.
 - **A check of the search itself**: once in the week, five repairs are taken out, one at a time, and the search has to find each of them
-  within a day.
+  within a day. Case 28 is one of the five.
 
 ### Smaller gaps
 
