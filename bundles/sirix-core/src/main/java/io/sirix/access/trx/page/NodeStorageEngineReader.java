@@ -3704,15 +3704,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
               pathSummaryRecordPage.page.getPageKey(), recordPage.getPageKey(), (trxIntentLog != null));
         }
 
-        if (trxIntentLog == null) {
-          if (resourceBufferManager.getRecordPageCache().get(pathSummaryRecordPage.pageReference) != null) {
-            assert !pathSummaryRecordPage.page.isClosed();
-
-            if (DEBUG_PATH_SUMMARY) {
-              LOGGER.debug("[PATH_SUMMARY-REPLACE]   -> Read-only: Old page still in cache");
-            }
-          }
-        } else {
+        // A reader leaves its old page to the cache. It gave the guard back, so the page may be closed by now, and the
+        // cache may hold another copy of it.
+        if (trxIntentLog != null) {
           // Write transaction: Bypassed PATH_SUMMARY pages should NOT be in cache
           // But if bypass is disabled for testing, they might be cached
           // Remove from cache before closing to prevent "closed page in cache" errors
