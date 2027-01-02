@@ -1698,11 +1698,16 @@ other, so nearly every page had one form in all its revisions
 | the same again, at `1aa1fd87`, before the late copies | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 16,204, 25,216 | 21 min, two processes |
 | with late copies and texts of every length, at `de26e0fa`, the last change of the code | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 15,979, 25,441 | 18 min, two processes |
 | both forms in one chain, with the storage base and the cheaper updates; product code of `468fa46f4` | 2001 to 2060 | 11,520 | 103,154 | 343,084 | 2,653,375 | 275,542, 119,792 | two processes |
+| the same with FMT-504, FMT-505 and FMT-506; product code of `97aaf66fd` | 3001 to 3060 | 11,520 | 101,961 | 337,452 | 2,626,466 | 267,360, 116,605 | up to four processes |
 
-No difference from the model was found. Of the 124,023 chains of the last run that have more than one fragment, 45,551 had both forms in them. The operations of the next part ran beside it with seeds 2001 to 2040:
+No difference from the model was found. In the last run 45,147 of the 119,439 chains that have more than one fragment had both forms in them. The operations of the next part ran beside it with seeds 3001 to 3040:
+1,920 histories, 480 for each versioning type, with 24,968 chains of more than one fragment, 16,028 of them in both forms (`INCREMENTAL` 6,360 of 9,544, `SLIDING_SNAPSHOT` 6,500 of 9,060, `DIFFERENTIAL` 3,168 of 6,364; `FULL` has no chains).
+It ran through without a stop.
+
+In the run before, 45,551 of 124,023 chains had both forms, and its operations ran with seeds 2001 to 2040:
 1,920 histories, 480 for each versioning type, with 24,216 chains of more than one fragment, 15,164 of them in both forms (`INCREMENTAL` 6,192 of 9,176, `SLIDING_SNAPSHOT` 5,796 of 8,424, `DIFFERENTIAL` 3,176 of 6,616; `FULL` has no chains).
 
-The last run stopped twice, and both times the test was wrong, not the store; the seeds were then run again and passed:
+The run with seeds 2001 to 2060 stopped twice, and both times the test was wrong, not the store; the seeds were then run again and passed:
 
 - Seed 2028 (`DIFFERENTIAL`, 3 revisions to restore, both forms, one writer): the count of the chains asked for the fragments of a page whose records one transaction had made and removed. Such a page has no reference. The helper now accepts that only if the revision has no node of this page.
 - Seed 2012 (`FULL`, 8 revisions to restore): the test of differences wanted one where a float 1.5 had become a decimal 1.50. Two numbers with one decimal value are no difference (`JAPI-307`), on main too. The test now compares as the rule does.
@@ -1862,6 +1867,8 @@ With that repair, at `ea76f864a`, a part ran again with new seeds from 992101 on
 **With FMT-504, FMT-505 and FMT-506.** The maintainer has decided that the two XML repairs go into 1.0. They and the flag of a repeated member name came with the joined repairs at `38159d7d4f`. The look
 for a repeated name reads the records of a transaction's pages in their slots. That is right here, too, because a transaction takes the rows of a page into slots before it changes it; an assertion says so, and the tests of
 the flag, of its work budget and of the queries over repeated names run with both forms.
+
+On this code, `97aaf66fd`, all 37 processes of the table above ran again with new seeds from 993301 on: 3,002 tests, none failed and none skipped. Before them ran the whole suites ([results](#the-suites-on-the-final-code)) and the long run with seeds 3001 to 3060.
 
 ### Forms that a test chooses
 

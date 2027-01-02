@@ -108,13 +108,15 @@ This needs the maintainer's explicit decision before merge.
 
 ## Validation
 
-The last change of product code is `468fa46f4`. Commands and results are in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and
+The last change of product code is `97aaf66fd`, the merge of the joined repairs with FMT-504, FMT-505, FMT-506 and TXN-915. Commands and results are in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and
 [The suites on the final code](ROW_FORM_BUILD.md#the-suites-on-the-final-code).
 
 - Strict build with Error Prone.
 - All classes of both modules on the joined state, at `d3988b29e`: 41,471 tests passed. One fault was found and repaired (`52a5f9aec`), five tests were adapted, and seven classes need the options of the build or four processors, and pass with them.
 - With that repair, at `ea76f864a`: the classes of the indexes and of the work budgets (6,589 tests), and all 27 lanes with a process of their own (503 tests). None failed.
-- On the code of `468fa46f4`: the loss proof again with new seeds, 2,970 tests, and the long run with both forms in one chain, 11,520 histories with 343,084 power losses. No record lost. The suites run once more when the integration branch is in.
+- On the code of `468fa46f4`: the loss proof again with new seeds, 2,970 tests, and the long run with both forms in one chain, 11,520 histories with 343,084 power losses. No record lost.
+- On the code of `97aaf66fd`: all classes of both modules again, 43,749 tests, all 27 lanes with a process of their own, and the other modules; what failed in the parallel run is explained one by one, and none was a fault of the product. The REST tests that need Keycloak did not run.
+- On the same code: the long run with seeds 3001 to 3060, 11,520 histories with 337,452 power losses and 45,147 chains of both forms, and the loss proof from seed 993301 on, 3,002 tests. No record lost.
 - Loss proof at `d3988b29e` with new seeds, every index kind, four versioning types, power loss at every write and sync: 3,226 tests, no record lost. With the repair 838 of them again, with other seeds.
 - Mutation: every mutant of the lines that the last changes touched is killed; the rest is in [Mutation testing](ROW_FORM_BUILD.md#mutation-testing).
 - Times are not measured yet: [run sheet](ROW_FORM_RUN_SHEET.md).
