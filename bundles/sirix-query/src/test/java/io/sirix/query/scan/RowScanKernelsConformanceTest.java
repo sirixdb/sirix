@@ -26,6 +26,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 
@@ -464,10 +465,13 @@ final class RowScanKernelsConformanceTest {
     }
   }
 
-  /** An object can have a key twice, and then a row has the field twice, in no lane. Pages of several fragments with such rows lose none. */
+  /**
+   * QRY-940: an object can have a key twice, and then a row has the field twice, in no lane. No kernel answers for such
+   * a field in either form, one for another field does, and pages of several fragments with such rows lose no member.
+   */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  void aKeyThatAnObjectHasTwiceIsCountedAsInSlots(final VersioningType versioning) {
+  void aKeyThatAnObjectHasTwiceIsLeftToTheCursor(final VersioningType versioning) {
     final StringBuilder json = new StringBuilder(RECORDS * 30);
     for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
       json.append(recordIndex == 0
@@ -477,50 +481,34 @@ final class RowScanKernelsConformanceTest {
     }
     json.append(']');
     final List<String> answers = new ArrayList<>();
+    final List<String> documents = new ArrayList<>();
     for (final boolean rows : new boolean[] {false, true}) {
-      final Path location = directory.resolve(rows
-          ? "rows"
-          : "slotted");
-      try (final ForcedForms _ = ForcedForms.on((_, _) -> rows)) {
-        RowScanStores.write(location, json.toString(), versioning, 3, true);
-      }
+      final Path location = storeInOneForm(json, rows, versioning);
       try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(location.resolve("db"));
           final JsonResourceSession session = database.beginResourceSession("r")) {
         final int revision = session.getMostRecentRevisionNumber();
         assertEquals(4, revision);
-        answers.add(text(run(session, revision, "count of x",
-            executor -> executor.executePredicateCount(null, SOURCE, new PredicateNode.NumCmp("x", "ge", 1L)))));
+        assertThrows(VectorizedRouteRefusedException.class, () -> run(session, revision, "count of x",
+            executor -> executor.executePredicateCount(null, SOURCE, new PredicateNode.NumCmp("x", "ge", 1L))));
+        answers.add(text(run(session, revision, "count of id",
+            executor -> executor.executePredicateCount(null, SOURCE, new PredicateNode.NumCmp("id", "ge", 1L)))));
+        final StringWriter document = new StringWriter();
+        new JsonSerializer.Builder(session, document, revision).build().call();
+        documents.add(document.toString());
       }
     }
     assertTrue(Integer.parseInt(answers.get(0)) > RECORDS / 2, answers.toString());
     assertEquals(answers.get(0), answers.get(1), "rows say something else than slots");
+    assertTrue(documents.get(0).matches("(?s).*\"x\":\\d,\"x\":\\d.*"), "the control: both members are there");
+    assertEquals(documents.get(0), documents.get(1), "rows say something else than slots");
   }
 
-  /**
-   * One object has a key twice and another one has a number there. There are as many texts as objects, and still the number is no text and MUST
-   * be in the answer.
-   */
+  /** One object has a number where all others have texts. The number is no text and MUST be in the answer. */
   @Test
   void aNumberAmongTextsIsAGroupOfItsOwn() {
-    final StringBuilder json = new StringBuilder(RECORDS * 30);
-    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
-      json.append(recordIndex == 0
-          ? '['
-          : ',').append("{\"id\":").append(recordIndex).append(switch (recordIndex) {
-            case 500 -> ",\"x\":\"text 1\",\"x\":\"text 2\"}";
-            case 900 -> ",\"x\":4711}";
-            default -> ",\"x\":\"text " + recordIndex % 3 + "\"}";
-          });
-    }
-    json.append(']');
     final List<String> answers = new ArrayList<>();
     for (final boolean rows : new boolean[] {false, true}) {
-      final Path location = directory.resolve(rows
-          ? "rows"
-          : "slotted");
-      try (final ForcedForms _ = ForcedForms.on((_, _) -> rows)) {
-        RowScanStores.write(location, json.toString(), VersioningType.FULL, 3, true);
-      }
+      final Path location = storeInOneForm(textsAndOneNumber(""), rows, VersioningType.FULL);
       try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(location.resolve("db"));
           final JsonResourceSession session = database.beginResourceSession("r")) {
         answers.add(text(run(session, 1, "groups of x", executor -> executor.executeGroupByCount(null, SOURCE, "x"))));
@@ -528,6 +516,43 @@ final class RowScanKernelsConformanceTest {
     }
     assertTrue(answers.get(0).contains("4711"), answers.get(0));
     assertEquals(answers.get(0), answers.get(1), "rows say something else than slots");
+  }
+
+  /** With a second text in one object there are as many texts as objects, and no kernel says that all have texts. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void asManyTextsAsObjectsDoNotHideANumber(final boolean rows) {
+    final Path location = storeInOneForm(textsAndOneNumber(",\"x\":\"text 2\""), rows, VersioningType.FULL);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(location.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      assertThrows(VectorizedRouteRefusedException.class,
+          () -> run(session, 1, "groups of x", executor -> executor.executeGroupByCount(null, SOURCE, "x")));
+    }
+  }
+
+  /** @param second a second member for one object */
+  private static StringBuilder textsAndOneNumber(final String second) {
+    final StringBuilder json = new StringBuilder(RECORDS * 30);
+    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
+      json.append(recordIndex == 0
+          ? '['
+          : ',').append("{\"id\":").append(recordIndex).append(switch (recordIndex) {
+            case 500 -> ",\"x\":\"text 1\"" + second + "}";
+            case 900 -> ",\"x\":4711}";
+            default -> ",\"x\":\"text " + recordIndex % 3 + "\"}";
+          });
+    }
+    return json.append(']');
+  }
+
+  private Path storeInOneForm(final StringBuilder json, final boolean rows, final VersioningType versioning) {
+    final Path location = directory.resolve(rows
+        ? "rows"
+        : "slotted");
+    try (final ForcedForms _ = ForcedForms.on((_, _) -> rows)) {
+      RowScanStores.write(location, json.toString(), versioning, 3, true);
+    }
+    return location;
   }
 
   /**

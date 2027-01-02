@@ -125,7 +125,7 @@ The last change of product code is `468fa46f4`. Commands and results are in [Pro
 
 - Loads of records that share no shape: 1.8 %, for the look at the first 64 records of a page. GitHub events 1.2 %. All other loads that were counted are at or below main.
 - The commit alone with `FULL` versioning, if 200 or 5,000 records get a value of another type: 18 to 37 %. Main does this work in the change before it; change and commit together take 0.46 to 0.57 of main.
-- The first read after a commit: 43 of 266 counts are above main, most by less than 15 %; two that were repeated seven times by 3 and 5 % in the middle. The JVM checks and links other methods for their first run; all counts together are at 0.54 ([numbers](ROW_FORM_BUILD.md#what-an-update-costs)).
+- The first read after a commit: 43 of 266 counts are above main, most by less than 15 %; two that were repeated seven times by 3 and 5 % in the middle. The JVM checks and links other methods for their first run: warmed up, the worst five are at 0.87 to 0.98 of main. All counts together are at 0.54 ([numbers](ROW_FORM_BUILD.md#what-an-update-costs)).
 - A new field name for all 600 records of a store in one commit, `FULL`: 88 bytes (0.09 %) in four commits, for the page that holds the shape (FMT-280).
 - ClickBench Q36 warm: 0 to 4 % in counts of its own after 300 runs. Most of it is the question whether a field lies below an array (QRY-208, rule 10), which main does not ask.
 - Bytes read by a cold query: 70 to 100 kB more in ClickBench and JSONBench, for the newest page of the shape table. No query reads more pages than main.

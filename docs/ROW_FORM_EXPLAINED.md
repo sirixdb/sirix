@@ -347,7 +347,7 @@ A change stays as small as it was. If one field of one record changes, SirixDB s
 stored once, and all later records use it. Counted for five data sets, the four ways to keep versions, nine kinds of change and commits of 1, 200 and 5,000 records: each of the 540 commits stored less than the slotted form, between a tenth and 98 % of its bytes. Two hundred changes in a row give the same number of fragments as before, so a later read has no more
 pieces to put together. A page does get larger while its records are changed one by one, because a changed field stands apart from its row, but it stays about as large as the slotted page at most, because the writer takes that form when it is smaller. The table is in [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md#what-an-update-costs).
 
-A change with its commit also takes less work: 10 to 61 % of the instructions of the slotted form in every case that was counted. One thing can take a little more: the first read after a commit, in some cases by a few percent, because Java prepares other methods for their first run. How long a commit takes in time has not been measured yet.
+A change with its commit also takes less work: 10 to 61 % of the instructions of the slotted form in every case that was counted. One thing can take a little more in a process that has just started: the first read after a commit, because Java prepares other methods for their first run. Once Java has warmed up, the five cases where this was worst take 2 to 13 % less than the slotted form. How long a commit takes in time has not been measured yet.
 
 ### Shapes that pay off together
 

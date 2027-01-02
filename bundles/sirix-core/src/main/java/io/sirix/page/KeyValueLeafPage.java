@@ -3711,7 +3711,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return a bit for each slot, the lowest one for the first slot
    */
   public long getInlineRecords(final int word) {
-    final MemorySegment page = slottedForm();
+    final MemorySegment page = slottedPage;
     return page == null
         ? 0L
         : PageLayout.getBitmapWord(page, word);
@@ -3731,7 +3731,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @throws IllegalStateException if the slot holds no record of a kind with a name
    */
   public int getSlotNameKey(final int slotNumber) {
-    slottedForm(); // of a page of rows, which has no slots to scan (FMT-272, rule 11)
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
       throw new IllegalStateException("No record in slot " + slotNumber);
@@ -3757,7 +3756,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @throws IllegalStateException if the slot holds no record of a kind with siblings
    */
   public long getSlotSiblingKey(final int slotNumber, final boolean right) {
-    slottedForm(); // of a page of rows, which has no slots to scan (FMT-272, rule 11)
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
       throw new IllegalStateException("No record in slot " + slotNumber);
