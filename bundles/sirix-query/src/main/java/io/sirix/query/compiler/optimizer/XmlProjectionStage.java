@@ -1,6 +1,8 @@
 package io.sirix.query.compiler.optimizer;
 
+import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
 import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.XQ;
 import io.brackit.query.compiler.optimizer.PredicateNode;
@@ -15,9 +17,13 @@ import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Records;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Route;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Rows;
 import io.sirix.query.compiler.optimizer.XmlRowTranslation.Unsupported;
+import io.sirix.query.function.xml.XMLFun;
+import io.sirix.query.node.XmlDBStore;
+import io.sirix.query.scan.XmlProjectionReader;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +47,7 @@ public final class XmlProjectionStage implements Stage {
   /** The property by which the detection for JSON tells its later stages where the rows come from. */
   private static final String SOURCE_PATH = "VECTORIZED_SOURCE_PATH_PREFIX";
   private static final long LARGEST_EXACT_INTEGER = 1L << 53;
+  private static final QNm DOC = new QNm(XMLFun.XML_NSURI, XMLFun.XML_PREFIX, "doc");
   private static final Set<String> AGGREGATES = Set.of("count", "sum", "avg", "min", "max");
   private static final Set<String> CONDITIONS =
       Set.of("not", "exists", "empty", "boolean", "contains", "starts-with", "ends-with", "matches");
@@ -48,6 +55,18 @@ public final class XmlProjectionStage implements Stage {
   private final VectorizedGroupByDetection scans = new VectorizedGroupByDetection(true);
   private final SortedScanDetectionStage sorts = new SortedScanDetectionStage();
   private final GroupAggregateDetectionStage groups = new GroupAggregateDetectionStage();
+  private final @Nullable XmlDBStore store;
+  /** What the variables of {@code let} and {@code for} clauses around the current expression read. */
+  private final Map<Object, AST> bindings = new HashMap<>();
+  private @Nullable AST asked;
+  private boolean askedAnswer;
+
+  /**
+   * @param store where the documents of queries are, or {@code null} to plan for every document
+   */
+  public XmlProjectionStage(final @Nullable XmlDBStore store) {
+    this.store = store;
+  }
 
   @Override
   public AST rewrite(final StaticContext context, final AST ast) {
@@ -67,9 +86,69 @@ public final class XmlProjectionStage implements Stage {
       node.setProperty(XmlProjectionPlan.PROPERTY, plan);
       return;
     }
+    if ((node.getType() == XQ.LetBind || node.getType() == XQ.ForBind) && node.getChildCount() == 3) {
+      final AST bound = node.getChild(1);
+      walk(bound);
+      final QNm variable = variableOf(node);
+      final AST before = bindings.put(variable, bound);
+      walk(node.getChild(2));
+      if (before == null) {
+        bindings.remove(variable);
+      } else {
+        bindings.put(variable, before);
+      }
+      return;
+    }
     for (int child = 0; child < node.getChildCount(); child++) {
       walk(node.getChild(child));
     }
+  }
+
+  /**
+   * Whether a document can have a projection index. Without one a query pays for no plan (QRY-912,
+   * item 7). Where the query does not name the resource by literals, only its evaluation can tell.
+   */
+  private boolean mayHaveProjections(final AST document) {
+    if (store == null) {
+      return true;
+    }
+    if (document != asked) {
+      askedAnswer = lookUpProjections(store, document);
+      asked = document;
+    }
+    return askedAnswer;
+  }
+
+  /** Whether an expression is a path down to elements or attributes, as the source of a loop is. */
+  private static boolean givesNoDocument(final AST expression) {
+    if (expression.getType() != XQ.PathExpr || expression.getLastChild().getType() != XQ.StepExpr) {
+      return false;
+    }
+    final int axis = expression.getLastChild().getChild(0).getChild(0).getType();
+    return axis == XQ.CHILD || axis == XQ.DESCENDANT || axis == XQ.ATTRIBUTE;
+  }
+
+  private boolean lookUpProjections(final XmlDBStore documents, final AST document) {
+    AST call = document;
+    for (int hops = bindings.size(); call != null && call.getType() == XQ.VariableRef && hops > 0; hops--) {
+      call = bindings.get(call.getValue());
+    }
+    if (call != null && givesNoDocument(call)) {
+      return false;
+    }
+    if (call == null || call.getType() != XQ.FunctionCall || !DOC.equals(call.getValue()) || call.getChildCount() < 2
+        || call.getChildCount() > 3 || !(call.getChild(0).getValue() instanceof Str database)
+        || !(call.getChild(1).getValue() instanceof Str resource)) {
+      return true;
+    }
+    int revision = -1;
+    if (call.getChildCount() == 3) {
+      if (!(call.getChild(2).getValue() instanceof Int32 number) || number.intValue() < 1) {
+        return true;
+      }
+      revision = number.intValue();
+    }
+    return XmlProjectionReader.mayHaveProjections(documents, database.stringValue(), resource.stringValue(), revision);
   }
 
   // ---------------- the forms of a query ----------------
@@ -113,7 +192,8 @@ public final class XmlProjectionStage implements Stage {
       return planOrNull(loop.document, routes(loop, call, name, limit));
     }
     if (argument.getType() != XQ.PathExpr
-        || XmlRowTranslation.placeOf(name, call.getChildCount()) == XmlRowTranslation.NODE) {
+        || XmlRowTranslation.placeOf(name, call.getChildCount()) == XmlRowTranslation.NODE
+        || !mayHaveProjections(argument.getChild(0))) {
       return null;
     }
     final List<Route> routes = new ArrayList<>();
@@ -149,7 +229,7 @@ public final class XmlProjectionStage implements Stage {
    */
   private @Nullable XmlProjectionPlan path(final AST path) {
     final Source source = source(path);
-    if (source == null || source.filters.isEmpty()) {
+    if (source == null || source.filters.isEmpty() || !mayHaveProjections(source.document)) {
       return null;
     }
     final XmlRowTranslation rows = new XmlRowTranslation(GROUP);
@@ -272,7 +352,7 @@ public final class XmlProjectionStage implements Stage {
   }
 
   /** A {@code for} over records with the clauses after it. */
-  private static @Nullable Loop loop(final AST pipe) {
+  private @Nullable Loop loop(final AST pipe) {
     if (pipe.getChildCount() != 1 || pipe.getChild(0).getType() != XQ.Start || pipe.getChild(0).getChildCount() != 1) {
       return null;
     }
@@ -294,6 +374,9 @@ public final class XmlProjectionStage implements Stage {
       document = outer.get(document.getValue());
     }
     if (!outer.isEmpty() && (references(document, outer.keySet()) || outer.size() > 1)) {
+      return null;
+    }
+    if (!mayHaveProjections(document)) {
       return null;
     }
     final QNm record = variableOf(clause);

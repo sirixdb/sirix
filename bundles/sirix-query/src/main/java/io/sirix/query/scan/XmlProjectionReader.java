@@ -30,7 +30,9 @@ import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Groups;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Records;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Route;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Rows;
+import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBNode;
+import io.sirix.query.node.XmlDBStore;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -98,6 +100,31 @@ public final class XmlProjectionReader implements AutoCloseable {
    */
   public static long failedCount() {
     return FAILED.sum();
+  }
+
+  /**
+   * Whether a resource has a projection index in a revision, for deciding whether a query over it is
+   * worth a plan. A wrong answer changes the work and never the result.
+   *
+   * @param revision the revision, or -1 for the one that the store reads when a query names none
+   * @return {@code false} when there is none; {@code true} also when that cannot be told
+   */
+  public static boolean mayHaveProjections(final XmlDBStore store, final String database, final String resource,
+      final int revision) {
+    try {
+      // The collection and the session are those the evaluation uses, and stay with the store.
+      final XmlDBCollection collection = store.lookup(database);
+      if (collection == null) {
+        return false;
+      }
+      final XmlResourceSession session = collection.getDatabase().beginResourceSession(resource);
+      return ProjectionIndexCatalog.hasProjections(session, SirixVectorizedExecutor.projectionRegistryKey(session),
+          revision == -1
+              ? store.implicitRevisions().revision(session)
+              : revision);
+    } catch (final RuntimeException unreadable) {
+      return true; // the evaluation reports it, if it is a fault at all
+    }
   }
 
   /**

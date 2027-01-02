@@ -164,7 +164,7 @@ public class SirixOptimizer extends TopDownOptimizer {
       getStages().add(new CheapFirstConjunctStage());
     }
     // Last of the stages that change the tree: the plan keeps copies of the clauses as they are now.
-    getStages().add(new XmlProjectionStage());
+    getStages().add(new XmlProjectionStage(nodeStore));
     // Final admission uses the physical binding scopes after every structural rewrite.
     getStages().add(new LetMaterializationStage());
   }

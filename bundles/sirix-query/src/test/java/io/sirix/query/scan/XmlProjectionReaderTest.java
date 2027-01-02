@@ -213,7 +213,7 @@ final class XmlProjectionReaderTest {
 
   private XmlProjectionPlan plan(final String query) {
     final List<XmlProjectionPlan> plans = new ArrayList<>();
-    final Optimizer optimizer = new SirixOptimizer(Map.of(), store, jsonStore) {
+    final Optimizer optimizer = new SirixOptimizer(Map.of(), null, jsonStore) {
       @Override
       public AST optimize(final StaticContext context, final AST ast) {
         final AST optimized = super.optimize(context, ast);

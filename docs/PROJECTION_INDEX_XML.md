@@ -175,6 +175,11 @@ such a filter reads the document.
 
 A fault while reading an index is logged, and the query reads the document.
 
+A plan costs work of its own, so the compiler makes one only where it can be of use. When the query names the resource
+by literals, it first looks whether the revision has a projection index, as the optimizer for JSON does. A compiled
+query that is kept and run again after the index was created therefore reads the document until it is compiled again.
+For a document that comes from outside the query, such as an external variable, the plan is always made.
+
 ## Cost
 
 The table follows with the last counts.

@@ -8,7 +8,9 @@ import io.brackit.query.compiler.CompileChain;
 import io.brackit.query.compiler.optimizer.Optimizer;
 import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.brackit.query.module.StaticContext;
+import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Aggregate;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Field;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Groups;
@@ -17,12 +19,15 @@ import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Route;
 import io.sirix.query.compiler.optimizer.XmlProjectionPlan.Rows;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.node.XmlDBStore;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.nio.file.Path;
@@ -47,19 +52,32 @@ final class XmlProjectionPlanTest {
   static Path directory;
 
   private static BasicXmlDBStore xmlStore;
+  private static SirixCompileChain chain;
   private static BasicJsonDBStore jsonStore;
 
   @BeforeAll
   static void open() {
     // Registers the functions of SirixDB.
     SirixCompileChain.create().close();
-    xmlStore = BasicXmlDBStore.newBuilder().location(directory).build();
+    xmlStore = BasicXmlDBStore.newBuilder().location(directory).buildPathSummary(true).build();
     jsonStore = BasicJsonDBStore.newBuilder().location(directory).build();
+    for (final String database : List.of("plain", "indexed", "two")) {
+      xmlStore.create(database, "r", new DocumentParser("<rs><r><s>1</s><n>a</n></r><r><s>2</s><n>b</n></r></rs>"));
+    }
+    // Closing a chain closes its store.
+    chain = SirixCompileChain.createWithNodeStore(xmlStore);
+    try (final SirixQueryContext ctx = SirixQueryContext.createWithNodeStore(xmlStore)) {
+      for (final String database : List.of("indexed", "two")) {
+        new Query(chain, "let $d := xn:doc('" + database + "','r') let $i := xn:create-projection-index($d, '/rs/r',"
+            + " ('/rs/r/s', '/rs/r/n'), ('long', 'string')) return sdb:commit($d)").evaluate(ctx);
+      }
+      new Query(chain, "sdb:commit(xn:drop-projection-index(xn:doc('two','r'), 0))").evaluate(ctx);
+    }
   }
 
   @AfterAll
   static void close() {
-    xmlStore.close();
+    chain.close();
     jsonStore.close();
   }
 
@@ -122,8 +140,46 @@ final class XmlProjectionPlanTest {
   @ParameterizedTest
   @MethodSource("plans")
   void aQueryIsOfferedTheWaysThroughAnIndex(final String query, final String expected) {
+    final StringJoiner ways = new StringJoiner(" | ");
+    for (final XmlProjectionPlan plan : plansOf(null, query.replace("R", "xn:doc('d','r')/rs/r"))) {
+      plan.routes().forEach(route -> ways.add(describe(route)));
+    }
+    assertEquals(expected, ways.toString());
+  }
+
+  /** Item 7: a plan costs work, so a query has one only where there can be an index to read. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      // Revision 1 is the document, revision 2 has the index, revision 3 has none again.
+      "1 | count(xn:doc('two','r',2)/rs/r)", "0 | count(xn:doc('two','r',1)/rs/r)", "0 | count(xn:doc('two','r')/rs/r)",
+      "0 | count(xn:doc('two','r',3)/rs/r)", "1 | count(xn:doc('indexed','r')/rs/r)",
+      // Every form of a query.
+      "0 | count(xn:doc('plain','r')/rs/r)", "0 | sum(xn:doc('plain','r')/rs/r/s)",
+      "0 | xn:doc('plain','r')/rs/r[?s > 1]/n", "1 | xn:doc('indexed','r')/rs/r[?s > 1]/n",
+      "0 | for $r in xn:doc('plain','r')/rs/r where $r/s > 1 return string($r/n)",
+      "1 | for $r in xn:doc('indexed','r')/rs/r where $r/s > 1 return string($r/n)",
+      "0 | subsequence(for $r in xn:doc('plain','r')/rs/r order by $r/n return $r, 1, 2)",
+      "1 | subsequence(for $r in xn:doc('indexed','r')/rs/r order by $r/n return $r, 1, 2)",
+      // Through variables of the query.
+      "0 | let $d := xn:doc('plain','r') return (count($d/rs/r), sum($d/rs/r/s))",
+      "2 | let $d := xn:doc('indexed','r') return (count($d/rs/r), sum($d/rs/r/s))",
+      "0 | let $c := xn:doc('plain','r') let $d := $c return (count($d/rs/r), count($c/rs/r))",
+      "1 | let $d := xn:doc('indexed','r') return (1, let $d := xn:doc('plain','r') return (2, count($d/rs/r)), count($d/rs/r))",
+      // A record is no document.
+      "0 | for $r in xn:doc('plain','r')/rs/r return <x>{sum($r/s), count($r/n/m)}</x>",
+      "0 | for $r in xn:doc('plain','r')/rs/r let $n := $r/n return <x>{count($n/m)}</x>",
+      // Only the evaluation can tell.
+      "1 | declare variable $d external; count($d/rs/r)",
+      "1 | declare variable $v external; count(xn:doc('plain','r',$v)/rs/r)",
+      "1 | count(xn:doc(concat('pl','ain'),'r')/rs/r)", "1 | count(xn:doc('plain','missing')/rs/r)",
+      "0 | count(xn:doc('missing','r')/rs/r)", "0 | count(xn:doc('plain','r',9)/rs/r)"})
+  void onlyADocumentThatMayHaveAnIndexGetsAPlan(final int plans, final String query) {
+    assertEquals(plans, plansOf(xmlStore, query).size());
+  }
+
+  private static List<XmlProjectionPlan> plansOf(final @Nullable XmlDBStore documents, final String query) {
     final List<XmlProjectionPlan> plans = new ArrayList<>();
-    final Optimizer optimizer = new SirixOptimizer(Map.of(), xmlStore, jsonStore) {
+    final Optimizer optimizer = new SirixOptimizer(Map.of(), documents, jsonStore) {
       @Override
       public AST optimize(final StaticContext context, final AST ast) {
         final AST optimized = super.optimize(context, ast);
@@ -136,12 +192,8 @@ final class XmlProjectionPlanTest {
       protected Optimizer getOptimizer(final Map<QNm, Str> options) {
         return optimizer;
       }
-    }, query.replace("R", "xn:doc('d','r')/rs/r"));
-    final StringJoiner ways = new StringJoiner(" | ");
-    for (final XmlProjectionPlan plan : plans) {
-      plan.routes().forEach(route -> ways.add(describe(route)));
-    }
-    assertEquals(expected, ways.toString());
+    }, query);
+    return plans;
   }
 
   private static void collect(final AST node, final List<XmlProjectionPlan> plans) {

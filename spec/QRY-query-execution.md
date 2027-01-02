@@ -1010,7 +1010,10 @@ for a JSON document, with the same arguments in the same order:
 6. **Revisions.** A query reads the index of the revision it reads the document in. A document that
    is open for writing MUST be read from its nodes.
 7. **No index, no cost.** For a resource without a projection index a query MUST NOT read a page more, and
-   the query MUST be evaluated as without this rule after one look at the revision's index catalog.
+   MUST be compiled and evaluated as without this rule after one look at the revision's index catalog.
+   A query that names the resource by literals (`xn:doc('db','r')`, also through a variable of the query)
+   takes this look when it is compiled. One compiled before the index was there MAY go on reading the
+   document until it is compiled again. Any other query takes the look when it is evaluated.
 
 ## Decisions (maintainer, 2026-11-28)
 

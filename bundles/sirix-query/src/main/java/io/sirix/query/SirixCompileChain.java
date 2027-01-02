@@ -7,6 +7,7 @@ import java.util.Objects;
 
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.compiler.optimizer.SirixOptimizer;
+import io.sirix.query.compiler.optimizer.XmlProjectionStage;
 import io.sirix.query.function.RetiredStoreFlag;
 import io.sirix.query.function.ServerFileAccess;
 import io.sirix.query.function.ServerFileModuleResolver;
@@ -568,6 +569,9 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
       return super.getOptimizer(options);
     }
     lastOptimizer = new SirixOptimizer(options, nodeStore, jsonItemStore);
+    if (xmlProjections == null) {
+      lastOptimizer.disableStage(XmlProjectionStage.class);
+    }
     return lastOptimizer;
   }
 
