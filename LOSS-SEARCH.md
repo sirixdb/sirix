@@ -731,6 +731,8 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
   compared with the model, a writer goes on in them, and they are compared again.
 - `-Dloss.ways=true`: documents and fragments come in as text through both parsers, as items and as lines. Each loader has to make
   the nodes that the model says.
+- `-Dloss.calls=true`: members written in one call, XML subtrees replaced by a text or by an older subtree, moves to the left,
+  several XML changes as one, and the question what became of a commit. `-Dloss.back=true` is for case 27.
 - `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is
   compared, and scans of the value, path and name index are compared with a count in the tree.
 - `PeriodSearch`: JSON and XML records with a period of validity. The functions for an instant, in the newest and in old
