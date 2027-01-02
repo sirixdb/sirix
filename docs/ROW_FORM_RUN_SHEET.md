@@ -71,7 +71,7 @@ The verdict of each benchmark is *improvement*, *unchanged*, *regression* or *un
 |---|---|---|
 | `stores` | ClickBench about 25 % smaller, JSONBench 33 %, Supply History 1 67 %, `records` about 65 % | any store is larger |
 | `answers` | the same answer to all 60 queries | the kit stops |
-| `read`, held page (`NEAR`) | move 0.51, links 0.46, name 0.37, text 0.80, time 1.10, number 0.60, fields 0.37, copy 0.75 | a time is above 1.10 or a text is slower. `TIME` is the one read above main: 70 instructions, with a third of the cache misses less |
+| `read`, held page (`NEAR`) | move 0.51, links 0.46, name 0.37, text 0.82, time 0.84, number 0.62, fields 0.33, copy 0.78 | any of them is above 1. A `TIME` is built from a number, so it is the first to look at |
 | `read`, `RANDOM` | about 0.5 for a move, with a fifth of the cache misses | above 0.9 |
 | `read`, `PAGE` | about 0.36 for a move | above 0.9 |
 | `walk` | 0.4 to 0.6 for each axis | above 0.9 |
@@ -89,7 +89,7 @@ Against the joined format the ratios of reads, axes, commits and loads are the s
 ([table](ROW_FORM_COUNTS.md#commits-of-1-200-and-20000-records)). That was counted on 31 December and not again for the joined state.
 
 **What a time can show that no count can.** The counts are instructions and simulated cache misses with the C2 compiler of OpenJDK. They say nothing about branch prediction, prefetching and vector units, nor
-about GraalVM. If the laptop runs GraalVM, say so with the result. Two places where I would look first: a `TIME` on the held page, where the text is built from a number, with 1.10 the only read above main; and the
+about GraalVM. If the laptop runs GraalVM, say so with the result. Two places where I would look first: a `TIME` on the held page, where the text is built from a number (0.84 in counts since the repair of 1 January, 1.10 before); and the
 first seconds of a process, see below.
 
 ## The first queries of a process

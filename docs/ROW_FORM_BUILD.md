@@ -718,7 +718,8 @@ A number took 7.3 bytes before, because its view still had it when the same reco
 
 `RowReadCounts` in the tests runs one operation on 2,048 records again and again under `callgrind`, on a store of about
 40 pages in the cache, with three fragments for a page. `RowAxisCounts` goes along whole axes. Both count instructions of compiled code, one process
-for each column. *Today* is `143e8279e`, the integration branch without any code of the row form. In each table a cell has three numbers: today with slotted pages ·
+for each column. `RowValueCounts` has every way to read each kind of value, `RowRevisionCounts` the axes from revision to revision, and `RowUpdateCounts` every kind of change; their numbers, and main against the head of this branch, stand in
+[ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md#reads-and-axes). The tables here are older. *Today* in them is `143e8279e`, the integration branch without any code of the row form. In each table a cell has three numbers: today with slotted pages ·
 **rows now** · slotted pages now. Nothing here is a time.
 
 **Every read of rows is below today:** 28 operations in three orders of keys with four versioning types, 336 numbers, and 108 along axes. The smallest

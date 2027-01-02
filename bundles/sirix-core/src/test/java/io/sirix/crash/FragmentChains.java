@@ -36,6 +36,10 @@ record FragmentChains(int all, int ofBothForms) {
         try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
           for (long page = 0; page <= reader.getMaxNodeKey() >> Constants.NDP_NODE_COUNT_EXPONENT; page++) {
             final PageReference newest = reader.getStorageEngineReader().getLeafPageReference(page, 0, IndexType.DOCUMENT);
+            if (newest == null) {
+              requireNoRecord(reader, page);
+              continue;
+            }
             if (newest.getPageFragments().isEmpty()) {
               continue;
             }
@@ -52,6 +56,16 @@ record FragmentChains(int all, int ofBothForms) {
       }
     }
     return new FragmentChains(all, ofBothForms);
+  }
+
+  /** A page whose records were all made and removed by one transaction was never written. No other page may be missing. */
+  private static void requireNoRecord(final JsonNodeReadOnlyTrx reader, final long page) {
+    final long first = page << Constants.NDP_NODE_COUNT_EXPONENT;
+    for (long nodeKey = first; nodeKey < first + Constants.NDP_NODE_COUNT; nodeKey++) {
+      if (reader.moveTo(nodeKey)) {
+        throw new AssertionError("revision " + reader.getRevisionNumber() + " has node " + nodeKey + ", but no page " + page);
+      }
+    }
   }
 
   private static boolean isOfRows(final FileChannel file, final long offset) throws IOException {

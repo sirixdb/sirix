@@ -160,6 +160,15 @@ public final class RowRevisionCounts {
           }
         });
       }
+      if (callgrind) {
+        // The first commands for callgrind run code that no compiler has seen, which would stand in the count of the first axis.
+        for (int round = 0; round < 3; round++) {
+          RowReadCounts.control("--instr=on");
+          run(axes.get("next"), cursor, starts);
+          RowReadCounts.control("--dump=warm");
+          RowReadCounts.control("--instr=off");
+        }
+      }
       for (final Map.Entry<String, Kind> axis : axes.entrySet()) {
         RowReadCounts.settle(() -> {
           for (int round = 0; round < 10; round++) {
