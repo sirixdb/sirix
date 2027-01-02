@@ -337,16 +337,20 @@ and not the same ones in each run. Its stored bytes are the same.
 
 ## 7. How it was searched for faults
 
-**Random histories.** A long run with the product code of `3524dfab`, which no later commit changed. No record was wrong and none was lost:
+**Random histories.** A long run with the product code of `3524dfab`. No record was wrong and none was lost:
 
 | Run | What is random | What is compared | Seeds | Histories | Row pages |
 |---|---|---|---:|---:|---:|
 | `XmlRowPowerLossTest` | the changes of three commits; a power loss at each write and each force of the last commit, with none, all or some of the writes in flight applied, some of these in part | each node of each revision with the state that was recorded, then one more commit, and all once more | 320 | 1,280 | 81,390 |
 | `XmlRowHistoryPropertyTest` | nine commits with inserts, removals, moves, changed names and values, a return to an older revision, large values, flushes within a transaction | each node of each revision with the same store in slotted pages, over each way to get to it | 900 | 3,600 | 102,413 |
-| `HistoryMain` with `-Dxml=true -Drows=true` | 150 steps with commits, rollbacks, older revisions and new sessions | the store with a model in memory that shares no code with it | 36,000 | 36,000 | 261,436 |
+| `HistoryMain` with `-Dxml=true -Drows=true` | 150 steps with commits, rollbacks, older revisions and new sessions | the store with a model in memory that shares no code with it | 40,000 | 40,000 | 290,653 |
 
 The first two run each seed with all four versioning types and count that as four histories; the third takes one of them by its seed. In all three the seeds run through the forms of the pages (all rows, by turns, rows
 on slotted fragments, slotted fragments on rows, each page at random), labels and hashes on and off, and 1 to 4 revisions to restore (up to 5 in the third).
+
+**A fault that was found.** The planted faults showed that no test gave a page of XML back while a copy of a record read it. That test, which JSON has, found a fault in the product: the copy of an element did not look
+after its read of the number of its attributes and namespaces whether the page was still open, so with a second thread it could answer out of memory of another page. Nothing wrong was stored. It is repaired
+([write-up](postmortems/xml-row-copy-key-counts.md)).
 
 **Planted faults.** PIT changed one thing at a time in the classes that the rows of XML share with those of JSON, and in the nodes of XML. This is still running; each fault that no test finds gets a test, or an entry in `.github/mutation-dispositions.toml` that says why it changes no result.
 

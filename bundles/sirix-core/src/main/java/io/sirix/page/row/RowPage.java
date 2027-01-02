@@ -727,12 +727,24 @@ public final class RowPage {
 
   /** The number of attributes of an element, without their keys. */
   public int attributesOfCopy(final long run, final long key) {
-    return ShapeExtension.attributes(entries, entryAt(run, key));
+    try {
+      final int found = ShapeExtension.attributes(entries, entryAt(run, key));
+      requireOpen();
+      return found;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
   }
 
   /** The number of namespaces of an element, without their keys. */
   public int namespacesOfCopy(final long run, final long key) {
-    return ShapeExtension.namespaces(entries, entryAt(run, key));
+    try {
+      final int found = ShapeExtension.namespaces(entries, entryAt(run, key));
+      requireOpen();
+      return found;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
   }
 
   /**

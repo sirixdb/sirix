@@ -20,10 +20,12 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.ValueNode;
 import io.sirix.node.xml.ElementNode;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -233,6 +235,12 @@ final class XmlRowCopyConformanceTest {
       pages.add(reader.getCurrentPage());
     }
     record(rows, KEYS + 5);
+    giveBackAllPages();
+    pages.forEach(page -> assertTrue(page.isClosed(), "page " + page.getPageKey() + " is still there"));
+  }
+
+  /** All pages but that of the last record are given back, and their memory gets other bytes. */
+  private static void giveBackAllPages() {
     Databases.clearGlobalCaches();
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     final List<MemorySegment> frames = new ArrayList<>();
@@ -246,7 +254,6 @@ final class XmlRowCopyConformanceTest {
       }
     }
     frames.forEach(allocator::release);
-    pages.forEach(page -> assertTrue(page.isClosed(), "page " + page.getPageKey() + " is still there"));
   }
 
   @Test
@@ -306,6 +313,121 @@ final class XmlRowCopyConformanceTest {
       }
     }
     assertEquals(KINDS, refused);
+  }
+
+  /** What can be asked of a node like this. */
+  private static Map<String, Function<DataRecord, String>> questions(final DataRecord node) {
+    final Map<String, Function<DataRecord, String>> questions = new TreeMap<>();
+    for (final Method accessor : accessors(node)) {
+      questions.put(accessor.getName(), asked -> call(accessor, asked));
+    }
+    questions.put("unbind", asked -> {
+      ((FlyweightNode) asked).unbind();
+      return answers(asked);
+    });
+    questions.put("snapshot", asked -> answers(((FlyweightNode) asked).toSnapshot()));
+    questions.put("image", asked -> Arrays.toString(image(asked)));
+    questions.put("text", Object::toString);
+    return questions;
+  }
+
+  /**
+   * Another thread can give the page back while a copy reads it. This gives it back at each place where a question reads the page, one
+   * after the other, once with other bytes in its memory and once with those that it had, so that only the page says that it is gone.
+   */
+  @Test
+  void aCopySaysThatItsPageWasGivenBackWhileItWasRead() {
+    assertTrue(RowFormDiagnostics.ENABLED, "nobody would be told of a read");
+    for (final long key : oneOfEachKind()) {
+      final DataRecord expected = expected(key);
+      final Set<String> interrupted = new HashSet<>();
+      questions(expected).forEach((name, question) -> {
+        final String answer = question.apply(expected(key));
+        for (final boolean overwritten : new boolean[] {false, true}) {
+          int read = 1;
+          while (isRefusedAtRead(key, read, overwritten, question, answer, expected.getKind() + " " + key + ", " + name)) {
+            interrupted.add(name);
+            read++;
+          }
+        }
+      });
+      assertTrue(interrupted.containsAll(Set.of("getParentKey", "getPreviousRevisionNumber", "getLastModifiedRevisionNumber",
+          "getDeweyID", "unbind", "snapshot", "image", "text")), expected.getKind() + ": " + interrupted);
+    }
+  }
+
+  /** @return false if the question has its answer before it reads the page so often */
+  private boolean isRefusedAtRead(final long key, final int read, final boolean overwritten,
+      final Function<DataRecord, String> question, final String answer, final String what) {
+    final String node = what + ", given back at read " + read + ", overwritten " + overwritten;
+    final DataRecord copy = record(rows, key);
+    record(rows, KEYS + 5);
+    final int[] left = {read};
+    RowFormDiagnostics.atPageRead(() -> {
+      if (--left[0] == 0) {
+        if (overwritten) {
+          giveBackAllPages();
+        } else {
+          Databases.clearGlobalCaches();
+        }
+      }
+    });
+    try {
+      assertEquals(answer, question.apply(copy), node);
+      assertTrue(left[0] > 0, node);
+      return false;
+    } catch (final IllegalStateException refusal) {
+      assertTrue(left[0] <= 0 && String.valueOf(refusal.getMessage()).contains("was given back"), node + ": " + refusal);
+      return true;
+    } finally {
+      RowFormDiagnostics.atPageRead(null);
+    }
+  }
+
+  private List<Long> oneOfEachKind() {
+    final Set<NodeKind> seen = EnumSet.noneOf(NodeKind.class);
+    return keys().stream().filter(key -> seen.add((NodeKind) record(rows, key).getKind())).toList();
+  }
+
+  /** A write transaction makes its nodes free of the page at once: they have everything when it is gone. */
+  @Test
+  void aNodeOfAWriteTransactionHasEverythingWhenItsPageIsGone() {
+    final List<Long> keys = keys();
+    try (final XmlNodeTrx writer = rowSession.beginNodeTrx()) {
+      writer.moveTo(KEYS + 5);
+      final StorageEngineReader reader = writer.getStorageEngineReader();
+      final List<DataRecord> nodes = new ArrayList<>();
+      for (final long key : keys) {
+        final DataRecord node = reader.getRecord(key, IndexType.DOCUMENT, -1);
+        assertFalse(((FlyweightNode) node).isBound(), node.getKind() + " " + key);
+        nodes.add(node);
+      }
+      reader.getRecord(KEYS + 5, IndexType.DOCUMENT, -1);
+      giveBackThePages();
+      for (int i = 0; i < nodes.size(); i++) {
+        assertEquals(answers(expected(keys.get(i))), answers(nodes.get(i)), "node " + keys.get(i));
+        assertArrayEquals(image(expected(keys.get(i))), image(nodes.get(i)), "node " + keys.get(i));
+      }
+    }
+  }
+
+  /** Whoever fills a node anew does not want its old page to be read, nor to be asked for. */
+  @Test
+  void aCopyWhoseBindingWasClearedDoesNotReadThePage() {
+    final List<DataRecord> copies = new ArrayList<>();
+    keys().forEach(key -> copies.add(record(rows, key)));
+    giveBackThePages();
+    for (final DataRecord copy : copies) {
+      ((FlyweightNode) copy).clearBinding();
+      assertFalse(((FlyweightNode) copy).isBound());
+      final Node node = (Node) copy;
+      node.setPreviousRevision(21);
+      node.setLastModifiedRevision(22);
+      node.setParentKey(23);
+      assertEquals(21, node.getPreviousRevisionNumber());
+      assertEquals(22, node.getLastModifiedRevisionNumber());
+      assertEquals(23, node.getParentKey());
+    }
   }
 
   private static List<Function<DataRecord, DataRecord>> waysToFree() {
@@ -417,6 +539,7 @@ final class XmlRowCopyConformanceTest {
   @Test
   void aCopyIsEqualToTheSameNodeAndSaysTheSameOfItself() {
     final List<Long> keys = keys();
+    assertEquals(keys.size(), keys.stream().map(key -> record(rows, key).hashCode()).distinct().count(), "two nodes with one hash code");
     for (final long key : keys) {
       final DataRecord expected = expected(key);
       final String node = expected.getKind() + " " + key;
