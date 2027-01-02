@@ -108,12 +108,13 @@ This needs the maintainer's explicit decision before merge.
 
 ## Validation
 
-The last change of product code is `52a5f9aec`: one comparison in the check of an index insert. Commands and results are in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and
+The last change of product code is `468fa46f4`. Commands and results are in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and
 [The suites on the final code](ROW_FORM_BUILD.md#the-suites-on-the-final-code).
 
 - Strict build with Error Prone.
 - All classes of both modules on the joined state, at `d3988b29e`: 41,471 tests passed. One fault was found and repaired (`52a5f9aec`), five tests were adapted, and seven classes need the options of the build or four processors, and pass with them.
 - With that repair, at `ea76f864a`: the classes of the indexes and of the work budgets (6,589 tests), and all 27 lanes with a process of their own (503 tests). None failed.
+- On the code of `468fa46f4`: the loss proof again with new seeds, 2,970 tests, and the long run with both forms in one chain, 11,520 histories with 343,084 power losses. No record lost. The suites run once more when the integration branch is in.
 - Loss proof at `d3988b29e` with new seeds, every index kind, four versioning types, power loss at every write and sync: 3,226 tests, no record lost. With the repair 838 of them again, with other seeds.
 - Mutation: every mutant of the lines that the last changes touched is killed; the rest is in [Mutation testing](ROW_FORM_BUILD.md#mutation-testing).
 - Times are not measured yet: [run sheet](ROW_FORM_RUN_SHEET.md).
@@ -123,8 +124,8 @@ The last change of product code is `52a5f9aec`: one comparison in the check of a
 **What costs more than on main**, in instructions unless something else is said:
 
 - Loads of records that share no shape: 1.8 %, for the look at the first 64 records of a page. GitHub events 1.2 %. All other loads that were counted are at or below main.
-- The commit alone with `FULL` versioning, if 200 records get a value of another type: 18 to 37 %. Main does this work in the change before it; change and commit together take 0.46 to 0.57 of main.
-- The first read after a commit: 39 of 257 counts are above main, the two that were repeated by 3 and 5 % in the middle. The JVM checks and links other methods for their first run; all counts together are at 0.53 ([numbers](ROW_FORM_BUILD.md#what-an-update-costs)).
+- The commit alone with `FULL` versioning, if 200 or 5,000 records get a value of another type: 18 to 37 %. Main does this work in the change before it; change and commit together take 0.46 to 0.57 of main.
+- The first read after a commit: 43 of 266 counts are above main, most by less than 15 %; two that were repeated seven times by 3 and 5 % in the middle. The JVM checks and links other methods for their first run; all counts together are at 0.54 ([numbers](ROW_FORM_BUILD.md#what-an-update-costs)).
 - A new field name for all 600 records of a store in one commit, `FULL`: 88 bytes (0.09 %) in four commits, for the page that holds the shape (FMT-280).
 - ClickBench Q36 warm: 0 to 4 % in counts of its own after 300 runs. Most of it is the question whether a field lies below an array (QRY-208, rule 10), which main does not ask.
 - Bytes read by a cold query: 70 to 100 kB more in ClickBench and JSONBench, for the newest page of the shape table. No query reads more pages than main.

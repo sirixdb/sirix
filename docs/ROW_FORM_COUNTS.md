@@ -19,8 +19,8 @@ disagrees with its count can be looked at first. Reads, axes, scans, commits and
 | Load of GitHub events, a page, top compiler | 18.69 M | 18.91 M | +1.2 %, counted on 31 December with the look at 256 |
 | ClickBench Q36 warm, 300 runs before | 4.01, 4.14 and 4.19 M | 4.14 to 4.35 M | 0 to +4 %, four processes of this branch and three of main. 59,000 instructions ask the path summary whether a field lies below an array (QRY-208, rule 10), which main does not ask; 30,000 read the records of rows that no lane decides |
 | Bytes of a cold query, ClickBench and JSONBench | | | +70 to 100 kB for each query, for the newest page of the shape table |
-| First read after a commit, one record, code of the first compiler | 0.13 to 7.9 M | 0.12 to 0.79 M | 39 of 257 counts are above main, two repeated ones by 3 and 5 % in the middle; all together 0.53 ([why](ROW_FORM_BUILD.md#what-an-update-costs)) |
-| The commit alone, `FULL`, 200 records with a value of another type | | | +18 to +37 %; with its change 0.46 to 0.57 of main |
+| First read after a commit, one record, code of the first compiler | 0.13 to 7.9 M | 0.12 to 0.79 M | 43 of 266 counts are above main, most by less than 15 %, two repeated ones by 3 and 5 % in the middle; all together 0.54 ([why](ROW_FORM_BUILD.md#what-an-update-costs)) |
+| The commit alone, `FULL`, 200 or 5,000 records with a value of another type | | | +18 to +37 %; with its change 0.46 to 0.57 of main |
 | L1 data misses of a load, one count | 115 to 167 k | 141 to 174 k | 1 to 22 % more. Single counts do not repeat; see [What a commit costs](ROW_FORM_BUILD.md#what-a-commit-costs) |
 
 Not dearer any more:
