@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify [FMT-272](FMT-disk-format.md#fmt-272--row-pages-are-read-in-place), rule 10: a change of one field of a record changes no other field and no
+  other record. No image changes.
 - Amend [MEM-104](MEM-memory-pool.md#mem-104--release-protocol-and-reader-safety): the page in memory that a stored record page's reference names is
   one of a cache, never one that a transaction has loaded for itself. No image changes.
 - Clarify [FMT-272](FMT-disk-format.md#fmt-272--row-pages-are-read-in-place), rule 8: what it says of copies holds for the records that a page of rows
