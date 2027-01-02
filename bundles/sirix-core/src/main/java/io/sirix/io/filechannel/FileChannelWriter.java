@@ -71,6 +71,7 @@ import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Predicate;
 
 import net.openhft.hashing.Access;
 import net.openhft.hashing.LongHashFunction;
@@ -756,12 +757,23 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     bufferedBytes.clear();
   }
 
-  // Sonar S4087: the lease is reused: closing it here hands the header buffer back before the payload
-  // buffer is borrowed.
-  @SuppressWarnings("java:S4087")
   @Override
   public void copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final BytesOut<?> bufferedBytes) {
+    copySpilled(pageReference, bufferedBytes, null);
+  }
+
+  @Override
+  public boolean copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
+      final BytesOut<?> bufferedBytes, final Predicate<MemorySegment> change) {
+    return copySpilled(pageReference, bufferedBytes, requireNonNull(change));
+  }
+
+  // Sonar S4087: the lease is reused: closing it here hands the header buffer back before the payload
+  // buffer is borrowed.
+  @SuppressWarnings("java:S4087")
+  private boolean copySpilled(final PageReference pageReference, final BytesOut<?> bufferedBytes,
+      final @Nullable Predicate<MemorySegment> change) {
     final long key = pageReference.getKey();
     if (!IOStorage.isSpillKey(key)) {
       throw new IllegalArgumentException("Not a spill key: " + key);
@@ -793,6 +805,13 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         frame = lease.buffer();
         frame.clear().limit(length);
         readFully(channel, frame, spillOffset + Integer.BYTES);
+        if (change != null) {
+          final MemorySegment payload = lease.segment().asSlice(0, length);
+          if (!change.test(payload)) {
+            return false;
+          }
+          pageReference.setHash(PageHasher.computeLong(payload, PageHasher.DEFAULT_ALGORITHM));
+        }
         // Frame it exactly as write() frames a fresh page at this data offset: alignment padding, the
         // length header, the payload.
         final long offset = getOffset(bufferedBytes);
@@ -806,6 +825,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           flushBuffer(bufferedBytes);
         }
         pageReference.setKey(offset + pageAlignmentPadding);
+        return true;
       }
     } catch (final IOException e) {
       throw new SirixIOException(e);

@@ -17,6 +17,7 @@ import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.UberPage;
+import io.sirix.access.trx.page.ResourceShapes;
 
 import java.nio.file.Path;
 import org.jspecify.annotations.Nullable;
@@ -82,6 +83,9 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   void restoreIndexCatalogue(int revision, Indexes indexes);
 
   void prepareRevisionIndexForCommit(int revision);
+
+  /** The shape tables of the resource in memory, shared by all sessions of it. */
+  ResourceShapes getShapes();
 
   Path getCommitFile();
 

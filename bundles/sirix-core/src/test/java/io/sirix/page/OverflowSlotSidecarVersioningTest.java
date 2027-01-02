@@ -47,6 +47,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** End-to-end version reconstruction coverage for capacity-spilled logical slot sidecars. */
+@SlottedPages("records beside the heap of a slotted page, which a row page never has")
 final class OverflowSlotSidecarVersioningTest {
 
   private static final String RESOURCE = "overflow-sidecar-versioning";

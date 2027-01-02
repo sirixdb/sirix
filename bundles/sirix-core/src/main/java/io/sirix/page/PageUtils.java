@@ -202,7 +202,7 @@ public final class PageUtils {
     // Some page types (like UberPage) don't have PageReferences to fix up
     try {
       var references = page.getReferences();
-      if (references != null) {
+      if (references != null && !references.isEmpty()) {
         for (PageReference ref : references) {
           if (ref != null) {
             ref.setDatabaseId(databaseId);

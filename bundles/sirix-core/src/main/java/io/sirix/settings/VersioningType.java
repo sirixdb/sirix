@@ -25,7 +25,6 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.exception.SirixIOException;
-import io.sirix.index.IndexType;
 import io.sirix.index.hot.NodeReferencesSerializer;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.FsstAwareSlotCopier;
@@ -1036,6 +1035,20 @@ public enum VersioningType {
   }
 
   /**
+   * The check of VER-307 for a caller that joins the fragments itself, as pages of rows are joined: under a type
+   * whose pages are restored from a chain, one that is longer than the window is refused.
+   *
+   * @param pages the fragments, newest first
+   * @param revToRestore the restore window
+   * @throws SirixIOException if there are more fragments than the window admits
+   */
+  public void requireCompleteChain(final List<? extends KeyValuePage<?>> pages, final int revToRestore) {
+    if (this == INCREMENTAL || this == SLIDING_SNAPSHOT) {
+      requireWithinRestoreWindow(pages, revToRestore);
+    }
+  }
+
+  /**
    * Give the page that replaces {@code head} its checksum list (FMT-249). Call it when the older
    * fragments of that page are set on the reference and the reference still has the key and the
    * checksum of the head.
@@ -1052,7 +1065,7 @@ public enum VersioningType {
    * chain no longer says which records are missing, so combining it could return or store a page
    * without them. An error rather than an assertion for that reason. One comparison per combine.
    */
-  private static void requireWithinRestoreWindow(final List<? extends KeyValuePage<?>> pages, final int revToRestore) {
+  public static void requireWithinRestoreWindow(final List<? extends KeyValuePage<?>> pages, final int revToRestore) {
     if (pages.size() > revToRestore) {
       final KeyValuePage<?> newest = pages.getFirst();
       throw new SirixIOException(newest.getIndexType() + " page " + newest.getPageKey() + " of revision "
@@ -1176,12 +1189,37 @@ public enum VersioningType {
       final @Nullable FsstAwareSlotCopier copier) {
     final long[] runSlots = slotsToTakeAsRuns(src);
     if (runSlots != null) {
-      PageLayout.copyBitmapTo(src.getSlottedPage(), runSlots);
-      dst.copyNodeHistoryRuns(src, runSlots);
+      if (src.holdsNodeHistoryRuns()) {
+        PageLayout.copyBitmapTo(src.getSlottedPage(), runSlots);
+      } else {
+        src.addRowSlotsTo(runSlots);
+      }
+      takeRuns(src, dst, runSlots);
       return;
     }
     for (final int offset : src.populatedSlots()) {
       copySlotPreservingMetadata(src, dst, offset, copier);
+    }
+  }
+
+  /**
+   * Copy the slots of a fragment that no newer fragment has said something of, for a merge that also has
+   * fragments with rows (FMT-272).
+   *
+   * @param taken the slots of the newer fragments, 16 words
+   * @param says gets the slots that this fragment has, 16 words
+   */
+  public static void copySlotsNotTaken(final KeyValueLeafPage src, final KeyValueLeafPage dst, final long[] taken,
+      final long[] says) {
+    final FsstAwareSlotCopier copier = new FsstAwareSlotCopier(src.getFsstSymbolTable());
+    for (int slot = 0; slot < Constants.NDP_NODE_COUNT; slot++) {
+      if (!src.hasSlot(slot)) {
+        continue;
+      }
+      says[slot >>> 6] |= 1L << slot;
+      if ((taken[slot >>> 6] >>> slot & 1) == 0) {
+        copySlotPreservingMetadata(src, dst, slot, copier);
+      }
     }
   }
 
@@ -1193,11 +1231,11 @@ public enum VersioningType {
 
   /**
    * An empty bitmap in which a combine collects the slots it takes from a fragment that holds node
-   * history as runs, so that {@link #takeRuns} copies whole runs; {@code null} for a slotted
-   * fragment.
+   * history as runs, or rows, so that {@link #takeRuns} copies them all at once; {@code null} for a
+   * slotted fragment.
    */
   private static long @Nullable [] slotsToTakeAsRuns(final KeyValueLeafPage src) {
-    if (!src.holdsNodeHistoryRuns()) {
+    if (!src.holdsNodeHistoryRuns() && !src.holdsRowsAlone()) {
       return null;
     }
     final long[] runSlots = RUN_SLOTS.get();
@@ -1217,8 +1255,18 @@ public enum VersioningType {
 
   private static void takeRuns(final KeyValueLeafPage src, final KeyValueLeafPage dst,
       final long @Nullable [] runSlots) {
-    if (runSlots != null) {
+    if (runSlots == null) {
+      return;
+    }
+    if (src.holdsNodeHistoryRuns()) {
       dst.copyNodeHistoryRuns(src, runSlots);
+    } else if (!dst.copyRows(src, runSlots)) {
+      // More than a page can hold: one after the other, until the rest goes to overflow pages.
+      for (int word = 0; word < runSlots.length; word++) {
+        for (long wanted = runSlots[word]; wanted != 0; wanted &= wanted - 1) {
+          dst.copySlotFromPage(src, (word << 6) + Long.numberOfTrailingZeros(wanted));
+        }
+      }
     }
   }
 

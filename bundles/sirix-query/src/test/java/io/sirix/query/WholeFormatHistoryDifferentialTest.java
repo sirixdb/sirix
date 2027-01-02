@@ -17,7 +17,10 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.access.DatabaseType;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
+import io.sirix.durability.Phrases;
+import io.sirix.format.corpus.FormsOfResource;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -27,15 +30,18 @@ import io.sirix.index.aggregate.TemporalAggregateDeclarations;
 import io.sirix.index.changelog.ChangeLogSlab;
 import io.sirix.index.changelog.ChangeLogStorage;
 import io.sirix.index.path.json.JsonPCRCollector;
+import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.index.vector.VectorIndex;
 import io.sirix.index.vector.VectorSearchResult;
 import io.sirix.index.vector.json.JsonVectorIndexImpl;
+import io.sirix.node.NodeKind;
 import io.sirix.page.PageConstants;
 import io.sirix.query.compiler.translator.TemporalAggregateRoute;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.ValidTimeIndexes;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
@@ -48,6 +54,7 @@ import org.roaringbitmap.longlong.LongIterator;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.PrintStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -71,9 +78,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * All page forms of the 1.0 format in one store: a random history of edits, large and small
- * commits, empty commits, rollbacks, reverts, truncates and reopened databases is written with
+ * commits, changed names, empty commits, rollbacks, reverts, truncates and reopened databases is written with
  * every index kind declared, and every revision is compared with a plain model of it. The model
- * knows records and values only, no page.
+ * knows records and values only, no page. The writer chooses every form by its own rule, and at the
+ * end the stored bytes say whether the store has the forms that the history is there for.
  */
 final class WholeFormatHistoryDifferentialTest {
   private static final String DATABASE = "whole-format";
@@ -88,14 +96,42 @@ final class WholeFormatHistoryDifferentialTest {
   private static final int HITS = 2;
   private static final int PRICE = 3;
   private static final int HI = 5;
+  /** Fields that no index has. Their values are of the kinds that the columns of a page pack (FMT-278), or leave the page. */
+  private static final List<String> MORE =
+      List.of("digest", "account", "steps", "amount", "group", "branch", "rate", "note", "area");
+  private static final String LONGER = " \u00e4\u4e16\ud83d\ude00";
+  private static final int AMOUNT = 3;
+  private static final int RATE = 6;
+  private static final int BRANCH = 5;
+  private static final int NOTE = 7;
+  /** The zone of a record whose field has this name instead, so that no index finds it. Few records have it. */
+  private static final int AREA = 8;
+  /** A text that has no room in its page. One record of the first revision has it, so that every history has such a text. */
+  private static final String LARGE_NOTE = "note" + LONGER.repeat(1_200);
+  /** What every history has to have stored, whatever its versioning. */
+  private static final Set<String> FORMS = Set.of("PageKind.KEYVALUELEAFPAGE", "PageKind.OVERFLOWPAGE",
+      "PageKind.HOT_LEAF_PAGE", "PageKind.HOT_INDIRECT_PAGE", "PageKind.NODE_HISTORY_PAGE");
+  /** What each one has beside it whose records have no order labels. */
+  private static final Set<String> FORMS_OF_ROWS = Set.of("PageKind.ROW_PAGE", "PageKind.SHAPE_TABLE_PAGE",
+      "ValueClass.OVERFLOW_TEXT", "row-text:letters", "row-text:letters-in-dictionary", "row-text:numbers",
+      "row-text:numbers-in-dictionary", "row-text:decimals", "row-text:decimals-in-dictionary", "row-text:divisor",
+      "row-text:own", "row-text:dictionary");
 
   @TempDir
   File directory;
 
   /** One record as the model sees it: the node keys and the values of its fields. */
-  private record Rec(long[] keys, long id, @Nullable String zone, long hits, long price, long lo, long hi) {
+  private record Rec(long[] keys, long id, @Nullable String zone, long hits, long price, long lo, long hi,
+      @Nullable String[] more) {
     Rec {
       keys = keys.clone();
+      more = more.clone();
+    }
+
+    Rec with(final int field, final String value) {
+      final @Nullable String[] others = more.clone();
+      others[field] = value;
+      return new Rec(keys, id, zone, hits, price, lo, hi, others);
     }
 
     boolean validAt(final long second) {
@@ -137,6 +173,10 @@ final class WholeFormatHistoryDifferentialTest {
 
   @ParameterizedTest(name = "{0}, window {1}")
   @MethodSource("stores")
+  @Verifies("FMT-265")
+  @Verifies("FMT-273")
+  @Verifies("FMT-274")
+  @Verifies("FMT-278")
   @Verifies("VER-101")
   @Verifies("VER-201")
   @Verifies("VER-301")
@@ -145,6 +185,12 @@ final class WholeFormatHistoryDifferentialTest {
     // Another -Dsirix.history.seed gives other histories; a failure names the revision it found.
     final long seed = 1_000L * versioning.ordinal() + window + 1_000_000L * Integer.getInteger("sirix.history.seed", 0);
     final SplittableRandom random = new SplittableRandom(seed);
+    final boolean orders = random.nextBoolean();
+    // The texts of the projection in dictionaries of the whole resource, or in those of its leaves.
+    final boolean dictionaries = random.nextBoolean();
+    final StringCompressionType compression = random.nextBoolean()
+        ? StringCompressionType.FSST
+        : StringCompressionType.NONE;
     clock = START;
     final var location = directory.toPath().resolve(DATABASE);
     Databases.createJsonDatabase(new DatabaseConfiguration(location));
@@ -154,15 +200,17 @@ final class WholeFormatHistoryDifferentialTest {
                                                    .customCommitTimestamps(true)
                                                    .buildPathSummary(true)
                                                    .buildPathStatistics(true)
-                                                   .useDeweyIDs(random.nextBoolean())
+                                                   .useDeweyIDs(orders)
+                                                   .stringCompressionType(compression)
                                                    .versioningApproach(versioning)
                                                    .maxNumberOfRevisionsToRestore(window)
                                                    .storeDiffs(false)
                                                    .build());
-      load(database, random);
+      Phrases.withDictionaries(dictionaries, () -> load(database, random));
     }
     int step = 0;
-    while (step < STEPS) {
+    // Longer if the truncates have left few revisions.
+    while (step < STEPS || history.size() <= STEPS / 2) {
       Databases.clearGlobalCaches();
       try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location)) {
         step = write(database, random, step);
@@ -170,7 +218,18 @@ final class WholeFormatHistoryDifferentialTest {
       }
       queries(random);
     }
-    assertTrue(history.size() > STEPS / 2, "The history must keep revisions behind its truncates");
+    assertTrue(
+        history.stream().anyMatch(state -> state.records.values().stream().anyMatch(rec -> rec.more[AREA] != null)),
+        "a history without a changed name proves nothing about names");
+    final Set<String> missing = new TreeSet<>(FORMS);
+    if (!orders) {
+      missing.addAll(FORMS_OF_ROWS); // a row has no place for the order label of a record (FMT-265)
+    }
+    if (dictionaries) {
+      missing.add("PageKind.VALUE_PAGE");
+    }
+    missing.removeAll(FormsOfResource.of(location.resolve("resources").resolve(RESOURCE)));
+    assertEquals(Set.of(), missing, "forms that the writer did not choose");
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -183,7 +242,10 @@ final class WholeFormatHistoryDifferentialTest {
       final StringBuilder json = new StringBuilder("[");
       final List<Rec> values = new ArrayList<>();
       for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
-        final Rec value = value(random);
+        final Rec chosen = value(random);
+        final Rec value = recordIndex == RECORDS / 2
+            ? chosen.with(NOTE, LARGE_NOTE)
+            : chosen;
         values.add(value);
         json.append(recordIndex == 0
             ? ""
@@ -287,7 +349,19 @@ final class WholeFormatHistoryDifferentialTest {
       final List<Long> keys = new ArrayList<>(state.records.keySet());
       final long key = keys.get(random.nextInt(keys.size()));
       final Rec rec = state.records.get(key);
-      switch (random.nextInt(12)) {
+      switch (random.nextInt(17)) {
+        case 15, 16 -> state.records.put(key, rename(writer, rec));
+        case 12, 13, 14 -> {
+          final int field = random.nextInt(AREA);
+          final String value = more(field, random);
+          writer.moveTo(rec.keys[FIELDS.size() + field]);
+          if (isNumber(field)) {
+            writer.setNumberValue(new BigDecimal(value));
+          } else {
+            writer.setStringValue(value);
+          }
+          state.records.put(key, rec.with(field, value));
+        }
         case 0 -> {
           writer.moveTo(key);
           writer.remove();
@@ -305,21 +379,46 @@ final class WholeFormatHistoryDifferentialTest {
           final long hi = rec.lo + 1 + random.nextLong(VALID_SPAN);
           writer.moveTo(rec.keys[HI]);
           writer.setStringValue(time(hi));
-          state.records.put(key, new Rec(rec.keys, rec.id, rec.zone, rec.hits, rec.price, rec.lo, hi));
+          state.records.put(key, new Rec(rec.keys, rec.id, rec.zone, rec.hits, rec.price, rec.lo, hi, rec.more));
         }
         case 6, 7 -> {
           final long price = random.nextLong(-40, 40);
           writer.moveTo(rec.keys[PRICE]);
           writer.setNumberValue(price);
-          state.records.put(key, new Rec(rec.keys, rec.id, rec.zone, rec.hits, price, rec.lo, rec.hi));
+          state.records.put(key, new Rec(rec.keys, rec.id, rec.zone, rec.hits, price, rec.lo, rec.hi, rec.more));
         }
         default -> {
           writer.moveTo(rec.keys[HITS]);
           writer.setNumberValue(++unique);
-          state.records.put(key, new Rec(rec.keys, rec.id, rec.zone, unique, rec.price, rec.lo, rec.hi));
+          state.records.put(key, new Rec(rec.keys, rec.id, rec.zone, unique, rec.price, rec.lo, rec.hi, rec.more));
         }
       }
     }
+  }
+
+  /** Gives the field with the zone its other name. A record that has both fields, or none, stays as it is. */
+  private static Rec rename(final JsonNodeTrx writer, final Rec rec) {
+    final int area = FIELDS.size() + AREA;
+    final boolean isZone = rec.zone != null;
+    if (isZone == (rec.more[AREA] != null)) {
+      return rec;
+    }
+    final long[] keys = rec.keys.clone();
+    writer.moveTo(keys[isZone
+        ? ZONE
+        : area]);
+    writer.setObjectKeyName(isZone
+        ? "area"
+        : "zone");
+    keys[isZone
+        ? area
+        : ZONE] = writer.getNodeKey();
+    keys[isZone
+        ? ZONE
+        : area] = -1;
+    final @Nullable String[] more = rec.more.clone();
+    more[AREA] = rec.zone;
+    return new Rec(keys, rec.id, rec.more[AREA], rec.hits, rec.price, rec.lo, rec.hi, more);
   }
 
   /** Changes the zone of a record; removes the field, or inserts it where it is absent. */
@@ -329,16 +428,16 @@ final class WholeFormatHistoryDifferentialTest {
     if (rec.zone == null) {
       writer.moveTo(key);
       writer.insertObjectRecordAsFirstChild("zone", new StringValue(zone));
-      return withKeys(writer, key, new Rec(keys, rec.id, zone, rec.hits, rec.price, rec.lo, rec.hi));
+      return withKeys(writer, key, new Rec(keys, rec.id, zone, rec.hits, rec.price, rec.lo, rec.hi, rec.more));
     }
     writer.moveTo(keys[ZONE]);
     if (random.nextInt(4) == 0) {
       writer.remove();
       keys[ZONE] = -1;
-      return new Rec(keys, rec.id, null, rec.hits, rec.price, rec.lo, rec.hi);
+      return new Rec(keys, rec.id, null, rec.hits, rec.price, rec.lo, rec.hi, rec.more);
     }
     writer.setStringValue(zone);
-    return new Rec(keys, rec.id, zone, rec.hits, rec.price, rec.lo, rec.hi);
+    return new Rec(keys, rec.id, zone, rec.hits, rec.price, rec.lo, rec.hi, rec.more);
   }
 
   private void addVector(final JsonNodeTrx writer, final State state, final SplittableRandom random) {
@@ -353,9 +452,34 @@ final class WholeFormatHistoryDifferentialTest {
 
   private Rec value(final SplittableRandom random) {
     final long lo = START + random.nextLong(VALID_SPAN);
-    return new Rec(new long[FIELDS.size()], ++unique, random.nextInt(8) == 0
+    final @Nullable String[] more = new String[MORE.size()];
+    for (int field = 0; field < AREA; field++) {
+      more[field] = more(field, random);
+    }
+    return new Rec(new long[FIELDS.size() + MORE.size()], ++unique, random.nextInt(8) == 0
         ? null
-        : zoneName(random), ++unique, random.nextLong(-40, 40), lo, lo + 1 + random.nextLong(VALID_SPAN));
+        : zoneName(random), ++unique, random.nextLong(-40, 40), lo, lo + 1 + random.nextLong(VALID_SPAN), more);
+  }
+
+  private static boolean isNumber(final int field) {
+    return field == AMOUNT || field == RATE;
+  }
+
+  private static String more(final int field, final SplittableRandom random) {
+    final int repeated = random.nextInt(3);
+    return switch (field) {
+      case 0 -> "%016x%016x".formatted(random.nextLong(), random.nextLong());
+      case 1 -> Long.toString(10_000_000_000_000L + random.nextInt(1 << 30));
+      case 2 -> Long.toString(random.nextInt(1, 1 << 20) * 1_000L);
+      case AMOUNT -> BigDecimal.valueOf(random.nextLong(1L << 40), 2).toString();
+      case 4 -> "%016x%016x".formatted(Long.rotateLeft(VALID_SPAN * 1_000_003, repeated), repeated);
+      case BRANCH -> Long.toString(9_876_543_210_123L >>> repeated);
+      case RATE -> BigDecimal.valueOf(9_876_543_210_123L >>> repeated, 4).toString();
+      // Now and then the text is too long for its page.
+      default -> "note " + random.nextInt() + (random.nextInt(60) == 0
+          ? LONGER.repeat(900 + random.nextInt(900))
+          : "");
+    };
   }
 
   private static String zoneName(final SplittableRandom random) {
@@ -366,17 +490,32 @@ final class WholeFormatHistoryDifferentialTest {
     return "{\"id\":" + value.id + (value.zone == null
         ? ""
         : ",\"zone\":\"" + value.zone + "\"") + ",\"hits\":" + value.hits + ",\"price\":" + value.price + ",\"lo\":\""
-        + time(value.lo) + "\",\"hi\":\"" + time(value.hi) + "\"}";
+        + time(value.lo) + "\",\"hi\":\"" + time(value.hi) + '"' + jsonOfMore(value.more) + '}';
+  }
+
+  private static String jsonOfMore(final @Nullable String[] more) {
+    final StringBuilder json = new StringBuilder();
+    for (int field = 0; field < AREA; field++) {
+      final String quote = isNumber(field)
+          ? ""
+          : "\"";
+      json.append(",\"").append(MORE.get(field)).append("\":").append(quote).append(more[field]).append(quote);
+    }
+    return json.toString();
   }
 
   private static Rec withKeys(final JsonNodeReadOnlyTrx reader, final long key, final Rec value) {
-    final long[] keys = new long[FIELDS.size()];
+    final long[] keys = new long[FIELDS.size() + MORE.size()];
     Arrays.fill(keys, -1);
     reader.moveTo(key);
     for (boolean more = reader.moveToFirstChild(); more; more = reader.moveToRightSibling()) {
-      keys[FIELDS.indexOf(reader.getName().getLocalName())] = reader.getNodeKey();
+      final String name = reader.getName().getLocalName();
+      final int indexed = FIELDS.indexOf(name);
+      keys[indexed >= 0
+          ? indexed
+          : FIELDS.size() + MORE.indexOf(name)] = reader.getNodeKey();
     }
-    return new Rec(keys, value.id, value.zone, value.hits, value.price, value.lo, value.hi);
+    return new Rec(keys, value.id, value.zone, value.hits, value.price, value.lo, value.hi, value.more);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -393,6 +532,7 @@ final class WholeFormatHistoryDifferentialTest {
           document(reader, state, at);
           indexes(session.getRtxIndexController(revision), reader, state, at);
           nodeHistory(reader, revision, at);
+          paths(session, state, revision, at);
           for (final Map.Entry<Long, float[]> vector : state.vectors.entrySet()) {
             final VectorSearchResult nearest =
                 vectors.searchKnn(reader.getStorageEngineReader(), vectorDefinition, vector.getValue(), 1);
@@ -425,9 +565,43 @@ final class WholeFormatHistoryDifferentialTest {
         reader.moveTo(rec.keys[ZONE]);
         assertEquals(rec.zone, reader.getValue(), at);
       }
+      for (int field = 0; field < MORE.size(); field++) {
+        if (rec.more[field] == null) {
+          continue;
+        }
+        reader.moveTo(rec.keys[FIELDS.size() + field]);
+        assertEquals(rec.more[field], isNumber(field)
+            ? reader.getNumberValue().toString()
+            : reader.getValue(), at + ", " + MORE.get(field));
+      }
       reader.moveTo(key);
       more = reader.moveToRightSibling();
     }
+  }
+
+  /** The path summary counts the fields by the name that they have in this revision. */
+  private static void paths(final JsonResourceSession session, final State state, final int revision, final String at) {
+    final Map<String, Long> expected = new TreeMap<>();
+    for (final Rec rec : state.records.values()) {
+      for (int field = 0; field < rec.keys.length; field++) {
+        if (rec.keys[field] >= 0) {
+          expected.merge(field < FIELDS.size()
+              ? FIELDS.get(field)
+              : MORE.get(field - FIELDS.size()), 1L, Long::sum);
+        }
+      }
+    }
+    final Map<String, Long> stored = new TreeMap<>();
+    try (PathSummaryReader summary = session.openPathSummary(revision)) {
+      summary.moveToDocumentRoot();
+      for (final var axis = new DescendantAxis(summary); axis.hasNext();) {
+        axis.nextLong();
+        if (summary.getPathKind() != NodeKind.ARRAY) {
+          stored.merge(summary.getName().getLocalName(), (long) summary.getReferences(), Long::sum);
+        }
+      }
+    }
+    assertEquals(expected, stored, at + ", the path summary");
   }
 
   private void indexes(final JsonIndexController controller, final JsonNodeReadOnlyTrx reader, final State state,
@@ -438,6 +612,10 @@ final class WholeFormatHistoryDifferentialTest {
     final IndexDef values = controller.getIndexes().getIndexDef(priceIndex, IndexType.CAS);
     assertEquals(keys(state, ZONE, rec -> rec.zone != null),
         collect(controller.openNameIndex(storage, names, controller.createNameFilter(Set.of("zone")))), at);
+    assertEquals(keys(state, FIELDS.size() + AREA, rec -> rec.more[AREA] != null),
+        collect(controller.openNameIndex(storage, names, controller.createNameFilter(Set.of("area")))), at);
+    assertEquals(keys(state, ZONE, rec -> rec.zone != null),
+        collect(controller.openPathIndex(storage, paths, controller.createPathFilter(Set.of("/[]/zone"), reader))), at);
     assertEquals(keys(state, HITS, rec -> true),
         collect(controller.openNameIndex(storage, names, controller.createNameFilter(Set.of("hits")))), at);
     assertEquals(keys(state, PRICE, rec -> true),
@@ -551,9 +729,42 @@ final class WholeFormatHistoryDifferentialTest {
             numbers(run(chain, context,
                 "for $r in " + document + " where $r.price gt 30 and $r.zone eq 'zone-3' return $r.hits")),
             at);
+        moreQueries(chain, context, state, document, random, at);
       }
     }
     assertTrue(TemporalAggregateRoute.servedCount() > served, "The stored aggregates must answer");
+  }
+
+  /** Scans that compare the packed columns, and one that reads a text out of its page. */
+  private static void moreQueries(final SirixCompileChain chain, final SirixQueryContext context, final State state,
+      final String document, final SplittableRandom random, final String at) {
+    final List<Rec> records = List.copyOf(state.records.values());
+    final Rec one = records.get(random.nextInt(records.size()));
+    for (int field = 0; field < MORE.size(); field++) {
+      if (one.more[field] == null) {
+        continue;
+      }
+      final int asked = field;
+      final String literal = isNumber(field)
+          ? one.more[field]
+          : "'" + one.more[field] + "'";
+      assertEquals(ids(records, rec -> Objects.equals(rec.more[asked], one.more[asked])), numbers(run(chain, context,
+          "for $r in " + document + " where $r." + MORE.get(field) + " eq " + literal + " return $r.id")),
+          at + ", " + MORE.get(field));
+    }
+    final BigDecimal amount = new BigDecimal(one.more[AMOUNT]);
+    assertEquals(ids(records, rec -> new BigDecimal(rec.more[AMOUNT]).compareTo(amount) > 0),
+        numbers(run(chain, context, "for $r in " + document + " where $r.amount gt " + amount + " return $r.id")), at);
+    assertEquals(ids(records, rec -> rec.more[1].compareTo(one.more[1]) < 0 && rec.more[BRANCH].equals(one.more[BRANCH])),
+        numbers(run(chain, context, "for $r in " + document + " where $r.account lt '" + one.more[1]
+            + "' and $r.branch eq '" + one.more[BRANCH] + "' return $r.id")),
+        at);
+    assertEquals(records.stream().mapToLong(rec -> rec.more[NOTE].codePoints().count()).sum(),
+        Long.parseLong(run(chain, context, "sum(for $r in " + document + " return string-length($r.note))").trim()), at);
+  }
+
+  private static Set<Long> ids(final List<Rec> records, final Predicate<Rec> filter) {
+    return new TreeSet<>(records.stream().filter(filter).map(Rec::id).toList());
   }
 
   private static String grouped(final String source) {

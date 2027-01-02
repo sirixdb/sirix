@@ -23,6 +23,7 @@ import io.sirix.io.fault.InterceptingProvider;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.interfaces.Page;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,6 +55,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Isolated
 final class TruncationAgainstOpeningReaderTest {
+
+  /** The common pool has one thread on a machine with two processors, and the reader that waits would hold it. */
+  private static final Executor OWN_THREAD = task -> Thread.ofPlatform().daemon().start(task);
 
   private static final int REISSUED = 2;
 
@@ -197,7 +202,7 @@ final class TruncationAgainstOpeningReaderTest {
       final CompletableFuture<Void> truncation = CompletableFuture.runAsync(() -> {
         writer.truncateTo(REISSUED - 1);
         writer.close();
-      });
+      }, OWN_THREAD);
       // The truncation may wait for the load that is in flight, so the load ends whether or not it is
       // done.
       awaitQuietly(truncation);
@@ -314,7 +319,7 @@ final class TruncationAgainstOpeningReaderTest {
         Databases.clearGlobalCaches();
         final CompletableFuture<Void> late = readLate(() -> kept.loadRevRoot(1));
 
-        CompletableFuture.runAsync(() -> writer.truncateTo(2)).get(20, TimeUnit.SECONDS);
+        CompletableFuture.runAsync(() -> writer.truncateTo(2), OWN_THREAD).get(20, TimeUnit.SECONDS);
 
         assertFalse(late.isDone(), "the root of revision 1 is still being loaded");
         letTheLateReaderEnd(late);
@@ -391,7 +396,7 @@ final class TruncationAgainstOpeningReaderTest {
       assertEquals(REISSUED, session.getMostRecentRevisionNumber());
     }
     InterceptingProvider.install(StorageType.FILE_CHANNEL, (_, _, result) -> {
-      if (pauseAfter.test(result) && armed.compareAndSet(true, false)) {
+      if (isReadOfAPageToStopAt(result) && armed.compareAndSet(true, false)) {
         loaded.countDown();
         goOn.await();
       }
@@ -399,6 +404,13 @@ final class TruncationAgainstOpeningReaderTest {
     }, (_, _, result) -> result);
     Databases.clearGlobalCaches();
     return store;
+  }
+
+  /** A reader gets a page alone or together with its neighbours. */
+  private boolean isReadOfAPageToStopAt(final Object result) {
+    return result instanceof final Page[] pages
+        ? Stream.of(pages).anyMatch(pauseAfter)
+        : pauseAfter.test(result);
   }
 
   private void truncateUnderTheLateReader(final ResourceSession<?, ?> session) throws Exception {
@@ -420,7 +432,7 @@ final class TruncationAgainstOpeningReaderTest {
         late.join();
         truncate(session);
       }
-    });
+    }, OWN_THREAD);
     awaitQuietly(truncation);
     letTheLateReaderEnd(late);
     truncation.get(20, TimeUnit.SECONDS);
@@ -440,7 +452,7 @@ final class TruncationAgainstOpeningReaderTest {
       } catch (final Exception | AssertionError refused) {
         // The late reader may be refused: its revision or its session is gone.
       }
-    });
+    }, OWN_THREAD);
     assertTrue(loaded.await(20, TimeUnit.SECONDS), "the reader loads");
     return late;
   }

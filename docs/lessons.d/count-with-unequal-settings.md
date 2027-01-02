@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A count of one warm query put the row form 1 % above `main` once and 7 % below it another time. The class path of one side had the test settings of the log and that of the other had not, so one side wrote a warning at each opening of a database; 40 runs before the count left much of the code to the first compiler; and a collection before each counted run made the JVM walk every compiled method, two thirds of what was counted. | Before two builds are compared, compare what they print and the whole command of both sides. Warm up until the count of a longer warm-up is the same, and count once without the collection that the harness asks for. Take a part of the difference that is not in the code of the engine as a fault of the count until it is explained. | [Three costs looked at again](ROW_FORM_BUILD.md#three-costs-looked-at-again-on-1-january) |

@@ -181,7 +181,7 @@ public enum SerializationType {
    * Write the reference block (FMT-228) of the references of a bitmap or four-slot body. A body
    * without references has no block.
    */
-  private static void writeReferenceBlock(final BytesOut<?> out, final List<PageReference> pageReferences) {
+  static void writeReferenceBlock(final BytesOut<?> out, final List<PageReference> pageReferences) {
     final int size = pageReferences.size();
     if (size == 0) {
       return;
@@ -197,7 +197,7 @@ public enum SerializationType {
   }
 
   /** Read a reference block of {@code count} children and append them to {@code references}. */
-  private static void readReferenceBlock(final BytesIn<?> in, final int count, final List<PageReference> references) {
+  static void readReferenceBlock(final BytesIn<?> in, final int count, final List<PageReference> references) {
     if (count <= 0) {
       return;
     }

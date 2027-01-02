@@ -128,7 +128,7 @@ final class ReaderOpenWorkBudgetTest {
         assertEquals(2, reader.getRevisionNumber());
       }
     });
-    assertReads(Map.of("createReader", 1, "read", 6, "readRevisionRootPage", 1), warm, () -> {
+    assertReads(Map.of("createReader", 1, "read", 3, "readRevisionRootPage", 1), warm, () -> {
       try (PathSummaryReader reader = session.openPathSummary(2)) {
         assertEquals(0, reader.getNodeKey());
       }
@@ -191,7 +191,7 @@ final class ReaderOpenWorkBudgetTest {
   void pathSummaryOfAReopenedSessionOpensOneReader() {
     session.close();
     session = database.beginResourceSession(RESOURCE);
-    assertReads(Map.of("createReader", 1, "read", 6, "readRevisionRootPage", 1), Map.of("createReader", 1), () -> {
+    assertReads(Map.of("createReader", 1, "read", 3, "readRevisionRootPage", 1), Map.of("createReader", 1), () -> {
       try (PathSummaryReader reader = session.openPathSummary(2)) {
         assertEquals(0, reader.getNodeKey());
       }

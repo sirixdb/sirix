@@ -405,7 +405,7 @@ store enumerates owner links.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`olderFragmentKeys`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`requireWithinRestoreWindow`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getRecordPageFragmentRegions`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`MAX_OLDER_FRAGMENTS`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`getRevisionRoots`
-- **Verified by:** [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java); [AsyncFlushOwnedFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushOwnedFragmentChainTest.java)
+- **Verified by:** [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java); [AsyncFlushOwnedFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushOwnedFragmentChainTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** The tests write through the core API. Creating a resource is the only way to set the window. The REST server and the MCP server open resources with the window they were created with, and have no test of their own for it.
 
@@ -426,7 +426,8 @@ older fragment, under every versioning type.
 
 A record page that names more older fragments than its window admits cannot be trusted to be
 complete. Under INCREMENTAL and SLIDING_SNAPSHOT, reading it and writing to it MUST fail with an error
-that names the page and the window. The fragments MUST NOT be combined. The one exception is a page
+that names the page and the window, in whichever form (FMT-260) the fragments are stored. The fragments
+MUST NOT be combined. The one exception is a page
 whose newest fragment holds a record in every one of its 1,024 slots: that fragment alone is the page,
 older ones are not needed, and it is read and written as usual.
 

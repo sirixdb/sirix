@@ -93,6 +93,13 @@ public final class OlderFragmentChecksums {
         : FLAG;
   }
 
+  /** The bytes of the list in a page image. */
+  static int bytes(final long @Nullable [] checksums) {
+    return checksums == null
+        ? 0
+        : 1 + checksums.length * Long.BYTES;
+  }
+
   /** Write the list behind an envelope that has {@link #flag} of the same checksums. */
   static void write(final BytesOut<?> sink, final long @Nullable [] checksums) {
     if (checksums == null) {

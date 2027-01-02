@@ -125,6 +125,11 @@ final class ValidTimeIndexPageTest {
     assertSame(root.getOrCreateReference(10), root.getValidTimeIndexPageReference());
     assertSame(root.getOrCreateReference(11), root.getTemporalAggregateIndexPageReference());
     assertSame(root.getOrCreateReference(12), root.getChangeLogIndexPageReference());
+    // Asking for the shape table does not give the page a slot: most resources have none (FMT-271).
+    final int references = root.getReferencesCount();
+    assertNull(root.getShapeTableReference());
+    assertEquals(references, root.getReferencesCount());
+    assertSame(root.getOrCreateReference(14), root.getShapeTableReference());
     assertNull(root.getValuePageReference(), "a resource without value dictionaries has no value page");
     assertSame(root.getOrCreateReference(15), root.getOrCreateValuePageReference());
   }
@@ -137,13 +142,10 @@ final class ValidTimeIndexPageTest {
   @Test
   void denseAndSparseRevisionRootReferencesRoundTrip() {
     final int referenceCount = RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT;
-    // Slot 1 is retired (FMT-224), 13 is reserved and 14 is taken (FMT-227): a root page of this
-    // version
-    // never holds a reference there.
+    // Slot 1 is retired (FMT-224) and slot 13 reserved (FMT-225): a root page never has them.
     final int[] slots = IntStream.range(0, referenceCount)
-                                 .filter(offset -> offset != FormatReservations.RETIRED_REVISION_ROOT_SLOT_1)
-                                 .filter(offset -> offset != FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG)
-                                 .filter(offset -> offset != FormatReservations.TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE)
+                                 .filter(offset -> offset != FormatReservations.RETIRED_REVISION_ROOT_SLOT_1
+                                     && offset != FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG)
                                  .toArray();
     final BitmapReferencesPage dense = new BitmapReferencesPage(referenceCount);
     for (final int offset : slots) {

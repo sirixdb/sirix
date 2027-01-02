@@ -11,6 +11,7 @@ import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
@@ -19,6 +20,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 
@@ -36,6 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * never runs.
  */
 @Isolated
+@ParameterizedClass(name = "stored as rows: {0}")
+@ValueSource(booleans = {false, true})
 final class MemberInsertWorkBudgetTest {
 
   private static final String RESOURCE = "data";
@@ -45,8 +51,13 @@ final class MemberInsertWorkBudgetTest {
   private static final WorkCounter LONG_STEPS = EngineWorkCounters.REPEATED_NAME_LONG_STEPS;
   private static final WorkCapture CAPTURE = WorkCapture.of(READS, LONG_STEPS);
 
+  @Parameter
+  boolean asRows;
+
   @TempDir
   Path directory;
+
+  private ForcedForms forms;
 
   private Database<JsonResourceSession> database;
   private JsonResourceSession session;
@@ -54,6 +65,9 @@ final class MemberInsertWorkBudgetTest {
 
   @BeforeEach
   void open() {
+    forms = asRows
+        ? ForcedForms.rows()
+        : ForcedForms.slotted();
     final Path path = directory.resolve("member-insert-budget");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     database = Databases.openJsonDatabase(path);
@@ -69,6 +83,7 @@ final class MemberInsertWorkBudgetTest {
     session.close();
     database.close();
     Databases.clearGlobalCaches();
+    forms.close();
   }
 
   /**

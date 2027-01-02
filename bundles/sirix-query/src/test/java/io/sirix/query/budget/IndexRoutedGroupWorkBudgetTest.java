@@ -1025,7 +1025,7 @@ final class IndexRoutedGroupWorkBudgetTest {
         catalog.when(() -> ProjectionIndexCatalog.lookupCovering(eq(session), anyString(), eq(revision), any(), any()))
                .thenReturn(observedHandle);
         catalog.when(
-            () -> ProjectionIndexCatalog.lookupCovering(eq(session), anyString(), eq(revision), any(), any(), eq(true)))
+            () -> ProjectionIndexCatalog.lookupCovering(eq(session), anyString(), eq(revision), any(), any(), anyBoolean()))
                .thenReturn(observedHandle);
         final @Nullable ServedGroups[] result = new ServedGroups[1];
         for (final long remainder : new long[] {qtyBytes - 1, qtyBytes + derivedBytes - 1}) {

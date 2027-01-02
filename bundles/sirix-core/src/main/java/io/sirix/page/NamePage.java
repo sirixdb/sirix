@@ -904,6 +904,11 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     };
   }
 
+  /** Whether a dictionary has ever had a name; asking does not give it a slot. */
+  public boolean hasNames(final int indexNumber) {
+    return maxNodeKeys.getOrDefault(indexNumber, 0L) > 0;
+  }
+
   /**
    * Get the maximum node key of the specified index by its index number.
    *

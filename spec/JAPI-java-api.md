@@ -69,7 +69,7 @@ Callers MUST confine mutable node-cursor operations to one thread unless an API 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToItemList`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`
-- **Verified by:** [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java), [NamedUnreadablePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/NamedUnreadablePageTest.java) (unreadable pages) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged.
+- **Verified by:** [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java), [NamedUnreadablePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/NamedUnreadablePageTest.java) (unreadable pages); [CursorPageGuardTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CursorPageGuardTest.java); [CursorMoveModelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CursorMoveModelPropertyTest.java) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test inspection only; the stable manifest is a review baseline, not a published compatibility certification.
 
@@ -390,6 +390,45 @@ The baselines in the repository are the switch, and there is no other. While the
 - the current manifest has an `undecided` declaration.
 
 Changes to what the baseline lists as expert or internal, and compatible additions, MUST pass. A break the maintainer approves is one line of `spec/api-baseline/<version>/approved.txt`, the reported line followed by ` -- ` and the reason. An approval that matches no reported break MUST fail, so the list cannot keep more than it needs.
+
+### JAPI-121 — A cursor holds the page of its record
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToSingleton`, `moveToOtherPage`, `bindRecord`, `holdPageOfFirstRecord`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`acquireDocumentPage`, `handOverCurrentPageGuard`; [PageGuard.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageGuard.java):`release`
+- **Verified by:** [CursorPageGuardTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CursorPageGuardTest.java); [CursorMoveModelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CursorMoveModelPropertyTest.java); [DocumentPageLookupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/DocumentPageLookupTest.java); [CursorMoveAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CursorMoveAllocationBudgetTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The clauses on held pages concern read-only cursors. A write cursor reads pages that its transaction's intent log keeps, or takes a detached copy of the record, and holds no page guard; [cursor page lookup](../docs/CURSOR_PAGE_LOOKUP.md) names the price of that choice. Two kinds of record are copied out of their page on every move and are therefore outside the allocation clause: a record stored in its generic form because it is too long for the short one, and a record whose value lies on overflow pages. So is the DeweyID of a resource that stores DeweyIDs.
+
+A record that a read-only cursor stands on is read from its page, in place. The cursor MUST hold that
+page from the end of the move that reached it until it leaves the page, takes a detached copy of the
+record or is closed. The document root on which a new cursor stands is such a record: the cursor MUST
+hold its page from the moment it is opened. While it is held, no eviction, replacement, invalidation or closing by anyone
+else frees or reuses the bytes of the page.
+
+A cursor MUST hold its page exactly once, and a move to another page MUST take one guard and release
+one. The new page MUST be held before the old one is given up. After the cursor is closed it MUST hold
+none. A close on another thread may meet a move that is under way: each guard MUST then be given back by
+exactly one of the two, and a guard that the move takes after the close MUST be given back by the move.
+
+A page can be evicted, closed or orphaned at any moment before it is held. A move that finds such a
+page MUST look the page up again. It MUST NOT report the record as absent for that reason, MUST NOT
+read the page, and MUST NOT release a guard that it did not take.
+
+A move that returns false or throws MUST leave the cursor on its previous record, with every value of
+that record readable, and MUST leave the cursor holding what it held before and nothing else. This
+includes a move that meets damaged bytes: a kind that does not exist or that no document node has, a
+record that ends early, a chunk that cannot be expanded, a symbol table that is missing. Such a move
+MUST throw.
+
+A move of a read-only cursor to a record that lies complete in a page in memory MUST NOT allocate,
+whether the code is interpreted or compiled. The same holds for reading the structural keys and the
+kind of the record.
+
+A move of a read-only cursor to the record it already stands on, while it holds the page of that
+record, MUST find what the cursor has: it MUST NOT look the page up or read the record again, and a
+copy of the record that the cursor has made MUST be handed out again rather than made anew.
 
 ### JAPI-201 — Hook API guarantees
 
@@ -870,7 +909,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-102 | [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java); [DatabaseConfigurationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/conf/DatabaseConfigurationTest.java) **Planned:** JavaEntryPointConformance: create/open/reopen both types, wrong type, missing database/resource and valid configuration round trip. | partial |
 | JAPI-103 | [DatabaseOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseOwnershipTest.java); [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java) **Planned:** JavaOwnershipConformance: two handles/two sessions, close in either order, use-after-close, dirty close, failed cleanup/retry and callbacks. | partial |
 | JAPI-104 | [JsonConcurrentAccessTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonConcurrentAccessTest.java); [AutoCommitRevisionReadStressTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AutoCommitRevisionReadStressTest.java); [SessionCloseDuringReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringReadTest.java) **Planned:** TransactionThreadingConformance: independent snapshots concurrent with writer, timer races with writer-visible index serving under runLocked. | partial |
-| JAPI-105 | [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged. | partial |
+| JAPI-105 | [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java); [CursorPageGuardTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CursorPageGuardTest.java); [CursorMoveModelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CursorMoveModelPropertyTest.java) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged. | partial |
 | JAPI-106 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java); [UnknownCommitOutcomeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnknownCommitOutcomeConformanceTest.java) (CommitOutcomeUnknownException for uncertain I/O, preserved cause, fenced writer state and the resolved result after reopen) **Planned:** the normal revision-N receipt after each cleanup fault; ensure legacy durable-failure classification is absent. | partial |
 | JAPI-107 | [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java); [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** JavaTransactionStateConformance: compare writer/session/read-only revision numbers before/after all control operations. | partial |
 | JAPI-108 | [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java); [TransactionFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionFailureConformanceTest.java); [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java); [TransactionCompensationPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/TransactionCompensationPropertyTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
@@ -886,6 +925,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-118 | See [JAPI-118 verification](#japi-118--a-new-version-in-one-call). | partial |
 | JAPI-119 | See [JAPI-119 verification](#japi-119--the-inventory-is-generated-from-the-compiled-classes). | partial |
 | JAPI-120 | See [JAPI-120 verification](#japi-120--freezing-a-release-and-comparing-later-ones-with-it). | partial |
+| JAPI-121 | See [JAPI-121 verification](#japi-121--a-cursor-holds-the-page-of-its-record). | partial |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |

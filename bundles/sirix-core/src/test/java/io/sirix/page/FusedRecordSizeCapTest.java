@@ -10,6 +10,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
+import io.sirix.node.NodeKind;
 import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
@@ -107,6 +108,11 @@ final class FusedRecordSizeCapTest {
           "a 1,000-byte record fits the raised cap; at 512 it was an overflow descriptor");
       assertTrue(page.isFusedObjectNamedStringOverflowDescriptor(1),
           "a 1,100-byte record is past the wire's reach and must still overflow");
+      final int kind = NodeKind.OBJECT_NAMED_STRING.getId();
+      assertFalse(page.hasOverflowForm(0, kind), "an inline record");
+      assertTrue(page.hasOverflowForm(1, kind));
+      assertFalse(page.hasOverflowForm(1, NodeKind.OBJECT_NAMED_NUMBER.getId()), "another kind");
+      assertFalse(page.hasOverflowForm(2, kind), "a slot without a record");
 
       final BytesIn<?> source = sink.bytesForRead();
       source.readByte();

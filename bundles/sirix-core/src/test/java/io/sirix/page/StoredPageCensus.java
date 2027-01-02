@@ -77,6 +77,11 @@ public final class StoredPageCensus {
       return live;
     }
 
+    /** Whether the page has records, in either of the two forms that they are stored in. */
+    public boolean hasRecords() {
+      return kind == PageKind.KEYVALUELEAFPAGE || kind == PageKind.ROW_PAGE;
+    }
+
     /** What the page is, for a table: its kind, and the index it belongs to. */
     public String position() {
       return index == null

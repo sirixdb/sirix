@@ -10,6 +10,7 @@ import io.sirix.access.Databases;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.SlottedPages;
 import io.sirix.page.pax.StringRegion;
 import io.sirix.settings.Constants;
 import io.sirix.query.SirixCompileChain;
@@ -65,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * class would otherwise be proving nothing.
  * </p>
  */
+@SlottedPages("the lane of texts in the string region")
 final class TemporalLaneStringFastPathTest {
 
   private static final String DB = "temporal-lane-fast-path-db";

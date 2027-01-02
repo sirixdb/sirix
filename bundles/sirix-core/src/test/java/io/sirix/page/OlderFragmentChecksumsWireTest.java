@@ -13,6 +13,9 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.page.interfaces.Page;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -37,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The checksum list in the image of the three page kinds that are stored as fragments. The expected
+ * The checksum list in the image of the four page kinds that are stored as fragments. The expected
  * images are the image of the same page without older fragments with the list put in by hand.
  */
 @Verifies("FMT-249")
@@ -51,7 +54,7 @@ final class OlderFragmentChecksumsWireTest {
 
   /** The page kinds that are stored as fragments. */
   enum Kind {
-    RECORD(1), HOT_LEAF(12), NODE_HISTORY(21);
+    RECORD(1), HOT_LEAF(12), NODE_HISTORY(21), ROWS(22);
 
     private final int id;
 
@@ -62,6 +65,7 @@ final class OlderFragmentChecksumsWireTest {
     /** A new page with something in it. */
     Page page() {
       return switch (this) {
+        case ROWS -> RowPageFixture.page(41, 4, List.of(RowRecordFixture.removed(3)));
         case RECORD -> {
           final KeyValueLeafPage page = new KeyValueLeafPage(41, IndexType.DOCUMENT, UNSALTED, 4, null, null, false);
           page.setSlot(new byte[] {(byte) 200, 12, 34}, 7);
@@ -108,7 +112,7 @@ final class OlderFragmentChecksumsWireTest {
       assertArrayEquals(checksums, read.getOlderFragmentChecksums());
       // The list is all that differs: without it the page is written as the page without a list.
       Kind.list(read, null);
-      assertArrayEquals(plain, write(read));
+      assertArrayEquals(plain, write(kind, read));
       read.close();
     }
     for (final Page read : readInEveryWay(kind, plain)) {
@@ -176,9 +180,9 @@ final class OlderFragmentChecksumsWireTest {
     final HOTLeafPage leaf = new HOTLeafPage(42, 4, IndexType.PROJECTION);
     final byte[] key = {7, 11};
     assertTrue(leaf.put(key, new byte[] {13, 17}));
-    final byte[] plain = write(leaf);
+    final byte[] plain = write(Kind.HOT_LEAF, leaf);
     leaf.setOlderFragmentChecksums(checksums);
-    final byte[] listed = write(leaf);
+    final byte[] listed = write(Kind.HOT_LEAF, leaf);
     leaf.close();
 
     assertArrayEquals(new byte[] {13, 17}, select(plain, key, retained).entry().value());
@@ -228,12 +232,12 @@ final class OlderFragmentChecksumsWireTest {
   void aReusedRecordPageHasNoOlderFragments() {
     try (final KeyValueLeafPage leaf = (KeyValueLeafPage) Kind.RECORD.page()) {
       leaf.setOlderFragmentChecksums(new long[] {13L, 17L});
-      assertEquals(LIST_FLAG, write(leaf)[2] & LIST_FLAG);
+      assertEquals(LIST_FLAG, write(Kind.RECORD, leaf)[2] & LIST_FLAG);
 
       leaf.reset();
       leaf.setSlot(new byte[] {11, 12, 13}, 7);
       OlderFragmentChecksums.requireStorable(new PageReference(), leaf);
-      final byte[] reused = write(leaf);
+      final byte[] reused = write(Kind.RECORD, leaf);
       assertEquals(0, reused[2] & LIST_FLAG);
       try (final Page reopened = read(new ByteArrayBytesIn(reused))) {
         assertNull(reopened.getOlderFragmentChecksums());
@@ -276,13 +280,24 @@ final class OlderFragmentChecksumsWireTest {
     final Page page = kind.page();
     try {
       Kind.list(page, checksums);
-      return write(page);
+      return write(kind, page);
     } finally {
       page.close();
     }
   }
 
-  private static byte[] write(final Page page) {
+  private static byte[] write(final Kind kind, final Page page) {
+    if (kind == Kind.ROWS) {
+      final KeyValueLeafPage rows = (KeyValueLeafPage) page;
+      if (rows.needsShapes()) {
+        final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+        try (final KeyValueLeafPage same = (KeyValueLeafPage) kind.page()) {
+          RowPageRoundTrip.encode(RowPageFixture.CONFIG, same, shapes);
+        }
+        rows.openRows(shapes.table());
+      }
+      return RowPageRoundTrip.encode(RowPageFixture.CONFIG, rows, new ShapeAppender(ShapeTable.EMPTY));
+    }
     try (final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer()) {
       PERSISTER.serializePage(UNSALTED, sink, page, SerializationType.DATA);
       return sink.toByteArray();

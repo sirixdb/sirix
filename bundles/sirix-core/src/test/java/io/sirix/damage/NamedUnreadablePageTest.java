@@ -7,7 +7,6 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.page.NodeStorageEngineReader.SlotLocation;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -49,10 +48,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
-import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -201,16 +200,15 @@ final class NamedUnreadablePageTest {
         JsonResourceSession session = db.beginResourceSession(RESOURCE);
         StorageEngineReader storage = session.beginStorageEngineReader()) {
       final NodeStorageEngineReader reader = (NodeStorageEngineReader) storage;
-      final SlotLocation first = reader.lookupSlotWithGuard(big - 1, IndexType.DOCUMENT, -1);
-      final KeyValueLeafPage page = first.page();
-      first.guard().close();
+      final KeyValueLeafPage page = reader.acquireDocumentPage(big - 1);
+      assertNotNull(page);
+      PageGuard.release(page);
+      assertNotNull(reader.getRecord(big - 1, IndexType.DOCUMENT, -1)); // the reader holds the page from here on
       final int guards = page.getGuardCount();
       final long unguardedReleases = PageGuard.getUnguardedReleaseCount();
       for (int i = 0; i < 3; i++) {
-        final SlotLocation place = reader.lookupSlotWithGuard(big, IndexType.DOCUMENT, -1);
-        assertEquals(MemorySegment.NULL, place.data(), "the place alone needs no overflow page and holds no value");
-        place.guard().close();
-        assertNamed(damaged, () -> reader.lookupSlotOrCached(big, IndexType.DOCUMENT, -1));
+        assertSame(page, reader.acquireDocumentPage(big), "the page alone needs no overflow page");
+        PageGuard.release(page);
         assertNamed(damaged, () -> reader.getRecord(big, IndexType.DOCUMENT, -1));
         assertNamed(damaged, () -> reader.getValue(page, big));
       }
@@ -247,7 +245,9 @@ final class NamedUnreadablePageTest {
   void everyDamagedRecordPageIsNamed() throws IOException {
     final Path database = json("{\"a\":1,\"b\":[true,\"x\"]}");
     final Path data = StoredPageDamage.dataFile(database, RESOURCE);
-    final List<Frame> pages = StoredPageDamage.frames(data, StoredPageDamage.RECORD_PAGE);
+    // The pages of the path summary have slots, and those of the document the form that is smaller.
+    final List<Frame> pages = new ArrayList<>(StoredPageDamage.frames(data, StoredPageDamage.RECORD_PAGE));
+    pages.addAll(StoredPageDamage.frames(data, StoredPageDamage.ROW_PAGE));
     for (final Frame page : pages) {
       StoredPageDamage.flipBit(data, page, StoredPageDamage.LENGTH_BIT_BEYOND_FILE);
     }

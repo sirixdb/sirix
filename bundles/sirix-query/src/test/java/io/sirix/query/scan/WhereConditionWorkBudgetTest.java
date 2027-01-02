@@ -11,6 +11,7 @@ import io.sirix.io.StorageType;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.page.SlottedPages;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * allow it.
  */
 @Isolated
+@SlottedPages("the columns and the summary of texts, by which a page is decided or left out without its records")
 @Verifies("QRY-208")
 final class WhereConditionWorkBudgetTest {
 

@@ -519,6 +519,7 @@ public final class RepeatedNames {
     changed = (KeyValueLeafPage) pages.getModified();
     complete = (KeyValueLeafPage) pages.getComplete();
     assert changed.isFullyMaterialized() && complete.isFullyMaterialized() : "the log holds expanded pages only";
+    assert !changed.holdsRows() && !complete.holdsRows() : "a transaction takes the rows of a page into slots";
     return true;
   }
 

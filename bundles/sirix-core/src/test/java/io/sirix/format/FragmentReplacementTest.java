@@ -24,6 +24,8 @@ import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.ForcedForms;
+import io.sirix.page.FragmentForms;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.PageFragmentKey;
@@ -41,6 +43,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -93,16 +96,26 @@ final class FragmentReplacementTest {
     Databases.clearGlobalCaches();
   }
 
-  @ParameterizedTest(name = "{0}, window {1}")
-  @CsvSource({"FULL, 3", "DIFFERENTIAL, 2", "DIFFERENTIAL, 3", "DIFFERENTIAL, 8", "INCREMENTAL, 2", "INCREMENTAL, 3",
-      "INCREMENTAL, 8", "SLIDING_SNAPSHOT, 2", "SLIDING_SNAPSHOT, 3", "SLIDING_SNAPSHOT, 8"})
-  void noReadAnswersFromAFragmentThatIsNotTheOneWritten(final VersioningType versioning, final int window)
-      throws IOException {
-    createStore(versioning, window);
+  @ParameterizedTest(name = "{0}, window {1}, {2}")
+  @CsvSource({"FULL, 3, SLOTTED", "DIFFERENTIAL, 2, SLOTTED", "DIFFERENTIAL, 3, SLOTTED", "DIFFERENTIAL, 8, SLOTTED",
+      "INCREMENTAL, 2, SLOTTED", "INCREMENTAL, 3, SLOTTED", "INCREMENTAL, 8, SLOTTED",
+      "SLIDING_SNAPSHOT, 2, SLOTTED", "SLIDING_SNAPSHOT, 3, SLOTTED", "SLIDING_SNAPSHOT, 8, SLOTTED",
+      "FULL, 3, ROWS", "DIFFERENTIAL, 2, ROWS", "DIFFERENTIAL, 3, ROWS", "DIFFERENTIAL, 8, ROWS",
+      "INCREMENTAL, 2, ROWS", "INCREMENTAL, 3, ROWS", "INCREMENTAL, 8, ROWS", "SLIDING_SNAPSHOT, 2, ROWS",
+      "SLIDING_SNAPSHOT, 3, ROWS", "SLIDING_SNAPSHOT, 8, ROWS", "FULL, 3, BY_TURNS", "DIFFERENTIAL, 2, BY_TURNS",
+      "DIFFERENTIAL, 3, BY_TURNS", "DIFFERENTIAL, 8, BY_TURNS", "INCREMENTAL, 2, BY_TURNS",
+      "INCREMENTAL, 3, BY_TURNS", "INCREMENTAL, 8, BY_TURNS", "SLIDING_SNAPSHOT, 2, BY_TURNS",
+      "SLIDING_SNAPSHOT, 3, BY_TURNS", "SLIDING_SNAPSHOT, 8, BY_TURNS"})
+  void noReadAnswersFromAFragmentThatIsNotTheOneWritten(final VersioningType versioning, final int window,
+      final FragmentForms forms) throws IOException {
+    try (final ForcedForms _ = forms.force()) {
+      createStore(versioning, window);
+    }
     final String expected = everything();
     final StoreFrames frames = new StoreFrames(database.resolve("resources").resolve(RESOURCE));
     final Map<Long, Frame> byKey = new HashMap<>();
-    for (final PageKind kind : List.of(PageKind.KEYVALUELEAFPAGE, PageKind.HOT_LEAF_PAGE, PageKind.NODE_HISTORY_PAGE)) {
+    for (final PageKind kind : List.of(PageKind.KEYVALUELEAFPAGE, PageKind.ROW_PAGE, PageKind.HOT_LEAF_PAGE,
+        PageKind.NODE_HISTORY_PAGE)) {
       for (final Frame frame : frames.ofKind(kind.getID())) {
         byKey.put((long) frame.offset(), frame);
       }
@@ -161,11 +174,24 @@ final class FragmentReplacementTest {
     assertEquals(expected, everything());
 
     outcomes.forEach((kind, outcome) -> System.out.printf(
-        "%s, window %d, %s: %d fragments, longest chain %d; refused: %d changed bytes, %d changed bytes of lists, "
+        "%s, window %d, %s, %s: %d fragments, longest chain %d; refused: %d changed bytes, %d changed bytes of lists, "
             + "%d fragments of the same page, %d pages of other places%n",
-        versioning, window, kind, outcome.fragments, outcome.longest, outcome.bytes, outcome.listBytes,
+        versioning, window, forms, kind, outcome.fragments, outcome.longest, outcome.bytes, outcome.listBytes,
         outcome.samePage, outcome.otherPlace));
-    for (final PageKind kind : List.of(PageKind.KEYVALUELEAFPAGE, PageKind.HOT_LEAF_PAGE, PageKind.NODE_HISTORY_PAGE)) {
+    if (forms == FragmentForms.BY_TURNS) {
+      // What one form lacks in a small store the other one has: they are the fragments of one chain.
+      final Outcomes rows = outcomes.remove(PageKind.ROW_PAGE);
+      final Outcomes slots = outcomes.get(PageKind.KEYVALUELEAFPAGE);
+      assertTrue(rows != null && slots != null, "a form is missing: " + outcomes.keySet());
+      slots.longest = Math.max(slots.longest, rows.longest);
+      slots.listBytes += rows.listBytes;
+      slots.samePage += rows.samePage;
+    }
+    final Set<PageKind> needed = forms.kinds();
+    needed.addAll(EnumSet.of(PageKind.HOT_LEAF_PAGE, PageKind.NODE_HISTORY_PAGE));
+    needed.retainAll(outcomes.keySet());
+    assertEquals(3, needed.size(), needed.toString());
+    for (final PageKind kind : needed) {
       final Outcomes outcome = outcomes.get(kind);
       assertTrue(outcome != null && outcome.fragments > 0, "no fragment of " + kind + " was needed");
       if (versioning != VersioningType.FULL) {

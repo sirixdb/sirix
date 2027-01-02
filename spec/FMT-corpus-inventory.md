@@ -93,6 +93,7 @@ page of its own. An `operation` is a call of the write interface that a script u
 | `extreme:emptied-document` | `json-emptied` |
 | `extreme:empty-document` | `json-empty-array` |
 | `extreme:full-record-page` | `json-temporal-aggregate`, `xml-incremental` |
+| `extreme:full-row-page` | `json-rows` |
 | `extreme:more-revisions-than-the-ring-of-a-beacon` | `json-many-revisions` |
 | `extreme:no-commit` | `json-empty-resource`, `xml-empty-resource` |
 | `operation:bulk-load` | `json-segment-dictionary` |
@@ -226,6 +227,8 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `PageKind.PATHSUMMARYPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.PROJECTIONPAGE` | `json-temporal-aggregate` |
 | `PageKind.REVISIONROOTPAGE` | `json-temporal-aggregate`, `xml-incremental` |
+| `PageKind.ROW_PAGE` | `json-rows` |
+| `PageKind.SHAPE_TABLE_PAGE` | `json-rows` |
 | `PageKind.TEMPORAL_AGGREGATEPAGE` | `json-temporal-aggregate` |
 | `PageKind.UBERPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.VALIDTIMEPAGE` | `json-valid-time-index` |
@@ -340,6 +343,67 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `string-lane:dictionary-of-the-page` | `json-temporal-aggregate` |
 | `string-lane:plain` | `json-temporal-aggregate` |
 | `string-lane:temporal` | `json-profile-optional-lanes` |
+
+## Row pages
+
+The second form of a document page (FMT-260). The scanner reads the descriptors of FMT-262 from the bytes of a
+page and the kinds and classes from the shapes it names. A resource with hashes has no such page (FMT-265). The
+members that hold the forms of the section before therefore store hashes, so that both forms of the page stay in the corpus.
+
+| Form | Status |
+|---|---|
+| `DecimalBytes.TAG` | part of `ValueClass.NUMBER_BYTES`: the first byte of a decimal number |
+| `RowPageImage.FLAG_OVERFLOW` | `json-rows` |
+| `RowPageImage.FLAG_SALT` | `json-defaults` |
+| `RowPageLayout.FLAG_GAP_LANE` | `json-rows` |
+| `RowPageLayout.FLAG_GAP_LIST` | `json-rows` |
+| `RowPageLayout.FLAG_LISTED` | `json-rows` |
+| `RowPageLayout.FLAG_OWN_TEXTS` | `json-rows` |
+| `ValueClass.BOOLEAN` | `json-rows` |
+| `ValueClass.DATE` | `json-rows` |
+| `ValueClass.DOUBLE` | `json-rows` |
+| `ValueClass.INTEGER` | `json-rows` |
+| `ValueClass.LONG` | `json-rows` |
+| `ValueClass.NUMBER_BYTES` | `json-rows` |
+| `ValueClass.OVERFLOW_NUMBER` | `json-rows` |
+| `ValueClass.OVERFLOW_TEXT` | `json-rows` |
+| `ValueClass.TEXT` | `json-rows` |
+| `ValueClass.TIME_MILLIS` | `json-rows` |
+| `ValueClass.TIME_SPACE` | `json-rows` |
+| `ValueClass.TIME_T` | `json-rows` |
+| `ValueClass.TIME_Z` | `json-rows` |
+| `row-link:absolute` | `json-rows` |
+| `row-link:none` | `json-rows` |
+| `row-link:outliers` | `json-rows` |
+| `row-link:relative` | `json-rows` |
+| `row-number:base` | `json-rows` |
+| `row-number:divisor` | `json-rows` |
+| `row-record:ARRAY` | `json-rows` |
+| `row-record:BOOLEAN_VALUE` | `json-rows` |
+| `row-record:DELETE` | `json-rows` |
+| `row-record:JSON_DOCUMENT` | `json-rows` |
+| `row-record:NULL_VALUE` | `json-rows` |
+| `row-record:NUMBER_VALUE` | `json-rows` |
+| `row-record:OBJECT` | `json-rows` |
+| `row-record:OBJECT_NAMED_ARRAY` | `json-rows` |
+| `row-record:OBJECT_NAMED_BOOLEAN` | `json-rows` |
+| `row-record:OBJECT_NAMED_NULL` | `json-rows` |
+| `row-record:OBJECT_NAMED_NUMBER` | `json-rows` |
+| `row-record:OBJECT_NAMED_OBJECT` | `json-rows` |
+| `row-record:OBJECT_NAMED_STRING` | `json-rows` |
+| `row-record:STRING_VALUE` | `json-rows` |
+| `row-revision:base` | `json-rows` |
+| `row-revision:dictionary` | `json-rows` |
+| `row-text:decimals` | `json-packed-texts` |
+| `row-text:decimals-in-dictionary` | `json-packed-texts` |
+| `row-text:dictionary` | `json-rows` |
+| `row-text:divisor` | `json-packed-texts` |
+| `row-text:letters` | `json-packed-texts` |
+| `row-text:letters-in-dictionary` | `json-packed-texts` |
+| `row-text:numbers` | `json-packed-texts` |
+| `row-text:numbers-in-dictionary` | `json-packed-texts` |
+| `row-text:own` | `json-rows` |
+| `shape-table:older-segments` | `json-rows` |
 
 ## Record kinds
 
@@ -683,6 +747,10 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | `StoreFeatures.KNOWN_READ_ONLY_COMPAT` | not stored: a size, an offset, a bound or a mask |
 | `StructuralKeyColumnCodec.FORMAT_MASK` | not stored: a size, an offset, a bound or a mask |
 | `TemporalTextCodec.FORM_REFUSED` | not stored: a result of the encoder |
+| `ValueClass.LAST` | not stored: a size, an offset, a bound or a mask |
+| `ValueClass.NONE` | not stored: a record without a value; the shape has no class for it |
+| `ValueClass.OVERFLOWS` | not stored: a size, an offset, a bound or a mask |
+| `ValueClass.TEXT_COLUMNS` | not stored: a size, an offset, a bound or a mask |
 | `WindowsDirectoryBarriers.*` | not stored: a flag of the operating system |
 | `reference:no-checksum` | not stored: as `SerializationType.HASH_FORM_NONE` |
 | `setting:requirePreconditions=false` | not stored: the member is written only when it is true |

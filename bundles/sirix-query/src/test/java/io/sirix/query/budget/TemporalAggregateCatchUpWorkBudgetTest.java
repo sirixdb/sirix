@@ -16,6 +16,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.budget.EngineWorkCounters;
 import io.sirix.budget.WorkCapture;
 import io.sirix.budget.WorkCounter;
+import io.sirix.budget.WorkReport;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
@@ -114,6 +115,52 @@ final class TemporalAggregateCatchUpWorkBudgetTest {
                        "Exact tail folds must not load source columns");
           }
         }
+      }
+    }
+  }
+
+  /** Points in the past that were asked before find every index root and inner page of their revision in memory. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void repeatedHistoricalPointsReadNoPage(final VersioningType versioning) throws Exception {
+    final var path = directory.toPath().resolve("tail");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("records")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .versioningApproach(versioning)
+                                                   .validTimePaths("lo", "hi")
+                                                   .storeDiffs(false)
+                                                   .build());
+    }
+    try (
+        var store =
+            BasicJsonDBStore.newBuilder().location(directory.toPath()).storageType(StorageType.FILE_CHANNEL).build();
+        JsonResourceSession session = store.lookup("tail").getDatabase().beginResourceSession("records")) {
+      build(session, 256, 20, false, 64);
+      final JsonDBStore borrowed = mock(JsonDBStore.class, delegatesTo(store));
+      doNothing().when(borrowed).close();
+      Databases.clearGlobalCaches();
+      ProjectionIndexCatalog.clearCache();
+      ProjectionIndexRegistry.clear();
+      try (var context = SirixQueryContext.createWithJsonStore(borrowed);
+          var chain = SirixCompileChain.createWithJsonStore(borrowed)) {
+        final String[] answers = new String[2];
+        for (int pass = 0; pass < 2; pass++) {
+          final var capture =
+              WorkCapture.of(SERVED, EngineWorkCounters.INDEX_ROOT_LOADS, EngineWorkCounters.SCRATCH_READ_BORROWS)
+                         .call(() -> runHistoricalPoints(chain, context, false));
+          answers[pass] = capture.result();
+          final WorkReport work = capture.work();
+          work.assertExactly(SERVED, 64, "Every historical point must use the aggregate route");
+          if (pass == 0) {
+            work.assertAtLeast(EngineWorkCounters.INDEX_ROOT_LOADS, 64, "The cold pass reads the roots of each revision");
+          } else {
+            work.assertZero(EngineWorkCounters.INDEX_ROOT_LOADS, "The roots of a stored revision never change")
+                .assertZero(EngineWorkCounters.SCRATCH_READ_BORROWS, "Nor do the inner pages below them");
+          }
+        }
+        assertEquals(answers[0], answers[1]);
       }
     }
   }

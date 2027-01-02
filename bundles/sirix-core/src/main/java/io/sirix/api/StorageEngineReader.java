@@ -25,6 +25,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.page.UberPage;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.IndexLogKey;
@@ -213,6 +214,12 @@ public interface StorageEngineReader extends AutoCloseable {
   default void ensureFsstSymbolTable(KeyValueLeafPage page) {}
 
   /**
+   * The shape table of the revision (FMT-267), with the shapes added so far in a writing transaction.
+   * It is read when it is first asked for.
+   */
+  ShapeTable shapes();
+
+  /**
    * Current reference to actual revision-root page.
    *
    * @return the current revision root page
@@ -340,6 +347,18 @@ public interface StorageEngineReader extends AutoCloseable {
    * @return the fragments' columns, newest first, or {@code null}
    */
   default RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask) {
+    return getRecordPageFragmentRegions(indexLogKey, regionKindMask, false);
+  }
+
+  /**
+   * As {@link #getRecordPageFragmentRegions(IndexLogKey, int)}, for a caller that can also read fragments of rows. Those of its elements that are rows have {@link RegionsOnlyPage#rows()} and no
+   * columns. The answer is {@code null} when a scan has got the page this way before and its oldest fragment was one of
+   * rows: it is worth to be put together then.
+   *
+   * @param rowsToo whether the caller can read fragments of rows
+   */
+  default RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask,
+      boolean rowsToo) {
     return null;
   }
 
@@ -585,6 +604,37 @@ public interface StorageEngineReader extends AutoCloseable {
    */
   @Nullable
   Page loadHOTPageAndGuard(PageReference reference);
+
+  /**
+   * Load the HOT pages of several references ahead of the {@link #loadHOTPage} calls that need them,
+   * with one request to the storage backend, which joins pages that lie near each other into one read.
+   * A reference whose page is in memory costs no access to the file. Nothing is guarded: a page can be
+   * evicted again before it is used, and is then loaded as any other.
+   *
+   * @param references the references, each at most once if possible; {@code null} elements are left out
+   * @param count the number of leading elements to look at
+   * @return the number of pages that were read; 0 if this reader has no such request, or if fewer than
+   *         two pages are missing
+   */
+  default int loadHOTPagesTogether(final PageReference[] references, final int count) {
+    return 0;
+  }
+
+  /**
+   * How many HOT pages {@link #loadHOTPage} and {@link #loadHOTPageAndGuard} have read from the storage
+   * backend so far. A caller that compares two values sees whether its pages were in memory.
+   */
+  default long hotPagesReadAlone() {
+    return 0;
+  }
+
+  /**
+   * Bring the first pages of the path summary and of the names that a commit wrote next to them into
+   * memory together (FMT-277), for a caller that is about to read both. Without such a request, or if a
+   * page cannot be read, nothing happens: the read that needs a page loads it and reports its error.
+   */
+  default void readPathSummaryWithNames() {
+  }
 
   /**
    * Copy one projection slot from a leaf reference, preserving a zero-length tombstone. The side

@@ -54,6 +54,9 @@ import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableJsonNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NodeFieldLayout;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.ShapeEntry;
 import io.sirix.settings.Fixed;
 import net.openhft.hashing.LongHashFunction;
 import org.jspecify.annotations.Nullable;
@@ -212,6 +215,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
 
   public void unbind() {
     if (page == null) {
+      leaveRow();
       return;
     }
     final long nk = this.nodeKey;
@@ -233,10 +237,102 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+    if (lazySource instanceof RowPage) {
+      lazySource = null;
+    }
+  }
+
+  @Override
+  public void bindRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    metadataParsed = false;
+    valueParsed = false;
+    lazySource = rowRecord;
+  }
+
+  @Override
+  public void copyRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    readRowFields(rowRecord);
+    readRowValue(rowRecord);
+    lazySource = null;
+  }
+
+  @Override
+  public void referToRow(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    metadataParsed = true;
+    valueParsed = false;
+    lazySource = rowRecord.page();
+    lazyOffset = rowRecord.run();
+  }
+
+  /** Read all that a copy of a record of a row page has left there. It does not refer to the page after that. */
+  private void leaveRow() {
+    if (lazySource instanceof RowPage rows) {
+      readRestOfRow(rows);
+    }
+  }
+
+  private void readRestOfRow(final RowPage rows) {
+    final long run = lazyOffset;
+    final long key = nodeKey;
+    try {
+      final int entry = rows.entryAt(run, key);
+      final long names = rows.namesAt(entry);
+      parentKey = rows.parentKey(names, run, key);
+      rightSiblingKey = rows.rightSiblingKey(names, run, key);
+      nameKey = ShapeEntry.nameKey(names);
+      final long links = rows.linksAt(entry);
+      leftSiblingKey = rows.leftSiblingKey(links, run, key);
+      final long head = rows.headAt(entry);
+      pathNodeKey = ShapeEntry.pathNodeKey(head);
+      final long lanes = rows.lanesAt(run);
+      final long revisions = rows.revisions(run, lanes);
+      previousRevision = (int) revisions;
+      lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+      final Number own = valueParsed
+          ? value
+          : rows.numberValue(rows.referenceAt(head, lanes, run));
+      rows.requireOpenAfterCopy();
+      value = own;
+      valueParsed = true;
+    } catch (final RuntimeException thrown) {
+      throw rows.failureOfCopy(thrown);
+    }
+    lazySource = null;
+  }
+
+  /** What a view of a row page and a copy both have at once. */
+  private void readRowLinks(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
+  }
+
+  /** Everything but the value of a record of a row page that is read later. */
+  private void readRowFields(final RowRecord row) {
+    nameKey = row.nameKey();
+    pathNodeKey = row.pathNodeKey();
+    final long revisions = row.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+    metadataParsed = true;
+  }
+
+  /** The value of a record of a row page. */
+  private void readRowValue(final RowRecord row) {
+    value = row.numberValue();
+    valueParsed = true;
   }
 
   public boolean isBound() {
-    return page != null;
+    return page != null || lazySource instanceof RowPage;
   }
 
   @Override
@@ -343,6 +439,13 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
     if (valueParsed) {
       return copyMaterializedPrimitive(valueOut, index);
     }
+    if (lazySource instanceof RowRecord rowRecord) {
+      final RowRecord row = rowRecord.at(nodeKey);
+      return row.page().readPrimitive(row.valueReference(), valueOut, index);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.readPrimitiveOfCopy(lazyOffset, nodeKey, valueOut, index);
+    }
     if (!metadataParsed) {
       parseMetadataFields();
     }
@@ -350,7 +453,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       return PrimitiveNumberValue.NONE;
     }
 
-    final BytesIn<?> bytesIn = createBytesIn(valueOffset);
+    final BytesIn<?> bytesIn = Objects.requireNonNull(createBytesIn(valueOffset));
     final byte wireTag = bytesIn.readByte();
     if (wireTag == NumberTypeTag.INTEGER) {
       valueOut[index] = DeltaVarIntCodec.decodeSigned(bytesIn);
@@ -482,6 +585,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
   }
 
   public int serializeToHeap(final MemorySegment target, final long offset) {
+    leaveRow();
     if (!metadataParsed) {
       parseMetadataFields();
     }
@@ -497,6 +601,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
    * not fit the 512-byte side-image limit. The marker is never a user-visible numeric value.
    */
   public int serializeOverflowDescriptorToHeap(final MemorySegment target, final long offset) {
+    leaveRow();
     if (!metadataParsed) {
       parseMetadataFields();
     }
@@ -564,6 +669,9 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJNAMEDNUM_PARENT_KEY, nodeKey);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.parentKeyOfCopy(lazyOffset, nodeKey);
+    }
     return parentKey;
   }
 
@@ -582,6 +690,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, parentKey, nodeKey));
       return;
     }
+    leaveRow();
     this.parentKey = parentKey;
   }
 
@@ -635,6 +744,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       resizeRevisionField(NodeFieldLayout.OBJNAMEDNUM_PREV_REVISION, revision);
       return;
     }
+    leaveRow();
     this.previousRevision = revision;
   }
 
@@ -653,6 +763,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       resizeRevisionField(NodeFieldLayout.OBJNAMEDNUM_LAST_MOD_REVISION, revision);
       return;
     }
+    leaveRow();
     this.lastModifiedRevision = revision;
   }
 
@@ -712,6 +823,9 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
     if (page != null) {
       return readSignedField(NodeFieldLayout.OBJNAMEDNUM_NAME_KEY);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.nameKeyOfCopy(lazyOffset, nodeKey);
+    }
     if (!metadataParsed) {
       parseMetadataFields();
     }
@@ -733,6 +847,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
           (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, nameKey));
       return;
     }
+    leaveRow();
     this.nameKey = nameKey;
   }
 
@@ -768,6 +883,9 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJNAMEDNUM_PATH_NODE_KEY, nodeKey);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.pathNodeKeyOfCopy(lazyOffset, nodeKey);
+    }
     if (!metadataParsed) {
       parseMetadataFields();
     }
@@ -789,6 +907,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, pathNodeKey, nodeKey));
       return;
     }
+    leaveRow();
     this.pathNodeKey = pathNodeKey;
   }
 
@@ -796,6 +915,9 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
   public long getRightSiblingKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJNAMEDNUM_RIGHT_SIB_KEY, nodeKey);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.rightSiblingKeyOfCopy(lazyOffset, nodeKey);
     }
     return rightSiblingKey;
   }
@@ -815,6 +937,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, rightSibling, nodeKey));
       return;
     }
+    leaveRow();
     this.rightSiblingKey = rightSibling;
   }
 
@@ -822,6 +945,9 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
   public long getLeftSiblingKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJNAMEDNUM_LEFT_SIB_KEY, nodeKey);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.leftSiblingKeyOfCopy(lazyOffset, nodeKey);
     }
     return leftSiblingKey;
   }
@@ -841,6 +967,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
           (target, off) -> DeltaVarIntCodec.writeDeltaToSegment(target, off, leftSibling, nodeKey));
       return;
     }
+    leaveRow();
     this.leftSiblingKey = leftSibling;
   }
 
@@ -890,6 +1017,9 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
     if (page != null) {
       return readSignedField(NodeFieldLayout.OBJNAMEDNUM_PREV_REVISION);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.previousRevisionOfCopy(lazyOffset);
+    }
     if (!metadataParsed) {
       parseMetadataFields();
     }
@@ -900,6 +1030,9 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
   public int getLastModifiedRevisionNumber() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.OBJNAMEDNUM_LAST_MOD_REVISION);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.lastModifiedRevisionOfCopy(lazyOffset);
     }
     if (!metadataParsed) {
       parseMetadataFields();
@@ -931,7 +1064,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       owner.resizeRecord(this, nk, slot);
       return;
     }
-    if (page != null)
+    if (isBound())
       unbind();
     this.value = value;
     this.valueParsed = true;
@@ -998,6 +1131,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
 
   @Override
   public void setNodeKey(final long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 
@@ -1037,6 +1171,10 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
     }
 
     BytesIn<?> bytesIn = createBytesIn(lazyOffset);
+    if (bytesIn == null) {
+      readRowFields(((RowRecord) lazySource).at(nodeKey));
+      return;
+    }
     this.nameKey = DeltaVarIntCodec.decodeSigned(bytesIn);
     this.pathNodeKey = DeltaVarIntCodec.decodeDelta(bytesIn, nodeKey);
     this.previousRevision = DeltaVarIntCodec.decodeSigned(bytesIn);
@@ -1049,7 +1187,16 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
     if (valueParsed) {
       return;
     }
+    if (lazySource instanceof RowPage rows) {
+      value = rows.numberOfCopy(lazyOffset, nodeKey);
+      valueParsed = true;
+      return;
+    }
     if (!metadataParsed) {
+      if (lazySource instanceof RowRecord) {
+        readRowValue(((RowRecord) lazySource).at(nodeKey)); // a row says where its values are
+        return;
+      }
       parseMetadataFields();
     }
     if (lazySource == null) {
@@ -1057,11 +1204,16 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       return;
     }
     BytesIn<?> bytesIn = createBytesIn(valueOffset);
+    if (bytesIn == null) {
+      readRowValue(((RowRecord) lazySource).at(nodeKey));
+      return;
+    }
     this.value = NodeKind.deserializeStoredNumber(bytesIn);
     this.valueParsed = true;
   }
 
-  private BytesIn<?> createBytesIn(final long offset) {
+  /** A cursor on the stored bytes, or {@code null} when the value is in a row page. */
+  private @Nullable BytesIn<?> createBytesIn(final long offset) {
     if (lazySource instanceof MemorySegment segment) {
       var bytesIn = new MemorySegmentBytesIn(segment);
       bytesIn.position(offset);
@@ -1070,6 +1222,8 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       var bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(offset);
       return bytesIn;
+    } else if (lazySource instanceof RowRecord) {
+      return null;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }
@@ -1086,6 +1240,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
               ? getDeweyIDAsBytes().clone()
               : null);
     }
+    leaveRow();
     if (!metadataParsed) {
       parseMetadataFields();
     }
@@ -1100,12 +1255,14 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
 
   @Override
   public String toString() {
+    leaveRow();
     return "ObjectNamedNumberNode{" + "nodeKey=" + nodeKey + ", parentKey=" + parentKey + ", nameKey=" + nameKey
         + ", value=" + value + '}';
   }
 
   @Override
   public int hashCode() {
+    leaveRow();
     return Objects.hash(nodeKey, parentKey, nameKey, value);
   }
 
@@ -1114,6 +1271,8 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
     if (!(obj instanceof final ObjectNamedNumberNode other)) {
       return false;
     }
+    leaveRow();
+    other.leaveRow();
     return nodeKey == other.nodeKey && parentKey == other.parentKey && nameKey == other.nameKey
         && Objects.equals(value, other.value);
   }

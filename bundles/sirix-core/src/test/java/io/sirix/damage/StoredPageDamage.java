@@ -21,6 +21,8 @@ public final class StoredPageDamage {
   public static final int INDIRECT_PAGE = 4;
   public static final int OVERFLOW_PAGE = 9;
   public static final int HOT_LEAF_PAGE = 12;
+  /** A document page whose records are stored as rows (FMT-260). */
+  public static final int ROW_PAGE = 22;
 
   /** Bit of the length word that puts the end of the frame behind the end of any test file. */
   public static final int LENGTH_BIT_BEYOND_FILE = 30;

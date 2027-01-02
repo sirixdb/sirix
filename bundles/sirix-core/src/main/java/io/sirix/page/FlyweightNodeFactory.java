@@ -1,5 +1,6 @@
 package io.sirix.page;
 
+import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.json.ArrayNode;
 import io.sirix.node.json.BooleanNode;
@@ -21,6 +22,7 @@ import io.sirix.node.xml.NamespaceNode;
 import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
+import io.sirix.page.row.RowRecord;
 import net.openhft.hashing.LongHashFunction;
 
 import java.lang.foreign.MemorySegment;
@@ -74,6 +76,34 @@ public final class FlyweightNodeFactory {
 
     final FlyweightNode node = createShell(nodeKindId, nodeKey, hashFunction);
     node.bind(page, recordBase, nodeKey, slotIndex);
+    return node;
+  }
+
+  /**
+   * Create a node with everything that a record of a row page has. It does not refer to the page.
+   *
+   * @param rowRecord neither a removed marker nor one with its value in an overflow page
+   * @param hashFunction the hash function from resource config
+   */
+  public static FlyweightNode createFromRow(final RowRecord rowRecord, final LongHashFunction hashFunction) {
+    // By their class and not by the interface, whose table is searched at each call.
+    final AbstractFlyweightNode node =
+        (AbstractFlyweightNode) createShell(rowRecord.kind(), rowRecord.nodeKey(), hashFunction);
+    node.copyRow(rowRecord);
+    return node;
+  }
+
+  /**
+   * Create a node for a record of a row page that reads the page when it is asked and does not hold it, see
+   * {@link FlyweightNode#referToRow}.
+   *
+   * @param rowRecord neither a removed marker nor one with its value in an overflow page
+   * @param hashFunction the hash function from resource config
+   */
+  public static FlyweightNode createForRow(final RowRecord rowRecord, final LongHashFunction hashFunction) {
+    final AbstractFlyweightNode node =
+        (AbstractFlyweightNode) createShell(rowRecord.kind(), rowRecord.nodeKey(), hashFunction);
+    node.referToRow(rowRecord);
     return node;
   }
 

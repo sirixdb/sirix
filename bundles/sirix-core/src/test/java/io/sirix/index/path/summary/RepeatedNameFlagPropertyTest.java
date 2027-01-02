@@ -17,6 +17,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.node.NodeKind;
+import io.sirix.page.ForcedForms;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -72,26 +73,37 @@ class RepeatedNameFlagPropertyTest {
     CURSOR, BULK, PARALLEL
   }
 
+  /** How the pages of the document are stored; a transaction finds the members in what it read. */
+  private enum Form {
+    SLOTS, ROWS, BOTH;
+
+    ForcedForms force() {
+      return ForcedForms.on((pageKey, revision) -> this == ROWS || this == BOTH && (pageKey + revision & 1) == 0);
+    }
+  }
+
   record Step(Op op, int target, int anchor, int place, int value) {
   }
 
   @Property(tries = 250)
   void aNameThatAWalkFindsTwiceHasTheFlag(@ForAll("documents") final String document, @ForAll final Route route,
-      @ForAll final VersioningType versioning, @ForAll("steps") final List<Step> steps) throws IOException {
-    run(document, route, versioning, steps, false);
+      @ForAll final VersioningType versioning, @ForAll final Form form, @ForAll("steps") final List<Step> steps)
+      throws IOException {
+    run(document, route, versioning, form, steps, false);
   }
 
   @Property(tries = 150)
   void withoutARepetitionNoClassHasTheFlag(@ForAll("plainDocuments") final String document, @ForAll final Route route,
-      @ForAll final VersioningType versioning, @ForAll("steps") final List<Step> steps) throws IOException {
-    run(document, route, versioning, steps, true);
+      @ForAll final VersioningType versioning, @ForAll final Form form, @ForAll("steps") final List<Step> steps)
+      throws IOException {
+    run(document, route, versioning, form, steps, true);
   }
 
-  private static void run(final String document, final Route route, final VersioningType versioning,
+  private static void run(final String document, final Route route, final VersioningType versioning, final Form form,
       final List<Step> steps, final boolean distinct) throws IOException {
     final Path directory = Files.createTempDirectory("repeated-name-property");
     final Path path = directory.resolve("database");
-    try {
+    try (final ForcedForms _ = form.force()) {
       Databases.createJsonDatabase(new DatabaseConfiguration(path));
       try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
         database.createResource(ResourceConfiguration.newBuilder(RESOURCE)

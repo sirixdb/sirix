@@ -14,17 +14,23 @@ import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.sdb.explain.QueryPlan;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -36,7 +42,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** QRY-940: of two members of one name in one object, no route sees the second one. */
 @Verifies("QRY-940")
+@ParameterizedClass(name = "stored as rows: {0}")
+@ValueSource(booleans = {false, true})
 final class RepeatedNamesTest {
+
+  @Parameter
+  boolean asRows;
+
+  private ForcedForms forms;
 
   private static final String NUMBERS = "[{\"a\":1,\"b\":3,\"a\":2},{\"a\":4,\"b\":5},{\"b\":6}]";
   private static final String TEXTS = "[{\"s\":\"x\",\"k\":1,\"s\":\"y\"},{\"s\":\"y\",\"k\":2}]";
@@ -46,6 +59,18 @@ final class RepeatedNamesTest {
 
   @TempDir
   Path directory;
+
+  @BeforeEach
+  void chooseForm() {
+    forms = asRows
+        ? ForcedForms.rows()
+        : ForcedForms.slotted();
+  }
+
+  @AfterEach
+  void leaveForm() {
+    forms.close();
+  }
 
   @ParameterizedTest(name = "{0}: {2}")
   @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """

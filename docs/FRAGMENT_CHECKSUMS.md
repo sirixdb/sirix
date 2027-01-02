@@ -357,6 +357,11 @@ checksum lists, the reference blocks and the XML histories pass. The whole suite
 - Hash form 3 of a reference block replaces form 1. Overflow references use form 4, a four-byte CRC32C of the stored image. This saves four bytes per reference. HOT side-map descriptor checksums retain their existing form.
 - Stores written by the other branch cannot be read. Golden pins and archives with a chain have to be made again.
 
+**The row form is joined** on `claude/row-form-writer-3rk4ar`: page kind 22 has the flag and the list, and all places of the table below are done. One place was
+not in the table. A scan of a page with several fragments began with the oldest fragment where the page before it had rows there, so that fragment would have been read
+before anybody knew its checksum. It begins with the head now; in a page whose head is slotted and whose oldest fragment is rows, the columns of the
+head are read for nothing. The table stays as a list of what depends on the checksums.
+
 **The row form (page kind 22)** conflicts, besides the base, in three places of `NodeStorageEngineReader` and one each of
 `NodeStorageEngineWriter`, `PageKind` and `VersioningType`. Page kind 22 is stored in fragments, so it needs the list too, and Git shows no conflict where that is missing:
 

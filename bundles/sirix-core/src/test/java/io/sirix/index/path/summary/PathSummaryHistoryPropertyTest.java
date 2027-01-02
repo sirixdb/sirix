@@ -101,7 +101,8 @@ class PathSummaryHistoryPropertyTest {
     final Arbitrary<Integer> position = Arbitraries.integers().between(0, 39);
     final Arbitrary<Op> op = Arbitraries.frequency(Tuple.of(4, Op.INSERT), Tuple.of(4, Op.RENAME), Tuple.of(2, Op.MOVE),
         Tuple.of(3, Op.REMOVE), Tuple.of(2, Op.COPY), Tuple.of(2, Op.REPLACE), Tuple.of(1, Op.UPDATE),
-        Tuple.of(4, Op.COMMIT), Tuple.of(1, Op.REVERT), Tuple.of(1, Op.ROLLBACK), Tuple.of(1, Op.REOPEN));
+        Tuple.of(1, Op.FLUSH), Tuple.of(4, Op.COMMIT), Tuple.of(1, Op.REVERT), Tuple.of(1, Op.ROLLBACK),
+        Tuple.of(1, Op.REOPEN));
     // The names of the two models are picked by value % 5, and the last two of each share a hash code.
     final Arbitrary<Integer> value =
         Combinators.combine(Arbitraries.integers().between(0, 5), Arbitraries.of(3, 4, 3, 4, 3, 4, 0, 1, 2))

@@ -21,6 +21,7 @@ import io.sirix.cache.PageContainer;
 import io.sirix.index.path.PCRValue;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.node.NodeKind;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NodeFieldLayout;
 import io.sirix.service.InsertPosition;
@@ -34,6 +35,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -60,7 +63,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** TXN-915: which changes set the flag of a path class, and which do not. */
 @DisplayName("The flag of a repeated member name")
+@ParameterizedClass(name = "stored as rows: {0}")
+@ValueSource(booleans = {false, true})
 final class RepeatedNameFlagTest {
+
+  @Parameter
+  boolean asRows;
+
+  private ForcedForms forms;
 
   private static final String RESOURCE = "resource";
 
@@ -76,6 +86,9 @@ final class RepeatedNameFlagTest {
 
   @BeforeEach
   void open() {
+    forms = asRows
+        ? ForcedForms.rows()
+        : ForcedForms.slotted();
     final Path path = directory.resolve("database");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     database = Databases.openJsonDatabase(path);
@@ -91,6 +104,7 @@ final class RepeatedNameFlagTest {
   void close() {
     session.close();
     database.close();
+    forms.close();
   }
 
   private static void load(final JsonNodeTrx wtx, final Route route, final String json) {

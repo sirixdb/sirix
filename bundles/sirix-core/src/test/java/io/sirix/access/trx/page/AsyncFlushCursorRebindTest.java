@@ -29,6 +29,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A mutation whose pre-mutation check rotates a storage epoch must still read its own node
@@ -55,6 +57,9 @@ final class AsyncFlushCursorRebindTest {
 
   /** Successive updates land on distinct record pages (and distinct record-history pages). */
   private static final int STRIDE = 600;
+
+  /** Too long for a record page. */
+  private static final String LONG_TEXT = "long ".repeat(4_000);
 
   @BeforeEach
   void setUp() {
@@ -106,9 +111,10 @@ final class AsyncFlushCursorRebindTest {
     }
   }
 
-  @Test
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   @Timeout(value = 3, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-  void removalThatRotatesTheEpochReadsItsNodeFromTheLiveBinding() {
+  void removalThatRotatesTheEpochReadsItsNodeFromTheLiveBinding(final boolean fromACopy) {
     Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
     final long[] values = new long[RECORDS];
     final List<Long> recordKeys;
@@ -122,7 +128,7 @@ final class AsyncFlushCursorRebindTest {
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .build());
       try (final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
-        recordKeys = load(session, values);
+        recordKeys = load(session, values, LONG_TEXT);
 
         try (final JsonNodeTrx wtx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
           final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
@@ -152,6 +158,11 @@ final class AsyncFlushCursorRebindTest {
 
           // Position on a record whose page the first rotation froze and nothing touched since, then
           // remove it: the removal's own pre-mutation check retires that snapshot.
+          if (fromACopy) {
+            // The text lies on pages of its own: the cursor stands on a copy, and on no page.
+            assertTrue(wtx.moveTo(recordKeys.getFirst()) && wtx.moveToLeftSibling());
+            assertEquals(LONG_TEXT, wtx.getValue());
+          }
           assertTrue(wtx.moveTo(victim));
           assertEquals(NodeKind.OBJECT, wtx.getKind());
           wtx.remove();
@@ -167,8 +178,10 @@ final class AsyncFlushCursorRebindTest {
         final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
       assertEquals(2, session.getMostRecentRevisionNumber(), "the load and the edit each published one revision");
       assertTrue(rtx.moveToDocumentRoot() && rtx.moveToFirstChild());
-      assertEquals(RECORDS - 1, rtx.getChildCount());
+      assertEquals(RECORDS, rtx.getChildCount(), "the text and all records but one");
       assertTrue(rtx.moveToFirstChild());
+      assertEquals(LONG_TEXT, rtx.getValue());
+      assertTrue(rtx.moveToRightSibling());
       for (int record = 0; record < RECORDS; record++) {
         if (record == victimOrdinal) {
           continue;
@@ -187,8 +200,73 @@ final class AsyncFlushCursorRebindTest {
     }
   }
 
+  /** As above for a cursor that only ever stood on nodes of its own transaction. */
+  @Test
+  @Timeout(value = 3, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void aNodeInsertedInAnEarlierEpochIsReadAfterTheNextRotation() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
+    final List<Long> expected = new ArrayList<>();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storeDiffs(false)
+                                                   .hashType(HashType.NONE)
+                                                   .buildPathSummary(false)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .build());
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) wtx.getStorageEngineWriter();
+        final TransactionIntentLog log = writer.getLog();
+        wtx.insertArrayAsFirstChild();
+        wtx.insertNumberValueAsFirstChild(0);
+        final List<Long> keys = new ArrayList<>();
+        keys.add(wtx.getNodeKey());
+        while (log.getCurrentGeneration() == 0) {
+          wtx.insertNumberValueAsRightSibling(keys.size());
+          keys.add(wtx.getNodeKey());
+        }
+        final int victim = keys.size() - 2 * 1_024;
+        while (!writer.isAsyncFlushLogBoundaryReached()) {
+          wtx.insertNumberValueAsRightSibling(keys.size());
+          keys.add(wtx.getNodeKey());
+        }
+        assertEquals(1, log.getCurrentGeneration(), "insertions only rotate before themselves");
+
+        assertTrue(wtx.moveTo(keys.get(victim)));
+        wtx.remove();
+        assertEquals(2, log.getCurrentGeneration(), "the rotation ran inside the removal");
+        wtx.commit();
+        for (long value = 0; value < keys.size(); value++) {
+          if (value != victim) {
+            expected.add(value);
+          }
+        }
+      }
+    }
+
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile());
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+      final List<Long> read = new ArrayList<>(expected.size());
+      assertTrue(rtx.moveToDocumentRoot() && rtx.moveToFirstChild() && rtx.moveToFirstChild());
+      do {
+        read.add(rtx.getNumberValue().longValue());
+      } while (rtx.moveToRightSibling());
+      assertEquals(expected, read);
+    }
+  }
+
   private static List<Long> load(final JsonResourceSession session, final long[] values) {
+    return load(session, values, null);
+  }
+
+  /** Load the records, behind a text if there is one, and return the keys of the records. */
+  private static List<Long> load(final JsonResourceSession session, final long[] values, final String text) {
     final StringBuilder json = new StringBuilder(RECORDS * 12).append('[');
+    if (text != null) {
+      json.append('"').append(text).append("\",");
+    }
     for (int record = 0; record < RECORDS; record++) {
       if (record > 0) {
         json.append(',');
@@ -201,6 +279,9 @@ final class AsyncFlushCursorRebindTest {
     try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
       wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.toString()), JsonNodeTrx.Commit.NO);
       assertTrue(wtx.moveToDocumentRoot() && wtx.moveToFirstChild() && wtx.moveToFirstChild());
+      if (text != null) {
+        assertTrue(wtx.moveToRightSibling());
+      }
       do {
         keys.add(wtx.getNodeKey());
       } while (wtx.moveToRightSibling());

@@ -43,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-245: what stands in the head of a record page, and that the page is the one asked for. */
 @Verifies("FMT-245")
+@SlottedPages("the head, the flags and the regions of a slotted page")
 final class RecordPageHeadConformanceTest {
 
   private static final String RESOURCE = "records";

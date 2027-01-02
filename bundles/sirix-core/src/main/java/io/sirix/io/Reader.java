@@ -44,6 +44,7 @@ import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
  * Interface for reading the stored pages in every backend.
@@ -288,6 +289,20 @@ public interface Reader extends AutoCloseable {
   default @Nullable RegionsOnlyPage readRegionsOnly(PageReference key, ResourceConfiguration resourceConfiguration,
       int regionKindMask, int regionDeferMask) {
     return null;
+  }
+
+  /**
+   * As {@link #readRegionsOnly(PageReference, ResourceConfiguration, int, int)}, for a caller that reads the page itself when it
+   * has no regions. A page of rows has none, and it is known only once its image is read. So that nobody reads it twice, the
+   * reader MAY give that page to {@code ofRows}, which owns it then, as
+   * {@link #read(PageReference, ResourceConfiguration)} returns it.
+   *
+   * @param ofRows gets the page if the answer is {@code null} because it is one of rows
+   */
+  default @Nullable RegionsOnlyPage readRegionsOnly(final PageReference key,
+      final ResourceConfiguration resourceConfiguration, final int regionKindMask, final int regionDeferMask,
+      final Consumer<Page> ofRows) {
+    return readRegionsOnly(key, resourceConfiguration, regionKindMask, regionDeferMask);
   }
 
   /**

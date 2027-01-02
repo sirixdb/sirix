@@ -27,6 +27,7 @@ import io.sirix.page.CASPage;
 import io.sirix.page.FormatReservations;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageKind;
+import io.sirix.page.PageReference;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PathPage;
 import io.sirix.page.RevisionRootPage;
@@ -41,6 +42,7 @@ import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Fixed;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSteps;
+import io.sirix.spec.Verifies;
 import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
@@ -52,6 +54,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.StringJoiner;
 import java.util.Comparator;
 import java.util.stream.Stream;
@@ -129,7 +132,7 @@ public final class GoldenFormatTest {
           + "CASPAGE=8,OVERFLOWPAGE=9,PATHPAGE=10,DEWEYIDPAGE=11,HOT_LEAF_PAGE=12,HOT_INDIRECT_PAGE=13,"
           // IDs 7 and 14 are retired (FMT-224), ID 20 is reserved (FMT-225), 22 and 23 belong to a row form.
           + "VECTORPAGE=15,PROJECTIONPAGE=16,VALIDTIMEPAGE=17,TEMPORAL_AGGREGATEPAGE=18,CHANGE_LOGPAGE=19,"
-          + "NODE_HISTORY_PAGE=21,VALUE_PAGE=24";
+          + "NODE_HISTORY_PAGE=21,ROW_PAGE=22,SHAPE_TABLE_PAGE=23,VALUE_PAGE=24";
 
   // ID 2 is retired (FMT-224) and ID 14 is reserved (FMT-225).
   private static final String GOLDEN_INDEX_TYPE_IDS =
@@ -309,13 +312,12 @@ public final class GoldenFormatTest {
     assertEquals(0x04, FormatReservations.RESERVED_PAGE_EXTENSION_PAGE_DIGEST);
 
     // The values the reservations sit beside: the hash forms 1.0 reads, the one feature bit it
-    // knows and the slot count.
+    // knows and the slot count, whose last slot stands behind the reserved one.
     assertEquals(0, SerializationType.HASH_FORM_NONE);
     assertEquals(1, SerializationType.HASH_FORM_XXH3_64); // retired
     assertEquals(3, SerializationType.HASH_FORM_XXH3_64_OF_HEAD);
     assertEquals(4, SerializationType.HASH_FORM_CRC32C);
     assertEquals(0x00000001, StoreFeatures.CONDITIONAL_WRITE_METADATA);
-    assertEquals(14, FormatReservations.TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE);
     assertEquals(16, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
   }
 
@@ -354,9 +356,80 @@ public final class GoldenFormatTest {
     for (final int id : RESERVED_INDEX_TYPE_IDS) {
       assertThrows(IllegalStateException.class, () -> IndexType.getType((byte) id));
     }
-    // No feature bit the core knows or reserves lies in the range that belongs to extensions.
+    // A revision root with a reference in each slot that has a name leaves the reserved slot and the
+    // retired one empty, and no feature bit the core knows or reserves lies in the range that belongs
+    // to extensions.
+    final RevisionRootPage root = new RevisionRootPage();
+    root.getIndirectDocumentIndexPageReference();
+    root.getIndirectRecordToRevisionsIndexPageReference();
+    root.getTemporalAggregateIndexPageReference();
+    root.getChangeLogIndexPageReference();
+    root.setShapeTableReference(new PageReference());
+    root.getOrCreateValuePageReference();
+    final int named = root.getReferencesCount();
+    assertEquals(RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT - 2, named);
+    root.getOrCreateReference(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG);
+    root.getOrCreateReference(FormatReservations.RETIRED_REVISION_ROOT_SLOT_1);
+    assertEquals("neither was there", (long) named + 2, root.getReferencesCount());
     final int coreBits = 0x01 | 0x02 | 0x04 | 0x08 | 0x10;
     assertEquals(0, coreBits & StoreFeatures.EXTENSION_FEATURE_BITS);
+  }
+
+  /**
+   * FMT-269: the room left in the row form, written out here. Each value is refused with its purpose,
+   * and a free neighbour without one.
+   */
+  @Test
+  @Verifies("FMT-269")
+  public void rowFormReservationsArePinned() {
+    assertEquals(0x04, FormatReservations.RESERVED_ROW_PAGE_FLAG_COMPRESSED_BODY);
+    assertEquals(1, FormatReservations.RESERVED_ROW_PAGE_TEXT_CODED_BIT);
+    assertEquals(14, FormatReservations.RESERVED_VALUE_CLASS_TIME_MICROSECONDS);
+    assertEquals(15, FormatReservations.RESERVED_VALUE_CLASS_TIME_WITH_OFFSET);
+    assertEquals(16, FormatReservations.RESERVED_VALUE_CLASS_PER_VALUE);
+
+    final String notYet = " and is not supported in this version; the page was written by a newer version";
+    assertEquals(PageKind.ROW_PAGE, PageKind.getKind((byte) 22));
+    assertEquals("compressed bodies", purpose(FormatReservations.refusedCompressedRowPageMessage(), notYet));
+    assertEquals("texts coded with a symbol table",
+        purpose(FormatReservations.refusedTextColumnMessage(), notYet));
+    assertEquals("times with microseconds", purpose(FormatReservations.refusedValueClassMessage(14), notYet));
+    assertEquals("times with a zone offset", purpose(FormatReservations.refusedValueClassMessage(15), notYet));
+    assertEquals("fields whose class is stated for each value",
+        purpose(FormatReservations.refusedValueClassMessage(16), notYet));
+    for (final int free : new int[] {0, 17, 255}) {
+      assertEquals("Unknown value class " + free, FormatReservations.refusedValueClassMessage(free));
+    }
+
+    assertEquals(0x10, FormatReservations.RESERVED_ROW_HEADER_FLAG_LABELS);
+    assertEquals(0x20, FormatReservations.RESERVED_ROW_HEADER_FLAG_HASHES);
+    assertEquals(7, FormatReservations.RESERVED_LISTED_VALUE_ATTRIBUTE);
+    assertEquals("labels", purpose(FormatReservations.refusedRowHeaderMessage(0x10), notYet));
+    assertEquals("hashes", purpose(FormatReservations.refusedRowHeaderMessage(0x20), notYet));
+    assertEquals("the key of an attribute or namespace", purpose(FormatReservations.refusedListedValueMessage(7), notYet));
+    final Map<Integer, String> kinds = Map.of(1, "elements of XML", 2, "attributes of XML", 3, "texts of XML", 7,
+        "processing instructions of XML", 8, "comments of XML", 9, "document roots of XML", 13, "namespaces of XML");
+    for (int kind = 0; kind < 256; kind++) {
+      final String message = FormatReservations.refusedShapeKindMessage(kind);
+      if (kinds.containsKey(kind)) {
+        assertEquals(kinds.get(kind), purpose(message, notYet));
+      } else {
+        assertEquals("a record of kind " + kind, message);
+      }
+    }
+    for (final int free : new int[] {0, 0x40, 0x80, 0xC0}) {
+      assertEquals("its header has a bit that is not assigned", FormatReservations.refusedRowHeaderMessage(free));
+    }
+    for (int value = 0; value < 7; value++) {
+      assertEquals("its list of values does not fit its shapes", FormatReservations.refusedListedValueMessage(value));
+    }
+  }
+
+  /** What a refusal says a value is reserved for; fails when the refusal names no reservation. */
+  private static String purpose(final String message, final String end) {
+    final String start = " is reserved for ";
+    assertTrue(message, message.contains(start) && message.endsWith(end));
+    return message.substring(message.indexOf(start) + start.length(), message.length() - end.length());
   }
 
   /** FMT-226: the positions of the reserved header fields. */

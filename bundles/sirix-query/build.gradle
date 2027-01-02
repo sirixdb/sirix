@@ -245,6 +245,7 @@ test { queryTest ->
     systemProperty 'sirix.validTime.scanDiag', System.getProperty('sirix.validTime.scanDiag', 'true')
     systemProperty 'sirix.json.registryDiag', System.getProperty('sirix.json.registryDiag', 'true')
     systemProperty 'sirix.changelog.workDiag', System.getProperty('sirix.changelog.workDiag', 'true')
+    systemProperty 'sirix.rowform.workDiag', System.getProperty('sirix.rowform.workDiag', 'true')
 
     // NativeImageDowncallConfigTest guards the native-image downcall configuration. It is handed what
     // THIS BUILD evaluates, not the text of this script: the argument the opt-in produces and the one
@@ -378,6 +379,32 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/query/budget/XmlKeptDocumentAllocationBudgetTest.class'
     exclude 'io/sirix/query/budget/GroupTableAllocationBudgetTest.class'
     dependsOn zeroAllocationBudgetTest
+}
+
+// CONV-306, the drained top-tier lane: the vectors of a scan of row pages are objects until the top
+// tier compiled their loops, so its exact zero holds only in top-tier code. Blocking compilation
+// completes every compile request of the measured path before the first window opens.
+def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', Test) {
+    group = 'verification'
+    description = 'Checks allocation budgets whose zero holds only in top-tier code, in a clean JVM.'
+    reports.html.outputLocation = layout.buildDirectory.dir('reports/tests/test/top-tier-allocation')
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.sirix.query.scan.RowScanAllocationBudgetTest' }
+}
+gradle.projectsEvaluated {
+    def standardTest = tasks.named('test', Test).get()
+    topTierAllocationBudgetTest.configure { isolatedTest ->
+        standardTest.copyTo(isolatedTest)
+        isolatedTest.jvmArgs = standardTest.jvmArgs
+        isolatedTest.jvmArgs '-Xbatch', '-XX:+UseCompressedOops', '-XX:+UseCompressedClassPointers',
+                '-XX:-UseCompactObjectHeaders', '-XX:ObjectAlignmentInBytes=8'
+    }
+}
+tasks.named('test', Test).configure {
+    exclude 'io/sirix/query/scan/RowScanAllocationBudgetTest.class'
+    dependsOn topTierAllocationBudgetTest
 }
 
 // QRY-502: the route's allocation budget counts allocation as the code writes it, in a clean JVM

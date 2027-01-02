@@ -147,6 +147,7 @@ final class DerivedElisionResourceRoundTripTest {
     // A temporal tag stores no value bytes at all, so an elided slot under one cannot be filled by
     // copying from the page -- the value is rendered back from the packed number. That render is the
     // only route those slots have, and it runs once per elided slot on the read path.
+    // Each record has a field of its own, so no two share a shape and the page stays slotted (FMT-265).
     final StringBuilder json = new StringBuilder("[");
     for (int i = 0; i < 1_400; i++) {
       if (i > 0) {
@@ -166,7 +167,9 @@ final class DerivedElisionResourceRoundTripTest {
           .append(i % 28 + 1)
           .append("\",\"note\":\"row-")
           .append(i)
-          .append("\"}");
+          .append("\",\"own")
+          .append(i)
+          .append("\":0}");
     }
     json.append(']');
     StringRegion.setTemporalLaneEnabled(true);

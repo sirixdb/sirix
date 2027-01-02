@@ -3,10 +3,10 @@
  */
 package io.sirix.page.pax;
 
+import io.sirix.exception.SirixIOException;
 import io.sirix.node.LE;
 import io.sirix.node.NodeKind;
 import jdk.incubator.vector.ByteVector;
-import jdk.incubator.vector.VectorMask;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorSpecies;
 
@@ -398,14 +398,6 @@ public final class ObjectKeyNameKeyRegion {
   }
 
   /**
-   * Thread-local scratch for {@link #findMatchingSlots}'s bitmap-order mapping. The array is grown to
-   * fit the largest {@code okCount} any caller has seen and reused across every subsequent call on
-   * the same thread. Reduces per-page GC pressure — alloc-profile at 100M records showed 76K samples
-   * worth of {@code findMatchingSlots;int[]} before this optimisation.
-   */
-  private static final ThreadLocal<int[]> BITMAP_SLOTS_SCRATCH = ThreadLocal.withInitial(() -> new int[256]);
-
-  /**
    * How many OBJECT_KEY slots on this page carry {@code fieldKey} — the count alone, without
    * materializing which slots they are.
    *
@@ -639,24 +631,9 @@ public final class ObjectKeyNameKeyRegion {
     final int bitmapOff = bitmapOffset(numUnique);
     final int dictIdsOff = dictIdsOffset(numUnique);
 
-    // SIMD scan of dictIds — build bitmap slot mapping into thread-local scratch.
+    // SIMD scan of dictIds, whose places in their list come first.
     final byte needle = (byte) targetId;
     final ByteVector bNeedle = ByteVector.broadcast(BYTE_SPECIES, needle);
-    int[] bitmapSlots = BITMAP_SLOTS_SCRATCH.get();
-    if (bitmapSlots.length < okCount) {
-      bitmapSlots = new int[Math.max(okCount, bitmapSlots.length * 2)];
-      BITMAP_SLOTS_SCRATCH.set(bitmapSlots);
-    }
-    int idx = 0;
-    for (int w = 0; w < 16; w++) {
-      long word = getLong(payload, bitmapOff + w * 8);
-      final int base = w << 6;
-      while (word != 0) {
-        bitmapSlots[idx++] = base + Long.numberOfTrailingZeros(word);
-        word &= word - 1;
-      }
-    }
-
     int written = 0;
     int i = 0;
     for (; VECTOR_OK && i <= okCount - LANES; i += LANES) {
@@ -665,20 +642,47 @@ public final class ObjectKeyNameKeyRegion {
       // arises here.
       final ByteVector v =
           ByteVector.fromMemorySegment(BYTE_SPECIES, payload, (long) dictIdsOff + i, ByteOrder.LITTLE_ENDIAN);
-      final VectorMask<Byte> mask = v.compare(VectorOperators.EQ, bNeedle);
-      if (!mask.anyTrue())
-        continue;
-      for (int lane = 0; lane < LANES; lane++) {
-        if (mask.laneIsSet(lane)) {
-          out[written++] = bitmapSlots[i + lane];
-        }
+      // In a page of wide records nearly every vector has a match, so the lanes are not asked one by one.
+      for (long hits = v.compare(VectorOperators.EQ, bNeedle).toLong(); hits != 0; hits &= hits - 1) {
+        out[written++] = i + Long.numberOfTrailingZeros(hits);
       }
     }
     for (; i < okCount; i++) {
       if ((payload.get(ValueLayout.JAVA_BYTE, dictIdsOff + i) & 0xFF) == targetId) {
-        out[written++] = bitmapSlots[i];
+        out[written++] = i;
       }
     }
+    placesToSlots(payload, bitmapOff, out, written);
     return written;
+  }
+
+  /**
+   * Put the slot of the n-th set bit in the place of each n. One walk over the bitmap that writes nothing for the other slots, which are
+   * most of them.
+   *
+   * @param places ascending
+   */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
+  private static void placesToSlots(final MemorySegment payload, final int bitmapOff, final int[] places,
+      final int count) {
+    int word = 0;
+    long rest = getLong(payload, bitmapOff);
+    int first = 0; // the place that belongs to the lowest bit of rest
+    for (int i = 0; i < count; i++) {
+      final int place = places[i];
+      for (int inWord = Long.bitCount(rest); place - first >= inWord; inWord = Long.bitCount(rest)) {
+        if (++word == MAX_SLOTS >>> 6) {
+          throw new SirixIOException("Damaged column of name keys: it has more names than slots");
+        }
+        first += inWord;
+        rest = getLong(payload, bitmapOff + word * Long.BYTES);
+      }
+      for (; first < place; first++) {
+        rest &= rest - 1;
+      }
+      places[i] = (word << 6) + Long.numberOfTrailingZeros(rest);
+    }
   }
 }

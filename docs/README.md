@@ -67,6 +67,11 @@ reports help readers understand and use those contracts.
 | [VALUE_PAGE.md](VALUE_PAGE.md) | Design | The page of the symbol tables and the whole values of projections: design in short, counts against the name page, and the choices with the price of the other one. |
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
 | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) | Report | The seven parts of the 1.0 format joined: merges, decisions where parts met, how to take one out, counted bytes and work against `main`, and what costs more. |
+| [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md) | Report | The row form of document pages (FMT-260 to FMT-273, FMT-278, FMT-279): what is built and not yet used, the interfaces for its reader and writer, sizes, allocation, choices with the price of the other one. |
+| [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md) | Report | The row form against main and the joined format in counts: reads, axes, opening a page, commits, loads and sizes of whole stores. |
+| [ROW_FORM_PULL_REQUEST.md](ROW_FORM_PULL_REQUEST.md) | Report | The text of the pull request for the row form, to be copied when it is opened. |
+| [ROW_FORM_RUN_SHEET.md](ROW_FORM_RUN_SHEET.md) | Guide | How to time the row form on the laptop: commits, commands, data, what each stage is expected to say. |
+| [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) | Guide | The row form of document pages in plain words, for a reader who knows no database: rows and shapes, a worked example byte by byte, reading, writing, old versions, safety. FMT-260 to FMT-273 are the rules. |
 | [STORAGE_BASE.md](STORAGE_BASE.md) | Report | The second landing of the 1.0 format: value page, data integrity, path summary and fragment checksums joined with the format; decisions, counts against `main`, what costs more, proof that nothing is lost, and what is open. |
 | [JOINED_REPAIRS.md](JOINED_REPAIRS.md) | Report | The five repair branches for 1.0 as one line of commits: what stayed where two met, what was found, the order of the locks, counts against the base, commits per older pull request, choices open to the maintainer. |
 | [RELEASE_FEATURES.md](RELEASE_FEATURES.md) | Report | Backup, export and import, API manifest and path summary on the storage base: parts, counts against the base, mutants, the proof of the backup, choices open to the maintainer, where other branches change the same place. |
@@ -108,6 +113,7 @@ proposals alongside the descriptions of implemented designs.
 | [JSON_MOVE_LAST_CHILD_FOLLOWUP.md](JSON_MOVE_LAST_CHILD_FOLLOWUP.md) | Design | The child-chain invariant for moving a node in `JsonNodeTrxImpl`, and the regression test that holds it. |
 | [LET_MATERIALIZATION_VERIFICATION.md](LET_MATERIALIZATION_VERIFICATION.md) | Report | Evidence that a repeatedly referenced, pure let-bound FLWOR result is materialised once. |
 | [UPDATE_DIFF_INGEST_POSITIONS.md](UPDATE_DIFF_INGEST_POSITIONS.md) | Report | The measurement, and then the design, of transient ingest positions for update diffs. |
+| [CURSOR_PAGE_LOOKUP.md](CURSOR_PAGE_LOOKUP.md) | Design | How a node cursor finds and holds the page of its record, what the lookup no longer does, and the counts before and after. |
 | [RECORD_PATH_DEPINNING.md](RECORD_PATH_DEPINNING.md) | Design | Replacing page pinning on the record path with the stamp-validated optimistic reads the HOT readers already use. |
 | [WRITER_HEAP_RETENTION.md](WRITER_HEAP_RETENTION.md) | Design | How a closed storage engine stays reachable through a revision's cached index controller, and the bound that prevents it. |
 | [ASYNC_COMMIT_DESIGN.md](ASYNC_COMMIT_DESIGN.md) | Design | Asynchronous durable commits: the phase 1 pipeline, ownership of buffers and teardown, and what phase 2 would background. |

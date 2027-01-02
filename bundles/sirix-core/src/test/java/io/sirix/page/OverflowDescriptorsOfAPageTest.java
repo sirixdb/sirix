@@ -82,8 +82,10 @@ final class OverflowDescriptorsOfAPageTest {
             page.ensureChunkFor(slot);
             final long entry = PageLayout.getDirEntry(stored, slot);
             final int kind = PageLayout.dirEntryNodeKindId(entry);
-            final boolean isMarked = KeyValueLeafPage.isFusedOverflowDescriptorAt(stored,
-                PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry)), kind);
+            final boolean namedString = kind == KeyValueLeafPage.FUSED_OBJECT_NAMED_STRING_KIND_ID;
+            final boolean isMarked = (namedString || kind == NodeKind.OBJECT_NAMED_NUMBER.getId())
+                && page.isFusedOverflowDescriptor(slot,
+                    PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry)), namedString);
             assertEquals(page.isFusedOverflowDescriptor(slot), isMarked, "slot " + slot);
             if (isMarked) {
               marked.put((long) slot, NodeKind.getKind((byte) kind));

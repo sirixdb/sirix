@@ -125,15 +125,10 @@ public final class FormatReservations {
   public static final byte RESERVED_INDEX_TYPE_ID_ERASURE_LOG = 14;
 
   /**
-   * Reference slot of a revision root page reserved for the root of the erasure log (FMT-225).
+   * Reference slot of a revision root page reserved for the root of the erasure log (FMT-225). The
+   * slot behind it is that of the shape table (FMT-266).
    */
   public static final int RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG = 13;
-
-  /**
-   * Reference slot of a revision root page that the shape table of a row form in work takes
-   * (FMT-227). This version has no row form and refuses the slot.
-   */
-  public static final int TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE = 14;
 
   /**
    * Hash form of a page reference reserved for a 32-byte digest (FMT-225). The forms 1.0 reads are
@@ -196,6 +191,45 @@ public final class FormatReservations {
 
   /** The predicate phrase of a retired identifier. */
   private static final String RETIRED = "permanently unassigned";
+
+  /**
+   * Envelope flag of a row page that is reserved for a compressed body (FMT-269). Behind it stand the
+   * codec, the number of bytes of the body and the number of a trained dictionary (FMT-260).
+   */
+  public static final byte RESERVED_ROW_PAGE_FLAG_COMPRESSED_BODY = 0x04;
+
+  /**
+   * The bit of a text-column descriptor of a row page that is reserved for texts coded with a symbol
+   * table (FMT-269).
+   */
+  public static final int RESERVED_ROW_PAGE_TEXT_CODED_BIT = 0x0001;
+
+  /** Header flag of a row page that is reserved for the DeweyIDs of its records (FMT-269). */
+  public static final int RESERVED_ROW_HEADER_FLAG_LABELS = 0x10;
+
+  /** Header flag of a row page that is reserved for stored node hashes (FMT-269). */
+  public static final int RESERVED_ROW_HEADER_FLAG_HASHES = 0x20;
+
+  /** The listed value of a row page that is reserved for the key of an attribute or namespace (FMT-269). */
+  public static final int RESERVED_LISTED_VALUE_ATTRIBUTE = 7;
+
+  /** The record kinds of XML, which a shape of the row form cannot have yet (FMT-269). */
+  public static final int RESERVED_SHAPE_KIND_ELEMENT = 1;
+  public static final int RESERVED_SHAPE_KIND_ATTRIBUTE = 2;
+  public static final int RESERVED_SHAPE_KIND_TEXT = 3;
+  public static final int RESERVED_SHAPE_KIND_PROCESSING_INSTRUCTION = 7;
+  public static final int RESERVED_SHAPE_KIND_COMMENT = 8;
+  public static final int RESERVED_SHAPE_KIND_DOCUMENT_ROOT = 9;
+  public static final int RESERVED_SHAPE_KIND_NAMESPACE = 13;
+
+  /** Value class of a shape reserved for a time with microseconds (FMT-269). */
+  public static final int RESERVED_VALUE_CLASS_TIME_MICROSECONDS = 14;
+
+  /** Value class of a shape reserved for a time with a zone offset (FMT-269). */
+  public static final int RESERVED_VALUE_CLASS_TIME_WITH_OFFSET = 15;
+
+  /** Value class of a shape reserved for a field whose class is stated for each value (FMT-269). */
+  public static final int RESERVED_VALUE_CLASS_PER_VALUE = 16;
 
   /** The reserved bits of the {@code incompat} word, in ascending order, and what each is for. */
   private static final int[] RESERVED_INCOMPAT_BITS = {RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION,
@@ -296,16 +330,14 @@ public final class FormatReservations {
   }
 
   /**
-   * Refuse a revision root page whose reference bitmap names a slot that no page of this version has:
-   * the one that is reserved for the erasure log (FMT-225), the one that the shape table of a row
-   * form in work takes (FMT-227), or the retired one (FMT-224). Slots behind the known ones are
-   * refused by the reader of the bitmap.
+   * Refuse a revision root page whose reference bitmap names the slot that is reserved for the erasure
+   * log (FMT-225) or the retired one (FMT-224). Slots behind the known ones are refused by the reader
+   * of the bitmap.
    *
    * @param slots the slots that the page names
    */
   public static void refuseUnassignedRevisionRootSlots(final BitSet slots) {
     refuseRevisionRootSlot(slots, RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG, "reserved for the erasure log");
-    refuseRevisionRootSlot(slots, TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE, "taken by the shape table of a row form");
     refuseRevisionRootSlot(slots, RETIRED_REVISION_ROOT_SLOT_1, RETIRED);
   }
 
@@ -314,6 +346,94 @@ public final class FormatReservations {
       throw new IllegalStateException(withReservation("Unknown reference slot " + slot,
           "reference slot " + slot + " of a revision root page", reservation, "page"));
     }
+  }
+
+  /**
+   * The message of a refusal of a row page whose body is compressed (FMT-269). Only the refusal calls
+   * this.
+   *
+   * @return the message
+   */
+  public static String refusedCompressedRowPageMessage() {
+    return withReservation("The body of the row page is compressed", "flag 0x04 of the envelope of a row page",
+        "reserved for compressed bodies", "page");
+  }
+
+  /**
+   * The message of a refusal of a text column of a row page with
+   * {@link #RESERVED_ROW_PAGE_TEXT_CODED_BIT} (FMT-269). Only the refusal calls this.
+   *
+   * @return the message
+   */
+  public static String refusedTextColumnMessage() {
+    return withReservation("A text column is coded", "bit 0 of a text descriptor of a row page",
+        "reserved for texts coded with a symbol table", "page");
+  }
+
+  /**
+   * The message of a refusal of a header of a row page with a bit that no flag has (FMT-262, FMT-269). Only the refusal
+   * calls this.
+   *
+   * @param flags the lowest byte of the header
+   * @return the message, with a reservation when its flag is set
+   */
+  public static String refusedRowHeaderMessage(final int flags) {
+    final int reserved = Integer.lowestOneBit(flags & (RESERVED_ROW_HEADER_FLAG_LABELS | RESERVED_ROW_HEADER_FLAG_HASHES));
+    return withReservation("its header has a bit that is not assigned",
+        "flag 0x" + Integer.toHexString(reserved) + " of the header of a row page", switch (reserved) {
+          case RESERVED_ROW_HEADER_FLAG_LABELS -> "reserved for labels";
+          case RESERVED_ROW_HEADER_FLAG_HASHES -> "reserved for hashes";
+          default -> "";
+        }, "page");
+  }
+
+  /**
+   * The message of a refusal of a list of a row page that has another value than its shapes ask for (FMT-262, FMT-269).
+   * Only the refusal calls this.
+   *
+   * @param value what the entry says its value is, 0 to 7
+   * @return the message, with the reservation when the value is reserved
+   */
+  public static String refusedListedValueMessage(final int value) {
+    return withReservation("its list of values does not fit its shapes", "listed value " + value,
+        value == RESERVED_LISTED_VALUE_ATTRIBUTE
+            ? "reserved for the key of an attribute or namespace"
+            : "", "page");
+  }
+
+  /**
+   * The message of a refusal of a record kind in a shape (FMT-266, FMT-269). Only the refusal calls this.
+   *
+   * @param kind the refused kind, unsigned
+   * @return the message, with the reservation when the kind is reserved
+   */
+  public static String refusedShapeKindMessage(final int kind) {
+    return withReservation("a record of kind " + kind, "record kind " + kind + " in a shape", switch (kind) {
+      case RESERVED_SHAPE_KIND_ELEMENT -> "reserved for elements of XML";
+      case RESERVED_SHAPE_KIND_ATTRIBUTE -> "reserved for attributes of XML";
+      case RESERVED_SHAPE_KIND_TEXT -> "reserved for texts of XML";
+      case RESERVED_SHAPE_KIND_PROCESSING_INSTRUCTION -> "reserved for processing instructions of XML";
+      case RESERVED_SHAPE_KIND_COMMENT -> "reserved for comments of XML";
+      case RESERVED_SHAPE_KIND_DOCUMENT_ROOT -> "reserved for document roots of XML";
+      case RESERVED_SHAPE_KIND_NAMESPACE -> "reserved for namespaces of XML";
+      default -> "";
+    }, "page");
+  }
+
+  /**
+   * The message of a refusal of the value class of a shape (FMT-263, FMT-269). Only the refusal calls
+   * this.
+   *
+   * @param valueClass the refused class, unsigned
+   * @return the message, with the reservation when the class is reserved
+   */
+  public static String refusedValueClassMessage(final int valueClass) {
+    return withReservation("Unknown value class " + valueClass, "value class " + valueClass, switch (valueClass) {
+      case RESERVED_VALUE_CLASS_TIME_MICROSECONDS -> "reserved for times with microseconds";
+      case RESERVED_VALUE_CLASS_TIME_WITH_OFFSET -> "reserved for times with a zone offset";
+      case RESERVED_VALUE_CLASS_PER_VALUE -> "reserved for fields whose class is stated for each value";
+      default -> "";
+    }, "page");
   }
 
   /** The reservation of an index-type ID as a predicate phrase; empty for every other ID. */

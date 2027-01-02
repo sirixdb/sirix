@@ -929,7 +929,10 @@ final class ValuePageStoreConformanceTest {
       try (final StorageEngineReader reader = session.beginStorageEngineReader(3)) {
         assertEquals(0, counts.take().getOrDefault("ValuePage", 0), "a transaction does not read it to begin");
         assertEquals("table", table(reader, 1));
-        assertEquals(Map.of("ValuePage", 1, "KeyValueLeafPage", 1), counts.take(), "the first table");
+        // The value page brings the shape table with it, in one read (FMT-277). Only JSON has one.
+        assertEquals(type == DatabaseType.JSON
+            ? Map.of("ValuePage", 1, "ShapeTablePage", 1, "KeyValueLeafPage", 1)
+            : Map.of("ValuePage", 1, "KeyValueLeafPage", 1), counts.take(), "the first table");
         assertEquals("table", table(reader, 1));
         assertEquals(Map.of(), counts.take(), "the table again");
         assertEquals("value", value(reader, 1));

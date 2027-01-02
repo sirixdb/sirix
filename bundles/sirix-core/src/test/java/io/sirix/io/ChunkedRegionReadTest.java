@@ -7,6 +7,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.page.RegionsOnlyPage;
+import io.sirix.page.SlottedPages;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.StringCompressionType;
@@ -59,6 +60,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * this path would otherwise keep passing on the fallback's bitmap.
  */
 @DisplayName("Chunked region read")
+@SlottedPages("columns that are read without the rest of their page")
 final class ChunkedRegionReadTest {
 
   /** The columns a numeric scan asks for; also what the fixture's pages actually carry. */

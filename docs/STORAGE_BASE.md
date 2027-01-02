@@ -421,7 +421,7 @@ path or in a flush (S3776). The others are single places (S107, S110, S127, S118
   the [checksums](FRAGMENT_CHECKSUMS.md) takes the joined format as its base.
 - **Segment dictionaries with a restore window**: [a defect of `main`](#segment-dictionaries-with-a-restore-window), written down and not repaired.
 - **The gap of merged reads**: [16 KB is proposed for the older fragments](#reads-over-small-gaps) and has to be timed.
-- **The row form** has to write and check the list of checksums in its own page kind:
+- **The row form** has the list of checksums in its own page kind since the two were joined on `claude/row-form-writer-3rk4ar`:
   [what a branch that joins this must know](FRAGMENT_CHECKSUMS.md#what-a-branch-that-joins-this-must-know).
 
 ## Segment dictionaries with a restore window

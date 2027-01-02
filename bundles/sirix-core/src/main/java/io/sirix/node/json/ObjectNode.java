@@ -31,6 +31,8 @@ package io.sirix.node.json;
 import io.sirix.node.AbstractTrailingCountFlyweightNode;
 import io.sirix.node.DescendantCountCodec;
 import io.sirix.page.PageLayout;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -236,6 +238,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
    */
   public void unbind() {
     if (page == null) {
+      leaveRow();
       return;
     }
     // Materialize all fields from page to Java primitives
@@ -258,11 +261,95 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+    if (lazySource instanceof RowPage) {
+      lazySource = null;
+    }
+  }
+
+  @Override
+  public void bindRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    lazyFieldsParsed = false;
+    lazySource = rowRecord;
+  }
+
+  @Override
+  public void copyRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    parseRowFields(rowRecord);
+    lazySource = null;
+  }
+
+  @Override
+  public void referToRow(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    lazyFieldsParsed = true;
+    lazySource = rowRecord.page();
+    lazyOffset = rowRecord.run();
+  }
+
+  /** Read all that a copy of a record of a row page has left there. It does not refer to the page after that. */
+  private void leaveRow() {
+    if (lazySource instanceof RowPage rows) {
+      readRestOfRow(rows);
+    }
+  }
+
+  private void readRestOfRow(final RowPage rows) {
+    final long run = lazyOffset;
+    final long key = nodeKey;
+    try {
+      final int entry = rows.entryAt(run, key);
+      final long names = rows.namesAt(entry);
+      parentKey = rows.parentKey(names, run, key);
+      rightSiblingKey = rows.rightSiblingKey(names, run, key);
+      final long links = rows.linksAt(entry);
+      leftSiblingKey = rows.leftSiblingKey(links, run, key);
+      firstChildKey = rows.firstChildKey(links, run, key);
+      lastChildKey = rows.lastChildKey(links, run, key);
+      final long counts = rows.countsAt(entry);
+      childCount = rows.childCount(counts, run, key);
+      descendantCount = rows.descendantCount(counts, run, key);
+      hash = 0;
+      final long lanes = rows.lanesAt(run);
+      final long revisions = rows.revisions(run, lanes);
+      previousRevision = (int) revisions;
+      lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+      rows.requireOpenAfterCopy();
+    } catch (final RuntimeException thrown) {
+      throw rows.failureOfCopy(thrown);
+    }
+    lazySource = null;
+  }
+
+  /** What a view of a row page and a copy both have at once. */
+  private void readRowLinks(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
+    firstChildKey = rowRecord.firstChildKey();
+    lastChildKey = rowRecord.lastChildKey();
+  }
+
+  /** What a view of a row page reads when somebody asks. */
+  private void parseRowFields(final RowRecord row) {
+    final long revisions = row.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+    childCount = row.childCount();
+    descendantCount = row.descendantCount();
+    hash = 0;
+    lazyFieldsParsed = true;
   }
 
   /** Check if this node is bound to a page MemorySegment. */
   public boolean isBound() {
-    return page != null;
+    return page != null || lazySource instanceof RowPage;
   }
 
   @Override
@@ -405,6 +492,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
    * Serialize this node from Java fields. Delegates to static writeNewRecord.
    */
   public int serializeToHeap(final MemorySegment target, final long offset, final boolean storeDescendantCount) {
+    leaveRow();
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -442,6 +530,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJECT_PARENT_KEY, nodeKey);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.parentKeyOfCopy(lazyOffset, nodeKey);
+    }
     return parentKey;
   }
 
@@ -458,6 +549,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       resizeParentKey(parentKey);
       return;
     }
+    leaveRow();
     this.parentKey = parentKey;
   }
 
@@ -517,6 +609,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       resizePreviousRevision(revision);
       return;
     }
+    leaveRow();
     this.previousRevision = revision;
   }
 
@@ -539,6 +632,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       resizeLastModifiedRevision(revision);
       return;
     }
+    leaveRow();
     this.lastModifiedRevision = revision;
   }
 
@@ -565,6 +659,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       DeltaVarIntCodec.writeLongToSegment(page, dataRegionStart + fieldOff, hash);
       return;
     }
+    leaveRow();
     this.hash = hash;
   }
 
@@ -590,6 +685,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJECT_RIGHT_SIB_KEY, nodeKey);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.rightSiblingKeyOfCopy(lazyOffset, nodeKey);
+    }
     return rightSiblingKey;
   }
 
@@ -607,6 +705,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       resizeRightSiblingKey(rightSibling);
       return;
     }
+    leaveRow();
     this.rightSiblingKey = rightSibling;
   }
 
@@ -618,6 +717,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
   public long getLeftSiblingKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJECT_LEFT_SIB_KEY, nodeKey);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.leftSiblingKeyOfCopy(lazyOffset, nodeKey);
     }
     return leftSiblingKey;
   }
@@ -635,6 +737,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       resizeLeftSiblingKey(leftSibling);
       return;
     }
+    leaveRow();
     this.leftSiblingKey = leftSibling;
   }
 
@@ -646,6 +749,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
   public long getFirstChildKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJECT_FIRST_CHILD_KEY, nodeKey);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.firstChildKeyOfCopy(lazyOffset, nodeKey);
     }
     return firstChildKey;
   }
@@ -664,6 +770,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       resizeFirstChildKey(firstChild);
       return;
     }
+    leaveRow();
     this.firstChildKey = firstChild;
   }
 
@@ -675,6 +782,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
   public long getLastChildKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.OBJECT_LAST_CHILD_KEY, nodeKey);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.lastChildKeyOfCopy(lazyOffset, nodeKey);
     }
     return lastChildKey;
   }
@@ -693,6 +803,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       resizeLastChildKey(lastChild);
       return;
     }
+    leaveRow();
     this.lastChildKey = lastChild;
   }
 
@@ -704,6 +815,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
   public long getChildCount() {
     if (page != null) {
       return readSignedLongField(NodeFieldLayout.OBJECT_CHILD_COUNT);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.childCountOfCopy(lazyOffset, nodeKey);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -724,6 +838,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       resizeChildCount(childCount);
       return;
     }
+    leaveRow();
     this.childCount = childCount;
   }
 
@@ -735,6 +850,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
   public long getDescendantCount() {
     if (page != null) {
       return readDescendantCountField();
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.descendantCountOfCopy(lazyOffset, nodeKey);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -753,6 +871,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
       }
       return;
     }
+    leaveRow();
     this.descendantCount = descendantCount;
   }
 
@@ -920,6 +1039,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     if (page != null) {
       return readSignedField(NodeFieldLayout.OBJECT_PREV_REVISION);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.previousRevisionOfCopy(lazyOffset);
+    }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -930,6 +1052,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
   public int getLastModifiedRevisionNumber() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.OBJECT_LAST_MOD_REVISION);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.lastModifiedRevisionOfCopy(lazyOffset);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -943,6 +1068,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
 
   @Override
   public void setNodeKey(final long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 
@@ -1052,6 +1178,9 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     } else if (lazySource instanceof byte[] bytes) {
       bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(lazyOffset);
+    } else if (lazySource instanceof RowRecord row) {
+      parseRowFields(row.at(nodeKey));
+      return;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }
@@ -1089,6 +1218,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
               ? getDeweyIDAsBytes().clone()
               : null);
     }
+    leaveRow();
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -1138,6 +1268,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
 
   @Override
   public String toString() {
+    leaveRow();
     return ToStringHelper.of(this)
                          .add("nodeKey", nodeKey)
                          .add("parentKey", parentKey)
@@ -1155,6 +1286,7 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
 
   @Override
   public int hashCode() {
+    leaveRow();
     return Objects.hash(nodeKey, parentKey);
   }
 
@@ -1163,6 +1295,8 @@ public final class ObjectNode extends AbstractTrailingCountFlyweightNode
     if (!(obj instanceof final ObjectNode other))
       return false;
 
+    leaveRow();
+    other.leaveRow();
     return nodeKey == other.nodeKey && parentKey == other.parentKey;
   }
 }

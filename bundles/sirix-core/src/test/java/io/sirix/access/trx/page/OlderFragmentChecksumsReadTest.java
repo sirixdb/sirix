@@ -15,6 +15,8 @@ import io.sirix.format.ParentPageStores.StoredPage;
 import io.sirix.format.ParentPageStores.Transactions;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.ForcedForms;
+import io.sirix.page.FragmentForms;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.KeyValuePage;
@@ -65,9 +67,18 @@ final class OlderFragmentChecksumsReadTest {
       "INCREMENTAL, false", "SLIDING_SNAPSHOT, false"})
   void aListOfAnotherLengthThanTheReferenceIsRefusedByName(final VersioningType versioning, final boolean verify)
       throws IOException {
-    final Path path = directory.resolve("store");
-    ParentPageStores.create(path, versioning, WINDOW, OBJECTS, verify);
-    ParentPageStores.run(path, OBJECTS, 7, Transactions.ONE_PER_COMMIT, 0, 0);
+    for (final FragmentForms forms : List.of(FragmentForms.SLOTTED, FragmentForms.ROWS)) {
+      requireRefusals(versioning, verify, forms);
+    }
+  }
+
+  private void requireRefusals(final VersioningType versioning, final boolean verify, final FragmentForms forms)
+      throws IOException {
+    final Path path = directory.resolve("store-" + forms);
+    try (final ForcedForms _ = forms.force()) {
+      ParentPageStores.create(path, versioning, WINDOW, OBJECTS, verify);
+      ParentPageStores.run(path, OBJECTS, 7, Transactions.ONE_PER_COMMIT, 0, 0);
+    }
     final Map<PageKind, PageReference> chains = new EnumMap<>(PageKind.class);
     final Map<PageKind, PageReference> wholes = new EnumMap<>(PageKind.class);
     findReferences(path, chains, wholes);
@@ -77,7 +88,7 @@ final class OlderFragmentChecksumsReadTest {
         JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
       assertEquals(verify, session.getResourceConfig().verifyChecksumsOnRead);
       final NodeStorageEngineReader reader = (NodeStorageEngineReader) transaction.getStorageEngineReader();
-      for (final PageKind kind : List.of(PageKind.KEYVALUELEAFPAGE, PageKind.NODE_HISTORY_PAGE)) {
+      for (final PageKind kind : List.of(forms.kinds().iterator().next(), PageKind.NODE_HISTORY_PAGE)) {
         assertChecked(chains.get(kind), wholes.get(kind),
             reference -> records(reader.getPageFragments(reference), false));
         assertChecked(chains.get(kind), wholes.get(kind),

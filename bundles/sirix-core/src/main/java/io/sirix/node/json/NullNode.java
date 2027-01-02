@@ -29,6 +29,8 @@
 package io.sirix.node.json;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -194,6 +196,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
    */
   public void unbind() {
     if (page == null) {
+      leaveRow();
       return;
     }
     // Materialize all fields from page to Java primitives
@@ -211,11 +214,84 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+    if (lazySource instanceof RowPage) {
+      lazySource = null;
+    }
+  }
+
+  @Override
+  public void bindRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    lazyFieldsParsed = false;
+    lazySource = rowRecord;
+  }
+
+  @Override
+  public void copyRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    parseRowFields(rowRecord);
+    lazySource = null;
+  }
+
+  @Override
+  public void referToRow(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    lazyFieldsParsed = true;
+    lazySource = rowRecord.page();
+    lazyOffset = rowRecord.run();
+  }
+
+  /** Read all that a copy of a record of a row page has left there. It does not refer to the page after that. */
+  private void leaveRow() {
+    if (lazySource instanceof RowPage rows) {
+      readRestOfRow(rows);
+    }
+  }
+
+  private void readRestOfRow(final RowPage rows) {
+    final long run = lazyOffset;
+    final long key = nodeKey;
+    try {
+      final int entry = rows.entryAt(run, key);
+      final long names = rows.namesAt(entry);
+      parentKey = rows.parentKey(names, run, key);
+      rightSiblingKey = rows.rightSiblingKey(names, run, key);
+      final long links = rows.linksAt(entry);
+      leftSiblingKey = rows.leftSiblingKey(links, run, key);
+      final long lanes = rows.lanesAt(run);
+      final long revisions = rows.revisions(run, lanes);
+      previousRevision = (int) revisions;
+      lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+      rows.requireOpenAfterCopy();
+    } catch (final RuntimeException thrown) {
+      throw rows.failureOfCopy(thrown);
+    }
+    lazySource = null;
+  }
+
+  /** What a view of a row page and a copy both have at once. */
+  private void readRowLinks(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
+  }
+
+  /** What a view of a row page reads when somebody asks. */
+  private void parseRowFields(final RowRecord row) {
+    final long revisions = row.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+    lazyFieldsParsed = true;
   }
 
   /** Check if this node is bound to a page MemorySegment. */
   public boolean isBound() {
-    return page != null;
+    return page != null || lazySource instanceof RowPage;
   }
 
   @Override
@@ -320,6 +396,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
    * Serialize this node from Java fields. Delegates to static writeNewRecord.
    */
   public int serializeToHeap(final MemorySegment target, final long offset) {
+    leaveRow();
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -356,6 +433,9 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     if (page != null) {
       return readDeltaField(NodeFieldLayout.NULLVAL_PARENT_KEY, nodeKey);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.parentKeyOfCopy(lazyOffset, nodeKey);
+    }
     return parentKey;
   }
 
@@ -372,6 +452,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
       resizeParentKey(parentKey);
       return;
     }
+    leaveRow();
     this.parentKey = parentKey;
   }
 
@@ -433,6 +514,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
       resizePreviousRevision(revision);
       return;
     }
+    leaveRow();
     this.previousRevision = revision;
   }
 
@@ -455,6 +537,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
       resizeLastModifiedRevision(revision);
       return;
     }
+    leaveRow();
     this.lastModifiedRevision = revision;
   }
 
@@ -487,6 +570,9 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     if (page != null) {
       return readDeltaField(NodeFieldLayout.NULLVAL_RIGHT_SIB_KEY, nodeKey);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.rightSiblingKeyOfCopy(lazyOffset, nodeKey);
+    }
     return rightSiblingKey;
   }
 
@@ -504,6 +590,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
       resizeRightSiblingKey(rightSibling);
       return;
     }
+    leaveRow();
     this.rightSiblingKey = rightSibling;
   }
 
@@ -517,6 +604,9 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   public long getLeftSiblingKey() {
     if (page != null) {
       return readDeltaField(NodeFieldLayout.NULLVAL_LEFT_SIB_KEY, nodeKey);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.leftSiblingKeyOfCopy(lazyOffset, nodeKey);
     }
     return leftSiblingKey;
   }
@@ -535,6 +625,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
       resizeLeftSiblingKey(leftSibling);
       return;
     }
+    leaveRow();
     this.leftSiblingKey = leftSibling;
   }
 
@@ -625,6 +716,9 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     if (page != null) {
       return readSignedField(NodeFieldLayout.NULLVAL_PREV_REVISION);
     }
+    if (lazySource instanceof RowPage rows) {
+      return rows.previousRevisionOfCopy(lazyOffset);
+    }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -635,6 +729,9 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
   public int getLastModifiedRevisionNumber() {
     if (page != null) {
       return readSignedField(NodeFieldLayout.NULLVAL_LAST_MOD_REVISION);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.lastModifiedRevisionOfCopy(lazyOffset);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -648,6 +745,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
 
   @Override
   public void setNodeKey(final long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 
@@ -690,6 +788,9 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     } else if (lazySource instanceof byte[] bytes) {
       bytesIn = new ByteArrayBytesIn(bytes);
       bytesIn.position(lazyOffset);
+    } else if (lazySource instanceof RowRecord row) {
+      parseRowFields(row.at(nodeKey));
+      return;
     } else {
       throw new IllegalStateException("Unknown lazy source type: " + lazySource.getClass());
     }
@@ -710,6 +811,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
               ? getDeweyIDAsBytes().clone()
               : null);
     }
+    leaveRow();
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
@@ -752,6 +854,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
 
   @Override
   public String toString() {
+    leaveRow();
     return ToStringHelper.of(this)
                          .add("nodeKey", nodeKey)
                          .add("parentKey", parentKey)
@@ -764,6 +867,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
 
   @Override
   public int hashCode() {
+    leaveRow();
     return Objects.hash(nodeKey, parentKey);
   }
 
@@ -772,6 +876,8 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
     if (!(obj instanceof final NullNode other))
       return false;
 
+    leaveRow();
+    other.leaveRow();
     return nodeKey == other.nodeKey && parentKey == other.parentKey;
   }
 }

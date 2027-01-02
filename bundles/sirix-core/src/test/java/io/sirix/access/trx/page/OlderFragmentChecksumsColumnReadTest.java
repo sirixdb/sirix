@@ -17,6 +17,7 @@ import io.sirix.cache.EmptyCache;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.exception.SirixCorruptionException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.Transactions;
 import io.sirix.format.StoreFrames;
@@ -27,9 +28,12 @@ import io.sirix.io.AbstractReader;
 import io.sirix.io.Reader;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.ForcedForms;
+import io.sirix.page.FragmentForms;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.page.RegionsOnlyPage;
+import io.sirix.page.RevisionRootPage;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.page.pax.RegionTable;
@@ -53,6 +57,7 @@ import java.util.function.ToIntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -83,39 +88,108 @@ final class OlderFragmentChecksumsColumnReadTest {
 
   /** Every fragment of a chain: a changed byte, another fragment of the same page, another page. */
   @ParameterizedTest
-  @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
-  void columnsOfADamagedOrExchangedFragmentAreRefused(final VersioningType versioning) {
+  @CsvSource({"DIFFERENTIAL, SLOTTED", "INCREMENTAL, SLOTTED", "SLIDING_SNAPSHOT, SLOTTED",
+      "DIFFERENTIAL, ROWS_ON_LATER_SLOTS", "INCREMENTAL, ROWS_ON_SLOTS", "SLIDING_SNAPSHOT, ROWS_ON_SLOTS"})
+  void columnsOfADamagedOrExchangedFragmentAreRefused(final VersioningType versioning, final FragmentForms forms) {
     final Path path = directory.resolve("store");
-    ParentPageStores.create(path, versioning, 4, OBJECTS, true);
-    ParentPageStores.run(path, OBJECTS, 7, Transactions.ONE_PER_COMMIT, 0, 0);
+    try (final ForcedForms _ = forms.force()) {
+      ParentPageStores.create(path, versioning, 4, OBJECTS, true);
+      // With rows as long as the end of the chain is a slotted page with most of the records.
+      ParentPageStores.run(path, OBJECTS, switch (forms) {
+        case SLOTTED -> 7;
+        case ROWS_ON_LATER_SLOTS -> 6;
+        default -> 3;
+      }, Transactions.ONE_PER_COMMIT, 0, 0);
+    }
     final PageReference head = longestChain(path, 4);
     final StoreFrames frames = new StoreFrames(path.resolve("resources").resolve(ParentPageStores.RESOURCE));
-    final List<Frame> pages = frames.ofKind(PageKind.KEYVALUELEAFPAGE.getID());
+    final List<Frame> pages = new ArrayList<>();
+    for (final PageKind kind : forms.kinds()) {
+      pages.addAll(frames.ofKind(kind.getID()));
+    }
     final List<Frame> chain = new ArrayList<>();
     chain.add(frameAt(pages, head.getKey()));
     for (final PageFragmentKey older : head.getPageFragments()) {
       chain.add(frameAt(pages, older.key()));
     }
-    assertEquals(chain.size(), columns(path, head));
+    assertEquals(chain.size(), columns(forms, path, head));
 
     int exchanged = 0;
     for (final Frame fragment : chain) {
       final byte[] image = frames.image(fragment);
       for (final int at : new int[] {0, image.length / 3, image.length / 2, image.length - 1}) {
         frames.damage(fragment.image() + at, (byte) (image[at] ^ 4));
-        assertThrows(SirixCorruptionException.class, () -> columns(path, head), "byte " + at);
+        assertThrows(SirixCorruptionException.class, () -> columns(forms, path, head), "byte " + at);
       }
       for (final Frame other : pages) {
         if (other.length() <= fragment.length() && !Arrays.equals(image, frames.image(other))) {
           frames.damage(fragment.offset(), framed(frames.image(other)));
-          assertThrows(SirixCorruptionException.class, () -> columns(path, head), "the page at " + other.offset());
+          assertThrows(SirixCorruptionException.class, () -> columns(forms, path, head), "the page at " + other.offset());
           exchanged++;
         }
       }
     }
     assertTrue(exchanged >= chain.size(), "no page fits into the place of another");
     frames.restore();
-    assertEquals(chain.size(), columns(path, head));
+    assertEquals(chain.size(), columns(forms, path, head));
+  }
+
+  /**
+   * Who can only read columns gets none if the oldest fragment is one of rows, which is read behind the head that has its checksum.
+   */
+  @ParameterizedTest
+  @CsvSource({"INCREMENTAL", "SLIDING_SNAPSHOT"})
+  void aReadOfColumnsAloneRefusesADamagedFragmentOfRows(final VersioningType versioning) {
+    final Path path = directory.resolve("store");
+    try (final ForcedForms _ = FragmentForms.SLOTS_ON_ROWS.force()) {
+      ParentPageStores.create(path, versioning, 6, OBJECTS, true);
+      ParentPageStores.run(path, OBJECTS, 4, Transactions.ONE_PER_COMMIT, 0, 0);
+    }
+    final PageReference head = longestChain(path, 6);
+    assertTrue(head.getPageFragments().size() >= 2);
+    final ToIntFunction<NodeStorageEngineReader> columnsAlone = reader -> {
+      assertNull(reader.getRecordPageFragmentRegions(key(reader), STRINGS));
+      return 0;
+    };
+    read(path, head, columnsAlone);
+
+    final StoreFrames frames = new StoreFrames(path.resolve("resources").resolve(ParentPageStores.RESOURCE));
+    final Frame first = frameAt(frames.ofKind(PageKind.KEYVALUELEAFPAGE.getID()), head.getKey());
+    final Frame oldest =
+        frameAt(frames.ofKind(PageKind.ROW_PAGE.getID()), head.getPageFragments().getLast().key());
+    for (final Frame fragment : List.of(first, oldest)) {
+      final byte[] image = frames.image(fragment);
+      final int at = image.length / 2;
+      frames.damage(fragment.image() + at, (byte) (image[at] ^ 4));
+      assertThrows(SirixCorruptionException.class, () -> read(path, head, columnsAlone));
+      frames.restore();
+    }
+    read(path, head, columnsAlone);
+  }
+
+  /** A chain that begins with another page than the one that is asked for has the columns of other records. */
+  @ParameterizedTest
+  @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
+  void columnsOfAnotherPageAreRefused(final VersioningType versioning) {
+    final Path path = directory.resolve("store");
+    final int objects = 20 * OBJECTS;
+    try (final ForcedForms _ = FragmentForms.SLOTTED.force()) {
+      ParentPageStores.create(path, versioning, 4, objects, true);
+      ParentPageStores.run(path, objects, 7, Transactions.ONE_PER_COMMIT, 0, 0);
+    }
+    final PageReference head = longestChain(path, 4);
+    read(path, head, reader -> {
+      final PageReference next = reader.getLeafPageReference(1, 0, IndexType.DOCUMENT);
+      next.setKey(head.getKey());
+      next.copyHashFrom(head);
+      next.setPageFragments(new ArrayList<>(head.getPageFragments()));
+      final IndexLogKey nextPage = new IndexLogKey(IndexType.DOCUMENT, 1, 0, reader.getRevisionNumber());
+      final SirixIOException refusal =
+          assertThrows(SirixIOException.class, () -> reader.getRecordPageFragmentRegions(nextPage, STRINGS));
+      assertTrue(refusal.getMessage().contains("Expected record page 1 "), refusal.getMessage());
+      assertTrue(refusal.getMessage().contains("found record page 0 "), refusal.getMessage());
+      return 0;
+    });
   }
 
   /**
@@ -123,25 +197,33 @@ final class OlderFragmentChecksumsColumnReadTest {
    * read.
    */
   @ParameterizedTest
-  @CsvSource({"INCREMENTAL, true", "SLIDING_SNAPSHOT, true", "INCREMENTAL, false", "SLIDING_SNAPSHOT, false"})
-  void columnsOfAHeadWithAListOfAnotherLengthAreRefusedByName(final VersioningType versioning, final boolean verify) {
+  @CsvSource({"INCREMENTAL, true, SLOTTED", "SLIDING_SNAPSHOT, true, SLOTTED", "INCREMENTAL, false, SLOTTED",
+      "SLIDING_SNAPSHOT, false, SLOTTED", "INCREMENTAL, true, ROWS_ON_SLOTS", "SLIDING_SNAPSHOT, true, ROWS_ON_SLOTS",
+      "INCREMENTAL, false, ROWS_ON_SLOTS", "SLIDING_SNAPSHOT, false, ROWS_ON_SLOTS"})
+  void columnsOfAHeadWithAListOfAnotherLengthAreRefusedByName(final VersioningType versioning, final boolean verify,
+      final FragmentForms forms) {
     final Path path = directory.resolve("store");
-    ParentPageStores.create(path, versioning, 6, OBJECTS, verify);
-    ParentPageStores.run(path, OBJECTS, 4, Transactions.ONE_PER_COMMIT, 0, 0);
+    try (final ForcedForms _ = forms.force()) {
+      ParentPageStores.create(path, versioning, 6, OBJECTS, verify);
+      ParentPageStores.run(path, OBJECTS, 4, Transactions.ONE_PER_COMMIT, 0, 0);
+    }
     final PageReference head = longestChain(path, 6);
     final List<PageFragmentKey> older = head.getPageFragments();
     final int count = older.size();
     assertTrue(count >= 2);
-    assertEquals(1 + count, columns(path, head));
+    assertEquals(1 + count, columns(forms, path, head));
 
     for (int kept = 1; kept < count; kept++) {
       final PageReference shorter = withOlder(head, older.subList(0, kept));
-      assertNamed("too long: " + count + " checksums for " + kept, () -> columns(path, shorter));
+      assertNamed("too long: " + count + " checksums for " + kept, () -> columns(forms, path, shorter));
     }
     final List<PageFragmentKey> more = new ArrayList<>(older);
     more.add(older.getLast());
-    assertNamed("too short: " + count + " checksums for " + (count + 1), () -> columns(path, withOlder(head, more)));
-    assertNamed("too long: " + count + " checksums for 0", () -> columnsOfOnePage(path, withOlder(head, List.of())));
+    assertNamed("too short: " + count + " checksums for " + (count + 1), () -> columns(forms, path, withOlder(head, more)));
+    if (forms == FragmentForms.SLOTTED) {
+      assertNamed("too long: " + count + " checksums for 0",
+          () -> columnsOfOnePage(path, withOlder(head, List.of())));
+    }
   }
 
   /**
@@ -217,7 +299,7 @@ final class OlderFragmentChecksumsColumnReadTest {
     final RegionTable columns = mock(RegionTable.class);
     final Reader disk = mock(Reader.class);
     when(disk.readRegionsOnly(any(PageReference.class), any(ResourceConfiguration.class), anyInt(),
-        anyInt())).thenReturn(new RegionsOnlyPage(2, 1, 0, 0L, columns));
+        anyInt(), any())).thenReturn(new RegionsOnlyPage(2, 1, 0, 0L, columns));
     final PageReference chain =
         withOlder(new PageReference().setKey(8_192), List.of(new PageFragmentKeyImpl(1, 4_096)));
     final NodeStorageEngineReader reader = spy(reader(VersioningType.SLIDING_SNAPSHOT, disk, buffers));
@@ -237,14 +319,16 @@ final class OlderFragmentChecksumsColumnReadTest {
   @Test
   void aLongListDoesNotMakeAScanReadTheRecords() throws Exception {
     final Path path = directory.resolve("store");
-    ParentPageStores.create(path, VersioningType.SLIDING_SNAPSHOT, 32, OBJECTS, false);
-    ParentPageStores.run(path, OBJECTS, 34, Transactions.ONE, 0, 0);
+    try (final ForcedForms _ = FragmentForms.SLOTTED.force()) {
+      ParentPageStores.create(path, VersioningType.SLIDING_SNAPSHOT, 32, OBJECTS, false);
+      ParentPageStores.run(path, OBJECTS, 34, Transactions.ONE, 0, 0);
+    }
     final PageReference head = longestChain(path, 32);
     assertEquals(31, head.getPageFragments().size());
 
     final long bounded = AbstractReader.regionChunkHits();
     final long whole = AbstractReader.regionChunkFallbacks();
-    final FutureTask<Integer> scan = new FutureTask<>(() -> columns(path, head));
+    final FutureTask<Integer> scan = new FutureTask<>(() -> columns(FragmentForms.SLOTTED, path, head));
     final Thread worker = new Thread(scan, "scan");
     worker.start();
     assertEquals(32, scan.get());
@@ -254,7 +338,7 @@ final class OlderFragmentChecksumsColumnReadTest {
     assertEquals(32, AbstractReader.regionChunkHits() - bounded);
   }
 
-  private static NodeStorageEngineReader reader(final VersioningType versioning, final Reader disk,
+  static NodeStorageEngineReader reader(final VersioningType versioning, final Reader disk,
       final BufferManager buffers) {
     final InternalResourceSession<?, ?> session = mock(InternalResourceSession.class);
     final RevisionEpochTracker tracker = mock(RevisionEpochTracker.class);
@@ -263,8 +347,9 @@ final class OlderFragmentChecksumsColumnReadTest {
     when(session.getRevisionEpochTracker()).thenReturn(tracker);
     when(session.getResourceConfig()).thenReturn(
         ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build());
-    return new NodeStorageEngineReader(1, session, new UberPage(), 1, disk, buffers, mock(RevisionRootPageReader.class),
-        null);
+    final RevisionRootPageReader roots = mock(RevisionRootPageReader.class);
+    when(roots.loadRevisionRootPage(any(), anyInt())).thenReturn(new RevisionRootPage());
+    return new NodeStorageEngineReader(1, session, new UberPage(), 1, disk, buffers, roots, null);
   }
 
   /**
@@ -293,9 +378,10 @@ final class OlderFragmentChecksumsColumnReadTest {
   }
 
   /** Read the string column of the chain at {@code head} from the file. @return its fragments */
-  private static int columns(final Path path, final PageReference head) {
+  private static int columns(final FragmentForms forms, final Path path, final PageReference head) {
     return read(path, head, reader -> {
-      final RegionsOnlyPage[] fragments = reader.getRecordPageFragmentRegions(key(reader), STRINGS);
+      final RegionsOnlyPage[] fragments =
+          reader.getRecordPageFragmentRegions(key(reader), STRINGS, forms != FragmentForms.SLOTTED);
       assertNotNull(fragments, "the columns are not served");
       for (final RegionsOnlyPage fragment : fragments) {
         fragment.close();
@@ -321,11 +407,20 @@ final class OlderFragmentChecksumsColumnReadTest {
       final ToIntFunction<NodeStorageEngineReader> read) {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
-        JsonResourceSession session = database.beginResourceSession(ParentPageStores.RESOURCE);
-        StorageEngineReader opened = session.beginStorageEngineReader()) {
-      final NodeStorageEngineReader reader = spy((NodeStorageEngineReader) opened);
-      doReturn(withOlder(head, head.getPageFragments())).when(reader).getLeafPageReference(0, 0, IndexType.DOCUMENT);
-      return read.applyAsInt(reader);
+        JsonResourceSession session = database.beginResourceSession(ParentPageStores.RESOURCE)) {
+      for (int revision = session.getMostRecentRevisionNumber();; revision--) {
+        try (StorageEngineReader opened = session.beginStorageEngineReader(revision)) {
+          final NodeStorageEngineReader reader = (NodeStorageEngineReader) opened;
+          final PageReference stored = reader.getLeafPageReference(0, 0, IndexType.DOCUMENT);
+          if (stored.getKey() == head.getKey()) {
+            // The caches are empty, so this is the reference of a page that only this reader has.
+            stored.setPageFragments(new ArrayList<>(head.getPageFragments()));
+            assertEquals(head.getPageFragments(),
+                reader.getLeafPageReference(0, 0, IndexType.DOCUMENT).getPageFragments());
+            return read.applyAsInt(reader);
+          }
+        }
+      }
     }
   }
 

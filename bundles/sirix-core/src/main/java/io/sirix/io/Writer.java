@@ -26,6 +26,8 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
 import io.sirix.node.BytesOut;
+import java.lang.foreign.MemorySegment;
+import java.util.function.Predicate;
 
 import java.lang.foreign.MemorySegment;
 
@@ -35,6 +37,9 @@ import java.lang.foreign.MemorySegment;
  * @author Sebastian Graf, University of Konstanz
  */
 public interface Writer extends Reader {
+
+  /** What a backend without a spill file answers. */
+  String NO_SPILLED_WRITES = "This backend does not support spilled writes.";
 
   short PAGE_FRAGMENT_BYTE_ALIGN = 8; // Must be a power of two.
 
@@ -157,7 +162,7 @@ public interface Writer extends Reader {
    */
   default Writer writeSpilled(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final Page page, final BytesOut<?> bufferedBytes) {
-    throw new UnsupportedOperationException("This backend does not support spilled writes.");
+    throw new UnsupportedOperationException(NO_SPILLED_WRITES);
   }
 
   /** Write the buffered spilled frames out to the spill file. */
@@ -170,7 +175,19 @@ public interface Writer extends Reader {
    */
   default void copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final BytesOut<?> bufferedBytes) {
-    throw new UnsupportedOperationException("This backend does not support spilled writes.");
+    throw new UnsupportedOperationException(NO_SPILLED_WRITES);
+  }
+
+  /**
+   * The same for a page that is changed on the way. Its checksum is that of the changed bytes.
+   *
+   * @param change gets the bytes of the page as they are in the spill file, behind the byte pipeline of the resource, and
+   *        changes them in place. If it says {@code false}, nothing is copied and the reference keeps its spill key
+   * @return what {@code change} said
+   */
+  default boolean copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
+      final BytesOut<?> bufferedBytes, final Predicate<MemorySegment> change) {
+    throw new UnsupportedOperationException(NO_SPILLED_WRITES);
   }
 
   /**

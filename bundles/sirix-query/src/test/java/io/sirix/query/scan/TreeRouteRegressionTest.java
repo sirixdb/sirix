@@ -4,6 +4,7 @@ import io.brackit.query.Query;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -144,6 +145,7 @@ final class TreeRouteRegressionTest {
 
   @Test
   @DisplayName("the route is actually reached on these shapes, not vacuously correct")
+  @SlottedPages("that the predicate tree over the columns of the slotted form is reached")
   void theRouteIsReached() throws Exception {
     long reached = 0;
     for (final String predicate : ANCHOR_LAST_SHAPES) {

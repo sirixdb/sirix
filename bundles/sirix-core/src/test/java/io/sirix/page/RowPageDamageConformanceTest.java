@@ -1,0 +1,727 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.exception.SirixIOException;
+import io.sirix.exception.UnsupportedFormatVersionException;
+import io.sirix.node.ByteArrayBytesIn;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesIn;
+import io.sirix.page.row.RowPageDecoder;
+import io.sirix.page.row.RowRecord;
+import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeFixture;
+import io.sirix.page.row.ShapeTable;
+import io.sirix.spec.Verifies;
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.lang.foreign.MemorySegment;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** FMT-268: whatever the bytes of a row page are, they are an undamaged page or a named error. */
+@Verifies("FMT-268")
+@Verifies("FMT-269")
+final class RowPageDamageConformanceTest {
+
+  /** The page of {@link RowPageConformanceTest#everySection}, whose fields are explained there. */
+  private static final String EVERY_SECTION = """
+      160003 01 09 0807060504030201 01 00 02 1e00 5e04
+      0e000d0c00000000 000000010000020000030000 0040000e 02000bb8d080ff
+      022be80301000500f1fb 010504 0105fc 0000ff 01180201008813
+      034094019501 9601f61eb80b581b 05 0504d4fe64000000 0001030200 0402
+      c63befbaf3ce3b2d00 00188582388d04599586 89a059aaa8db0a e704
+      5001 6162636465 746174627463746474657466746774687469746a746b746c""".replaceAll("\\s", "");
+
+  private static ShapeTable shapes(final long pageKey, final List<RowRecordFixture> records) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    image(pageKey, records, shapes);
+    return shapes.table();
+  }
+
+  private static byte[] image(final long pageKey, final List<RowRecordFixture> records, final ShapeAppender shapes) {
+    final KeyValueLeafPage page = RowPageFixture.page(pageKey, 9, records);
+    try {
+      return RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+    } finally {
+      page.close();
+    }
+  }
+
+  @Test
+  void theUndamagedPagePasses() {
+    RowPageCheck.check(HexFormat.of().parseHex(EVERY_SECTION), shapes(1, RowPageConformanceTest.everySection()));
+  }
+
+  /** Each line replaces a run of hex digits that occurs once and names what the refusal has to say. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      160003     | 010003           | another page kind
+      1600030109 | 1600038f8080808080808001 09 | page key
+      1600030109 | 160003810009     | its page key is not a varint of minimal length
+      1600030109 | 16000301ffffffff0f | its revision is 4294967295
+      0807060504030201 | 0000000000000000 | its flags announce a salt
+      0100021e00 | 0000021e00       | its flags announce overflow pages
+      0100021e00 | 0101021e00       | hash form
+      0100021e00 | 0102021e00       | hash form
+      0100021e00 | 0103021e00       | hash form
+      0100021e00 | 0105021e00       | hash form
+      0100021e00 | 0100021f00       | slot 30 and its overflow pages do not agree
+      0100021e00 | 0100020004       | not in the order of their slots
+      0100021e005e04 | 0200021e001e005e045e04 | not in the order of their slots
+      0100021e00 | 0100001e00       | overflow pages have a width of 0
+      0100021e00 | 0100091e00       | overflow pages have a width of 9
+      0100021e005e04 | 0100031e005e0400 | overflow pages have a width of 3 and need less
+      0100021e005e04 | 0100081e005e04000000000000 | overflow pages have a width of 8 and need less
+      0100021e005e04 | 0100011e0000 | an overflow page has the frame number 0
+      0100021e005e04 | 0200021e001f005e040000 | an overflow page has the frame number 0
+      0100021e005e04 | 0100081e000000000000000010 | an overflow page has the frame number 1152921504606846976
+      0100021e005e04 | 0100081e000000000000000080 | an overflow page has the frame number 9223372036854775808
+      5e040e00   | 5e044e00         | a bit that is not assigned
+      5e040e00   | 5e048e00         | a bit that is not assigned
+      5e040e00   | 5e041e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
+      5e040e00   | 5e042e00         | flag 0x20 of the header of a row page is reserved for hashes and is not supported in this version
+      5e040e00   | 5e043e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
+      5e040e00   | 5e045e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
+      5e040e00   | 5e040e01         | a bit that is not assigned
+      0d0c00000000 | 0d0c00400000   | a bit that is not assigned
+      0d0c00000000 | 0d0c00800000   | a bit that is not assigned
+      0d0c00000000 | 0d0c00000100   | a bit that is not assigned
+      0d0c00000000 | 0d0c00000080   | a bit that is not assigned
+      0e000d0c   | 0f000d0c         | its gaps as a lane and as a list
+      0e000d0c   | 0e000d3c         | more shapes than rows
+      0100000200 | 0400000200       | it names shape 4, the shape table has 4
+      0100000200 | 0000000200       | it names a shape twice
+      0040000e   | 0040001e         | a bit behind the last value of its shape codes
+      0040000e   | 0080000e         | not in the order of their first use
+      0040000e   | 0040000a         | it names a shape that no row has
+      02000bb8d080ff | 00000bb8d080ff | its list of gaps has an impossible length
+      02000bb8d080ff | 02000bb0d080ff | it lists a gap that is none
+      02000bb8d080ff | 02000bb85080ff | its list of gaps does not ascend
+      02000bb8d080ff | 02000bb8d0c0ff | a row ends behind the last slot
+      022be803   | 822be803         | a link lane has an unknown form
+      022be803   | 3a2be803         | a link lane has an unknown form
+      022be80301000500 | 022be80300000500 | an impossible number of outliers
+      022be80301000500 | 022be80301000600 | its list of outliers does not fit its rows
+      f1fb010504 | f1fb012504       | a link lane has an unknown form
+      0000ff     | 0001ff           | a revision lane has an unknown form
+      01180201   | 01180001         | a dictionary of revisions has an impossible size
+      01180201   | 01180301         | a dictionary of revisions has an impossible size
+      03409401   | 00409401         | its list of values has an impossible length
+      03409401   | 03409301         | its list of values does not fit its shapes
+      034094019501 | 034094019601   | its list of values does not fit its shapes
+      f61eb80b581b | f61eb88b581b   | a listed count is negative
+      9501960    | 9501970          | listed value 7 is reserved for the key of an attribute or namespace and is not supported in this version
+      0340940195 | 0340970195       | listed value 7 is reserved for the key of an attribute or namespace and is not supported in this version
+      9501960    | 9501950          | its list of values does not fit its shapes
+      687469746a746b746c | '' | the width of its text starts does not fit its texts
+      581b05     | 581b00           | a text column has an impossible width
+      0504d4fe   | 0d04d4fe         | a number column has an unknown form
+      0504d4fe   | 0539d4fe         | a number column has an unknown form
+      64000000   | 01000000         | a number column has an impossible divisor
+      64000000   | 00000008         | a number column has an impossible divisor
+      0001030200 | 0101030200       | symbol table
+      0001030200 | 0601030200       | a text column has an unknown form
+      0402c63b   | 0602c63b         | a text column has an unknown form
+      0001030200 | 0801030200       | a text column has an unknown form
+      0001030200 | 0001200200       | a text column has an impossible width
+      0001030200 | 0001030300       | a dictionary of texts has an impossible size
+      0402c63b   | 0400c63b         | a text column has an impossible width
+      0402c63b   | 000203           | a dictionary of texts has an impossible size
+      3b2d00     | 3b2d80           | a bit behind the last value of its row words
+      0000ff     | 0010ffff         | the writer stores its records in another form
+      db0a       | db1a             | a bit behind the last value of its value words
+      50016162   | 51016162         | a dictionary does not start at 0
+      50016162   | 58006162         | the offsets of a dictionary descend
+      746b746c   | 746b             | a text leaves the texts of its row
+      """)
+  void aBrokenRuleIsRefusedWithItsReason(final String from, final String to, final String reason) {
+    final int at = EVERY_SECTION.indexOf(from);
+    assertTrue(at >= 0 && at % 2 == 0, from + " is not in the page");
+    assertEquals(-1, EVERY_SECTION.indexOf(from, at + 1), from + " is twice in the page");
+    final byte[] damaged = HexFormat.of().parseHex(EVERY_SECTION.replace(from, to.replace(" ", "")));
+    final String message = String.valueOf(assertThrows(SirixIOException.class,
+        () -> RowPageCheck.check(damaged, shapes(1, RowPageConformanceTest.everySection()))).getMessage());
+    assertTrue(message.startsWith("Damaged row page ") && message.contains(reason), message);
+  }
+
+  private static final long[] ALONE = {-1, -1, -1, -1, -1};
+
+  /** Pages with what {@link #EVERY_SECTION} cannot have beside its own forms. */
+  private static List<RowRecordFixture> records(final String page) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    switch (page) {
+      case "dictionaries" -> {
+        // A removed marker, and objects with one text: three parents' keys, revisions and texts.
+        records.add(RowRecordFixture.removed(0));
+        for (int i = 0; i < 12; i++) {
+          final int slot = 1 + 2 * i;
+          final int revision = new int[] {7, 1 << 29, 1 << 30}[i % 3];
+          records.add(new RowRecordFixture(slot, 24, new long[] {i == 5
+              ? 9_000_000_000L
+              : 4_000, -1, -1, slot + 1, slot + 1}, 1, 1, -1, -1, -1, revision, null));
+          records.add(new RowRecordFixture(slot + 1, 50, new long[] {slot, -1, -1, -1, -1}, 0, 0, 8, i % 3 % 2, -1,
+              revision, RowRecordFixture.text(new String[] {"north", "south", "west"}[i / 3 % 3])));
+        }
+      }
+      case "gaps" -> {
+        for (int slot = 0; slot < 6; slot += 2) {
+          records.add(new RowRecordFixture(slot, 24, new long[] {slot == 2
+              ? 1L << 60
+              : 0, -1, -1, -1, -1}, 0, 0, -1, -1, -1, 1, null));
+        }
+      }
+      case "divisor" -> {
+        final long divisor = (1 << 20) + 1;
+        for (final long times : new long[] {0, 1, (1L << 42) + 1}) {
+          records.add(new RowRecordFixture(records.size(), 49, ALONE, 0, 0, 1, 1, -1, 1, RowRecordFixture.number(3,
+              divisor * times)));
+        }
+      }
+      case "float" -> records.add(new RowRecordFixture(0, 49, ALONE, 0, 0, 1, 1, -1, 1, new byte[] {1, 0, 0, -128, 63}));
+      default -> throw new IllegalArgumentException(page);
+    }
+    return records;
+  }
+
+  private static String refusal(final byte[] body, final ShapeTable shapes) {
+    return String.valueOf(assertThrows(SirixIOException.class,
+        () -> RowPageDecoder.current().decode(body, body.length, 0, shapes)).getMessage());
+  }
+
+  /** A reader does not encode a page again, so opening it has to find these by itself. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', textBlock = """
+      dictionaries | 000000010000020000>000000010000000000 | it names a shape twice
+      dictionaries | 64599601>645b9601         | its shapes are not in the order of their first use
+      dictionaries | 20a66229>22a66229         | a row has a link that its root cannot have
+      dictionaries | 20a66229>21a66229         | a row has a link that its root cannot have
+      dictionaries | 20a66229>24a66229         | a removed marker has a revision
+      dictionaries | 20a66229>e0a66229         | a row names a revision that its lane does not have
+      dictionaries | 20a66229>10a66229         | its list of outliers does not fit its rows
+      dictionaries | 20a66229>20a6622a         | its list of outliers does not fit its rows
+      dictionaries | 20a66229>20a66219         | its list of outliers does not fit its rows
+      dictionaries | a00f0100>a00f0d00         | an impossible number of outliers
+      dictionaries | a00f0100>a08f0100         | a link leads to node key -28768
+      dictionaries | 0a500a24>0a530a24         | a value names text 3 of 3
+      dictionaries | 04030020a6>04040020a6     | a dictionary of texts has an impossible size
+      dictionaries | 000204030020a6>004004000020a6 | a dictionary of texts has an impossible size
+      dictionaries | 00000c08>08000c08,00400002>0040010002 | its flags and its columns differ on own texts
+      dictionaries | 00000c08>04000c08,00400002>0040010008000100 02 | its list of values does not fit its shapes
+      gaps         | 0100020000>0100020010     | its rows overlap
+      gaps         | 00084000>00004000         | its rows overlap
+      gaps         | 0100020000>0200020000,00084000>0100000c00 | it lists a gap that is none
+      gaps         | 0100020000>0200020000,00084000>0100010400 | it lists a gap that is none
+      divisor      | 010000000004>ffffffffff07 | a number is larger than a number can be
+      float        | 2801>2802                 | the bytes of a number are not one number
+      float        | 2801>0001                 | the bytes of a number are not one number
+      """)
+  void openingAPageFindsWhatNoReaderMayFollow(final String page, final String changes, final String reason) {
+    final List<RowRecordFixture> records = records(page);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    // Behind the envelope, the page key and the revision, a byte each.
+    final byte[] whole = image(0, records, shapes);
+    final byte[] body = Arrays.copyOfRange(whole, 5, whole.length);
+    RowPageDecoder.current().decode(body, body.length, 0, shapes.table());
+    String damaged = HexFormat.of().formatHex(body);
+    for (final String change : changes.replace(" ", "").split(",", -1)) {
+      final String[] parts = change.split(">", -1);
+      final int at = damaged.indexOf(parts[0]);
+      assertTrue(at >= 0 && at % 2 == 0 && damaged.indexOf(parts[0], at + 1) < 0, () -> parts[0] + " in "
+          + HexFormat.of().formatHex(body));
+      damaged = damaged.replace(parts[0], parts[1]);
+    }
+    final String message = refusal(HexFormat.of().parseHex(damaged), shapes.table());
+    assertTrue(message.startsWith("Damaged row page 0: ") && message.contains(reason), message);
+  }
+
+  /**
+   * Whatever is behind a body, its records are the same. Values are read eight bytes at a time, so a body with fewer behind it is copied,
+   * and whoever leaves eight, as a commit does that checks what it has written, pays for no copy: its records are read where they stand.
+   */
+  @Test
+  void aBodyWithEightBytesBehindItIsReadWhereItStands() {
+    final List<RowRecordFixture> records = List.of(new RowRecordFixture(0, 50, ALONE, 0, 0, 1, 1, -1, 1,
+        RowRecordFixture.text("Übergabe")));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] whole = image(0, records, shapes);
+    final int length = whole.length - 5;
+    final byte[] text = "Übergabe".getBytes(StandardCharsets.UTF_8);
+    byte[] expected = null;
+    for (int behind = 0; behind <= 20; behind++) {
+      final byte[] body = Arrays.copyOfRange(whole, 5, whole.length + behind);
+      Arrays.fill(body, length, body.length, (byte) 0xA5);
+      final RowPageDecoder decoder = RowPageDecoder.current();
+      decoder.decode(body, length, 0, shapes.table());
+      final byte[] record = record(decoder);
+      if (expected == null) {
+        expected = record;
+      }
+      assertArrayEquals(expected, record, behind + " bytes behind it");
+      final int at = Collections.indexOfSubList(ByteArrayList.wrap(body), ByteArrayList.wrap(text));
+      assertTrue(at > 0, "the text is not packed");
+      body[at + 4] = 'X';
+      assertEquals(behind >= Long.BYTES, !Arrays.equals(expected, record(decoder)), behind + " bytes behind it");
+    }
+  }
+
+  private static byte[] record(final RowPageDecoder decoder) {
+    final byte[] target = new byte[decoder.maxBytes(0)];
+    return Arrays.copyOf(target, decoder.writeRecord(0, target));
+  }
+
+  /** Objects and fields: three rows of two records, whose links are those of page 1, all of them right there. */
+  private static List<RowRecordFixture> pairs(final int slot, final int recordIndex, final int link,
+      final int distance) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int row = 0; row < 3; row++) {
+      final int root = slot + row * 300;
+      final long key = 1_024L + root;
+      // A lane has distances only if they are shorter than the node keys, so no other parent stands beside these.
+      final long[] ofRoot = {recordIndex == 1 && link == 0
+          ? -1
+          : 9_000, -1, -1, key + 1, key + 1};
+      final long[] ofField = {key, -1, -1, -1, -1};
+      (recordIndex == 0
+          ? ofRoot
+          : ofField)[link] = key + recordIndex + distance;
+      records.add(new RowRecordFixture(root, 24, ofRoot, 1, 1, -1, -1, -1, 1, null));
+      records.add(new RowRecordFixture(root + 1, 53, ofField, 0, 0, 1, 1, -1, 1, null));
+    }
+    return records;
+  }
+
+  /**
+   * Links count from the record, so the same bytes with page key 0 in place of 1 lead 1,024 node keys lower. The
+   * page is refused if that is in front of node 0, which includes -1, the answer for no link at all. Otherwise it
+   * opens and has the link. The distances are those of a link in a shape, of a listed one and, for the first three
+   * links of the first record of a row, of a lane.
+   */
+  @ParameterizedTest
+  @CsvSource({"0, -1", "0, -64", "0, -65", "0, -900", "5, -5", "5, -6", "5, -7", "20, -300", "62, -62", "62, -63",
+      "62, -64", "63, -63", "63, -64", "64, -64", "64, -65", "64, -66", "200, -200", "200, -201", "200, -202", "290, 3"})
+  void aLinkInFrontOfTheFirstNodeIsFoundWhenThePageIsOpened(final int slot, final int distance) {
+    for (int recordIndex = 0; recordIndex < 2; recordIndex++) {
+      for (int link = 0; link < 5; link++) {
+        final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+        final byte[] image = image(1, pairs(slot, recordIndex, link, distance), shapes);
+        RowPageReaderPropertyTest.open(image, shapes.table()).close();
+        assertEquals(1, image[3], "the page key");
+        image[3] = 0;
+        final long target = (long) slot + recordIndex + distance;
+        final String what = "link " + link + " of record " + recordIndex;
+        if (target < 0) {
+          final String refusal = String.valueOf(assertThrows(SirixIOException.class,
+              () -> RowPageReaderPropertyTest.open(image, shapes.table()), what).getMessage());
+          assertEquals("Damaged row page 0: a link leads to node key " + target, refusal, what);
+        } else {
+          final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+          final RowRecord reader = new RowRecord();
+          assertTrue(reader.moveTo(page.rows(), slot + recordIndex) > 0);
+          assertEquals(target, link(reader, link), what);
+          page.close();
+        }
+      }
+    }
+  }
+
+  private static long link(final RowRecord rowRecord, final int link) {
+    return switch (link) {
+      case 0 -> rowRecord.parentKey();
+      case 1 -> rowRecord.rightSiblingKey();
+      case 2 -> rowRecord.leftSiblingKey();
+      case 3 -> rowRecord.firstChildKey();
+      default -> rowRecord.lastChildKey();
+    };
+  }
+
+  /** One row of many leads elsewhere, and that is in front of node 0. */
+  @ParameterizedTest
+  @CsvSource({"3, 1023, -1", "3, 1024, 0", "7, 500, -524", "9, 1020, -4"})
+  void anOutlierInFrontOfTheFirstNodeIsFoundWhenThePageIsOpened(final int row, final long onPageOne,
+      final long target) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int i = 0; i < 12; i++) {
+      final int slot = 40 + i * 50;
+      records.add(new RowRecordFixture(slot, 24, new long[] {9_000, -1, i == row
+          ? onPageOne
+          : 1_024 + slot - 2, -1, -1}, 0, 0, -1, -1, -1, 1, null));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(1, records, shapes);
+    image[3] = 0;
+    if (target < 0) {
+      assertEquals("Damaged row page 0: a link leads to node key " + target, assertThrows(SirixIOException.class,
+          () -> RowPageReaderPropertyTest.open(image, shapes.table())).getMessage());
+    } else {
+      RowPageReaderPropertyTest.open(image, shapes.table()).close();
+    }
+  }
+
+  @Test
+  void aBodyThatIsCutOrLongerSaysWhere() {
+    for (final String page : new String[] {"dictionaries", "gaps", "divisor", "float"}) {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] whole = image(0, records(page), shapes);
+      final byte[] body = Arrays.copyOfRange(whole, 5, whole.length);
+      for (int length = 0; length < body.length; length++) {
+        final String message = refusal(Arrays.copyOf(body, length), shapes.table());
+        assertTrue(length < 8
+            ? message.endsWith(": its body ends in the header")
+            : length > 10 || message.endsWith(": it ends in its shapes"), message);
+      }
+      if (!page.equals("float")) {
+        assertEquals("Damaged row page 0: 2 bytes follow its last field",
+            refusal(Arrays.copyOf(body, body.length + 2), shapes.table()));
+      }
+    }
+  }
+
+  @Test
+  void aPageThatEndsInItsReferencesSaysSo() {
+    final KeyValueLeafPage page = RowPageFixture.page(0, 1, List.of());
+    page.setSlotWithNodeKind(MemorySegment.ofArray(new RowRecordFixture(1, 50, ALONE, 0, 0, 1, 1, -1, 1,
+        new byte[] {2, 0}).image(0)), 1, 50);
+    final PageReference reference = new PageReference().setKey(4_096);
+    reference.setOverflowHash(77);
+    page.setPageReference(1, reference);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+    page.close();
+    for (int length = 6; length < 16; length++) {
+      final byte[] cut = Arrays.copyOf(image, length);
+      final String message = String.valueOf(assertThrows(SirixIOException.class,
+          () -> RowPageCheck.check(cut, shapes.table())).getMessage());
+      assertTrue(message.startsWith("Damaged row page 0: "), message);
+    }
+  }
+
+  @Test
+  void aTextThatHadToBeANumberIsFound() {
+    final long[] links = {0, -1, -1, -1, -1};
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(0, List.of(new RowRecordFixture(1, 50, links, 0, 0, 1, 1, 0, 1,
+        RowRecordFixture.text("2024-01-0x"))), shapes);
+    image[image.length - 1] = '1';
+    final String message = String.valueOf(
+        assertThrows(SirixIOException.class, () -> RowPageCheck.check(image, shapes.table())).getMessage());
+    assertTrue(message.contains("its rows have other shapes than the writer gives them"), message);
+  }
+
+  /** A reader takes a width up to the limit, although the writer never gives one that is too large. */
+  @Test
+  void aTextColumnHasAWidthOfUpTo31() {
+    final RowRecordFixture fixture = new RowRecordFixture(0, 50, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1, 1, 0, 1,
+        RowRecordFixture.text("ab"));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final String image = HexFormat.of().formatHex(image(0, List.of(fixture), shapes));
+    // Own texts of width 2; a start of 2 bits and a length of 2 bits; the text.
+    final String end = "0402" + "08" + "6162";
+    assertTrue(image.endsWith(end), image);
+    final String start = image.substring(0, image.length() - end.length());
+    final RowPageDecoder decoder = open(start + "041f" + "0800000000" + "6162", shapes.table());
+    final byte[] back = new byte[decoder.maxBytes(0)];
+    assertArrayEquals(fixture.image(0), Arrays.copyOf(back, decoder.writeRecord(0, back)));
+    final String message = String.valueOf(assertThrows(SirixIOException.class,
+        () -> open(start + "0420" + "0800000000" + "6162", shapes.table())).getMessage());
+    assertTrue(message.contains("a text column has an impossible width"), message);
+  }
+
+  private static RowPageDecoder open(final String image, final ShapeTable table) {
+    final BytesIn<?> source = Bytes.wrapForRead(HexFormat.of().parseHex(image));
+    source.readByte();
+    return RowPageImage.read(source).decode(table);
+  }
+
+  @Test
+  void aNumberInFrontOfTheBodyHasAtMostNineBytes() {
+    final String nine = "8080808080808080 80".replace(" ", "");
+    for (final String image : new String[] {"160000" + nine + "01", "160000" + nine + "00", "16000000" + nine + "01"}) {
+      final String message = String.valueOf(assertThrows(SirixIOException.class,
+          () -> open(image + "00".repeat(40), ShapeTable.EMPTY)).getMessage());
+      assertTrue(message.contains("is not a varint of minimal length"), message);
+    }
+  }
+
+  @Test
+  void rowsThatTheWriterMakesOneAreFound() {
+    final List<RowRecordFixture> removed = new ArrayList<>();
+    for (final int slot : new int[] {1, 3, 4, 6}) {
+      removed.add(RowRecordFixture.removed(slot));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final String apart = HexFormat.of().formatHex(image(0, removed, shapes));
+    final String gaps = "010c6000";
+    assertTrue(apart.contains("01000204") && apart.contains(gaps), apart);
+    // Without the gaps the markers 1, 2 and 3, and 4 stand in three rows, and the writer has one of four.
+    final byte[] together = HexFormat.of().parseHex(apart.replace("01000204", "00000204").replace(gaps, ""));
+    final String message = String.valueOf(
+        assertThrows(SirixIOException.class, () -> RowPageCheck.check(together, shapes.table())).getMessage());
+    assertTrue(message.contains("its rows are divided in another way than the writer does"), message);
+  }
+
+  /** FMT-269: the reservation is refused at the flag, whatever stands behind it and whoever reads the page. */
+  @Test
+  void aCompressedBodyIsRefusedAtItsFlag() {
+    // Page key 1, revision 9, no salt: Zstandard, a body of 60 bytes, no dictionary; then each field damaged.
+    final String front = "160004" + "0109";
+    for (final String image : new String[] {front + "05" + "3c" + "00" + "28b52ffd", front + "05" + "3c" + "07",
+        front + "ff" + "8000" + "ffffffff", front, "160004", "160007" + "0109", "160084" + "ff", "160084",
+        "16000c", "1600fc"}) {
+      final byte[] bytes = HexFormat.of().parseHex(image);
+      for (final Executable reader : List.<Executable>of(() -> RowPageCheck.check(bytes, ShapeTable.EMPTY),
+          () -> new PagePersister().deserializePage(RowPageFixture.CONFIG, new ByteArrayBytesIn(bytes),
+              SerializationType.DATA))) {
+        assertEquals("The body of the row page is compressed — flag 0x04 of the envelope of a row page is reserved for "
+            + "compressed bodies and is not supported in this version; the page was written by a newer version",
+            assertThrows(IllegalStateException.class, reader, image).getMessage(), image);
+      }
+    }
+    for (final String free : new String[] {"160008", "160010", "160020"}) {
+      final String message = String.valueOf(assertThrows(IllegalStateException.class,
+          () -> RowPageCheck.check(HexFormat.of().parseHex(free + "0109"), ShapeTable.EMPTY)).getMessage());
+      assertTrue(message.startsWith("Unknown page envelope flags") && !message.contains("reserved"), message);
+    }
+  }
+
+  @Test
+  void anErrorInFrontOfThePageKeySaysSo() {
+    for (final String image : new String[] {"16", "1600", "160000", "16000080", "160040"}) {
+      final String message = String.valueOf(assertThrows(RuntimeException.class,
+          () -> RowPageCheck.check(HexFormat.of().parseHex(image), ShapeTable.EMPTY)).getMessage());
+      assertTrue(message.startsWith("Damaged row page without a page key: "), message);
+    }
+    final String message = String.valueOf(assertThrows(SirixIOException.class,
+        () -> RowPageCheck.check(HexFormat.of().parseHex("16000000"), ShapeTable.EMPTY)).getMessage());
+    assertTrue(message.startsWith("Damaged row page 0: "), message);
+  }
+
+  /** The check passes, so the image is one that the writer gives, or it is a named error. */
+  private static boolean isRefused(final byte[] image, final ShapeTable shapes) {
+    try {
+      RowPageCheck.check(image, shapes);
+      return false;
+    } catch (final UnsupportedFormatVersionException _) {
+      return true; // the version that every page has (FMT-201)
+    } catch (final SirixIOException refusal) {
+      assertTrue(String.valueOf(refusal.getMessage()).startsWith("Damaged row page "), refusal::getMessage);
+      return true;
+    } catch (final IllegalStateException refusal) {
+      // The flags, the extension block (FMT-203) and the checksum list (FMT-249) that other pages have too, and the reserved flag
+      // (FMT-269).
+      assertTrue(String.valueOf(refusal.getMessage())
+                       .matches(
+                           "(?i).*page (envelope flags|extension|is reserved for compressed bodies).*|.*checksums of .* older fragments.*"),
+          refusal::getMessage);
+      return true;
+    }
+  }
+
+  /** A page without older fragments, and the same page with two (FMT-249). */
+  private static List<byte[]> withAndWithoutOlderFragments() {
+    final byte[] page = HexFormat.of().parseHex(EVERY_SECTION);
+    final String behindTheFlags = HexFormat.of().formatHex(page, 3, page.length);
+    final byte[] flags = {page[0], page[1], (byte) (page[2] | 0x40)};
+    return List.of(page, HexFormat.of().parseHex(
+        HexFormat.of().formatHex(flags) + "02" + "1122334455667788" + "99aabbccddeeff00" + behindTheFlags));
+  }
+
+  @Test
+  void aPageWithOlderFragmentsIsAccepted() {
+    final ShapeTable shapes = shapes(1, RowPageConformanceTest.everySection());
+    for (final byte[] image : withAndWithoutOlderFragments()) {
+      assertFalse(isRefused(image, shapes));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void everyOtherValueOfEachByteIsRefusedOrAnotherPage(final int which) {
+    final byte[] image = withAndWithoutOlderFragments().get(which);
+    final ShapeTable shapes = shapes(1, RowPageConformanceTest.everySection());
+    int refused = 0;
+    for (int at = 0; at < image.length; at++) {
+      for (int change = 1; change < 256; change++) {
+        image[at] ^= (byte) change;
+        if (isRefused(image, shapes)) {
+          refused++;
+        }
+        image[at] ^= (byte) change;
+      }
+    }
+    assertTrue(refused > image.length * 100, "only " + refused);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void eachLengthOfAPageIsRefused(final int which) {
+    final byte[] image = withAndWithoutOlderFragments().get(which);
+    final ShapeTable shapes = shapes(1, RowPageConformanceTest.everySection());
+    for (int length = 0; length < image.length; length++) {
+      assertTrue(isRefused(Arrays.copyOf(image, length), shapes), "cut to " + length);
+    }
+    assertTrue(isRefused(Arrays.copyOf(image, image.length + 1), shapes), "one byte more");
+  }
+
+  @Test
+  void changesOfArbitraryPagesAreRefusedOrGiveAnotherPage() {
+    for (int seed = 0; seed < 250; seed++) {
+      final Random random = new Random(seed);
+      final long pageKey = random.nextInt(3);
+      final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = image(pageKey, RowPageFixture.random(random, pageKey), appender);
+      // Shapes that other pages use: a changed number of a shape is one of these.
+      image(pageKey, RowPageFixture.random(random, pageKey), appender);
+      final ShapeTable shapes = appender.table();
+      for (int i = 0; i < 120; i++) {
+        final byte[] damaged = image.clone();
+        for (int changes = 1 + random.nextInt(3); changes > 0; changes--) {
+          damaged[random.nextInt(random.nextBoolean()
+              ? Math.min(100, damaged.length)
+              : damaged.length)] = (byte) random.nextInt();
+        }
+        isRefused(damaged, shapes);
+        isRefused(Arrays.copyOf(damaged, random.nextInt(damaged.length)), shapes);
+      }
+    }
+  }
+
+  /** No writer stores a parent in front of the row in a shape, but a table can say so, and its reader lets it pass. */
+  @Test
+  void aParentInFrontOfTheFirstNodeInAShapeIsFoundWhenThePageIsOpened() {
+    final List<RowRecordFixture> records = List.of(
+        new RowRecordFixture(3, 24, new long[] {9_000, -1, -1, 4, 4}, 1, 1, -1, -1, -1, 1, null),
+        new RowRecordFixture(4, 53, new long[] {3, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null));
+    for (int distance = -1; distance >= -8; distance--) {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = image(0, records, shapes);
+      final ShapeTable table = shapes.table();
+      ShapeFixture.setParent(table, 0, 1, distance);
+      if (4 + distance >= 0) {
+        RowPageReaderPropertyTest.open(image, table).close();
+      } else {
+        assertEquals("Damaged row page 0: a link leads to node key " + (4 + distance),
+            assertThrows(SirixIOException.class, () -> RowPageReaderPropertyTest.open(image, table)).getMessage());
+      }
+    }
+  }
+
+  /** The working memory for opening a page is used again. A row of the page before must not count for this one. */
+  @Test
+  void aPageOpensWhateverWasOpenedBefore() {
+    final ShapeAppender shapesBefore = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] before = image(0, List.of(new RowRecordFixture(0, 25, ALONE, 0, 0, 0, 1, -1, 1, null),
+        new RowRecordFixture(2, 25, ALONE, 0, 0, 0, 1, -1, 1, null)), shapesBefore);
+    // Five node keys back is a node here, and would be none for the second row of the page before.
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image =
+        image(0, List.of(new RowRecordFixture(10, 25, new long[] {-1, -1, -1, 5, 5}, 1, 1, 0, 1, -1, 1, null)), shapes);
+    RowPageReaderPropertyTest.open(before, shapesBefore.table()).close();
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    final RowRecord reader = new RowRecord();
+    assertEquals(25, reader.moveTo(page.rows(), 10));
+    assertEquals(5, reader.firstChildKey());
+    page.close();
+  }
+
+  /** The base of a lane and the code of a row together can be more than the largest node key. */
+  @Test
+  void aLinkBehindTheLargestNodeKeyIsFoundWhenThePageIsOpened() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int row = 0; row < 8; row++) {
+      records.add(new RowRecordFixture(2 * row, 25, new long[] {Long.MAX_VALUE - 1 + (row & 1), -1, -1, -1, -1}, 0, 0, 0,
+          1, -1, 1, null));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(1, records, shapes);
+    RowPageReaderPropertyTest.open(image, shapes.table()).close();
+    final String whole = HexFormat.of().formatHex(image);
+    final String base = "feffffffffffff7f";
+    assertEquals(whole.indexOf(base), whole.lastIndexOf(base));
+    final byte[] damaged = HexFormat.of().parseHex(whole.replace(base, "ff" + base.substring(2)));
+    assertFalse(Arrays.equals(image, damaged));
+    assertEquals("Damaged row page 1: a link leads to node key " + Long.MIN_VALUE, assertThrows(SirixIOException.class,
+        () -> RowPageReaderPropertyTest.open(damaged, shapes.table())).getMessage());
+  }
+
+  /**
+   * A link lane has at most 56 bits, and a code begins at any bit of a byte. Links that are further from each other are outliers
+   * (FMT-262). The page has each link as it was written, and as long as the lane has all of them, the first one that a
+   * damaged base leads behind the largest node key is named.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {49, 50, 51, 52, 53, 54, 55, 56, 57, 60, 62})
+  void linksThatAreFarFromEachOtherAreReadWhole(final int bits) {
+    final int rows = 24;
+    final Random random = new Random(bits);
+    final long largest = Long.MAX_VALUE - 1;
+    final long smallest = largest - (1L << bits);
+    final long[] parents = new long[rows];
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int row = 0; row < rows; row++) {
+      parents[row] = row == 1
+          ? smallest
+          : row == rows - 1
+              ? largest
+              : largest - (random.nextLong() & (1L << bits) - 1);
+      records.add(new RowRecordFixture(2 * row, 25, new long[] {parents[row], -1, -1, -1, -1}, 0, 0, 0, 1, -1, 1, null));
+    }
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(1, records, shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    try {
+      final RowRecord reader = new RowRecord();
+      for (int row = 0; row < rows; row++) {
+        reader.moveTo(page.rows(), 2 * row);
+        assertEquals(parents[row], reader.parentKey(), "row " + row);
+      }
+    } finally {
+      page.close();
+    }
+    final String whole = HexFormat.of().formatHex(image);
+    // Two forms of the same length: the one that counts from the root of the row goes first.
+    final long counted = smallest - (1_024 + 2);
+    final String base = HexFormat.of().formatHex(littleEndian(counted));
+    if (bits > 55) { // the largest links are outliers, which do not count from the base
+      return;
+    }
+    assertTrue(whole.contains(base));
+    assertEquals(whole.indexOf(base), whole.lastIndexOf(base));
+    for (final long further : new long[] {2, 1L << bits - 1, (1L << bits) - 1}) {
+      final byte[] damaged =
+          HexFormat.of().parseHex(whole.replace(base, HexFormat.of().formatHex(littleEndian(counted + further))));
+      int first = 0;
+      while (parents[first] <= Long.MAX_VALUE - further) {
+        first++;
+      }
+      assertEquals("Damaged row page 1: a link leads to node key " + (parents[first] + further),
+          assertThrows(SirixIOException.class, () -> RowPageReaderPropertyTest.open(damaged, shapes.table()))
+              .getMessage());
+    }
+  }
+
+  private static byte[] littleEndian(final long number) {
+    return ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN).putLong(number).array();
+  }
+}

@@ -19,6 +19,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.channels.FileChannel;
@@ -89,11 +90,14 @@ final class PosixFadvise {
   /** Byte offset of {@code sun.nio.ch.FileChannelImpl#fd} in the object layout. */
   private static final long CHANNEL_FD_OFFSET;
 
-  /** {@code Unsafe.getInt(Object, long)}. */
-  private static final Method UNSAFE_GET_INT;
+  /**
+   * {@code Unsafe.getInt(Object, long)} of {@link #UNSAFE}. A handle, because every opened reader asks for its descriptor,
+   * and a reflective call allocates an array for its arguments and boxes its answer.
+   */
+  private static final MethodHandle UNSAFE_GET_INT;
 
-  /** {@code Unsafe.getObject(Object, long)}. */
-  private static final Method UNSAFE_GET_OBJECT;
+  /** {@code Unsafe.getObject(Object, long)} of {@link #UNSAFE}. */
+  private static final MethodHandle UNSAFE_GET_OBJECT;
   private static final Class<?> CHANNEL_IMPL;
 
   static {
@@ -120,8 +124,8 @@ final class PosixFadvise {
     Object unsafe = null;
     long fdIntOffset = -1L;
     long channelFdOffset = -1L;
-    Method getInt = null;
-    Method getObject = null;
+    MethodHandle getInt = null;
+    MethodHandle getObject = null;
     Class<?> channelImpl = null;
     try {
       final Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
@@ -129,8 +133,9 @@ final class PosixFadvise {
       theUnsafe.setAccessible(true);
       unsafe = theUnsafe.get(null);
       final Method objectFieldOffset = unsafeClass.getMethod("objectFieldOffset", Field.class);
-      getInt = unsafeClass.getMethod("getInt", Object.class, long.class);
-      getObject = unsafeClass.getMethod("getObject", Object.class, long.class);
+      final MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+      getInt = lookup.unreflect(unsafeClass.getMethod("getInt", Object.class, long.class)).bindTo(unsafe);
+      getObject = lookup.unreflect(unsafeClass.getMethod("getObject", Object.class, long.class)).bindTo(unsafe);
 
       final Field fdField = FileDescriptor.class.getDeclaredField("fd");
       fdIntOffset = (long) objectFieldOffset.invoke(unsafe, fdField);
@@ -215,12 +220,11 @@ final class PosixFadvise {
       return -1;
     }
     try {
-      final Object fdObj = UNSAFE_GET_OBJECT.invoke(UNSAFE, channel, CHANNEL_FD_OFFSET);
+      final Object fdObj = (Object) UNSAFE_GET_OBJECT.invokeExact((Object) channel, CHANNEL_FD_OFFSET);
       if (!(fdObj instanceof FileDescriptor fd)) {
         return -1;
       }
-      final int raw = (int) UNSAFE_GET_INT.invoke(UNSAFE, fd, FD_INT_OFFSET);
-      return raw;
+      return (int) UNSAFE_GET_INT.invokeExact((Object) fd, FD_INT_OFFSET);
     } catch (final Throwable t) {
       LOGGER.debug("extractFd failed: {}", t.toString());
       return -1;

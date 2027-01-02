@@ -24,6 +24,7 @@ import io.sirix.index.projection.ProjectionIndexByteScan;
 import io.sirix.query.scan.SirixVectorizedExecutor.ComputedLane;
 import io.sirix.query.scan.SirixVectorizedExecutor.GroupMembership;
 import io.sirix.query.scan.SirixVectorizedExecutor.GroupRouting;
+import io.sirix.page.ForcedForms;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -35,14 +36,17 @@ import java.util.TreeSet;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import org.jspecify.annotations.Nullable;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.AfterParameterizedClassInvocation;
+import org.junit.jupiter.params.BeforeParameterizedClassInvocation;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * QRY-940: each entry point of the vectorized executor leaves an evaluation to the generic pipeline
@@ -51,7 +55,12 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 @Verifies("QRY-940")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@ParameterizedClass(name = "stored as rows: {0}")
+@ValueSource(booleans = {false, true})
 final class RepeatedNamesEntryPointsTest {
+
+  @Parameter
+  boolean asRows;
 
   private static final int RECORDS = 60;
   private static final String[] SOURCE = {"s", "[]"};
@@ -155,18 +164,22 @@ final class RepeatedNamesEntryPointsTest {
 
   private Database<JsonResourceSession> database;
 
-  @BeforeAll
+  @BeforeParameterizedClassInvocation(injectArguments = false)
   void open(@TempDir final Path directory) {
     final Path path = directory.resolve("d");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     database = Databases.openJsonDatabase(path);
-    for (final String name : NAMES) {
-      store(name, name, true);
+    try (final ForcedForms _ = asRows
+        ? ForcedForms.rows()
+        : ForcedForms.slotted()) {
+      for (final String name : NAMES) {
+        store(name, name, true);
+      }
+      store(NO_SUMMARY, "a", false);
     }
-    store(NO_SUMMARY, "a", false);
   }
 
-  @AfterAll
+  @AfterParameterizedClassInvocation
   void close() {
     database.close();
   }

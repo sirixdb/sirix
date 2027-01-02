@@ -7,6 +7,8 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.format.ParentPageStores.StoredPage;
 import io.sirix.format.ParentPageStores.Transactions;
+import io.sirix.page.ForcedForms;
+import io.sirix.page.FragmentForms;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.PageFragmentKey;
@@ -47,7 +49,7 @@ final class OlderFragmentChecksumsConformanceTest {
   private static final int EXTENSION_FLAG = 0x80;
 
   private static final Set<PageKind> KINDS_WITH_FRAGMENTS =
-      EnumSet.of(PageKind.KEYVALUELEAFPAGE, PageKind.HOT_LEAF_PAGE, PageKind.NODE_HISTORY_PAGE);
+      EnumSet.of(PageKind.KEYVALUELEAFPAGE, PageKind.HOT_LEAF_PAGE, PageKind.NODE_HISTORY_PAGE, PageKind.ROW_PAGE);
 
   private static final int OBJECTS = 40;
   private static final int REVISIONS = 14;
@@ -73,56 +75,72 @@ final class OlderFragmentChecksumsConformanceTest {
   void everyHeadListsTheChecksumsOfTheFragmentsThatItsReferencesName(final VersioningType versioning, final int window)
       throws IOException {
     for (final Transactions transactions : Transactions.values()) {
-      final Path database = directory.resolve("store-" + transactions);
+      for (final FragmentForms forms : FragmentForms.values()) {
+        requireLists(versioning, window, transactions, forms);
+      }
+    }
+  }
+
+  private void requireLists(final VersioningType versioning, final int window, final Transactions transactions,
+      final FragmentForms forms) throws IOException {
+    final Path database = directory.resolve("store-" + transactions + "-" + forms);
+    try (final ForcedForms _ = forms.force()) {
       ParentPageStores.create(database, versioning, window, OBJECTS);
       ParentPageStores.run(database, OBJECTS, REVISIONS, transactions, 9, 6);
+    }
 
-      final ResourceConfiguration configuration = ParentPageStores.configuration(database);
-      final List<StoredPage> pages = ParentPageStores.pages(database);
-      final Map<Long, StoredPage> byKey = new HashMap<>();
-      for (final StoredPage page : pages) {
-        byKey.put(page.offset(), page);
-      }
+    final ResourceConfiguration configuration = ParentPageStores.configuration(database);
+    final List<StoredPage> pages = ParentPageStores.pages(database);
+    final Map<Long, StoredPage> byKey = new HashMap<>();
+    for (final StoredPage page : pages) {
+      byKey.put(page.offset(), page);
+    }
 
-      final Set<PageKind> listed = EnumSet.noneOf(PageKind.class);
-      int longest = 0;
-      for (final StoredPage parent : pages) {
-        for (final PageReference child : ParentPageStores.children(configuration, parent)) {
-          if (child.getKey() == Constants.NULL_ID_LONG) {
-            continue;
-          }
-          final StoredPage head = byKey.get(child.getKey());
-          final String where = head.kind() + " at " + head.offset() + ", named by " + parent.kind() + " of revision "
-              + parent.revision();
-          assertTrue(child.hasHash(), where);
-          assertEquals(checksum(head), child.getHashAsLong(), where);
+    final Set<PageKind> listed = EnumSet.noneOf(PageKind.class);
+    int longest = 0;
+    for (final StoredPage parent : pages) {
+      for (final PageReference child : ParentPageStores.children(configuration, parent)) {
+        if (child.getKey() == Constants.NULL_ID_LONG) {
+          continue;
+        }
+        final StoredPage head = byKey.get(child.getKey());
+        final String where = head.kind() + " at " + head.offset() + ", named by " + parent.kind() + " of revision "
+            + parent.revision();
+        assertTrue(child.hasHash(), where);
+        assertEquals(checksum(head), child.getHashAsLong(), where);
 
-          final List<PageFragmentKey> older = child.getPageFragments();
-          final long[] expected = new long[older.size()];
-          for (int i = 0; i < expected.length; i++) {
-            expected[i] = checksum(byKey.get(older.get(i).key()));
-          }
-          assertArrayEquals(expected, listOf(head), where);
-          assertEquals(expected.length > 0, (head.image()[FLAGS] & LIST_FLAG) != 0, where);
-          if (expected.length > 0) {
-            listed.add(head.kind());
-            longest = Math.max(longest, expected.length);
-          }
+        final List<PageFragmentKey> older = child.getPageFragments();
+        final long[] expected = new long[older.size()];
+        for (int i = 0; i < expected.length; i++) {
+          expected[i] = checksum(byKey.get(older.get(i).key()));
+        }
+        assertArrayEquals(expected, listOf(head), where);
+        assertEquals(expected.length > 0, (head.image()[FLAGS] & LIST_FLAG) != 0, where);
+        if (expected.length > 0) {
+          listed.add(head.kind());
+          longest = Math.max(longest, expected.length);
         }
       }
+    }
 
-      if (versioning == VersioningType.FULL || window == 1) {
-        assertEquals(EnumSet.noneOf(PageKind.class), listed);
-      } else {
-        assertEquals(KINDS_WITH_FRAGMENTS, listed, "the store has a chain of each kind");
-        assertEquals(versioning == VersioningType.DIFFERENTIAL
-            ? 1
-            : window - 1, longest, "the longest chain the window permits");
+    if (versioning == VersioningType.FULL || window == 1) {
+      assertEquals(EnumSet.noneOf(PageKind.class), listed);
+    } else {
+      assertTrue(listed.containsAll(EnumSet.of(PageKind.HOT_LEAF_PAGE, PageKind.NODE_HISTORY_PAGE)), listed.toString());
+      // A window of 2 can give the heads with older fragments one form and the others the other one.
+      final Set<PageKind> documents = forms.kinds();
+      documents.retainAll(listed);
+      assertTrue(!documents.isEmpty(), "no chain of " + forms.kinds() + ": " + listed);
+      if (forms.kinds().size() == 1) {
+        assertEquals(forms.kinds(), documents);
       }
-      for (final StoredPage page : pages) {
-        if (!KINDS_WITH_FRAGMENTS.contains(page.kind())) {
-          assertEquals(0, page.image()[FLAGS] & LIST_FLAG, page.kind() + " has no fragments");
-        }
+      assertEquals(versioning == VersioningType.DIFFERENTIAL
+          ? 1
+          : window - 1, longest, "the longest chain the window permits");
+    }
+    for (final StoredPage page : pages) {
+      if (!KINDS_WITH_FRAGMENTS.contains(page.kind())) {
+        assertEquals(0, page.image()[FLAGS] & LIST_FLAG, page.kind() + " has no fragments");
       }
     }
   }

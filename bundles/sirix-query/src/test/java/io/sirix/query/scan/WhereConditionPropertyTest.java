@@ -3,6 +3,7 @@
  */
 package io.sirix.query.scan;
 
+import io.sirix.page.ForcedForms;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
@@ -49,6 +50,19 @@ final class WhereConditionPropertyTest {
   private static final List<String> FLAGS = List.of("true", "false");
   private static final List<String> ANYTHING =
       List.of("null", "null", "\"x\"", "1", "2.5", "true", "[]", "[1]", "{}", "{\"a\":1}");
+
+  /** Which form the pages of the records are stored in; a scan reads each in its own way. */
+  enum Forms {
+    SLOTTED, ROWS, MIXED;
+
+    ForcedForms force() {
+      return switch (this) {
+        case SLOTTED -> ForcedForms.slotted();
+        case ROWS -> ForcedForms.rows();
+        case MIXED -> ForcedForms.on((pageKey, revision) -> (pageKey + revision & 1) == 0);
+      };
+    }
+  }
 
   /** What a store has beside the records, each of which can answer a condition by itself. */
   enum Aids {
@@ -181,11 +195,11 @@ final class WhereConditionPropertyTest {
   @Label("a query behind a where clause answers what the interpreter answers, or raises its error")
   void everyConditionDecidesLikeTheInterpreter(@ForAll("columns") final List<Column> columns,
       @ForAll("records") final List<Integer> seeds, @ForAll("conditions") final List<String> conditions,
-      @ForAll("results") final List<String> results, @ForAll final VersioningType versioning, @ForAll final Aids aids)
-      throws Exception {
+      @ForAll("results") final List<String> results, @ForAll final VersioningType versioning, @ForAll final Aids aids,
+      @ForAll final Forms forms) throws Exception {
     final QryFixture fixture = new QryFixture(Files.createTempDirectory("sirix-qry-where-"), "qry-where", versioning,
         null, true, aids == Aids.STATISTICS);
-    try {
+    try (final ForcedForms _ = forms.force()) {
       final List<String> records = new ArrayList<>(seeds.size());
       for (int i = 0; i < seeds.size(); i++) {
         records.add(record(i, seeds.get(i), columns));
@@ -211,7 +225,7 @@ final class WhereConditionPropertyTest {
       for (int i = 0; i < queries.size(); i++) {
         if (i != conditions.size()) {
           final String text = queries.get(i);
-          assertEquals(QryRows.interpreter(fixture, text), answers.get(i), () -> versioning + " " + aids + ": " + text);
+          assertEquals(QryRows.interpreter(fixture, text), answers.get(i), () -> versioning + " " + aids + " " + forms + ": " + text);
         }
       }
     } finally {

@@ -32,6 +32,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.Page;
@@ -159,6 +160,11 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   }
 
   @Override
+  public ShapeTable shapes() {
+    return delegate().shapes();
+  }
+
+  @Override
   public RevisionRootPage getActualRevisionRootPage() {
     return delegate().getActualRevisionRootPage();
   }
@@ -199,8 +205,9 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   }
 
   @Override
-  public RegionsOnlyPage[] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask) {
-    return delegate().getRecordPageFragmentRegions(indexLogKey, regionKindMask);
+  public RegionsOnlyPage[] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask,
+      boolean rowsToo) {
+    return delegate().getRecordPageFragmentRegions(indexLogKey, regionKindMask, rowsToo);
   }
 
   @Override
@@ -276,6 +283,21 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   @Override
   public @Nullable Page loadHOTPageAndGuard(final PageReference reference) {
     return delegate().loadHOTPageAndGuard(reference);
+  }
+
+  @Override
+  public int loadHOTPagesTogether(final PageReference[] references, final int count) {
+    return delegate().loadHOTPagesTogether(references, count);
+  }
+
+  @Override
+  public void readPathSummaryWithNames() {
+    delegate().readPathSummaryWithNames();
+  }
+
+  @Override
+  public long hotPagesReadAlone() {
+    return delegate().hotPagesReadAlone();
   }
 
   @Override

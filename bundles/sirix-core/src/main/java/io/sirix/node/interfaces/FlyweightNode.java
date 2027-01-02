@@ -1,5 +1,6 @@
 package io.sirix.node.interfaces;
 
+import io.sirix.page.row.RowRecord;
 import java.lang.foreign.MemorySegment;
 
 import io.sirix.page.KeyValueLeafPage;
@@ -99,9 +100,39 @@ public interface FlyweightNode extends DataRecord {
   void clearBinding();
 
   /**
-   * Check if this node is currently bound to a page MemorySegment.
+   * Take everything from a record of a row page (FMT-272). Links, counts, names, path and revisions
+   * are in the fields of the node afterwards and {@link #isBound()} is {@code false}. A text or a number
+   * is read from the page when somebody asks for it, so the page has to stay open until then or until
+   * the cursor leaves it.
    *
-   * @return true if bound (flyweight mode), false if operating on Java primitives
+   * @param rowRecord a record of the kind of this node, whose value is not in an overflow page
+   */
+  default void bindRow(final RowRecord rowRecord) {
+    throw new UnsupportedOperationException("A row page has no record of kind " + getKind());
+  }
+
+  /**
+   * {@link #bindRow} for a node that outlives the page: everything is read at once, and nothing of the page is needed
+   * afterwards.
+   */
+  default void copyRow(final RowRecord rowRecord) {
+    bindRow(rowRecord);
+  }
+
+  /**
+   * {@link #bindRow} for a node of its own that is asked for a field or two. It keeps the page and the row, and reads a
+   * field from them each time somebody asks, as a node does that is bound to a slot, so {@link #isBound()} is
+   * {@code true} until {@link #unbind()} or a setter reads the rest. If the page was given back before that,
+   * the node fails with an {@link IllegalStateException}.
+   */
+  default void referToRow(final RowRecord rowRecord) {
+    copyRow(rowRecord);
+  }
+
+  /**
+   * Check if this node reads its fields from a page, from the memory of a slot or from a row.
+   *
+   * @return true if it needs the page (flyweight mode), false if everything is in Java fields or a cursor reads it
    */
   boolean isBound();
 

@@ -587,12 +587,13 @@ suggests that a 24-hour analytical rtx at revision `R` pins every page
 authored at revision `≥ R` against eviction, defeating cache replacement
 under memory pressure. The actual design avoids this in two layers:
 
-1. **`PageGuard` is what pins a page in cache, not the watermark.**
-   `AbstractNodeReadOnlyTrx` acquires a `PageGuard` on the page it is
-   reading from and releases it (`releaseCurrentPageGuard`) on every
-   `moveTo` to a different page and on `close()`. A long-running rtx
-   therefore guards at most one page at a time — the one its cursor is
-   currently positioned on — never the whole working set.
+1. **A guard is what pins a page in cache, not the watermark.**
+   `AbstractNodeReadOnlyTrx` takes a guard on the page it is reading
+   from and gives it back (`PageGuard.release`) after every `moveTo` to
+   a different page and on `close()`. Its storage engine reader holds
+   the page of the last record it handed out in the same way. A
+   long-running rtx therefore guards one or two pages at a time, never
+   the whole working set.
 
 2. **Frame-cache eviction does not consult the revision watermark.**
    [MEM-201 and MEM-202](../spec/MEM-memory-pool.md#requirements--step-2-one-frame-budget-in-the-buffer-manager)
@@ -743,7 +744,7 @@ For every entry $(\pi, p) \in C$ with an ordinary key that was inserted via the 
 $$\pi.\mathit{page} = p$$
 
 **Pf:** the loader at {@code NodeStorageEngineReader.getPage} (file
-`NodeStorageEngineReader.java#lookupSlotWithGuard`) and `setPage` callsites in the trie
+`NodeStorageEngineReader.java#getPage`) and `setPage` callsites in the trie
 writers (e.g. `KeyedTrieWriter.java#prepareLeafOfTree`) explicitly assign
 {@code reference.setPage(page)} after a successful load, *before* the page
 is published into the cache. ∎

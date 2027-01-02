@@ -14,6 +14,7 @@ import io.sirix.io.IOStorage;
 import io.sirix.io.StorageType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;

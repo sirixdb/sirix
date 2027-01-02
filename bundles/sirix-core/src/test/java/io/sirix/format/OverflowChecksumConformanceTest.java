@@ -211,7 +211,8 @@ final class OverflowChecksumConformanceTest {
     final List<PageReference> result = new ArrayList<>();
     final Set<Long> seen = new HashSet<>();
     for (final StoredPage stored : images.values()) {
-      if (stored.kind() != PageKind.KEYVALUELEAFPAGE && stored.kind() != PageKind.NODE_HISTORY_PAGE) {
+      if (stored.kind() != PageKind.KEYVALUELEAFPAGE && stored.kind() != PageKind.ROW_PAGE
+          && stored.kind() != PageKind.NODE_HISTORY_PAGE) {
         continue;
       }
       try (KeyValueLeafPage leaf = assertInstanceOf(KeyValueLeafPage.class,

@@ -10,6 +10,8 @@ import org.jspecify.annotations.Nullable;
 
 import io.sirix.node.LE;
 import io.sirix.page.PageSectionDiag;
+import io.sirix.page.row.RowSizeBound;
+import io.sirix.page.row.TimestampText;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -1932,6 +1934,46 @@ public final class StringRegion {
       tagCompressed[tag] = Arrays.copyOf(tagCompressed[tag], grown);
     }
 
+    /**
+     * Tell the least size of a row page what texts were added (FMT-265). The tags have to be paths and the texts
+     * as they were before a compression.
+     */
+    public void addTo(final RowSizeBound bound) {
+      for (int tag = 0; tag < tagOrder.size(); tag++) {
+        final int[] lengths = tagLengths[tag];
+        final int entries = tagDictSize[tag];
+        int different = 0;
+        long bytes = 0;
+        int longest = 0;
+        bound.startTexts();
+        for (int entry = 0; entry < entries; entry++) {
+          final int length = lengths[entry];
+          final ValueStore store = tagStores[tag][entry];
+          final int offset = tagOffsets[tag][entry];
+          if (length > TimestampText.BEHIND_YEAR
+              && TimestampText.mayBeTime(length, store.byteAt(offset + TimestampText.BEHIND_YEAR))
+              && bound.takesTime(store.segment(), offset, length)) {
+            continue;
+          }
+          bound.takeText(store.segment(), offset, length);
+          different++;
+          bytes += length;
+          longest = Math.max(longest, length);
+        }
+        bound.addTimes(tagDictIds[tag].size(), entries);
+        if (different == entries && !tagSuppressed[tag]) {
+          final IntArrayList values = tagDictIds[tag];
+          long all = 0;
+          for (int value = 0, count = values.size(); value < count; value++) {
+            all += lengths[values.getInt(value)];
+          }
+          bound.addTexts(values.size(), all, different, bytes, longest);
+        } else {
+          bound.addSomeTexts(different, bytes, longest);
+        }
+      }
+    }
+
     /** Package-private white-box check for the one-canonical-store-range sharing invariant. */
     boolean sharesCanonicalValueWith(final int parentNameKey, final int dictId, final Encoder alternate,
         final int alternateParentNameKey, final int alternateDictId) {
@@ -2760,6 +2802,8 @@ public final class StringRegion {
      */
     private static final class ValueStore {
       private byte[] bytes = new byte[1024];
+      /** The bytes for whoever reads memory, made when it is asked for the first time. */
+      private @Nullable MemorySegment segment;
       private int length;
       private int foreignReferences;
       private boolean resetPending;
@@ -2775,6 +2819,17 @@ public final class StringRegion {
         System.arraycopy(source, sourceOffset, bytes, offset, sourceLength);
         length = required;
         return offset;
+      }
+
+      private MemorySegment segment() {
+        if (segment == null) {
+          segment = MemorySegment.ofArray(bytes);
+        }
+        return segment;
+      }
+
+      private byte byteAt(final int offset) {
+        return bytes[offset];
       }
 
       private boolean equalsRange(final int offset, final byte[] other, final int otherOffset, final int rangeLength) {
@@ -2825,6 +2880,7 @@ public final class StringRegion {
         }
         final long doubled = Math.min((long) Integer.MAX_VALUE, (long) bytes.length << 1);
         bytes = Arrays.copyOf(bytes, checkedEncodedLength(Math.max((long) required, doubled)));
+        segment = null;
       }
 
       private int capacity() {

@@ -4,6 +4,7 @@ import io.brackit.query.Query;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -104,6 +105,7 @@ final class PredicateTreeRouteTest {
 
   @Test
   @DisplayName("the route is actually reached, not merely correct-by-never-running")
+  @SlottedPages("predicates that are answered from the columns of a page")
   void theRouteIsReached() throws Exception {
     // Without this, every assertion above would still pass if countPageViaTree were dead code —
     // and it DID, until the route became primary for fused plans. Asserted as "> 0" rather than at

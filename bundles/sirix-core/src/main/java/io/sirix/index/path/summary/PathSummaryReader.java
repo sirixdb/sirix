@@ -168,6 +168,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
             storageEngineReader.hasTrxIntentLog(), storageEngineReader.getRevisionNumber());
       }
 
+      storageEngineReader.readPathSummaryWithNames();
       currentNode =
           this.storageEngineReader.getRecord(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), IndexType.PATH_SUMMARY, 0);
 

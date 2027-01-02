@@ -443,7 +443,12 @@ index writer reads for it. That check guards every index against a malformed tre
 with older leaves filled up afterwards, would need a step of the writer that joins a closed leaf with its neighbour;
 the writer has none, and the stored form would allow one later.
 
-The limit costs reads, because the tree has 3.7 times as many leaves and is deeper. Instructions per read, the same
+**What a small limit costs a query of all groups.** Such a query reads every leaf: with two chunks Supply History 1 Q8 read
+262 pages cold where main read 47 on that day. The reader of the row form goes over the leaves in the order of their places and
+fetches neighbours with one request (FMT-605). With that and with five chunks no query reads more pages cold than on main
+([ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md#cold-reads)).
+
+With two chunks the tree has 3.7 times as many leaves as without a limit, and is deeper. Instructions per read, the same
 store without a limit and with 4,128 bytes, against main:
 
 | Read | Main | No limit | 4,128 |

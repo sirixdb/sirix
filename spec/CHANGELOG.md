@@ -41,6 +41,39 @@
   Only the step whose time has run out is given up. A part that goes on at that moment is not.
 - Amend [TXN-703](TXN-transactions-durability.md#txn-703--depth-one-async-commit-pipeline). A page is written before its
   commit only if the revision before it is published; a hardening that has failed does not let it pass.
+- Amend [FMT-263](FMT-disk-format.md#fmt-263--value-classes): what a read of a stored time may cost, and that a comparison
+  with one makes no array. No image changes.
+- Amend [FMT-269](FMT-disk-format.md#fmt-269--room-left-in-the-row-form): header flags `0x10` and `0x20`, listed value `7` and the record kinds 1, 2, 3, 7, 8, 9 and 13 in a shape are
+  reserved by name for labels, hashes and XML. They were refused before; the refusal says now what they are for. No image changes.
+- Add [FMT-280](FMT-disk-format.md#fmt-280--what-a-change-costs): what a change of a stored document may cost in bytes, pages and
+  fragments. No image changes.
+- Amend [QRY-208](QRY-query-execution.md), rule 10: a column that its index marks because a record holds an array in it
+  is refused for every selection, without reading the path summary.
+- Add [FMT-278](FMT-disk-format.md#fmt-278--packed-text-columns): a text column of a row page can have the numbers or the
+  letters of its texts in bits. Bits 1 and 6 of a text descriptor, which FMT-262 and FMT-269 kept free, say so. Amend FMT-272, rule 3: every thread can read and
+  release a page that another one opened, whatever its size.
+- Add [FMT-279](FMT-disk-format.md#fmt-279--scans-read-rows) and amend rules 11 and 12 of
+  [FMT-272](FMT-disk-format.md#fmt-272--row-pages-are-read-in-place): a scan reads the values of a path from the
+  rows of a page, in lanes, and no longer from the slotted form of the page. The requirement bounds its work.
+- Add [FMT-260](FMT-disk-format.md#fmt-260--row-page) to
+  [FMT-273](FMT-disk-format.md#fmt-273--no-record-is-lost-by-the-row-form): the row form of document pages. A
+  page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the
+  rest; times are numbers. Page kind 22 is such a page, page kind 23 and slot 14 of the revision root hold the
+  shape table. The writer gives a page the row form when that is no larger.
+- Amend FMT-220, FMT-260, FMT-262, FMT-263 and
+  [FMT-269](FMT-disk-format.md#fmt-269--room-left-in-the-row-form) before a writer emits page kind 22. Flag `0x04` of
+  its envelope is reserved for a compressed body, with the codec, the length and the dictionary number in front of it.
+  The place of the dictionary number inside the body is free again. Value class 16 and bit 1 of a text
+  descriptor are reserved. No image changes.
+- Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits): a row page may take what the slotted form counts for and need not
+  save a tenth, and a page whose first rows share no shape gets the slotted form at once: after 64 records if it knows none of their shapes, after 256 if it knows fewer than one in eight.
+  The bytes of both forms are the same as before.
+- Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits), FMT-267 and FMT-271: when a page is asked for
+  its form, for every way that writes pages; what is compared; what becomes of a row page that changes; and that a page
+  in the spill file of a transaction adds no shape before it is stored. A
+  text that was compressed with FSST no longer keeps a page in the slotted form by itself.
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write): it says that the
+  path summary stays consistent also after a transaction has written pages before its commit.
 - Amend [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit). Samples for the symbol
   table leave a page and its references as they are. The stored form is unchanged.
 - Amend [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time), clause 3.
@@ -233,6 +266,42 @@
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and FMT-228 to FMT-230. The
   checksums of the older fragments of a page stand once, in the page that follows them, behind envelope flag
   `0x40`, and no longer in every parent page. Hash form 3 of a reference block replaces form 1.
+- Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
+  the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
+  writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact
+  parent pages a page stores a place in the file in as many bytes as the number needs, and a message of 32 KiB in
+  the predecessor moves the places of the next commit: its revision root page had 191 bytes instead of 186, every
+  other page was equal, and the message was not in it.
+- Amend [FMT-604](FMT-disk-format.md#fmt-604--aggregate-part-chunks-limits-and-refusals). A leaf of the aggregate
+  tree splits at 10,320 bytes of slots, five full chunks, and no longer at 4,128. With two chunks the trees of a
+  small store had 19,000 and 20,000 leaves of one or two slots after 10,000 publications, under roots of height 10
+  and 13; a publication of one record read more leaves and more nodes than without the compact form and took 5.0 %
+  and 3.6 % more instructions after 2,000 and 10,000 publications. With five chunks it takes 12.8 %, 1.6 %, 10.9 %
+  and 15.0 % fewer after 200, 800, 2,000 and 10,000, makes 4.5 % to 17.7 % fewer read calls, and the store grows by
+  89,194 bytes for one commit and its publication where it grew by 116,457 without the compact form; four chunks
+  made 4.1 % more read calls after 200 publications, six 1.6 %, and 16 chunks or no limit take 14 % to 37 % more
+  instructions at every mark. The requirement holds the whole table. The limit stays a rule of the writer: a reader
+  accepts a leaf of any size up to the size of a page, and no stored byte changes its meaning.
+- Add [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
+  An insert into a HOT index which makes a node judges what it made and proves that it kept every child it did not
+  change: there once, under the same reference, in the same order, with a partial key that says the same. It reads
+  a stored page for that only at the edge of a child it changed. The checks read every child of every node on the
+  route; a commit of one record read the more pages the more leaves the index had. The exhaustive form stays behind
+  a switch which the property, stress and power-loss tests turn on.
+- Add [MEM-205](MEM-memory-pool.md#mem-205--a-page-that-no-cache-admitted-is-not-searched-for). A page cache
+  that is asked for a page instance that no cache ever admitted answers without a walk over its entries. A
+  commit walked the whole HOT leaf cache for every leaf that a split had made.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 150 minutes for PIT and no longer 80. A mutant that hangs ends PIT's test process, and the next process runs
+  every test class that covers its mutants before it judges one; where nearly every test class covers the lines
+  that is 12 to 13 minutes for each such mutant, and one part of 98 held five of them.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A line of a source
+  whose mutants cost many times the usual counts as several lines when the parts of a mutation analysis are sized,
+  and a lane has at most 128 parts and no longer 64. Six of 43 parts of a large pull request held up to 400 lines
+  of such sources and ran out of 80 minutes.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 80 minutes for PIT and not the 40 of an undivided run: it collects the coverage of the whole test selection
+  again, which took a third of the 40 minutes and more.
 - Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
   Clause 1.4 says in words what it required already: the first key of the first child of a node and the last key
   of the last one are judged like every other key of a child that is read. The writer read the edges between
@@ -340,6 +409,11 @@
 - Amend [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). The leaf sections of
   FMT-233 to FMT-235 meet it. Suffixes count in bit positions, not in differences, and only a leaf
   that one stored image describes stays encoded in a cache (FMT-236).
+- Add [JAPI-121](JAPI-java-api.md#japi-121--a-cursor-holds-the-page-of-its-record): a read-only cursor
+  holds the page of its record exactly once and from the moment it is opened, a page that disappears before it is held is looked up
+  again and never read as an absent node, a move that fails or throws leaves the cursor as it was,
+  a move to a record in memory allocates nothing, and a move to the record the cursor stands on
+  reads nothing again. No stored byte changes its form.
 - Add [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails). What a
   commit stored reads back exactly as it was given, or the call that gave it was refused and changed nothing.
   JSON refuses half a surrogate pair, which was stored as `?`, and NaN and the infinities, which it has no text for.
@@ -709,7 +783,7 @@
   places that its kind and the declared lanes fix, so a reader checks them eight bytes at a time and
   finds a number by adding lengths. A point read names the lanes it asks for and reads no base, sum,
   vector or candidate of another, and it takes the totals of a part of one chunk where the leaf holds
-  the chunk, without a copy. A leaf of the aggregate tree splits at 4,128 bytes of slots.
+  the chunk, without a copy. A leaf of the aggregate tree splits at 10,320 bytes of slots, five full chunks.
 - Add [FMT-241](FMT-disk-format.md#fmt-241--node-history-page),
   [FMT-242](FMT-disk-format.md#fmt-242--refusal-of-a-damaged-node-history-page) and
   [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place).

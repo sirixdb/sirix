@@ -4,6 +4,7 @@ import io.sirix.access.Databases;
 import io.sirix.query.HistoryInAProcess.Change;
 import io.sirix.query.HistoryInAProcess.Document;
 import io.sirix.query.HistoryInAProcess.Other;
+import io.sirix.page.ForcedForms;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
@@ -80,9 +81,24 @@ final class WarmCachesAgainstAFreshProcessPropertyTest {
         Arbitraries.integers().between(0, 999)).as(Step::new).list().ofMinSize(5).ofMaxSize(12);
   }
 
+  /** The pages are in the form that the writer chooses, or all in rows, whose shapes a process keeps too. */
   @Property(tries = 60)
   void warmCachesAnswerAsAFreshProcess(@ForAll("steps") final List<Step> steps, @ForAll final Document document,
-      @ForAll final VersioningType versioning) throws Exception {
+      @ForAll final VersioningType versioning, @ForAll final boolean rows) throws Exception {
+    final ForcedForms forms = rows
+        ? ForcedForms.rows()
+        : null;
+    try {
+      compareWithAFreshProcess(steps, document, versioning);
+    } finally {
+      if (forms != null) {
+        forms.close();
+      }
+    }
+  }
+
+  private static void compareWithAFreshProcess(final List<Step> steps, final Document document,
+      final VersioningType versioning) throws Exception {
     final Path root = Files.createTempDirectory("sirix-warm-caches-");
     HistoryInAProcess.create(root, document, versioning, steps.size());
     HistoryInAProcess history = HistoryInAProcess.open(root, document);

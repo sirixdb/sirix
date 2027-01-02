@@ -85,20 +85,24 @@ abstract class CoreDiffReadFixture {
     history(resource, settings.hashKind, settings.counts, storeChildCount, false, initial, edits);
   }
 
+  /** What a test sets for its resources beside what {@link #history} is given. */
+  ResourceConfiguration.Builder configured(final ResourceConfiguration.Builder resource) {
+    return resource;
+  }
+
   private void history(final String resource, final HashType hash, final boolean descendantCounts,
       final boolean storeChildCount, final boolean deweyIds, final String initial, final Consumer<JsonNodeTrx> edits) {
     if (!Files.exists(databasePath())) {
       Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
     }
     try (var database = Databases.openJsonDatabase(databasePath())) {
-      database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                   .hashType(hash)
-                                                   .descendantCounts(descendantCounts)
-                                                   .storeDiffs(true)
-                                                   .storageType(StorageType.FILE_CHANNEL)
-                                                   .storeChildCount(storeChildCount)
-                                                   .useDeweyIDs(deweyIds)
-                                                   .build());
+      database.createResource(configured(ResourceConfiguration.newBuilder(resource)
+                                                              .hashType(hash)
+                                                              .descendantCounts(descendantCounts)
+                                                              .storeDiffs(true)
+                                                              .storageType(StorageType.FILE_CHANNEL)
+                                                              .storeChildCount(storeChildCount)
+                                                              .useDeweyIDs(deweyIds)).build());
       try (var session = database.beginResourceSession(resource); var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(initial), JsonNodeTrx.Commit.NO);
         writer.commit();

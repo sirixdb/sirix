@@ -4,6 +4,7 @@
 package io.sirix.io.fault;
 
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.exception.SirixIOException;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.StorageProvider;
@@ -17,9 +18,13 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Counts the pages that the engine reads from the storage, by the class of the page. It stands
@@ -31,6 +36,10 @@ public final class PageReadCounts implements AutoCloseable {
   private static final String PROVIDER = "FILE_CHANNEL";
 
   private final Map<String, Integer> pages = new TreeMap<>();
+  private final Deque<Consumer<Page[]>> batches = new ArrayDeque<>();
+  private @Nullable String refused;
+  private int readers;
+  private int open;
   private final StorageProvider provider = new StorageProvider() {
     @Override
     public String getName() {
@@ -47,7 +56,16 @@ public final class PageReadCounts implements AutoCloseable {
       final IOStorage storage = StorageType.FILE_CHANNEL.getInstance(configuration);
       return proxy(IOStorage.class, storage, (method, result) -> switch (result) {
         case final Writer writer -> proxy(Writer.class, writer, PageReadCounts.this::count);
-        case final Reader reader -> proxy(Reader.class, reader, PageReadCounts.this::count);
+        case final Reader reader -> {
+          addReader();
+          final AtomicBoolean closed = new AtomicBoolean();
+          yield proxy(Reader.class, reader, (call, read) -> {
+            if (call.equals("close") && closed.compareAndSet(false, true)) {
+              closeReader();
+            }
+            return count(call, read);
+          });
+        }
         case null, default -> result;
       });
     }
@@ -62,6 +80,45 @@ public final class PageReadCounts implements AutoCloseable {
       throw new IllegalStateException("Another test has replaced the file channel storage");
     }
     return counts;
+  }
+
+  /**
+   * Hands the pages of the next read of several pages to {@code between} before the engine gets them, for
+   * what another thread does in between or for a page that is not the right one. A second call stands for
+   * the read after that one.
+   */
+  public synchronized void interceptNextBatch(final Consumer<Page[]> between) {
+    batches.add(between);
+  }
+
+  private synchronized @Nullable Consumer<Page[]> nextInterceptor() {
+    return batches.poll();
+  }
+
+  /** Lets every read that brings a page of this class fail from now on. */
+  public synchronized void refuse(final String simpleName) {
+    refused = simpleName;
+  }
+
+  /** How many readers of the storage are open now, of those that were opened since this was installed. */
+  public synchronized int openReaders() {
+    return open;
+  }
+
+  /** How many readers of the storage were opened since the last call. */
+  public synchronized int takeReaders() {
+    final int opened = readers;
+    readers = 0;
+    return opened;
+  }
+
+  private synchronized void closeReader() {
+    open--;
+  }
+
+  private synchronized void addReader() {
+    readers++;
+    open++;
   }
 
   /** The pages read since the last call, by the simple name of their class. */
@@ -85,6 +142,10 @@ public final class PageReadCounts implements AutoCloseable {
             add(page);
           }
         }
+        final Consumer<Page[]> between = nextInterceptor();
+        if (between != null) {
+          between.accept(batch);
+        }
       }
       case final CompletableFuture<?> future -> {
         return future.thenApply(page -> count(method, page));
@@ -97,7 +158,11 @@ public final class PageReadCounts implements AutoCloseable {
   }
 
   private synchronized void add(final Page page) {
-    pages.merge(page.getClass().getSimpleName(), 1, Integer::sum);
+    final String name = page.getClass().getSimpleName();
+    if (name.equals(refused)) {
+      throw new SirixIOException("refused: " + name);
+    }
+    pages.merge(name, 1, Integer::sum);
   }
 
   /** What becomes of the result of a call. */

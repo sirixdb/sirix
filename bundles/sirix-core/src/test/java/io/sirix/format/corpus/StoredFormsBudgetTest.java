@@ -9,6 +9,8 @@ import io.sirix.page.SirixLZ77Codec;
 import io.sirix.page.ZeroRunByteCodec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -32,13 +34,15 @@ final class StoredFormsBudgetTest {
   @TempDir
   Path directory;
 
-  @Test
-  void manyPageMemberUsesConstantNativeScratch() throws Exception {
+  /** One member whose document pages are rows, one with slotted pages only. */
+  @ParameterizedTest
+  @CsvSource({"json-full-8, row-record:OBJECT", "json-temporal-aggregate, NodeKind.OBJECT"})
+  void manyPageMemberUsesConstantNativeScratch(final String name, final String recordText) throws Exception {
     // Oracle: the scanner budget in FMT-corpus-inventory, independent of page count.
     // A per-body output allocation (the reported failure) exceeds this bound.
     final CorpusMember member = CorpusMembers.all()
                                              .stream()
-                                             .filter(candidate -> candidate.name().equals("json-full-8"))
+                                             .filter(candidate -> candidate.name().equals(name))
                                              .findFirst()
                                              .orElseThrow();
     final Path home = Files.createDirectory(directory.resolve(member.name()));
@@ -63,7 +67,7 @@ final class StoredFormsBudgetTest {
       final CountingAllocator allocator = new CountingAllocator(arena);
       final SortedSet<String> forms = StoredForms.of(declared, resource, allocator);
       assertTrue(forms.contains("PageKind.KEYVALUELEAFPAGE"));
-      assertTrue(forms.contains("NodeKind.OBJECT"));
+      assertTrue(forms.contains(recordText));
       assertTrue(allocator.bytes > 0, "allocation counter must observe the scan");
       assertTrue(allocator.bytes <= 2L * (8 << 20) + 64, "native bytes: " + allocator.bytes);
       assertEquals(forms, StoredForms.of(declared, resource));

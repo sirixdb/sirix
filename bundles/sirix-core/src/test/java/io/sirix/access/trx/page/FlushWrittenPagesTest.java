@@ -272,7 +272,7 @@ final class FlushWrittenPagesTest {
     int deadNameLeaves = 0;
     for (final StoredPage page : census.pages()) {
       assertNotSame(PageKind.OVERFLOWPAGE, page.kind, () -> "a short record on an overflow page at " + page.offset);
-      if (page.kind != PageKind.KEYVALUELEAFPAGE || page.commit == 0) {
+      if (!page.hasRecords() || page.commit == 0) {
         continue;
       }
       if (page.index == IndexType.NAME) {

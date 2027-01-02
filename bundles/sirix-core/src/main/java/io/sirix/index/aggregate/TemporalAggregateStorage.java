@@ -58,7 +58,8 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
    * stores grows with the leaf it ends in; and the smaller the leaves, the more of them and the more
    * nodes above them one publication reads. Five chunks is the smallest limit at which a publication
    * takes no more instructions than without the compact form after 200, 800, 2,000 and 10,000
-   * publications. A rule of this writer: a reader takes a leaf of any size.
+   * publications. A query of all groups reads every leaf, so a smaller limit costs page reads too. A
+   * rule of this writer: a reader takes a leaf of any size.
    */
   static final int LEAF_BYTES = 5 * CHUNK_SLOT_BYTES;
   private byte[] keyBuffer = new byte[32];
@@ -466,7 +467,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
         return true;
       }
       try (HOTTrieReader groupReader = new HOTTrieReader(storage);
-          HOTRangeCursor cursor = groupReader.range(reference, new byte[] {1}, new byte[] {2})) {
+          HOTRangeCursor cursor = groupReader.readingSiblingsTogether().range(reference, new byte[] {1}, new byte[] {2})) {
         long heads = 0;
         while (cursor.hasNext()) {
           if (WORK_DIAGNOSTICS) {
@@ -480,7 +481,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
         }
       }
       try (HOTTrieReader groupReader = new HOTTrieReader(storage);
-          HOTRangeCursor cursor = groupReader.range(reference, new byte[] {1}, new byte[] {2})) {
+          HOTRangeCursor cursor = groupReader.readingSiblingsTogether().range(reference, new byte[] {1}, new byte[] {2})) {
         while (cursor.hasNext()) {
           final HOTRangeCursor.Entry entry = cursor.next();
           if (WORK_DIAGNOSTICS) {
@@ -490,6 +491,79 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
         }
       }
       return true;
+    }
+
+    /**
+     * {@link #groups} for a consumer that reads the first chunk of every part of each group that has
+     * records. Once such a read had to go to the file, the pages for the groups that follow are
+     * fetched together (FMT-605).
+     */
+    public boolean groupsWithParts(final long maximumHeads, final GroupConsumer consumer) {
+      Objects.requireNonNull(consumer);
+      final GroupWindow window = new GroupWindow(consumer);
+      if (!groups(maximumHeads, window)) {
+        return false;
+      }
+      window.flush();
+      return true;
+    }
+
+    /** Holds back the next groups of a scan, so that their pages can be fetched with one request. */
+    private final class GroupWindow implements GroupConsumer {
+      private static final int MAXIMUM_GROUPS = 1024;
+      private static final int MAXIMUM_PARTS = 4096;
+      private final GroupConsumer consumer;
+      private final byte[][] keys = new byte[MAXIMUM_GROUPS][];
+      private final GroupHead[] heads = new GroupHead[MAXIMUM_GROUPS];
+      private int size;
+      private int partCount;
+      /** Whether pages were missing where the scan read last. */
+      private boolean missing;
+
+      private GroupWindow(final GroupConsumer consumer) {
+        this.consumer = consumer;
+      }
+
+      @Override
+      public void accept(final byte[] key, final GroupHead group) {
+        keys[size] = key;
+        heads[size++] = group;
+        partCount += group.parts.length;
+        if (size == MAXIMUM_GROUPS || partCount >= MAXIMUM_PARTS) {
+          flush();
+        }
+      }
+
+      private void flush() {
+        if (missing) {
+          missing = fetchFrom(0);
+        }
+        for (int at = 0; at < size; at++) {
+          final long before = storage.hotPagesReadAlone();
+          consumer.accept(keys[at], heads[at]);
+          if (!missing && storage.hotPagesReadAlone() != before) {
+            fetchFrom(at + 1);
+            missing = true;
+          }
+        }
+        size = 0;
+        partCount = 0;
+      }
+
+      /** Returns whether pages were missing. */
+      private boolean fetchFrom(final int first) {
+        final PageReference reference = root();
+        final byte[][] chunks = new byte[partCount][];
+        int count = 0;
+        for (int at = first; at < size; at++) {
+          if (heads[at].rows != 0) {
+            for (final long part : heads[at].parts) {
+              chunks[count++] = partKey(part, 0);
+            }
+          }
+        }
+        return reference != null && trie.loadPathsTogether(reference, chunks, count) > 0;
+      }
     }
 
     public TemporalAggregateParts.Store parts() {

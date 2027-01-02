@@ -32,7 +32,7 @@ public final class PageGuard implements AutoCloseable {
   private static final Logger LOGGER = LoggerFactory.getLogger(PageGuard.class);
 
   /**
-   * Guard releases that found nothing to release — see {@link #close()}. Non-zero means some holder's
+   * Guard releases that found nothing to release — see {@link #release}. Non-zero means some holder's
    * guard accounting is wrong; the count is the only durable trace, since the release is skipped
    * rather than thrown.
    */
@@ -71,9 +71,8 @@ public final class PageGuard implements AutoCloseable {
       // own guard on a freshly-orphaned current page during remove(), freeing the page out
       // from under the cursor.
       if (!page.acquireGuard()) {
-        throw new IllegalStateException(
-            "Cannot guard page " + page.getPageKey() + ": page is orphaned or closed (revision "
-                + page.getRevision() + ")");
+        throw new IllegalStateException("Cannot guard page " + page.getPageKey()
+            + ": page is orphaned or closed (revision " + page.getRevision() + ")");
       }
     }
     // Capture version AFTER acquireGuard so an in-flight evictor that sees
@@ -85,17 +84,19 @@ public final class PageGuard implements AutoCloseable {
     this.versionAtFix = page.getVersion();
   }
 
-   /**
+  /**
    * Wrap an already-guarded page without re-acquiring the guard. Use this when the guard was acquired
    * inside a compute() block to prevent eviction races.
    *
-   * <p><b>The caller MUST have checked that its {@code acquireGuard()} returned true.</b> That call
+   * <p>
+   * <b>The caller MUST have checked that its {@code acquireGuard()} returned true.</b> That call
    * returns false WITHOUT incrementing on a closed or orphaned page, so wrapping an unchecked result
    * produces a guard object backed by nothing — and this class cannot catch that in the case that
    * matters. {@link #close()} detects a zero guard count, but when ANOTHER holder's guard is live the
    * count is positive and the unbacked release is indistinguishable from a real one: it releases, and
    * that holder loses its guard. Prefer {@link #PageGuard(KeyValueLeafPage)}, which acquires and
-   * throws on failure, unless the guard genuinely was taken elsewhere under a lock.</p>
+   * throws on failure, unless the guard genuinely was taken elsewhere under a lock.
+   * </p>
    *
    * @param page the page that already has an acquired guard
    * @return a new PageGuard wrapper (guard is NOT re-acquired)
@@ -138,45 +139,70 @@ public final class PageGuard implements AutoCloseable {
    * Release the guard. Throws FrameReusedException if the page version changed (indicating the frame
    * was recycled).
    *
-   * <p>A live guard makes both "already closed" and "guard count is zero" impossible: {@code close()}
+   * <p>
+   * A live guard makes both "already closed" and "guard count is zero" impossible: {@code close()}
    * defers on a guarded page, and nothing may release a guard it did not take. This used to tolerate
-   * both silently, because the cache-invalidation and {@code clear()} paths force-released guards they
-   * did not own; those drains are gone, so reaching either state now means some page's guard
+   * both silently, because the cache-invalidation and {@code clear()} paths force-released guards
+   * they did not own; those drains are gone, so reaching either state now means some page's guard
    * accounting is already wrong — typically an unbacked guard object, from {@code wrapAlreadyGuarded}
-   * over an {@code acquireGuard()} whose result was discarded.</p>
-   *
-   * <p>Reported, NOT thrown. Guards are released from {@code finally} blocks and close paths —
-   * {@code NodeStorageEngineReader.closeCurrentPageGuard} catches only {@link FrameReusedException} —
-   * so throwing here aborts the rest of a teardown and strands whatever it had left to release. That
-   * turns a counting slip into a cascading resource leak, which is strictly worse than the bug it
-   * announces. The release is skipped either way, so no one else's guard is taken.</p>
+   * over an {@code acquireGuard()} whose result was discarded. See {@link #release} for what happens
+   * then.
+   * </p>
    */
   @Override
   public void close() {
     if (!closed) {
       closed = true; // Mark as closed first to prevent double-close
 
-      if (page.isClosed() || page.getGuardCount() <= 0) {
-        UNGUARDED_RELEASES.increment();
-        LOGGER.warn("Guard release on an unguarded page {} (revision {}, closed={}, guardCount={}): the "
-                + "guard was never acquired, or someone released it on this holder's behalf. Skipping "
-                + "the release so another holder's guard is not taken.", page.getPageKey(), page.getRevision(),
-            page.isClosed(), page.getGuardCount());
-        return;
-      }
-
       // Capture version BEFORE releaseGuard. While we hold the guard, no
       // evictor can bump version. Once we release, another thread can
       // evict + incrementVersion before we read — a race that produced
       // spurious FrameReusedException under severe-pressure eviction.
       final int currentVersion = page.getVersion();
-      page.releaseGuard();
-      if (currentVersion != versionAtFix) {
+      if (release(page) && currentVersion != versionAtFix) {
         throw new FrameReusedException(
             "Page frame was reused while guard was active: versionAtFix=" + versionAtFix + ", currentVersion="
                 + currentVersion + ", pageKey=" + page.getPageKey() + ", revision=" + page.getRevision());
       }
     }
   }
-}
 
+  /**
+   * Release one guard the caller holds on a page without a guard object. For a holder that keeps the
+   * guarded page in a field of its own, as the node cursor and the page reader do: they switch pages
+   * once per move, and an object per switch is garbage on their hot path (JAPI-121).
+   *
+   * <p>
+   * A held guard keeps the frame, so the version check of {@link #close()} has nothing to find here:
+   * a version is only advanced on a closed page, which the check below reports.
+   * </p>
+   *
+   * <p>
+   * A page that is closed or that nobody guards is reported, NOT thrown. Guards are released from
+   * {@code finally} blocks and close paths, so throwing here aborts the rest of a teardown and
+   * strands whatever it had left to release. That turns a counting slip into a cascading resource
+   * leak, which is strictly worse than the bug it announces. The release is skipped, so no one else's
+   * guard is taken.
+   * </p>
+   *
+   * @param page the page whose guard the caller holds
+   * @return whether a guard was released
+   */
+  public static boolean release(final KeyValueLeafPage page) {
+    if (page.isClosed() || page.getGuardCount() <= 0) {
+      reportUnguardedRelease(page);
+      return false;
+    }
+    page.releaseGuard();
+    return true;
+  }
+
+  private static void reportUnguardedRelease(final KeyValueLeafPage page) {
+    UNGUARDED_RELEASES.increment();
+    LOGGER.warn(
+        "Guard release on an unguarded page {} (revision {}, closed={}, guardCount={}): the "
+            + "guard was never acquired, or someone released it on this holder's behalf. Skipping "
+            + "the release so another holder's guard is not taken.",
+        page.getPageKey(), page.getRevision(), page.isClosed(), page.getGuardCount());
+  }
+}

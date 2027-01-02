@@ -15,6 +15,7 @@ import io.sirix.page.RevisionRootPage;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.page.RegionsOnlyPage;
+import io.sirix.page.SlottedPages;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+@SlottedPages("a column of numbers that is read without the rest of its page")
 final class DocumentLongColumnTest {
   private static RegionsOnlyPage mixed(final long populated, final int tag, final byte kind) {
     final var table = new RegionTable();

@@ -4,6 +4,7 @@ import io.brackit.query.Query;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -113,18 +114,21 @@ public final class AllDoubleColumnScanTest {
 
   @Test
   @DisplayName("an entirely fractional field is served from the double column, not the record heap")
+  @SlottedPages("predicates that are answered from the columns of a page")
   void allDoubleFieldIsServedFromTheDoubleColumn() throws Exception {
     assertServedFromColumns("$u.price gt 100.25", groundTruth(price, 100.25d));
   }
 
   @Test
   @DisplayName("a half-fractional field is served from both typed columns")
+  @SlottedPages("predicates that are answered from the columns of a page")
   void halfDoubleFieldIsServedFromBothColumns() throws Exception {
     assertServedFromColumns("$u.mixed gt 100.25", groundTruth(mixed, 100.25d));
   }
 
   @Test
   @DisplayName("an inexactly-representable threshold is served from the decimal column")
+  @SlottedPages("predicates that are answered from the columns of a page")
   void inexactThresholdIsServedFromTheDecimalColumn() throws Exception {
     // `19.99` has no exact double image, which used to abandon the plan outright — every query a
     // human would actually write against a price column. The decimal side folds from the literal
@@ -136,6 +140,7 @@ public final class AllDoubleColumnScanTest {
 
   @Test
   @DisplayName("a disjunction over a fractional field is served as a decimal union")
+  @SlottedPages("predicates that are answered from the columns of a page")
   void disjunctionOverFractionalFieldIsServed() throws Exception {
     // Two disjoint branches, both with inexact thresholds. The union is merged in the TAG's
     // integer domain, so the count is exact even though neither bound has a faithful double.
@@ -150,6 +155,7 @@ public final class AllDoubleColumnScanTest {
 
   @Test
   @DisplayName("an OR branch that is itself a conjunction is served as a decimal union")
+  @SlottedPages("predicates that are answered from the columns of a page")
   void conjunctionInsideDisjunctionIsServed() throws Exception {
     // The branch `(ge 100.05 and le 200.05)` is a CONJUNCTION, so its exact bounds come from
     // intersecting two thresholds before the union is formed. Every literal here is inexact as a

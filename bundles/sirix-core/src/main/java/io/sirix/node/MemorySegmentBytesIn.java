@@ -137,6 +137,12 @@ public class MemorySegmentBytesIn implements BytesIn<MemorySegment> {
   }
 
   @Override
+  public void read(MemorySegment target, long offset, int length) {
+    MemorySegment.copy(memorySegment, position, target, offset, length);
+    position += length;
+  }
+
+  @Override
   public void readInts(final int[] dst, final int off, final int len) {
     // One native copy vs {@code len} VarHandle reads — used by the compact-dir
     // rebuild in PageKind.deserializeSlottedPage (hot path at cold-cache scan).

@@ -7,6 +7,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
 import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -296,6 +297,7 @@ public final class TypedGroupByDifferentialTest {
    * disqualifies the columnar path would leave every assertion green. Hence the page counter.
    */
   @Test
+  @SlottedPages("the number column of the slotted form")
   void predicateOnTheGroupKeyIsAppliedInTheColumn() throws Exception {
     final String query = "for $u in " + SRC + " where $u.age gt 20 let $a := $u.age group by $a "
         + "return {\"age\": $a, \"count\": count($u)}";

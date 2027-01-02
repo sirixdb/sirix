@@ -8,6 +8,7 @@ import io.brackit.query.atomic.Int64;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.compiler.optimizer.PredicateNode;
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;

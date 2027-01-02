@@ -21,6 +21,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.path.JsonPathText;
+import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.compiler.translator.SirixPipelineStrategy;
@@ -72,6 +73,15 @@ final class RepeatedNamesPropertyTest {
     PATH, PATH_OF_ONE_PATH, NAME, CAS
   }
 
+  /** How the pages of the document are stored. */
+  enum Form {
+    SLOTS, ROWS, BOTH;
+
+    ForcedForms force() {
+      return ForcedForms.on((pageKey, revision) -> this == ROWS || this == BOTH && (pageKey + revision & 1) == 0);
+    }
+  }
+
   private record Member(String name, Object value) {
   }
 
@@ -94,13 +104,14 @@ final class RepeatedNamesPropertyTest {
   @Property(tries = 200, shrinking = ShrinkingMode.BOUNDED)
   @Label("a repeated name gives its first member, by the scan and by every index, in every revision")
   void onlyTheFirstMemberCounts(@ForAll final long seed, @ForAll final Route route,
-      @ForAll final VersioningType versioning, @ForAll final boolean deweyIDs) throws IOException {
+      @ForAll final VersioningType versioning, @ForAll final boolean deweyIDs, @ForAll final Form form)
+      throws IOException {
     final StatisticsCollector answers = Statistics.label("the answers");
     final Random random = new Random(seed);
     final var directory = Files.createTempDirectory("sirix-repeated-names-");
     final var databasePath = directory.resolve("d");
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
-    try {
+    try (final ForcedForms _ = form.force()) {
       final List<Object> revisions;
       final List<Step> indexed = new ArrayList<>();
       try (var database = Databases.openJsonDatabase(databasePath)) {

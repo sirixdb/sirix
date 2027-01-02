@@ -234,6 +234,7 @@ test {
     systemProperty 'sirix.hot.mergeDiag', System.getProperty('sirix.hot.mergeDiag', 'true')
     systemProperty 'sirix.validTime.scanDiag', System.getProperty('sirix.validTime.scanDiag', 'true')
     systemProperty 'sirix.replay.workDiag', System.getProperty('sirix.replay.workDiag', 'true')
+    systemProperty 'sirix.rowform.workDiag', System.getProperty('sirix.rowform.workDiag', 'true')
 
     // The same contract for the counts of a load that misses rows, which ProjectionBulkLoadFailureTest
     // reads in the message of its refusal: also a static-final gate on the path of a notification.
@@ -486,11 +487,18 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.access.trx.node.ReaderAdmissionAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.CommitsInProgressAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ValidTimeTimestampAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.row.TimestampTextAllocationTest'
+        includeTestsMatching 'io.sirix.page.row.ShapeTableAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.RowPageAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.PackedColumnAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.RowFormChoiceAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.RowReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.PressureReliefAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.pax.RegionTableInstallAllocationTest'
         includeTestsMatching 'io.sirix.cache.ScratchLeaseTest'
+        includeTestsMatching 'io.sirix.budget.CursorMoveAllocationBudgetTest'
         includeTestsMatching 'io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest'
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
         includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
@@ -593,6 +601,7 @@ def storageEpochStoreIdentityTest = tasks.register('storageEpochStoreIdentityTes
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochStoreIdentityTest'
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochDifferentialTest'
         includeTestsMatching 'io.sirix.access.trx.page.StorageEpochFsstInlineDecisionTest'
+        includeTestsMatching 'io.sirix.access.trx.page.SpilledRowPagesConformanceTest'
         includeTestsMatching 'io.sirix.access.trx.node.ParkedIndexLeavesPropertyTest'
     }
 }
@@ -931,12 +940,20 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/service/json/serialize/NodeRevisionAllocationBudgetTest*.class'
     exclude 'io/sirix/service/json/serialize/JsonContainerAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/ValidTimeTimestampAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/row/TimestampTextAllocationTest*.class'
+    exclude 'io/sirix/page/row/ShapeTableAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/RowPageAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/PackedColumnAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/RowFormChoiceAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/RowReadAllocationBudgetTest*.class'
     exclude 'io/sirix/service/validtime/ValidTimeSplitAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/ScratchLeaseTest*.class'
+    exclude 'io/sirix/budget/CursorMoveAllocationBudgetTest*.class'
     exclude 'io/sirix/diff/JsonDiffSidecarIdentityAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochStoreIdentityTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochDifferentialTest*.class'
     exclude 'io/sirix/access/trx/page/StorageEpochFsstInlineDecisionTest*.class'
+    exclude 'io/sirix/access/trx/page/SpilledRowPagesConformanceTest*.class'
     exclude 'io/sirix/access/trx/node/ParkedIndexLeavesPropertyTest*.class'
     dependsOn validTimeDisabledLookupCacheTest
     dependsOn dictionaryReadViewAllocationTest

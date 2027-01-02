@@ -12,6 +12,7 @@ import io.sirix.crash.PowerLossSimulationTest.CrashCandidate;
 import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;

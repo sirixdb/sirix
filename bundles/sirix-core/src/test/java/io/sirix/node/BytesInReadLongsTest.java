@@ -124,4 +124,23 @@ final class BytesInReadLongsTest {
     source.readLongs(destination, 0, LONG_COUNT);
     assertEquals(expected(LONG_COUNT - 1), destination[LONG_COUNT - 1]);
   }
+
+  /** A run of bytes goes to the asked place of the target, and the next read starts behind it. */
+  @Test
+  void readsRunsOfBytesIntoASegmentOneAfterTheOther() {
+    final byte[] bytes = encoded();
+    try (Arena arena = Arena.ofConfined()) {
+      for (final Function<byte[], BytesIn<?>> factory : sources(arena)) {
+        final BytesIn<?> source = factory.apply(bytes);
+        final byte[] target = new byte[bytes.length + 2];
+        source.read(MemorySegment.ofArray(target), 1, 7);
+        source.read(MemorySegment.ofArray(target), 8, 100);
+        source.read(MemorySegment.ofArray(target), 108, bytes.length - 107);
+        assertArrayEquals(bytes, Arrays.copyOfRange(target, 1, 1 + bytes.length));
+        assertEquals(0, target[0]);
+        assertEquals(0, target[bytes.length + 1]);
+        assertEquals(bytes.length, source.position());
+      }
+    }
+  }
 }

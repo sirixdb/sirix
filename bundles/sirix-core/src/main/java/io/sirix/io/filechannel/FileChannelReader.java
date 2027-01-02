@@ -69,6 +69,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * File Reader. Used for {@link StorageEngineReader} to provide read only access on a
@@ -474,8 +475,21 @@ public final class FileChannelReader extends AbstractReader {
   }
 
   @Override
-  public RegionsOnlyPage readRegionsOnly(final PageReference reference,
+  public @Nullable RegionsOnlyPage readRegionsOnly(final PageReference reference,
       final ResourceConfiguration resourceConfiguration, final int regionKindMask, final int regionDeferMask) {
+    return regionsOnly(reference, resourceConfiguration, regionKindMask, regionDeferMask, null);
+  }
+
+  @Override
+  public @Nullable RegionsOnlyPage readRegionsOnly(final PageReference reference,
+      final ResourceConfiguration resourceConfiguration, final int regionKindMask, final int regionDeferMask,
+      final Consumer<Page> ofRows) {
+    return regionsOnly(reference, resourceConfiguration, regionKindMask, regionDeferMask, ofRows);
+  }
+
+  private @Nullable RegionsOnlyPage regionsOnly(final PageReference reference,
+      final ResourceConfiguration resourceConfiguration, final int regionKindMask, final int regionDeferMask,
+      final @Nullable Consumer<Page> ofRows) {
     // Two bounded preads instead of the whole page: the header, which says where the region table
     // begins, and then a chunk of that table. A ~26 KB page yields its columns from ~4 KB, and the
     // record body — the majority of the page — is never pulled off disk at all.
@@ -514,7 +528,8 @@ public final class FileChannelReader extends AbstractReader {
       }
       final MemorySegment segment = MemorySegment.ofBuffer(buffer);
       verifyChecksumIfNeeded(buffer, reference, resourceConfiguration);
-      return deserializeRegionsOnlyFromSegment(resourceConfiguration, segment, regionKindMask, regionDeferMask);
+      return deserializeRegionsOnlyFromSegment(resourceConfiguration, segment, regionKindMask, regionDeferMask,
+          ofRows);
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
@@ -559,7 +574,7 @@ public final class FileChannelReader extends AbstractReader {
       checkDataLength(dataLength);
       final MemorySegment headerSeg = MemorySegment.ofBuffer(header.slice());
       regionOffset = pagePersister.probeRegionTableOffset(new MemorySegmentBytesIn(headerSeg), probe, bitmap);
-      if (withSlotKinds) {
+      if (withSlotKinds && regionOffset >= 0) { // a page of rows has neither
         pagePersister.readSlotKinds(new MemorySegmentBytesIn(headerSeg));
       }
     } catch (final IOException e) {

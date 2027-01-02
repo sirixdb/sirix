@@ -11,7 +11,7 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
-import io.sirix.index.IndexType;
+import io.sirix.cache.PageGuard;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -40,10 +40,9 @@ import java.util.concurrent.TimeUnit;
  * Prices the cursor's page guard against the optimistic stamp that would replace it.
  *
  * <p>
- * De-pinning the cursor — dropping {@code AbstractNodeReadOnlyTrx.currentPageGuard} and making
- * every accessor a snapshot/read/validate/retry against {@link KeyValueLeafPage#readStamp()} —
- * trades one cost for another, and which way the trade goes is an empirical question, not an
- * obvious one:
+ * De-pinning the cursor — dropping {@code AbstractNodeReadOnlyTrx.guardedPage} and making every
+ * accessor a snapshot/read/validate/retry against {@link KeyValueLeafPage#readStamp()} — trades one
+ * cost for another, and which way the trade goes is an empirical question, not an obvious one:
  *
  * <ul>
  * <li>What it REMOVES is paid per <em>page switch</em>, not per hop. {@code moveToSingleton} has a
@@ -251,11 +250,10 @@ public class CursorGuardCostBenchmark {
     // acquire/release pair on top of it, which is exactly what a page switch pays; keeping this one
     // held just stops the sweeper from reclaiming the page mid-measurement.
     final var reader = (NodeStorageEngineReader) rtx.getStorageEngineReader();
-    final var location = reader.lookupSlotWithGuard(samePageKeys[0], IndexType.DOCUMENT, -1);
-    if (location == null) {
-      throw new IllegalStateException("no slot for the sampled key " + samePageKeys[0]);
+    page = reader.acquireDocumentPage(samePageKeys[0]);
+    if (page == null) {
+      throw new IllegalStateException("no page for the sampled key " + samePageKeys[0]);
     }
-    page = location.page();
 
     System.out.printf("%n# maxNodeKey=%,d  pages=%,d  hops=%d  sameHits=%d  crossHits=%d%n", maxNodeKey, pageCount,
         HOPS, sameHits, crossHits);
@@ -263,6 +261,7 @@ public class CursorGuardCostBenchmark {
 
   @TearDown(Level.Trial)
   public void tearDown() {
+    PageGuard.release(page);
     rtx.close();
     session.close();
     database.close();

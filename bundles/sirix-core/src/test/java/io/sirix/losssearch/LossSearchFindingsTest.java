@@ -34,6 +34,7 @@ import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.xml.TextNode;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -454,6 +455,20 @@ final class LossSearchFindingsTest {
 
   @Test
   void aCompressedTextReadsTheSameForAColumnScan() {
+    try (ForcedForms forms = ForcedForms.slotted()) {
+      textReadsTheSameForAColumnScan(true);
+    }
+  }
+
+  /** A row page keeps its texts as they are and packs them by column, so none of them is compressed on its own. */
+  @Test
+  void aTextOfARowReadsTheSameForAColumnScan() {
+    try (ForcedForms forms = ForcedForms.rows()) {
+      textReadsTheSameForAColumnScan(false);
+    }
+  }
+
+  private void textReadsTheSameForAColumnScan(final boolean isCompressed) {
     withSession(settings().stringCompressionType(StringCompressionType.FSST), session -> {
       final StringBuilder json = new StringBuilder("[");
       for (int i = 0; i < 200; i++) {
@@ -472,7 +487,7 @@ final class LossSearchFindingsTest {
                                                             .getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 0, 0, 1))
                                                             .page();
         assertTrue(trx.moveTo(3));
-        assertTrue(page.isFusedObjectNamedStringValueCompressed(3));
+        assertEquals(isCompressed, page.isFusedObjectNamedStringValueCompressed(3));
         assertEquals(trx.getValue(), new String(page.readFusedObjectNamedStringBytes(3), StandardCharsets.UTF_8));
       }
     });

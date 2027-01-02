@@ -1864,6 +1864,12 @@ public final class PageSectionDiag {
     return PAGE_COUNT.sum();
   }
 
+  /** The bytes of each section that {@link #record} was told, in the order of its parameters. */
+  static long[] sectionBytes() {
+    return new long[] {HEADER_BITMAP_BYTES.sum(), ENCODED_BODY_BYTES.sum(), REGION_TABLE_BYTES.sum(),
+        OVERLONG_BYTES.sum(), FSST_BYTES.sum()};
+  }
+
   /** Bytes attributed to the region-table section by {@link #record}. */
   static long regionTableSectionBytes() {
     return REGION_TABLE_BYTES.sum();

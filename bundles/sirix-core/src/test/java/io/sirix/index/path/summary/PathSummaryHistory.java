@@ -185,6 +185,7 @@ final class PathSummaryHistory {
           final Step step = steps.get(i);
           final String context = "after step " + i + " " + step + " of " + history;
           switch (step.op()) {
+            case FLUSH -> writer.getStorageEngineWriter().asyncFlushStorageEpoch();
             case COMMIT -> commit(session, writer, context);
             case REVERT -> writer.revertTo(1 + step.target() % revisions.size());
             case ROLLBACK -> writer.rollback();

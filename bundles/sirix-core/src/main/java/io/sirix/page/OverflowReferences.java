@@ -9,11 +9,17 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.settings.Constants;
 
+import java.util.Collection;
+import java.util.Map;
+
 /**
  * The frame numbers and checksums of the overflow pages a record page or a node-history page names
  * (FMT-249): one key width and one hash form shared by all references.
  */
 final class OverflowReferences {
+
+  /** The slots of a page without references, for every such page. */
+  private static final long[] NO_SLOTS = new long[PageLayout.BITMAP_WORDS];
 
   private static final int ALIGNMENT_SHIFT = Integer.numberOfTrailingZeros(Writer.PAGE_FRAGMENT_BYTE_ALIGN);
 
@@ -88,13 +94,23 @@ final class OverflowReferences {
     }
   }
 
+  /** Whether a stored number is that of a frame, so that its offset is positive and does not overflow. */
+  static boolean isFrameNumber(final long frame) {
+    return frame > 0 && frame <= MAX_FRAME_NUMBER;
+  }
+
+  /** The offset of a frame number that {@link #isFrameNumber} has passed. */
+  static long offset(final long frame) {
+    return frame << ALIGNMENT_SHIFT;
+  }
+
   /** Decode the frame number without overflowing the signed offset. */
   static long readKey(final BytesIn<?> in, final int width, final String pageKind, final long pageKey) {
     final long frame = in.readUnsignedLong(width);
-    if (frame <= 0 || frame > MAX_FRAME_NUMBER) {
+    if (!isFrameNumber(frame)) {
       throw new SirixIOException(pageKind + " " + pageKey + " has invalid overflow page frame number " + frame);
     }
-    return frame << ALIGNMENT_SHIFT;
+    return offset(frame);
   }
 
   /** The width must describe exactly the keys present in this image. */
@@ -102,6 +118,51 @@ final class OverflowReferences {
     if (width != keyWidth(keyBits >>> ALIGNMENT_SHIFT)) {
       throw new SirixIOException(pageKind + " " + pageKey + " has nonminimal overflow page key width " + width);
     }
+  }
+
+  /** The bytes of the frame number and the checksum of each of these references, in one pass over them; 0 for none. */
+  static int bytesPerReference(final Collection<PageReference> references) {
+    if (references.isEmpty()) {
+      return 0;
+    }
+    long frameBits = 0;
+    boolean hasHash = false;
+    for (final PageReference reference : references) {
+      frameBits |= frameNumber(reference.getKey());
+      hasHash |= reference.hasHash();
+    }
+    return keyWidth(frameBits) + hashBytes(form(hasHash));
+  }
+
+  /** The hash form of a page of which some reference has a checksum, or none. */
+  static int form(final boolean hasHash) {
+    return hasHash
+        ? SerializationType.HASH_FORM_CRC32C
+        : SerializationType.HASH_FORM_NONE;
+  }
+
+  /**
+   * The slots of a page that have an overflow reference, a bit for each. The caller only reads them.
+   *
+   * @throws IllegalStateException if a reference belongs to a node of another page
+   */
+  static long[] slots(final long pageKey, final Map<Long, PageReference> references) {
+    if (references.isEmpty()) {
+      return NO_SLOTS;
+    }
+    final long[] slots = new long[PageLayout.BITMAP_WORDS];
+    for (final Long nodeKey : references.keySet()) {
+      if (nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT != pageKey) {
+        throw new IllegalStateException("Page " + pageKey + " has an overflow page of node " + nodeKey);
+      }
+      final int slot = (int) (nodeKey & Constants.NDP_NODE_COUNT - 1);
+      slots[slot >>> 6] |= 1L << slot;
+    }
+    return slots;
+  }
+
+  static boolean has(final long[] slots, final int slot) {
+    return (slots[slot >>> 6] >>> slot & 1) != 0;
   }
 
   /**

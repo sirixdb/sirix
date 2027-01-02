@@ -89,6 +89,7 @@ import io.sirix.index.hot.HOTCommitNormalizer;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.IndirectPage;
+import io.sirix.page.DocumentPageForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.index.projection.ProjectionIndexCatalog;
@@ -109,6 +110,9 @@ import io.sirix.page.PathSummaryPage;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.SerializationType;
+import io.sirix.page.ShapeTablePage;
+import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.page.StoreFeatures;
 import io.sirix.page.UberPage;
 import io.sirix.page.ValidTimeIndexPage;
@@ -289,6 +293,19 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /** Per-page resolver factory; when set it supersedes {@link #documentStringDictionaries}. */
   private volatile @Nullable LongFunction<GlobalStringDictionaries> documentStringDictionaryFactory;
+
+  /** The shapes this transaction adds, once it needs the table. */
+  // Sonar S3077: volatile publishes the appender, which synchronizes itself.
+  @SuppressWarnings("java:S3077")
+  private volatile @Nullable ShapeAppender shapeAppender;
+
+  /** Gives document pages their form when their images are made; {@code null} for a resource without a row form. */
+  private final @Nullable DocumentPageForms documentPageForms;
+
+  /** The same for the pages that storage epochs spill, once there is one; made by the thread of the transaction. */
+  // Sonar S3077: volatile publishes the object, which one thread makes. Its own fields are safe for all.
+  @SuppressWarnings("java:S3077")
+  private volatile @Nullable DocumentPageForms spilledPageForms;
 
   /** Told each encoded document leaf's key, so a segment-scoped dictionary knows when it may seal. */
   private volatile @Nullable LongConsumer documentPageEncodedListener;
@@ -1177,12 +1194,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         : null);
     newRevisionRootPage = requireNonNull(revisionRootPage);
     this.storageEngineReader = requireNonNull(storageEngineReader);
+    storageEngineReader.readShapesFrom(this::shapesOfPage);
     this.indexController = requireNonNull(indexController);
     checkArgument(representRevision >= 0, "The represented revision must be >= 0.");
     this.representRevision = representRevision;
     this.isBoundToNodeTrx = isBoundToNodeTrx;
     pinnedTrieSpillShadowReference.setDatabaseId(storageEngineReader.getDatabaseId())
                                   .setResourceId(storageEngineReader.getResourceId());
+    this.documentPageForms = databaseTypeOfSession() == DatabaseType.JSON
+        ? new DocumentPageForms(this::shapeAppender, storageEngineReader.guessOfForms())
+        : null;
     // Immutable per-resource configuration, resolved once — the insert hot path only branches
     // on a final field.
     this.insertFsstEnabled =
@@ -1993,6 +2014,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private void clearRecordSnapshot() {
     epochFsstSamples = null;
     spilledLeavesToEncode = null;
+    spilledRowPages = null;
+    spilledPageForms = null;
     epochFsstSampleCount = 0;
     commitFsstTable = null;
     commitFsstTableId = 0;
@@ -2494,6 +2517,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   private boolean spillingStorageEpochs;
   private @Nullable LongOpenHashSet spilledLeavesToEncode;
+  /** The spill keys of row pages. Their shapes have numbers that only the spill file knows. */
+  private @Nullable LongOpenHashSet spilledRowPages;
 
   @Override
   public void setStorageEpochSpilling(final boolean enabled) {
@@ -2640,6 +2665,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           recordPinnedTrieFullEpochState();
         }
         spillEligiblePinnedTriePages();
+        if (documentPageForms != null) {
+          // The workers add shapes. Only this thread may read, so the table is read now.
+          final ShapeAppender appender = shapeAppender();
+          if (spillingStorageEpochs && spilledPageForms == null) {
+            spilledPageForms = documentPageForms.ofSpilledPages(appender.table());
+          }
+        }
         if (isIndexLeafBoundaryReached()) {
           log.parkHOTLeaves();
         }
@@ -3038,20 +3070,19 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           page.setFsstSymbolTable(table);
           page.setFsstSymbolTableId(commitFsstTableId);
         }
-        if (bindTable || hasSpilledCarriers(page)) {
-          prepareFinalCommitKeyValuePage(config, page);
-          page.commit(this);
-          requireNoSpillKeys(reference, page);
-          OlderFragmentChecksums.requireStorable(reference, page);
-          writeUncommittedPage(config, reference, page, bufferBytes);
-        } else {
-          storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes);
+        if (bindTable || hasSpilledCarriers(page) || mustAskAgain(page) || !copySpilledPage(config, reference)) {
+          encodeSpilledPage(config, reference, page);
         }
       } finally {
         page.retire();
       }
-    } else {
-      storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes);
+    } else if (!copySpilledPage(config, reference)) {
+      final KeyValueLeafPage page = storageEngineReader.readRecordPageForRewrite(reference);
+      try {
+        encodeSpilledPage(config, reference, page);
+      } finally {
+        page.retire();
+      }
     }
     firstUncommittedPageOffset = Math.min(firstUncommittedPageOffset, reference.getKey());
     final int logKey = reference.getLogKey();
@@ -3063,6 +3094,38 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       }
     }
     reference.refreshTransactionLogReference();
+  }
+
+  /** Whether a page that was spilled in the slotted form might have the row form in the data file (FMT-265). */
+  private boolean mustAskAgain(final KeyValueLeafPage page) {
+    final DocumentPageForms forms = spilledPageForms;
+    return forms != null && forms.hasRefusedPages() && page.getIndexType() == IndexType.DOCUMENT;
+  }
+
+  /**
+   * Copy a spilled page as it is, or with the numbers of the shape table if it is a row page (FMT-265).
+   *
+   * @return {@code false} if it has to be asked for its form again; nothing is written then
+   */
+  private boolean copySpilledPage(final ResourceConfiguration config, final PageReference reference) {
+    if (spilledRowPages == null || !spilledRowPages.contains(reference.getKey())) {
+      storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes);
+      return true;
+    }
+    final DocumentPageForms forms = requireNonNull(spilledPageForms);
+    // Behind a pipeline the numbers cannot be reached.
+    return config.byteHandlePipeline.isEmpty() && storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes,
+        image -> forms.store(image, shapeAppender()));
+  }
+
+  private void encodeSpilledPage(final ResourceConfiguration config, final PageReference reference,
+      final KeyValueLeafPage page) {
+    page.setDocumentPageForms(documentPageForms);
+    prepareFinalCommitKeyValuePage(config, page);
+    page.commit(this);
+    requireNoSpillKeys(reference, page);
+    OlderFragmentChecksums.requireStorable(reference, page);
+    writeUncommittedPage(config, reference, page, bufferBytes);
   }
 
   private void collectSpilledIndexSidePages(final Page page, final List<PageReference> sidePages) {
@@ -3623,8 +3686,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
                   }
                   if (spillRecordPages) {
                     storagePageReaderWriter.writeSpilled(config, shadowRef, serializationCopy, bgBuffer);
+                    if (serializationCopy.isStoredAsRows()) {
+                      if (spilledRowPages == null) {
+                        spilledRowPages = new LongOpenHashSet();
+                      }
+                      spilledRowPages.add(shadowRef.getKey());
+                    }
                     if (hasSpilledCarriers(serializationCopy)
-                        || (insertFsstEnabled && needsSymbolTable(serializationCopy))) {
+                        || (insertFsstEnabled && needsSymbolTable(serializationCopy)) || mustAskAgain(serializationCopy)) {
                       if (spilledLeavesToEncode == null) {
                         spilledLeavesToEncode = new LongOpenHashSet();
                       }
@@ -4379,7 +4448,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final boolean carriersKnownResolved = inPlace && carriers == KeyValueLeafPage.OverflowReferenceState.RESOLVED;
     // NO trie-lane resolution here, deliberately. This runs on the threads of the shared pass,
     // so many ForkJoinPool threads would enter a reader that is
-    // declared single-threaded, concurrently mutating currentPageGuard, a parse scratch buffer
+    // declared single-threaded, concurrently mutating guardedPage, a parse scratch buffer
     // and the resolver's own maps -- guard-count corruption and torn parses, neither visible to
     // a correctness witness. deepCopy()'s own refuseUnresolvedGlobalTags throws loudly on the
     // exact state a front would have handled, so no front is strictly SAFER than a front here.
@@ -4387,6 +4456,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         ? kvl
         : kvl.deepCopy();
     try {
+      serializationCopy.setDocumentPageForms(spillingStorageEpochs
+          ? spilledPageForms
+          : documentPageForms);
       if (!serializeDisposableSnapshotKeyValuePage(config, serializationCopy, carriersKnownResolved)) {
         // Overlong records still carrying NULL disk keys and identity encodings larger than
         // the disposable native frame cannot enter this window. Mark the slot so
@@ -5566,8 +5638,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (page.isClosed()) {
       return;
     }
+    final KeyValueLeafPage leaf = (KeyValueLeafPage) page;
+    leaf.setDocumentPageForms(documentPageForms);
     prepareFinalCommitKeyValuePage(resourceConfig, page);
-    noteDocumentPageEncoded((KeyValueLeafPage) page);
+    noteDocumentPageEncoded(leaf);
   }
 
   /**
@@ -5779,6 +5853,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // the forwarding reader's lifecycle. Failed close hands recovery to the next admission.
     final ResourceConfiguration resourceConfiguration = storageEngineReader.resourceSession.getResourceConfig();
     Databases.clearCachesForResource(resourceConfiguration.getDatabaseId(), storageEngineReader.getCacheIdentity());
+    if (shapeAppender != null) {
+      storageEngineReader.resourceSession.getShapes().forget();
+    }
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
     clearRecordSnapshot();
@@ -6483,6 +6560,60 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         }
       }
     }
+  }
+
+  @Override
+  public ShapeAppender shapeAppender() {
+    final ShapeAppender appender = shapeAppender;
+    return appender == null
+        ? openShapeAppender()
+        : appender;
+  }
+
+  private synchronized ShapeAppender openShapeAppender() {
+    ShapeAppender appender = shapeAppender;
+    if (appender == null) {
+      storageEngineReader.assertNotClosed();
+      // The new root and not the reader's: a revert reads an old revision and adds to the newest table.
+      appender = storageEngineReader.shapeAppender(newRevisionRootPage);
+      shapeAppender = appender;
+    }
+    return appender;
+  }
+
+  @Override
+  public ShapeTable shapes() {
+    return shapeAppender().table();
+  }
+
+  /** The shapes of a page that this writer reads back: those that it spills have numbers of their own (FMT-265). */
+  private ShapeTable shapesOfPage(final long key) {
+    return IOStorage.isSpillKey(key)
+        ? spilledShapes()
+        : shapes();
+  }
+
+  private ShapeTable spilledShapes() {
+    final DocumentPageForms forms = spilledPageForms;
+    return forms == null
+        ? shapes()
+        : forms.spilledTable();
+  }
+
+  @Override
+  public void commitShapeTable(final RevisionRootPage root) {
+    final ShapeAppender appender = shapeAppender;
+    if (appender == null || !appender.hasNewShapes()) {
+      return;
+    }
+    final PageReference head = new PageReference().setDatabaseId(storageEngineReader.getDatabaseId())
+                                                  .setResourceId(storageEngineReader.getResourceId());
+    final ShapeTablePage page = appender.page();
+    writeUncommittedPage(getResourceSession().getResourceConfig(), head, page, bufferBytes);
+    root.setShapeTableReference(head);
+    // The reader finds a table by the checksum of its page, so a commit that fails from here on leaves
+    // one that no root names.
+    storageEngineReader.resourceSession.getShapes().publish(head, appender.storedTable(page, head));
   }
 
   @Override
@@ -7391,6 +7522,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
         // that the "run this before opening anything that reads the file" precondition never covered.
         () -> Databases.clearCachesForResource(configuration.getDatabaseId(), storageEngineReader.getCacheIdentity()),
+        // A shape table is known by the place and the checksum of its newest page, so one that is read while this runs never
+        // answers for another history. This gives back the memory of those that were cut off, and the accounts of their shapes.
+        session.getShapes()::forget,
         // The sweep passes a load that has not ended, and a reader of a revision that stays may ask for
         // the root of a later one. Removing a root by its key waits for the load of that root.
         () -> removeRootsOfRevisions(revision + 1, newest, configuration.getDatabaseId()),

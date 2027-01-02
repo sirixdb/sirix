@@ -350,6 +350,10 @@ None of these features exists in 1.0. The values are constants of `FormatReserva
 | Value | Where | Reserved for | A 1.0 reader |
 |---|---|---|---|
 | page kind `20` | the page-kind byte of a page image | a redirect page, standing in for a rewritten one | refuses the page |
+| page kind `22` | the page-kind byte of a page image | the row form of a document page ([FMT-260](../spec/FMT-disk-format.md#fmt-260--row-page)); the encoder and the decoder exist, the page reader does not | refuses the page |
+| value classes `14`, `15` and `16` | the value class of a shape ([FMT-269](../spec/FMT-disk-format.md#fmt-269--room-left-in-the-row-form)) | times with microseconds, times with a zone offset, a class stated for each value | refuses the shape-table page |
+| flag `0x04` | the envelope of a row page (FMT-269) | a compressed body, with its codec, length and dictionary number | refuses the page |
+| bits 0 and 1 of a text descriptor | the columns of a row page (FMT-269) | texts coded with a symbol table, decimal numbers with a common scale | refuses the page |
 | record kind `46` | the kind of a record | the tombstone left where a record was erased | refuses the record |
 | record kind `47` | the kind of a record | a protected value, kept under a key that can be destroyed | refuses the record |
 | index type `14` | the index-type byte of a record page | the erasure log | refuses the page |
@@ -551,6 +555,13 @@ fail-fast lookups, never ordinals.
   region cannot hold, each tag encoded PLAIN, ALP, ALP-RD or exact-decimal — see
   `page/pax/DoubleRegion` for that region's wire format and what each encoding means for a
   comparison), overflow pointers (one hash-form byte, one key-width byte, then the frame number and the checksum of each), optional FSST symbol table.
+- **Shape-table page** (page kind 23, revision-root slot 14;
+  [FMT-266](../spec/FMT-disk-format.md#fmt-266--shape-table)): a segment of the shapes that the row
+  form of document pages names by number, and the references of the older segments. Only a resource
+  with row pages has one.
+- **Row page** (page kind 22; [FMT-260](../spec/FMT-disk-format.md#fmt-260--row-page)): a document page of a
+  JSON resource whose records are stored as rows with a common shape. The writer takes this form for a page when it
+  is no larger ([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits)).
 - **Value page** (page kind 24, reference slot 15 of the revision root, `IndexType` 15;
   [FMT-274](../spec/FMT-disk-format.md#fmt-274--value-page)): the roots of the dictionaries of values, by
   the same numbers in JSON and XML: 0 the FSST symbol tables, 1 the whole text values of projections. A

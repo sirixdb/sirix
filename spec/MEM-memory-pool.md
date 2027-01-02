@@ -341,7 +341,7 @@ toggle between the two is required.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `StoredOverflowPages`, `NodeStorageEngineReader.readOverflowPage`, `NodeStorageEngineWriter.restoreOverflowRecords`
-- **Verified by:** `OverflowHistoryHeapTest`, `OverflowPageSwizzleTest`, `OverflowRecordOwnershipTest`, `StoredOverflowPagesTest`
+- **Verified by:** `OverflowHistoryHeapTest`, `OverflowPageSwizzleTest`, `OverflowRecordOwnershipTest`, `StoredOverflowPagesTest`, `LargeValuesOfRowPagesTest` (pages of rows)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** The committed fragment cache formerly retained the payload of each overflow record
   read during FSST sampling, independently of the size of the owning frame.
