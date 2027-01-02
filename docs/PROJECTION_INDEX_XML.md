@@ -182,14 +182,89 @@ For a document that comes from outside the query, such as an external variable, 
 
 ## Cost
 
-The table follows with the last counts.
+Counted with callgrind for one query, load or commit, in a JVM with one compiler thread and the first compiler only, after
+as many runs again that are not counted. The times of a shared machine would say nothing. `D` stands for
+`xn:doc('db','r')`; the resource has 2,000 records. Page reads are those of the first query after the resource was
+opened.
+
+| Query, 2,000 records | Instructions | with the index | Allocated bytes | with the index | Page reads, cold | with the index |
+|---|---:|---:|---:|---:|---:|---:|
+| `count(D/rs/r[? s > 500 and n = "n3"])` | 177,353,097 | 2,881,826 | 6,832,664 | 212,884 | 26 | 10 |
+| `sum(for $r in D/rs/r where $r/@id > 100 return $r/s)` | 198,137,594 | 3,765,784 | 7,509,920 | 249,661 | 30 | 10 |
+| group by `n` with `count` and `sum(s)` | 335,799,386 | 5,575,710 | 12,802,496 | 216,888 | 26 | 10 |
+| three fields of each record with `s > 500` | 305,601,527 | 40,375,243 | 12,057,727 | 2,334,018 | 30 | 9 |
+| the five records with the largest `s` | 177,323,242 | 4,901,703 | 5,781,784 | 199,881 | 30 | 26 |
+| `D/rs/r[? @id = 77]/t` | 78,386,204 | 2,664,365 | 2,934,409 | 161,224 | 30 | 16 |
+| `avg(D/rs/r/d)` | 145,282,332 | 1,737,783 | 5,141,066 | 95,035 | 26 | 9 |
+
+Three fields of each record cost the most with the index too, because the query builds an element for each record.
+
+The same work on main and on this branch:
+
+| Work | main | this branch | Difference |
+|---|---:|---:|---:|
+| JSON: filter and count | 1,287,368 | 1,289,272 | +0.15 % |
+| JSON: filter and sum | 1,341,926 | 1,343,968 | +0.15 % |
+| JSON: group by | 4,089,750 | 4,088,582 | -0.03 % |
+| JSON: fields of each record | 102,485,564 | 102,507,425 | +0.02 % |
+| JSON: sort with a limit | 4,139,730 | 4,142,334 | +0.06 % |
+| JSON: load with an index | 146,523,313 | 146,199,467 | -0.22 % |
+| JSON: update and commit with an index | 67,424,286 | 67,509,928 | +0.13 % |
+| JSON: create an index | 459,635,060 | 460,599,968 | +0.21 % |
+| XML without an index: load | 297,804,502 | 298,551,561 | +0.25 % |
+| XML without an index: update and commit | 55,713,688 | 55,821,086 | +0.19 % |
+| XML without an index: filter and count | 177,087,853 | 177,353,097 | +0.15 % |
+| XML without an index: filter and sum | 197,545,764 | 198,137,594 | +0.30 % |
+| XML without an index: group by | 335,440,438 | 335,799,386 | +0.11 % |
+| XML without an index: fields of each record | 304,556,828 | 305,601,527 | +0.34 % |
+| XML without an index: sort with a limit | 176,722,779 | 177,323,242 | +0.34 % |
+| XML without an index: one record | 78,363,295 | 78,386,204 | +0.03 % |
+| XML without an index: average | 145,095,474 | 145,282,332 | +0.13 % |
+
+The same build gives counts up to 0.6 % apart for loads and up to 0.3 % for queries. The XML queries without an index ran
+40 times (the filter 120, the query for one record 400), so the shorter ones hold some of the JVM's own compilation: over 40
+runs the query for one record was 0.54 % apart too. To look for an index when a query is compiled takes 50,000
+instructions.
 
 ## Proof
 
 | What | How |
 |---|---|
 | Rows of every revision | `XmlProjectionHistoryTest`: random edits; each index after each commit against the document and an index built fresh |
-| Queries | `XmlProjectionQueryTest`: 325 queries on thirteen resources with and without an index, also with a parallel chain |
+| Queries | `XmlProjectionQueryTest`: 397 queries on 14 resources with and without an index, also with a parallel chain |
 | Queries over histories | `XmlProjectionQueryHistoryTest`: random indexes, edits and queries; each answer against the same query on the document |
 | Updates | `XmlProjectionUpdateQueryTest`: updates whose targets the index finds, against the same update without an index |
 | A killed process | `XmlProjectionCrashRecoveryTest`: a writer killed while it commits; every revision left, and the commits after the recovery |
+| Places that are split again and again | `XmlProjectionCrowdedPlaceTest`: order labels that are written again shorter, also for records inside records |
+| Planted faults | the next section |
+
+### Planted faults
+
+PIT changed one operation at a time in the new and changed lines, and the tests named above had to notice.
+
+| Code | Planted | Noticed |
+|---|---:|---:|
+| Fields and number texts (`XmlProjectionFields`, `XmlNumberText`) | 208 | 198 |
+| `ProjectionIndexRowExtractor`, changed lines | 33 | 32 |
+| `ProjectionBulkLoad`, changed lines | 31 | 25 |
+| `ProjectionIndexChangeListener`, changed lines | 109 | 70 |
+| `XmlProjectionStage` | 467 | 410 |
+| `XmlRowTranslation` | 158 | 147 |
+| `XmlGroupRows` | 54 | 52 |
+| `XmlProjectionReader` | 154 | 137 |
+
+The ones that were not noticed were read one by one. They fall into these groups:
+
+- a limit moved by one where no value lies on it, for example a node key compared with 0;
+- the query is left to the document or to a later way of its plan, so the answer stays right and costs more;
+- a second check behind a first one: the kernels refuse a column of the wrong kind or with a missing value themselves;
+- bookkeeping that no answer shows: messages, counters, the release of retired executors.
+
+Where a fault could have changed a row or an answer, a test was added and the fault planted again by hand. That gave the
+tests for records put into an earlier record during a load, for order labels written again shorter, for a field inside
+another field, and for `//` below a record whose only field of that name lies in the record inside it. In all of them
+the code was right. The counts above are from before these tests.
+
+`SirixVectorizedExecutor` is too large for PIT, so 12 faults were planted in its changed lines by hand and 9 were
+noticed. Of the other three, one is a second check and one a value that nothing reads. The third showed a real fault:
+sorting a field as a double with a limit never used the index. That is repaired.

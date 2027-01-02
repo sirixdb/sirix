@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.util.List;
@@ -324,6 +325,39 @@ final class ProjectionIndexXmlRowsTest {
         assertEquals(List.of("a", "d"),
             XmlProjectionOracle.rows(trx, inNamespace).stream().map(row -> row.cells().get(0).text()).toList());
         assertEquals(1, XmlProjectionOracle.rows(trx, withoutNamespace).size());
+      }
+    }
+  }
+
+  /** An element in a field takes its value away, and is the value of another column itself. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aFieldInsideAnotherField(final boolean seenBefore) {
+    final IndexDef definition = IndexDefs.createProjectionIdxDef(path("/rs/r"),
+        List.of(path("/rs/r/s/e"), path("/rs/r/s")), List.of(Type.STR, Type.LON), 0, IndexDef.DbType.XML);
+    try (final var database = open(); final var session = database.beginResourceSession("r")) {
+      load(session, seenBefore
+          ? "<rs><r><s>1</s></r><r><s>2<e>x</e></s></r><r><s>3</s></r></rs>"
+          : "<rs><r><s>1</s></r><r><s>2</s></r><r><s>3</s></r></rs>", false, Set.of(definition));
+      try (final XmlNodeTrx trx = session.beginNodeTrx()) {
+        element(trx, "s", 0).insertElementAsFirstChild(new QNm("e"));
+        trx.commit();
+      }
+      try (final XmlNodeTrx trx = session.beginNodeTrx()) {
+        element(trx, "e", 0).insertTextAsFirstChild("y");
+        element(trx, "s", 2).insertElementAsFirstChild(new QNm("e"));
+        trx.commit();
+      }
+      try (final XmlNodeTrx trx = session.beginNodeTrx()) {
+        element(trx, "e", 0).remove();
+        trx.commit();
+      }
+      try (final XmlNodeTrx trx = session.beginNodeTrx()) {
+        element(trx, "e", 0).remove();
+        trx.commit();
+      }
+      for (int revision = 1; revision <= 5; revision++) {
+        XmlProjectionOracle.assertIndex(session, revision, definition, "a field in a field");
       }
     }
   }
