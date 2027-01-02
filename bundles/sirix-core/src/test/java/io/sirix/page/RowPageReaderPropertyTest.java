@@ -9,12 +9,15 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
+import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.NumericValueNode;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.ValueNode;
+import io.sirix.node.interfaces.immutable.ImmutableNameNode;
 import io.sirix.node.json.ArrayNode;
 import io.sirix.node.json.BooleanNode;
 import io.sirix.node.json.ObjectNamedBooleanNode;
+import io.sirix.node.xml.ElementNode;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
@@ -39,6 +42,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.IntToLongFunction;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -54,12 +59,23 @@ final class RowPageReaderPropertyTest {
   private static final long[] PAGE_KEYS = {0, 1, 7, 300_000, RowPageImage.MAX_PAGE_KEY};
   /** The kinds of the fields of an object. */
   private static final Set<Integer> NAMED = Set.of(48, 49, 50, 51, 52, 53);
+  private static final Set<Integer> QUALIFIED = Set.of(1, 2, 7, 13);
+  private static final Set<Integer> CONTAINERS = Set.of(1, 9, 24, 25, 31, 52, 53);
 
   @Property(tries = 1_500)
   void aReaderSeesTheRecordsThatWereStored(@ForAll final long seed) {
+    requireRecordsAsStored(seed, false);
+  }
+
+  @Property(tries = 1_500)
+  void aReaderSeesTheRecordsOfXmlThatWereStored(@ForAll final long seed) {
+    requireRecordsAsStored(seed, true);
+  }
+
+  private static void requireRecordsAsStored(final long seed, final boolean xml) {
     final Random random = new Random(seed);
     final long pageKey = PAGE_KEYS[random.nextInt(PAGE_KEYS.length)];
-    final List<RowRecordFixture> records = RowPageFixture.randomWithLabels(random, pageKey);
+    final List<RowRecordFixture> records = RowPageFixture.randomWithLabels(random, pageKey, xml);
     final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, random.nextInt() >>> 1, records);
     try {
       RowPageFixture.addRecordsInOverflowPages(random, slotted, records);
@@ -225,22 +241,33 @@ final class RowPageReaderPropertyTest {
     assertEquals(firstKey + expected.slot(), reader.nodeKey());
     assertEquals(expected.previous(), reader.previousRevision());
     assertEquals(expected.last(), reader.lastModifiedRevision());
-    if (expected.kind() != 31) {
+    if (!isDocumentRoot(expected)) {
       assertEquals(expected.links()[0], reader.parentKey());
       assertEquals(expected.links()[1], reader.rightSiblingKey());
       assertEquals(expected.links()[2], reader.leftSiblingKey());
     }
-    if (expected.kind() == 24 || expected.kind() == 25 || expected.kind() == 31 || expected.kind() >= 52) {
+    if (isContainer(expected)) {
       assertEquals(expected.links()[3], reader.firstChildKey());
       assertEquals(expected.links()[4], reader.lastChildKey());
       assertEquals(expected.children(), reader.childCount());
       assertEquals(expected.descendants(), reader.descendantCount());
     }
-    if (expected.kind() >= 48) {
+    if (expected.kind() >= 48 || QUALIFIED.contains(expected.kind())) {
       assertEquals(expected.name(), reader.nameKey());
     }
-    if (expected.kind() >= 48 || expected.kind() == 25) {
+    if (expected.kind() >= 48 || expected.kind() == 25 || QUALIFIED.contains(expected.kind())) {
       assertEquals(expected.path(), reader.pathNodeKey());
+    }
+    if (QUALIFIED.contains(expected.kind())) {
+      assertEquals(expected.xml().prefix(), reader.prefixKey());
+      assertEquals(expected.xml().uri(), reader.uriKey());
+    }
+    if (expected.kind() == 1) {
+      requireKeys(expected.xml().namespaces(), reader.namespaceCount(), reader::namespaceKey);
+      requireKeys(expected.xml().attributes(), reader.attributeCount(), reader::attributeKey);
+    }
+    if (isContainer(expected) || expected.kind() == 13) {
+      assertEquals(expected.hash(), reader.hash());
     }
     if (expected.value() != null) {
       requireValue(rows, reader, expected);
@@ -251,6 +278,18 @@ final class RowPageReaderPropertyTest {
     assertFalse(free.isBound());
     requireCopy(free, expected, firstKey);
     requireCopy(FlyweightNodeFactory.createFromRow(reader, null), expected, firstKey);
+  }
+
+  private static boolean isDocumentRoot(final RowRecordFixture fixture) {
+    return fixture.kind() == 31 || fixture.kind() == 9;
+  }
+
+  private static boolean isContainer(final RowRecordFixture fixture) {
+    return CONTAINERS.contains(fixture.kind());
+  }
+
+  private static void requireKeys(final long[] expected, final int count, final IntToLongFunction key) {
+    assertArrayEquals(expected, IntStream.range(0, count).mapToLong(key).toArray());
   }
 
   /** FMT-262: a record without a label has none or one without a byte. */
@@ -264,19 +303,21 @@ final class RowPageReaderPropertyTest {
   private static void requireCopy(final FlyweightNode copy, final RowRecordFixture expected, final long firstKey) {
     assertEquals(expected.kind(), ((NodeKind) copy.getKind()).getId());
     assertEquals(firstKey + expected.slot(), copy.getNodeKey());
-    final StructNode node = (StructNode) copy;
-    if (expected.kind() != 31) { // the document root as a node has neither
-      assertEquals(expected.previous(), node.getPreviousRevisionNumber());
-      assertEquals(expected.last(), node.getLastModifiedRevisionNumber());
-      assertEquals(expected.links()[0], node.getParentKey());
-      assertEquals(expected.links()[1], node.getRightSiblingKey());
-      assertEquals(expected.links()[2], node.getLeftSiblingKey());
+    if (!isDocumentRoot(expected)) { // the document root as a node has neither
+      assertEquals(expected.previous(), copy.getPreviousRevisionNumber());
+      assertEquals(expected.last(), copy.getLastModifiedRevisionNumber());
+      assertEquals(expected.links()[0], ((Node) copy).getParentKey());
     }
-    if (expected.kind() == 24 || expected.kind() == 25 || expected.kind() == 31 || expected.kind() >= 52) {
-      assertEquals(expected.links()[3], node.getFirstChildKey());
-      assertEquals(expected.links()[4], node.getLastChildKey());
-      assertEquals(expected.children(), node.getChildCount());
-      assertEquals(expected.descendants(), node.getDescendantCount());
+    if (copy instanceof StructNode node) {
+      requireStructure(node, expected);
+    }
+    if (copy instanceof ImmutableNameNode named && QUALIFIED.contains(expected.kind())) {
+      assertEquals(expected.xml().prefix(), named.getPrefixKey());
+      assertEquals(expected.xml().uri(), named.getURIKey());
+    }
+    if (copy instanceof ElementNode element) {
+      requireKeys(expected.xml().namespaces(), element.getNamespaceCount(), element::getNamespaceKey);
+      requireKeys(expected.xml().attributes(), element.getAttributeCount(), element::getAttributeKey);
     }
     if (copy instanceof NameNode named) {
       assertEquals(expected.name(), named.getLocalNameKey());
@@ -302,6 +343,19 @@ final class RowPageReaderPropertyTest {
     }
   }
 
+  private static void requireStructure(final StructNode node, final RowRecordFixture expected) {
+    if (!isDocumentRoot(expected)) {
+      assertEquals(expected.links()[1], node.getRightSiblingKey());
+      assertEquals(expected.links()[2], node.getLeftSiblingKey());
+    }
+    if (isContainer(expected)) {
+      assertEquals(expected.links()[3], node.getFirstChildKey());
+      assertEquals(expected.links()[4], node.getLastChildKey());
+      assertEquals(expected.children(), node.getChildCount());
+      assertEquals(expected.descendants(), node.getDescendantCount());
+    }
+  }
+
   private static void requireValue(final RowPage rows, final RowRecord reader, final RowRecordFixture expected) {
     final byte[] stored = expected.value();
     final long reference = reader.valueReference();
@@ -310,7 +364,7 @@ final class RowPageReaderPropertyTest {
         assertEquals(stored[0] != 0, reader.booleanValue());
         assertNull(reader.textAsString());
       }
-      case 30, 50 -> {
+      case 30, 50, 2, 3, 7, 8 -> {
         final byte[] text = RowRecordFixture.textOf(stored);
         assertArrayEquals(text, rows.text(reference));
         // The reader has a shorter way to the texts of some columns.

@@ -758,15 +758,16 @@ final class RowPageDamageConformanceTest {
     assertTrue(isRefused(Arrays.copyOf(image, image.length + 1), shapes), "one byte more");
   }
 
-  @Test
-  void changesOfArbitraryPagesAreRefusedOrGiveAnotherPage() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void changesOfArbitraryPagesAreRefusedOrGiveAnotherPage(final boolean xml) {
     for (int seed = 0; seed < 250; seed++) {
       final Random random = new Random(seed);
       final long pageKey = random.nextInt(3);
       final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image = image(pageKey, RowPageFixture.randomWithLabels(random, pageKey), appender);
+      final byte[] image = image(pageKey, RowPageFixture.randomWithLabels(random, pageKey, xml), appender);
       // Shapes that other pages use: a changed number of a shape is one of these.
-      image(pageKey, RowPageFixture.randomWithLabels(random, pageKey), appender);
+      image(pageKey, RowPageFixture.randomWithLabels(random, pageKey, xml), appender);
       final ShapeTable shapes = appender.table();
       for (int i = 0; i < 120; i++) {
         final byte[] damaged = image.clone();

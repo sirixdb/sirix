@@ -44,6 +44,7 @@ final class RowPageFixture {
   private static final int[] LIMITS = {0, 1, 2, 126, 127, 128, 16_510, 16_511, 2_113_662, 2_113_663, 270_549_118};
 
   private static final int[] KINDS = {24, 25, 27, 28, 29, 30, 48, 49, 50, 51, 52, 53};
+  private static final int[] KINDS_OF_XML = {1, 1, 1, 2, 3, 3, 7, 8, 13};
   private static final String[] NEAR_TIMES = {"2024-02-30", "2024-1-01", "0000-01-01", "2023-02-29T00:00:00",
       "2024-01-01T24:00:00Z", "2024-01-01T00:00:60Z", "2024-01-01T00:00:00+", "2024-01-01T00:00:00.0000Z",
       "2024-01-01t00:00:00Z", "2024-01-01T00:00:00z", "2024-01-01 00:00:00Z", "+024-01-01", "1", "-0", "1e5", ""};
@@ -203,7 +204,7 @@ final class RowPageFixture {
       final int i) {
     final RowRecordFixture fixture = records.get(i);
     final RowRecordFixture front = records.get(i - 1);
-    if (!follows(records, i) || fixture.kind() == 24 || fixture.kind() == 31) {
+    if (!follows(records, i) || fixture.kind() == 24 || fixture.kind() == 31 || fixture.kind() == 9) {
       return true;
     }
     if (fixture.kind() == 5 || front.kind() == 5) {
@@ -220,6 +221,10 @@ final class RowPageFixture {
     final boolean inRow = parent >= key + records.get(start).slot() && parent < key + fixture.slot();
     if (!inRow && parent != records.get(start).links()[0]) {
       return true;
+    }
+    if (fixture.kind() == 1) {
+      return fixture.children() > 1 || records.subList(start, i).stream().filter(
+          other -> other.kind() == 1 && other.path() == fixture.path()).count() >= 4;
     }
     if (!isPlain(fixture)) {
       return false;
@@ -348,7 +353,12 @@ final class RowPageFixture {
 
   /** As {@link #random}, a third of them of a resource with labels. */
   static List<RowRecordFixture> randomWithLabels(final Random random, final long pageKey) {
-    final List<RowRecordFixture> records = random(random, pageKey);
+    return randomWithLabels(random, pageKey, false);
+  }
+
+  /** As {@link #randomWithLabels(Random, long)}, of a document of XML or of JSON. */
+  static List<RowRecordFixture> randomWithLabels(final Random random, final long pageKey, final boolean xml) {
+    final List<RowRecordFixture> records = random(random, pageKey, xml);
     return random.nextInt(3) == 0
         ? withLabels(random, pageKey, records)
         : records;
@@ -356,6 +366,10 @@ final class RowPageFixture {
 
   /** Records of any page that the rules allow, from orderly to wild. */
   static List<RowRecordFixture> random(final Random random, final long pageKey) {
+    return random(random, pageKey, false);
+  }
+
+  private static List<RowRecordFixture> random(final Random random, final long pageKey, final boolean xml) {
     final int wildness = random.nextInt(4); // 0: like a document, 3: anything anywhere
     final int most = random.nextInt(5) == 0
         ? 1_024
@@ -367,7 +381,9 @@ final class RowPageFixture {
         ? 0
         : random.nextInt(1_024);
     if (pageKey == 0 && slot == 0) {
-      records.add(new RowRecordFixture(0, 31, new long[] {-1, -1, -1, 1, 1 + random.nextInt(2_000)}, random.nextInt(9),
+      records.add(new RowRecordFixture(0, xml
+          ? 9
+          : 31, new long[] {-1, -1, -1, 1, 1 + random.nextInt(2_000)}, random.nextInt(9),
           descendants(random, withoutDescendants), 0, 0, -1, revision(random, wildness), null));
       slot = 1;
     }
@@ -383,7 +399,7 @@ final class RowPageFixture {
             : 12);
         runKind = random.nextInt(4) == 0
             ? 5
-            : wildness > 1 && random.nextBoolean()
+            : !xml && wildness > 1 && random.nextBoolean()
                 ? 27 + random.nextInt(4)
                 : 0;
         if (random.nextInt(4) == 0) {
@@ -405,6 +421,12 @@ final class RowPageFixture {
       run--;
       if (runKind == 5) {
         records.add(RowRecordFixture.removed(slot++));
+        continue;
+      }
+      if (xml) {
+        records.add(recordOfXml(random, slot, KINDS_OF_XML[random.nextInt(KINDS_OF_XML.length)], firstKey, parent, previous, last,
+            wildness, withoutDescendants));
+        slot++;
         continue;
       }
       final int kind = runKind != 0
@@ -447,6 +469,64 @@ final class RowPageFixture {
                 : 0, kind == 25 || kind >= 48
                     ? Math.max(-1, integer(random, wildness))
                     : 0, previous, last, value(random, kind));
+  }
+
+  private static RowRecordFixture recordOfXml(final Random random, final int slot, final int kind, final long firstKey,
+      final long parent, final int previous, final int last, final int wildness, final boolean withoutDescendants) {
+    final long key = firstKey + slot;
+    final boolean element = kind == 1;
+    final boolean named = element || kind == 2 || kind == 7 || kind == 13;
+    final boolean alone = kind == 2 || kind == 13;
+    final long[] links = {parent == key || random.nextInt(9) == 0
+        ? target(random, key, wildness)
+        : parent, alone
+            ? -1
+            : sibling(random, key, 1, wildness), alone
+                ? -1
+                : sibling(random, key, -1, wildness), -1, -1};
+    final long children = element && random.nextInt(3) == 0
+        ? count(random)
+        : element
+            ? random.nextInt(2)
+            : 0;
+    if (element && random.nextInt(4) != 0) {
+      links[3] = sibling(random, key, 1, wildness);
+      links[4] = sibling(random, key, 5, wildness);
+    }
+    return new RowRecordFixture(slot, kind, links, children, element
+        ? descendants(random, withoutDescendants)
+        : 0, named
+            ? integer(random, wildness)
+            : 0, named
+                ? Math.max(-1, integer(random, wildness))
+                : 0, previous, last, element || kind == 13
+                    ? null
+                    : RowRecordFixture.text(text(random)), new RowRecordFixture.Xml(named && random.nextInt(3) == 0
+                        ? integer(random, wildness)
+                        : -1, named && random.nextInt(3) == 0
+                            ? integer(random, wildness)
+                            : -1, keys(random, key, element, wildness), keys(random, key, element, wildness)), 0, null);
+  }
+
+  /** The keys of the namespaces or attributes of an element: mostly the nodes behind it, which is where a document has them. */
+  private static long[] keys(final Random random, final long key, final boolean element, final int wildness) {
+    final int count = !element || random.nextInt(3) != 0
+        ? 0
+        : random.nextInt(15) == 0
+            ? random.nextInt(20)
+            : 1 + random.nextInt(3);
+    final long[] keys = new long[count];
+    for (int i = 0; i < count; i++) {
+      keys[i] = random.nextInt(5) == 0
+          ? Math.max(0, target(random, key, wildness))
+          : key + 1 + i;
+      if (keys[i] == key || keys[i] < 0) { // itself, or behind the last node key there is
+        keys[i] = key == 0
+            ? 1
+            : key - 1;
+      }
+    }
+    return keys;
   }
 
   private static long descendants(final Random random, final boolean without) {

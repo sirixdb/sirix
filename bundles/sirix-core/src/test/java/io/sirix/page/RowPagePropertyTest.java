@@ -32,9 +32,18 @@ final class RowPagePropertyTest {
 
   @Property(tries = 1_500)
   void everyPageComesBackAndIsWhatTheSpecificationSays(@ForAll final long seed) {
+    requireAsSpecified(seed, false);
+  }
+
+  @Property(tries = 1_500)
+  void everyPageOfXmlComesBackAndIsWhatTheSpecificationSays(@ForAll final long seed) {
+    requireAsSpecified(seed, true);
+  }
+
+  private static void requireAsSpecified(final long seed, final boolean xml) {
     final Random random = new Random(seed);
     final long pageKey = PAGE_KEYS[random.nextInt(PAGE_KEYS.length)];
-    final List<RowRecordFixture> records = RowPageFixture.randomWithLabels(random, pageKey);
+    final List<RowRecordFixture> records = RowPageFixture.randomWithLabels(random, pageKey, xml);
     final KeyValueLeafPage page = RowPageFixture.page(pageKey, random.nextInt() >>> 1, records);
     try {
       final Map<Integer, List<Integer>> beside = RowPageFixture.addRecordsInOverflowPages(random, page, records);
