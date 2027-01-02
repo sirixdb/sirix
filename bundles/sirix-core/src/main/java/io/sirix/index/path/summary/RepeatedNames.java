@@ -209,9 +209,7 @@ public final class RepeatedNames {
    * which the caller takes over from the old class; what is remembered here are the new names.
    */
   void memberReclassified(final long pathKey, final long objectKey) {
-    if (highestObject.get(pathKey) < objectKey) {
-      highestObject.put(pathKey, objectKey);
-    }
+    highestObject.put(pathKey, Math.max(highestObject.get(pathKey), objectKey));
     readCount = 0;
   }
 
@@ -260,9 +258,17 @@ public final class RepeatedNames {
    */
   private int readMembers(final long newKey, final @Nullable LongOpenHashSet all) {
     final long before = membersRead;
-    if (!takePage(newKey >> Constants.NDP_NODE_COUNT_EXPONENT)) {
-      return OUT_OF_REACH;
-    }
+    final int result = takePage(newKey >> Constants.NDP_NODE_COUNT_EXPONENT)
+        ? readBothSides(newKey, all)
+        : OUT_OF_REACH;
+    pageOfLog = NULL_KEY;
+    changed = null;
+    complete = null;
+    MEMBERS_READ.addAndGet(membersRead - before);
+    return result;
+  }
+
+  private int readBothSides(final long newKey, final @Nullable LongOpenHashSet all) {
     final int slot = StorageEngineReader.recordPageOffset(newKey);
     final KeyValueLeafPage page = requireNonNull(changed);
     final DataRecord record = page.getRecord(slot);
@@ -299,10 +305,6 @@ public final class RepeatedNames {
     if (result == ABSENT && right != NULL_KEY) {
       result = follow(right, true, name, all);
     }
-    pageOfLog = NULL_KEY;
-    changed = null;
-    complete = null;
-    MEMBERS_READ.addAndGet(membersRead - before);
     return result;
   }
 
@@ -506,7 +508,7 @@ public final class RepeatedNames {
     pageOfLog = pageKey;
     changed = (KeyValueLeafPage) pages.getModified();
     complete = (KeyValueLeafPage) pages.getComplete();
-    assert !changed.hasCompressedRecords() && !complete.hasCompressedRecords() : "the log holds expanded pages only";
+    assert changed.isFullyMaterialized() && complete.isFullyMaterialized() : "the log holds expanded pages only";
     return true;
   }
 

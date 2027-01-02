@@ -23,7 +23,9 @@ final class JsonReplayPathsTest {
   @TempDir
   Path directory;
 
-  /** All classes of the document lie on one page. Only the one that got a member may be written again. */
+  /**
+   * All classes of the document lie on one page. Only the one that got a member may be written again.
+   */
   @Test
   void onlyTheClassThatChangedIsWritten() {
     Databases.createJsonDatabase(new DatabaseConfiguration(directory.resolve("database")));
@@ -36,7 +38,8 @@ final class JsonReplayPathsTest {
         final long changed;
         try (final JsonNodeTrx wtx = source.beginNodeTrx()) {
           wtx.insertSubtreeAsFirstChild(
-              JsonShredder.createStringReader("[{\"a\":1,\"b\":{\"c\":[1]},\"d\":\"x\"},{\"e\":null}]"), JsonNodeTrx.Commit.NO);
+              JsonShredder.createStringReader("[{\"a\":1,\"b\":{\"c\":[1]},\"d\":\"x\"},{\"e\":null}]"),
+              JsonNodeTrx.Commit.NO);
           wtx.commit();
           assertTrue(wtx.moveToDocumentRoot() && wtx.moveToFirstChild() && wtx.moveToLastChild());
           wtx.insertObjectRecordAsLastChild("a", new NumberValue(2));

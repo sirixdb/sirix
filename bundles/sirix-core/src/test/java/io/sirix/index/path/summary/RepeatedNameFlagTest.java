@@ -52,6 +52,7 @@ import java.util.concurrent.TimeUnit;
 import static io.brackit.query.util.path.Path.parse;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -405,6 +406,92 @@ final class RepeatedNameFlagTest {
       final PageContainer pages = requireNonNull(wtx.getStorageEngineWriter().getChangedDocumentPage(0));
       assertNotNull(((KeyValueLeafPage) pages.getModified()).getRecord((int) member), "fixture: no room in the page");
       assertEquals(Set.of("/[]/" + repeated), flags(wtx));
+    }
+  }
+
+  /** Move to the member of a name in an element of the root array. */
+  private static void moveToMember(final JsonNodeTrx wtx, final int element, final String name) {
+    moveToElement(wtx, element);
+    assertTrue(wtx.moveToFirstChild());
+    while (!name.equals(wtx.getName().getLocalName())) {
+      assertTrue(wtx.moveToRightSibling(), name);
+    }
+  }
+
+  private static void insert(final JsonNodeTrx wtx, final int element, final String... names) {
+    for (final String name : names) {
+      moveToElement(wtx, element);
+      wtx.insertObjectRecordAsLastChild(name, new NumberValue(1));
+    }
+  }
+
+  private static void remove(final JsonNodeTrx wtx, final int element, final String name) {
+    moveToMember(wtx, element, name);
+    wtx.remove();
+  }
+
+  /** A class that has its flag is not written again for the next repetition. */
+  @Test
+  void theFlagIsSetOnce() {
+    try (final JsonNodeTrx wtx = stored("[{\"a\":1,\"a\":2,\"b\":1,\"b\":2}]")) {
+      moveToMember(wtx, 0, "b");
+      final long member = wtx.getNodeKey();
+      final PathSummaryReader paths = wtx.getPathSummary();
+      final PathNode path = requireNonNull(paths.getPathNodeForPathNodeKey(wtx.getPathNodeKey()));
+      final long object = wtx.getParentKey();
+      final RepeatedNames names =
+          new RepeatedNames(wtx.getStorageEngineWriter(), paths, wtx.getMaxNodeKey(), paths.getMaxNodeKey());
+      assertTrue(path.isNameRepeated(), "the control");
+      assertFalse(names.memberAdded(path, object, member, MemberLookup.NONE));
+    }
+  }
+
+  @Test
+  void aNameThatCameBackCounts() {
+    try (final JsonNodeTrx wtx = stored("[{\"a\":1,\"z\":1},{}]")) {
+      insert(wtx, 1, "a");
+      remove(wtx, 0, "a");
+      insert(wtx, 0, "a", "a");
+      assertEquals(Set.of("/[]/a"), flags(wtx));
+    }
+  }
+
+  @Test
+  void aNameThatCameAfterTheOthersWereReadCounts() {
+    try (final JsonNodeTrx wtx = stored("[{\"a\":1,\"b\":1},{\"c\":1}]")) {
+      insert(wtx, 1, "p", "q", "x");
+      insert(wtx, 0, "p", "q", "x", "x");
+      assertEquals(Set.of("/[]/x"), flags(wtx));
+    }
+  }
+
+  /**
+   * The names of more objects than are kept: the one that was read last still forgets a name that
+   * left.
+   */
+  @Test
+  void aNameThatLeftAfterTheOthersWereReadDoesNotCount() {
+    final int objects = 12;
+    try (final JsonNodeTrx wtx = stored("[" + "{\"a\":1,\"b\":1,\"c\":1},".repeat(objects) + "{\"p\":1,\"q\":1}]")) {
+      for (int i = 0; i < objects; i++) {
+        insert(wtx, i, "p", "q");
+        remove(wtx, i, "a");
+        remove(wtx, i, "b");
+        insert(wtx, i, "a", "b");
+      }
+      assertEquals(Set.of(), flags(wtx));
+      insert(wtx, objects - 1, "c");
+      assertEquals(Set.of("/[]/c"), flags(wtx));
+    }
+  }
+
+  @Test
+  void aNameBelowARenamedMemberCounts() {
+    try (final JsonNodeTrx wtx = stored("[{\"p\":{\"a\":1}},{\"p\":{\"a\":1}},{\"q\":{\"b\":1}}]")) {
+      moveToMember(wtx, 1, "p");
+      wtx.setObjectKeyName("q");
+      wtx.insertObjectRecordAsLastChild("a", new NumberValue(1));
+      assertEquals(Set.of("/[]/q/a"), flags(wtx));
     }
   }
 
