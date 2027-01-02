@@ -240,8 +240,16 @@ The cases of the [harness](#the-measurement-that-decides) on a store of 200,000 
 Instructions and misses are those of Valgrind's cachegrind, which counts like callgrind: one process for each case and side, after it was compiled, the mean of two runs where a single one was not
 enough to trust. The allocated bytes are those that the code writes, counted without escape analysis. There the two cases at the end load 5,000 records, elsewhere 20,000.
 
-No case takes 0.1 % more instructions, allocates more or reads more pages. Three have more cache misses: a list of a fifth of all keys 6 %, the whole CAS index 11 % and a list behind an open 3 %. Each list is
-unpacked into a buffer first; its instructions become fewer all the same.
+No case takes 0.1 % more instructions, allocates more or reads more pages. Three had been reported with more cache misses. What they come from, found with a log of every miss:
+
+- **The whole CAS index, 11 %.** 41,963 of the 50,623 added misses were first writes to new objects, and nearly all of them missed the last level too. The reader made an array of one `long` for each key that it put
+  into a bitmap ([write-up](postmortems/an-array-for-each-key-of-a-scan.md)). Neither the stored list nor the decode buffer nor the page header had a part in it. Without these arrays the case has 2.6 % fewer misses than before packed gaps.
+  About three quarters of the added misses were in `NodeReferences#getNodeKeys`, which the harness calls; the streams of JSON and XML items read the keys without it.
+- **A list of a fifth of all keys, 6 %.** This does not come back: eight processes a side gave 79,274 to 79,453 misses before and 77,020 to 77,127 after, 3 % fewer. The 83,896 reported first was a mean of two runs that were not kept, so what it came from is not known.
+- **A list behind an open, 3 %.** Not packed gaps but the comparison of record lengths of FMT-246 (`StoredRecordLengths#requireInDecoded`), which this branch brought at the same time. It reads the start of each record once more after a page is unpacked: 536 lines
+  of page bytes and 87 of its arrays for each open. They come from the second level; no more misses reach the last one. Without the comparison the case has 55,482 misses, with it 56,404, before both 55,919. With the caches of the laptop (48 KiB, 1.25 MiB) it is
+  1.3 % more misses of the first level and 0.1 % more of the second. Values that live in the columns of a page are put into their records after it is unpacked, so the comparison cannot run earlier without letting damaged lengths
+  pass; checking those records a second time costs more instructions than the misses. So it stays.
 
 A commit has to be counted long after its start. After 800 commits the one for a single key took 14.3 to 14.8 M instructions before and 16.0 M after, because the compiler still worked on a few
 methods while it was counted; after 3,000 commits the two sides are equal. Twelve processes in turn, six a side, gave 2.81 ms before and 2.67 ms after for it.
