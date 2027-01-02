@@ -242,6 +242,42 @@ final class NameInNodeHashTest {
     });
   }
 
+  @Test
+  void aReaderTellsNamesWithOneKeyInTwoDictionariesApart() {
+    xml(session -> {
+      try (XmlNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertElementAsFirstChild(new QNm("r"));
+        trx.insertElementAsFirstChild(new QNm("Aa"));
+        final int key = trx.getLocalNameKey();
+        trx.insertAttribute(new QNm("BB"), "v");
+        assertEquals(key, trx.getLocalNameKey());
+        final long attribute = trx.getNodeKey();
+        final long hash = trx.getHash();
+        trx.moveToParent();
+        trx.insertPIAsFirstChild("BB", "content");
+        final long instruction = trx.getNodeKey();
+        final long instructionHash = trx.getHash();
+        trx.insertElementAsRightSibling(new QNm("Aa"));
+        trx.insertAttribute(new QNm("Aa"), "v");
+        final long second = trx.getNodeKey();
+        final long secondHash = trx.getHash();
+        trx.commit();
+        try (XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+          for (int round = 0; round < 2; round++) {
+            assertHash(hash, reader, attribute);
+            assertHash(instructionHash, reader, instruction);
+            assertHash(secondHash, reader, second);
+          }
+        }
+      }
+    });
+  }
+
+  private static void assertHash(final long expected, final XmlNodeReadOnlyTrx reader, final long node) {
+    assertTrue(reader.moveTo(node));
+    assertEquals(expected, reader.getHash());
+  }
+
   static Stream<Arguments> namesWithAPartMore() {
     final QNm plain = new QNm("n");
     final QNm defaulted = new QNm("urn:x", "", "n");
