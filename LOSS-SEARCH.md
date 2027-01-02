@@ -38,6 +38,7 @@ another process compares every revision with the model. Product code is not chan
 | 23 | An XML element that is moved or renamed, when its page grows at that moment: its attributes keep the path class of the old place, which is then removed. Path and CAS indexes miss them, without an error | yes | yes |
 | 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes | yes |
 | 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes | yes |
+| 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes | not run |
 
 ## Which cases still fail
 
@@ -477,6 +478,19 @@ since that is a change as well.
 Repaired: TXN-912, clause 3, now speaks of the creation of indexes. What can never be built is refused before the list knows of it, and
 after any other failure the new definitions are taken out of the list again. Test: `FailedIndexCreationTest`.
 [Write-up](docs/postmortems/index-that-could-not-be-created.md).
+
+### 26. A name index without a path summary makes queries fail
+
+Found on 2 January by the same search (seeds 1098 and 1100, and ten more), once case 25 was repaired.
+
+Smallest example: with `buildPathSummary(false)`, store `{"a":[1,{"b":[2]}]}`, create the index with
+`jn:create-name-index($d,'b')` and commit. `$d.a[1].b` ends with "Node couldn't be fetched from persistent storage!". Without the
+index, or with a path summary, the answer is `[2]`.
+
+Specified is (QRY-940) that an index gives what the scan gives. Found: a name index is the only kind that can exist without a path
+summary. The query takes it, and then asks the path summary which of the nodes with the name are on the path.
+
+What is lost: nothing. A query or an update that names such a place fails as long as the index exists.
 
 ## Seen, and not a fault by the specification
 
