@@ -294,7 +294,7 @@ class RefusedDownloadTest(unittest.TestCase):
 
     def analyse(self, clock, log, budget=9000):
         result = {}
-        mutation.execute_pit(['gradlew'], log.parent, log, clock.now + budget, budget, result)
+        mutation.execute_pit(['gradlew'], log.parent, log, clock.now + budget, result)
         return result
 
     def test_a_refused_download_is_repeated_after_growing_pauses(self):

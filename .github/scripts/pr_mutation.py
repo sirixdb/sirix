@@ -1915,7 +1915,7 @@ def download_refused(log):
     return refused
 
 
-def execute_pit(command, root, log, deadline, seconds, result):
+def execute_pit(command, root, log, deadline, result):
     """Run the analysis, again after a pause as long as only its downloads are refused (CONV-209).
 
     Gradle keeps what an attempt has fetched, so the next one asks only for the rest. Everything
@@ -1925,7 +1925,7 @@ def execute_pit(command, root, log, deadline, seconds, result):
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise subprocess.TimeoutExpired('PIT module execution share', seconds)
+            raise subprocess.TimeoutExpired(command, remaining)
         code = execute(command, root, log, remaining)
         if code == 0:
             return
@@ -2269,7 +2269,7 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
         result['changed_line_count'] = sum(len(numbers) for numbers in index.values())
         command = prepare_analysis(root, directory, module, sources, result, associations, index,
                                    restrict, target_sources=list(lines) if restrict else None)
-        execute_pit(command, root, directory / 'pitest.log', deadline, seconds, result)
+        execute_pit(command, root, directory / 'pitest.log', deadline, result)
         result['state'] = 'complete'
         executed = True
     except subprocess.TimeoutExpired:

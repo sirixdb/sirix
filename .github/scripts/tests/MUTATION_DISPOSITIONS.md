@@ -767,3 +767,67 @@ manifest in a variable that can gain the `not_built` list.
 |---|---|---|---|
 | `x_full_scope__mutmut_36` | 2231 | manifest = {'modules': selected, 'changed_lines': changed, 'window': window} | manifest = {'modules': selected, 'changed_lines': changed, 'XXwindowXX': window} |
 | `x_full_scope__mutmut_37` | 2231 | manifest = {'modules': selected, 'changed_lines': changed, 'window': window} | manifest = {'modules': selected, 'changed_lines': changed, 'WINDOW': window} |
+
+## Deciding results and refused downloads (CONV-208, CONV-209)
+
+Run: mutmut 3.8.1 on the 448 mutants of the functions this change wrote (`take_second`, `confirm_alone`,
+`decides`, `entry_kinds`, `write_entry_kinds`, `read_confirmations`, `whole_records`, `read_stream`,
+`format_result`, `format_confirmations`, `download_refused`, `execute_pit`, `refuse_unconfirmed`,
+`attach_statuses`) and on the 104 mutants of the lines it changed in `build_report`, `read_report`,
+`attach_report`, `analyze_module`, `prepare_analysis`, `apply_dispositions`, `format_summary` and
+`load_evidence`. 33 survivors sit on lines this change wrote and are listed here; 11 others sit on lines it did
+not change. A first run had shown that no test stopped a part before its confirmations or gave
+`download_refused` a log with other bytes; both are cases of CONV-208 and CONV-209 and have a test now. It also
+had shown a default status that no record needs, which was removed.
+
+### equivalent (wording): 21
+
+CONV-208 and CONV-209 fix what these texts carry: the mutant, both results, the number of refusals. The
+mutants change only the words around them, a blank line or the progress line in the job log.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_apply_dispositions__mutmut_118` | 1501 | reason = ('its first result decides and there is no second one from a test JVM of its ' | reason = ('XXits first result decides and there is no second one from a test JVM of its XX' |
+| `x_apply_dispositions__mutmut_119` | 1501 | reason = ('its first result decides and there is no second one from a test JVM of its ' | reason = ('its first result decides and there is no second one from a test jvm of its ' |
+| `x_apply_dispositions__mutmut_120` | 1501 | reason = ('its first result decides and there is no second one from a test JVM of its ' | reason = ('ITS FIRST RESULT DECIDES AND THERE IS NO SECOND ONE FROM A TEST JVM OF ITS ' |
+| `x_apply_dispositions__mutmut_121` | 1502 | 'own, so it has no result (CONV-208)') | 'XXown, so it has no result (CONV-208)XX') |
+| `x_apply_dispositions__mutmut_123` | 1502 | 'own, so it has no result (CONV-208)') | 'OWN, SO IT HAS NO RESULT (CONV-208)') |
+| `x_format_confirmations__mutmut_22` | 1573 | f'Only the second result counts:', ''] | f'Only the second result counts:', 'XXXX'] |
+| `x_format_confirmations__mutmut_62` | 1543 | lines.append('- Remaining entries: see `results.json`.') | lines.append('- remaining entries: see `results.json`.') |
+| `x_format_confirmations__mutmut_65` | 1583 | return lines + [''] | return lines + ['XXXX'] |
+| `x_format_summary__mutmut_199` | 1856 | 'before PIT started (CONV-209).', '']) | 'XXbefore PIT started (CONV-209).XX', '']) |
+| `x_format_summary__mutmut_200` | 1856 | 'before PIT started (CONV-209).', '']) | 'before pit started (conv-209).', '']) |
+| `x_format_summary__mutmut_201` | 1856 | 'before PIT started (CONV-209).', '']) | 'BEFORE PIT STARTED (CONV-209).', '']) |
+| `x_format_summary__mutmut_202` | 1856 | 'before PIT started (CONV-209).', '']) | 'before PIT started (CONV-209).', 'XXXX']) |
+| `x_refuse_unconfirmed__mutmut_7` | 2307 | missing = [f"{value['mutant']} ({value['alone'] or 'no second result'})" | missing = [f"{value['mutant']} ({value['alone'] or 'XXno second resultXX'})" |
+| `x_refuse_unconfirmed__mutmut_31` | 2311 | COMPLETION_FACTS['unconfirmed'] + ': ' + '; '.join(missing)) | COMPLETION_FACTS['unconfirmed'] + 'XX: XX' + '; '.join(missing)) |
+| `x_refuse_unconfirmed__mutmut_33` | 2311 | COMPLETION_FACTS['unconfirmed'] + ': ' + '; '.join(missing)) | COMPLETION_FACTS['unconfirmed'] + ': ' + 'XX; XX'.join(missing)) |
+| `x_execute_pit__mutmut_50` | 1939 | 'so PIT never started') | 'XXso PIT never startedXX') |
+| `x_execute_pit__mutmut_51` | 1939 | 'so PIT never started') | 'so pit never started') |
+| `x_execute_pit__mutmut_52` | 1939 | 'so PIT never started') | 'SO PIT NEVER STARTED') |
+| `x_execute_pit__mutmut_55` | 1941 | print(f'A repository refused a download; next attempt in {pause} s', flush=True) | print(None, flush=True) |
+| `x_execute_pit__mutmut_57` | 1941 | print(f'A repository refused a download; next attempt in {pause} s', flush=True) | print(flush=True) |
+| `x_execute_pit__mutmut_56` | 1941 | print(f'A repository refused a download; next attempt in {pause} s', flush=True) | print(f'A repository refused a download; next attempt in {pause} s', flush=None) |
+
+### equivalent (same behaviour): 12
+
+`detected` is compared with `true` only, so any other text means the same. `refused` is read as a truth value.
+`UTF-8` and `utf-8` name one codec, and no encoding means it too on every machine that runs the lane. `print`
+to the log differs in the time the line appears. The arguments of `TimeoutExpired` are read by nobody: its
+handler states the share of the module. No requirement gives a part a last second in which PIT, which needs
+several to start, must still be started.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_take_second__mutmut_31` | 1266 | element.set('detected', 'true' if status == 'KILLED' else 'false') | element.set('detected', 'true' if status == 'KILLED' else 'XXfalseXX') |
+| `x_take_second__mutmut_32` | 1266 | element.set('detected', 'true' if status == 'KILLED' else 'false') | element.set('detected', 'true' if status == 'KILLED' else 'FALSE') |
+| `x_whole_records__mutmut_8` | 771 | mutations.append(ET.fromstring(record.decode('utf-8'))) | mutations.append(ET.fromstring(record.decode('UTF-8'))) |
+| `x_download_refused__mutmut_1` | 1909 | refused = False | refused = None |
+| `x_download_refused__mutmut_3` | 1910 | with log.open(encoding='utf-8', errors='replace') as lines: | with log.open(encoding=None, errors='replace') as lines: |
+| `x_download_refused__mutmut_5` | 1910 | with log.open(encoding='utf-8', errors='replace') as lines: | with log.open(errors='replace') as lines: |
+| `x_download_refused__mutmut_8` | 1910 | with log.open(encoding='utf-8', errors='replace') as lines: | with log.open(encoding='UTF-8', errors='replace') as lines: |
+| `x_execute_pit__mutmut_7` | 1927 | if remaining <= 0: | if remaining <= 1: |
+| `x_execute_pit__mutmut_8` | 1928 | raise subprocess.TimeoutExpired(command, remaining) | raise subprocess.TimeoutExpired(None, remaining) |
+| `x_execute_pit__mutmut_9` | 1928 | raise subprocess.TimeoutExpired(command, remaining) | raise subprocess.TimeoutExpired(command, None) |
+| `x_execute_pit__mutmut_58` | 1941 | print(f'A repository refused a download; next attempt in {pause} s', flush=True) | print(f'A repository refused a download; next attempt in {pause} s', ) |
+| `x_execute_pit__mutmut_59` | 1941 | print(f'A repository refused a download; next attempt in {pause} s', flush=True) | print(f'A repository refused a download; next attempt in {pause} s', flush=False) |
