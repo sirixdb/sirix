@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log), clause 3. A
+  leaf that a split leaves alone is known as a leaf in the node above, also when that one is split too. The stored form is
+  unchanged.
 - Amend [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused), clause 3. An index whose creation
   fails leaves no definition in the catalogue, and an index that can never be built is refused.
 - Amend [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A query and an update give the same in a

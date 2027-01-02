@@ -40,7 +40,7 @@ another process compares every revision with the model. Product code is not chan
 | 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes, repaired | the same code, not run there |
 | 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
 | 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes | the same code, not run there |
-| 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January) | no |
+| 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 
 ## Which cases still fail
 
@@ -534,6 +534,9 @@ Found: the leaf left alone goes up to the node above without its page, as it sho
 key bit, it is split in the same step and asks for the height of each child. There the leaf is no longer known as one.
 
 What is lost: nothing that was committed. The transaction fails and must be rolled back, and the same insert is refused every time.
+
+Repaired: the split above is told which children come from the split below
+([write-up](docs/postmortems/leaf-left-alone-in-a-double-split.md)).
 
 ## Seen, and not a fault by the specification
 

@@ -2889,7 +2889,9 @@ the more leaves the index had, although it changed one of them.
    the nodes it makes MUST be bounded by the height of the tree and by the pages the insert made, and
    MUST NOT grow with the number of children of the nodes on the route or with the number of earlier
    commits. A node of height 1 holds leaves only (FMT-306), so neither its split nor a fold into it
-   reads a child; a fold into a taller node needs the pages of what is folded in and no other. Two
+   reads a child; a fold into a taller node needs the pages of what is folded in and no other. A leaf
+   that such a split leaves alone in its half goes up without its page and MUST still be taken for a
+   leaf there, whether the node above has room, is folded into or is split in its turn. Two
    things read more and are not part of this bound: the split of a full node whose children are
    nodes reads those children, for their most significant bits and their heights; and the handlers
    which rebuild a part of the tree between two keys read the pages of that part.

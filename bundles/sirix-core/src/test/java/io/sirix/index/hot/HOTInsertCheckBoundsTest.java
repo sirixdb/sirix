@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
 import java.nio.file.Path;
@@ -25,6 +27,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -252,6 +255,72 @@ final class HOTInsertCheckBoundsTest {
       assertEquals("in made in" + " --".repeat(13) + " in",
           pages((HOTIndirectPage) trie.page(root.getChildReference(0))));
       assertEquals("in" + " --".repeat(14) + " in", pages((HOTIndirectPage) trie.page(root.getChildReference(1))));
+      trie.check();
+      trie.commit();
+    }
+  }
+
+  /**
+   * Clause 3: a leaf which the split of a node of leaves leaves alone in its half goes up without its
+   * page. It is known as a leaf there, also when the full node above is split at once. The root is
+   * full and holds 31 leaves with the key bit 0 set beside a full node of leaves. That node is split
+   * at the key bit 3, which the root has too, into 31 leaves and one.
+   *
+   * @param aloneBehind whether the leaf left alone is the last of the node, or the first
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aLeafLeftAloneByTheSplitBelowIsKnownAsALeafInTheSplitAbove(final boolean aloneBehind) {
+    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), IndexType.PROJECTION, VersioningType.FULL)) {
+      final int fanout = HOTIndirectPage.MAX_NODE_ENTRIES;
+      final String many = aloneBehind
+          ? "00"
+          : "10";
+      final String alone = aloneBehind
+          ? "1000"
+          : "0000";
+      final PageReference[] below = new PageReference[fanout];
+      final int[] belowPartials = new int[fanout];
+      final int firstOfMany = aloneBehind
+          ? 0
+          : 1;
+      for (int leaf = 0; leaf < fanout - 1; leaf++) {
+        belowPartials[firstOfMany + leaf] = (aloneBehind
+            ? 0
+            : 0b100000) | leaf;
+        below[firstOfMany + leaf] = leaf == 0
+            ? trie.leaf(HOTInsertConservationTest.VALUE, many + "01", many + "02", many + "03")
+            : trie.leaf(16, many + String.format("%02x", leaf << 3));
+      }
+      final int slotOfAlone = aloneBehind
+          ? fanout - 1
+          : 0;
+      belowPartials[slotOfAlone] = aloneBehind
+          ? 0b100000
+          : 0;
+      below[slotOfAlone] = trie.leaf(16, alone);
+
+      final PageReference[] above = new PageReference[fanout];
+      final int[] abovePartials = new int[fanout];
+      above[0] = trie.node(new int[] {3, 8, 9, 10, 11, 12}, belowPartials, below);
+      for (int slot = 1; slot < fanout; slot++) {
+        abovePartials[slot] = 0b100000 | slot - 1;
+        above[slot] = trie.leaf(16, String.format("%02x00", 0x80 | slot - 1));
+      }
+      trie.install(trie.node(new int[] {0, 3, 4, 5, 6, 7}, abovePartials, above));
+      trie.reopen();
+
+      trie.put(HOTRawTrie.key(many + "04"), HOTRawTrie.value(HOTInsertConservationTest.VALUE, 99));
+
+      final HOTIndirectPage root = (HOTIndirectPage) trie.page(trie.rootReference());
+      assertEquals(3, root.getHeight(), "two nodes of nodes below a new root");
+      final HOTIndirectPage front = (HOTIndirectPage) trie.page(root.getChildReference(0));
+      assertEquals(2, front.getHeight(), "the node of 32 leaves beside the leaf left alone");
+      assertEquals(2, front.getNumChildren());
+      assertInstanceOf(HOTLeafPage.class, trie.page(front.getChildReference(aloneBehind
+          ? 1
+          : 0)));
+      assertEquals(1, ((HOTIndirectPage) trie.page(root.getChildReference(1))).getHeight(), "31 leaves");
       trie.check();
       trie.commit();
     }

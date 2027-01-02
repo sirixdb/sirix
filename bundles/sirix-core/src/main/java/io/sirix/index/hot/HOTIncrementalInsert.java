@@ -505,6 +505,19 @@ public final class HOTIncrementalInsert {
   private static PageReference compressHalf(final PageReference[] halfChildren, final int[] halfPartials,
       final int[] discBits, final int sourceHeight, final int revision, final IndexType indexType,
       final LongSupplier pageKeyAllocator) {
+    return compressHalf(halfChildren, halfPartials, discBits, sourceHeight, null, null, revision, indexType,
+        pageKeyAllocator);
+  }
+
+  /**
+   * {@link #compressHalf(PageReference[], int[], int[], int, int, IndexType, LongSupplier)} where
+   * {@code firstSplitHalf} and {@code secondSplitHalf} are the two halves of a split below, which the
+   * source node did not hold.
+   */
+  private static PageReference compressHalf(final PageReference[] halfChildren, final int[] halfPartials,
+      final int[] discBits, final int sourceHeight, final @Nullable PageReference firstSplitHalf,
+      final @Nullable PageReference secondSplitHalf, final int revision, final IndexType indexType,
+      final LongSupplier pageKeyAllocator) {
     final int n = halfChildren.length;
     if (n == 1) {
       return halfChildren[0]; // 1:31 — a lone child is pulled up bare, no compound wrapper.
@@ -553,7 +566,9 @@ public final class HOTIncrementalInsert {
     }
     int maxChildHeight = 0;
     for (final PageReference child : halfChildren) {
-      maxChildHeight = Math.max(maxChildHeight, heightOf(child, sourceHeight));
+      maxChildHeight = Math.max(maxChildHeight, child == firstSplitHalf || child == secondSplitHalf
+          ? heightOfSplitHalf(child)
+          : heightOf(child, sourceHeight));
     }
     return swizzle(HOTBulkBuilder.assembleIndirect(liveDiscBits, newPartials, halfChildren, maxChildHeight + 1,
         revision, indexType, pageKeyAllocator));
@@ -2287,10 +2302,12 @@ public final class HOTIncrementalInsert {
     }
 
     final int sourceHeight = node.getHeight();
-    final PageReference leftHalf = compressHalf(Arrays.copyOfRange(wideChildren, 0, s),
-        Arrays.copyOfRange(widePartials, 0, s), discBits, sourceHeight, revision, indexType, pageKeyAllocator);
-    final PageReference rightHalf = compressHalf(Arrays.copyOfRange(wideChildren, s, wideN),
-        Arrays.copyOfRange(widePartials, s, wideN), discBits, sourceHeight, revision, indexType, pageKeyAllocator);
+    final PageReference leftHalf =
+        compressHalf(Arrays.copyOfRange(wideChildren, 0, s), Arrays.copyOfRange(widePartials, 0, s), discBits,
+            sourceHeight, newL0Ref, newL1Ref, revision, indexType, pageKeyAllocator);
+    final PageReference rightHalf =
+        compressHalf(Arrays.copyOfRange(wideChildren, s, wideN), Arrays.copyOfRange(widePartials, s, wideN), discBits,
+            sourceHeight, newL0Ref, newL1Ref, revision, indexType, pageKeyAllocator);
     final int height = 1 + Math.max(heightOf(leftHalf, sourceHeight), heightOf(rightHalf, sourceHeight));
     return new BiNode(discBits[0], height, leftHalf, rightHalf);
   }
@@ -2774,6 +2791,18 @@ public final class HOTIncrementalInsert {
   static int heightOf(final PageReference child, final int sourceHeight) {
     final Page page = child.getPage();
     return page == null && sourceHeight == 1
+        ? 0
+        : heightOf(page);
+  }
+
+  /**
+   * Exact height of a child which is one half of a split below. Such a half comes without its page only
+   * if the split node had the height 1 and the half is a lone leaf of it: every other half is a new
+   * page or had to be in memory when its split was accounted for.
+   */
+  private static int heightOfSplitHalf(final PageReference half) {
+    final Page page = half.getPage();
+    return page == null
         ? 0
         : heightOf(page);
   }
