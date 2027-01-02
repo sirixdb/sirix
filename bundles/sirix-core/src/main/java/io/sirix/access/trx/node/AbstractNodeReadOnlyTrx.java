@@ -50,6 +50,7 @@ import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageCursor;
 import io.sirix.page.PageLayout;
 import io.sirix.service.xml.xpath.AtomicValue;
 import io.sirix.settings.Constants;
@@ -73,7 +74,7 @@ import static java.util.Objects.requireNonNull;
  * @param <T> the type of node cursor
  */
 public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnlyTrx, W extends NodeTrx & NodeCursor, N extends ImmutableNode>
-    implements InternalNodeReadOnlyTrx<N>, NodeCursor, NodeReadOnlyTrx {
+    implements InternalNodeReadOnlyTrx<N>, NodeCursor, NodeReadOnlyTrx, PageCursor {
 
   /**
    * ID of transaction.
@@ -1127,7 +1128,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     boolean moved = bindWritePageSlot(nodeKey, page, slotOffset, false, writer);
     if (!moved) {
       try {
-        moved = moveToLegacyWrite(nodeKey, writer);
+        // A page of a bulk import is finished: a record that is not in its heap is read, never prepared.
+        moved = page.isAdoptedImmutableForFlush()
+            ? moveToDetachedWritePage(nodeKey, page, writer)
+            : moveToLegacyWrite(nodeKey, writer);
       } catch (final RuntimeException | Error unreadable) {
         currentPage = previousPage;
         currentPageKey = previousPageKey;
@@ -1286,9 +1290,28 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (previousPage != page) {
       assert currentPageGuard == null : "a write cursor gives pages back to its writer and holds no guard";
       currentPage = page;
+      page.setCursor(this);
       writer.releasePageForRead(previousPage);
     }
     currentPageKey = pageKey;
+  }
+
+  /**
+   * A change of a record made its page grow: this cursor goes on reading the same bytes (TXN-924).
+   */
+  @Override
+  public void frameReplaced(final MemorySegment former, final MemorySegment frame) {
+    if (!(currentSingleton instanceof FlyweightNode node)) {
+      return;
+    }
+    if (node.isBoundTo(former)) {
+      node.moveToFrame(frame);
+    } else if (!node.isBound()) {
+      // A record in its general form reads its fields from the former frame when they are asked for.
+      currentNode = getCurrentNode();
+      currentSingleton = null;
+      singletonMode = false;
+    }
   }
 
   /**

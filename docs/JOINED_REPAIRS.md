@@ -75,9 +75,10 @@ The second round of repairs, on `38159d7d4`:
 | `819e50698` | `claude/sirix-format-validation-jk2htk`, `0fd5d29b22` | Case 18: a background commit that goes on in the moment in which a waiting call gives it up is not given up (TXN-707). The model of the pipeline has finer steps |
 | `1fb981c79` | the same branch, `19af04758a` | Case 19: an XML projection index follows everything directly inside a field. Case 20: a move waits for the commit before, if a sorted view needs it (TXN-914, TXN-703) |
 | `7d2490ec3` and the commit behind it | the same branch, `b09411b551` | Case 21, an XML rename under a projection index: the tests. The repair was here already (`6dbdbc2d8`) |
+| the commit that adds TXN-924 | the same branch, `698ed6821` | Cases 22 and 23: the cursor of a writer never reads memory that its page has given back or that the flush writes over (TXN-924) |
 
 Of the branch of the search these stay out, because they are no repair: the search programs in the two packages `losssearch` with `recorder.c`, and the numbers of its second search
-(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). The search ended at `cb6c9d2da4` without a further finding in its last hour. All 21 cases of its list are repaired here; a third search goes on there. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
+(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). The search ended at `cb6c9d2da4` without a further finding in its last hour. All 23 cases of its list are repaired here; a third search goes on there. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
 (TXN-701 there, with `TransactionIntentLogOpenPageTest` and its write-up) stays out. The empty "turn ended" commits are not in the history.
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
@@ -567,8 +568,5 @@ Neither adds a byte: the first stores other numbers in the same fields of four b
   [JAPI-104](../spec/JAPI-java-api.md) say so now. A repair is a lock in every move or a commit by the thread of the owner.
 - **`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratch…`** counts 5,320 bytes in some runs after other tests in the same JVM: 5 of 8 on the base, 1 of 8 here. The bound stays.
 - **A compiled query that runs for the first time after its session has closed** still fails with "session is already closed", with and without the last merge. Only what it has asked before is kept.
-- **`jn:load` with three arguments depends on which class is loaded first.** Brackit has a function of the same name and number of arguments, whose last one is a boolean, and the first that is
-  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest`,
-  `JsonDBCollectionAutomaticNamesTest` and `FailedStoreTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function. The mutation lane stops when its order of classes meets it.
 - **The result of a descendant step (`=>>`) can be read once.** An embedded caller that reads it a second time finds it empty, and `Query.evaluate` has read it once already. Printed
   answers and bound variables are right. The base does the same.

@@ -34,9 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-914 for XML: the value of a projected element is the one text directly inside it, so whatever
- * is put into the element or taken out of it changes its row. An index that was there before such a
- * change has to hold the same rows, and the same sorted view, as one that is built after it.
+ * TXN-914 for XML: the cell of a projected element depends on what stands directly inside it, so
+ * whatever is put into the element or taken out of it changes its row. An index that was there
+ * before such a change has to hold the same rows, and the same sorted view, as one that is built
+ * after it.
  */
 final class XmlFieldContentProjectionTest {
 
