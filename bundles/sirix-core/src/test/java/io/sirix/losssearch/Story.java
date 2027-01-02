@@ -230,6 +230,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
 
   private void publish(final String message) {
     final Revision revision = model.commit(message, reverted);
+    trace("revision " + revision.number() + " " + message);
     reverted = false;
     try {
       out.announce(revision);
