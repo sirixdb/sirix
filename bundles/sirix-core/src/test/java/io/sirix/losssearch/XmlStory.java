@@ -187,14 +187,65 @@ final class XmlStory extends Story<XmlNodeReadOnlyTrx, XmlNodeTrx> {
 
   @Override
   void begin(final Random random) {
+    if (Scenario.FORMS) {
+      final Node rows = new Node(Model.ELEMENT, plain("r"), null);
+      for (int i = random.nextInt(size() / 6 + 1); i >= 0; i--) {
+        add(rows, row(random));
+      }
+      importAt(random, rows, model.document, 0);
+      return;
+    }
     final Node root = tree(random, 2 + random.nextInt(size()), 0);
     importAt(random, root, model.document, 0);
   }
 
   // ----------------------------------------------------------------------------------- the changes
 
+  /** An element with the fields that a projection index reads, as attributes and as elements with a text. */
+  private Node row(final Random random) {
+    final Node row = new Node(Model.ELEMENT, plain("e"), null);
+    for (final String name : new String[] {"id", "s"}) {
+      if (random.nextInt(8) != 0) {
+        final Node attribute = new Node(Model.ATTRIBUTE, plain(name), name.equals("id")
+            ? String.valueOf(random.nextInt(1_000))
+            : "w" + random.nextInt(60));
+        attribute.parent = row;
+        row.extras.add(attribute);
+      }
+    }
+    for (final String name : new String[] {"s", "b", "n", "d", "c"}) {
+      final int chance = random.nextInt(24);
+      for (int times = chance < 3
+          ? 0
+          : chance < 5
+              ? 2
+              : 1; times > 0; times--) {
+        final Node field = new Node(Model.ELEMENT, plain(name), null);
+        if (random.nextInt(20) != 0) {
+          add(field, new Node(Model.TEXT, null, switch (name) {
+            case "b" -> new String[] {"true", "false", "1", "0", "no"}[random.nextInt(5)];
+            case "n" -> String.valueOf(Values.number(random));
+            case "d", "c" -> String.valueOf(random.nextInt(4_000) * 0.25);
+            default -> shortText(random);
+          }));
+        }
+        add(row, field);
+      }
+    }
+    return row;
+  }
+
   @Override
   void edit(final Random random) {
+    if (Scenario.FORMS && random.nextInt(4) == 0) {
+      final Node root = model.document.children.getFirst();
+      if (root.kind == Model.ELEMENT) {
+        importAt(random, row(random), root, random.nextBoolean()
+            ? root.children.size()
+            : random.nextInt(root.children.size() + 1));
+        return;
+      }
+    }
     switch (random.nextInt(16)) {
       case 0, 1, 2 -> insert(random);
       case 3, 4 -> {

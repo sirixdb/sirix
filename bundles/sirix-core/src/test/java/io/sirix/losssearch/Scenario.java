@@ -38,6 +38,14 @@ final class Scenario {
   /** Keeps away from the repaired findings, for a search in a state from before their repair. */
   static final boolean AVOID = Boolean.parseBoolean(System.getProperty("loss.avoid", "false"));
 
+  /**
+   * Projection indexes of every form, in XML too: with a sorted view, sets, decimals and times, and built
+   * while the document is loaded; files that are appended; and moves and copies from record to record.
+   */
+  static final boolean FORMS = Boolean.getBoolean("loss.forms");
+  /** One of so many steps goes back to an older revision. */
+  static final int REVERTING = Integer.getInteger("loss.reverting", 0);
+
   final long seed;
   final boolean json;
   final VersioningType versioning;

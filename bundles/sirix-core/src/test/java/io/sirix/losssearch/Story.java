@@ -22,6 +22,7 @@ import io.sirix.axis.IncludeSelf;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
+import io.sirix.index.ProjectionSortedSpec;
 import io.sirix.io.StorageType;
 import io.sirix.losssearch.Checker.Wrong;
 import io.sirix.losssearch.Model.Index;
@@ -36,12 +37,14 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /** The history of one resource: each step changes the store first and then the model the same way. */
 abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> {
@@ -167,6 +170,10 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     final int rare = plan.scale == Scenario.Scale.HUGE
         ? 1
         : 12;
+    if (Scenario.REVERTING > 0 && random.nextInt(Scenario.REVERTING) == 0) {
+      revert(random);
+      return;
+    }
     int roll = random.nextInt(1_000);
     if ((roll -= commit) < 0) {
       commit(random);
@@ -409,15 +416,19 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     final IndexDef.DbType type = plan.json
         ? IndexDef.DbType.JSON
         : IndexDef.DbType.XML;
-    final int kind = random.nextInt(plan.records
-        ? 8
-        : 5);
+    final int kind = random.nextInt(Scenario.FORMS
+        ? 11
+        : plan.records
+            ? 8
+            : 5);
     final IndexType indexType = switch (kind) {
       case 0 -> IndexType.NAME;
       case 1 -> IndexType.PATH;
       case 2, 3, 4 -> IndexType.CAS;
-      case 5, 6 -> IndexType.PROJECTION;
-      default -> IndexType.VALIDTIME;
+      case 7 -> plan.records
+          ? IndexType.VALIDTIME
+          : IndexType.PROJECTION;
+      default -> IndexType.PROJECTION;
     };
     // The physical place of a dropped index is not given out again, also not by a revert.
     final int id = given.getOrDefault(indexType, 0);
@@ -452,29 +463,20 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
                 : Type.DBL, chosen, id, type);
       }
       case PROJECTION -> {
-        if (model.document.children.isEmpty() || model.document.children.getFirst().kind != Model.ARRAY) {
+        if (model.document.children.isEmpty()) {
           return;
         }
-        paths.add("/[]");
-        final List<Path<QNm>> fields = new ArrayList<>();
-        final List<Type> types = new ArrayList<>();
-        final StringBuilder contents = new StringBuilder();
-        for (final String[] field : new String[][] {{"id", "LON"}, {"s", "STR"}, {"b", "BOOL"}, {"n", "LON"}}) {
-          if (fields.isEmpty() || random.nextBoolean()) {
-            paths.add("/[]/" + field[0]);
-            fields.add(path("/[]/" + field[0], true));
-            types.add(field[1].equals("LON")
-                ? Type.LON
-                : field[1].equals("STR")
-                    ? Type.STR
-                    : Type.BOOL);
-            contents.append(contents.isEmpty()
-                ? ""
-                : ",").append(field[1]);
-          }
+        final Node root = model.document.children.getFirst();
+        // An index whose records have no path yet is refused.
+        if (plan.json
+            ? root.kind != Model.ARRAY
+            : !"{}:r".equals(root.name) || root.children.stream().noneMatch(child -> "{}:e".equals(child.name))) {
+          return;
         }
-        content = contents.toString();
-        definition = IndexDefs.createProjectionIdxDef(path("/[]", true), fields, types, id, type);
+        final Projection projection = projection(random, id);
+        paths.addAll(projection.paths);
+        content = projection.content;
+        definition = projection.definition;
       }
       default -> {
         if (id > 0) {
@@ -501,6 +503,80 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     if (Scenario.AVOID && indexType == IndexType.PROJECTION) {
       commit(random);
     }
+  }
+
+  /** A projection index that may be declared, and how the model names it. */
+  record Projection(IndexDef definition, String content, List<String> paths) {
+  }
+
+  private static final String[][] FIELDS = {{"id", "LON"}, {"s", "STR"}, {"b", "BOOL"}, {"n", "LON"}};
+  private static final String[][] MORE_FIELDS = {{"id", "LON"}, {"s", "STR"}, {"b", "BOOL"}, {"n", "LON"},
+      {"at", "DATI"}, {"day", "DATE"}, {"dec", "DEC"}, {"dbl", "DBL"}, {"tags/[]", "SET"}};
+  private static final String[][] XML_FIELDS = {{"@id", "LON"}, {"s", "STR"}, {"b", "BOOL"}, {"n", "LON"},
+      {"@s", "STR"}, {"d", "DEC"}, {"c", "DBL"}};
+
+  /** The number the next index of a type gets, which is not given out again, also not by a revert. */
+  final int next(final IndexType type) {
+    return given.getOrDefault(type, 0);
+  }
+
+  /** Says that an index was declared. */
+  final void declared(final IndexDef definition, final String content, final List<String> paths) {
+    given.put(definition.getType(), definition.getID() + 1);
+    model.indexes.add(new Index(definition.getType().name(), definition.getID(), content, paths));
+  }
+
+  /** Some of the fields of a record, in any order with a sorted view. */
+  final Projection projection(final Random random, final int id) {
+    final String root = plan.json
+        ? "/[]"
+        : "/r/e";
+    final List<String[]> given = new ArrayList<>(List.of(!Scenario.FORMS
+        ? FIELDS
+        : plan.json
+            ? MORE_FIELDS
+            : XML_FIELDS));
+    if (Scenario.FORMS) {
+      Collections.shuffle(given, random);
+    }
+    final List<String> paths = new ArrayList<>(List.of(root));
+    final List<Path<QNm>> fields = new ArrayList<>();
+    final List<Type> types = new ArrayList<>();
+    final List<String> names = new ArrayList<>();
+    final List<Integer> sortable = new ArrayList<>();
+    for (final String[] field : given) {
+      if (!fields.isEmpty() && !random.nextBoolean()) {
+        continue;
+      }
+      paths.add(root + '/' + field[0]);
+      if (!List.of("SET", "DEC", "DBL").contains(field[1])) {
+        sortable.add(fields.size());
+      }
+      fields.add(path(root + '/' + field[0], plan.json));
+      names.add(field[1]);
+      types.add(switch (field[1]) {
+        case "LON" -> Type.LON;
+        case "BOOL" -> Type.BOOL;
+        case "DATI" -> Type.DATI;
+        case "DATE" -> Type.DATE;
+        case "DEC" -> Type.DEC;
+        case "DBL" -> Type.DBL;
+        default -> Type.STR;
+      });
+    }
+    final IndexDef.DbType type = plan.json
+        ? IndexDef.DbType.JSON
+        : IndexDef.DbType.XML;
+    final String content = String.join(",", names);
+    if (!Scenario.FORMS || sortable.isEmpty() || random.nextInt(3) == 0) {
+      return new Projection(IndexDefs.createProjectionIdxDef(path(root, plan.json), fields, types, id, type), content,
+          paths);
+    }
+    Collections.shuffle(sortable, random);
+    final List<Integer> keys = List.copyOf(sortable.subList(0, 1 + random.nextInt(sortable.size())));
+    return new Projection(
+        IndexDefs.createProjectionIdxDef(path(root, plan.json), fields, types, id, type, new ProjectionSortedSpec(keys)),
+        content + '|' + keys.stream().map(String::valueOf).collect(Collectors.joining(",")), paths);
   }
 
   /** No path for all of them, or the path of a node that is there. */
@@ -607,12 +683,8 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     }
   }
 
-  /**
-   * Gives a new subtree the keys the store chose and puts it into the model. An import may have
-   * published parts of itself: each is what had been read so far.
-   */
-  final void arrived(final Node node, final Node parent, final int at, final boolean split) {
-    place(parent, at);
+  /** Gives a new subtree, at whose root the cursor is, the keys of the store. */
+  private void keys(final Node node, final boolean split) {
     final List<Node> fresh = new ArrayList<>();
     node.collect(fresh, false);
     final Axis axis = new DescendantAxis(w, IncludeSelf.YES);
@@ -628,19 +700,42 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
     if (axis.hasNext()) {
       throw new Wrong("the new subtree " + node.key + " has more than " + fresh.size() + " nodes");
     }
-    final int writing = w.getRevisionNumber();
-    if (model.head() + 1 == writing) {
-      attach(node, parent, at, writing, true);
-      return;
+  }
+
+  /**
+   * Gives a new subtree the keys the store chose and puts it into the model. An import may have
+   * published parts of itself: each is what had been read so far.
+   */
+  final void arrived(final Node node, final Node parent, final int at, final boolean split) {
+    arrived(List.of(node), parent, at, split);
+  }
+
+  /** The same for subtrees beside each other that came with one import. */
+  final void arrived(final List<Node> tops, final Node parent, final int at, final boolean split) {
+    Node before = null;
+    for (final Node top : tops) {
+      if (before == null) {
+        place(parent, at);
+      } else if (!w.moveTo(before.key) || !w.moveToRightSibling()) {
+        throw new Wrong("the new subtrees end after " + before.key);
+      }
+      keys(top, split);
+      top.parent = null;
+      before = top;
     }
-    if (!split) {
+    final int writing = w.getRevisionNumber();
+    if (model.head() + 1 == writing || !split) {
       pending();
-      attach(node, parent, at, writing, true);
+      for (int i = 0; i < tops.size(); i++) {
+        attach(tops.get(i), parent, at + i, writing, true);
+      }
       return;
     }
     w.awaitPendingAsyncCommit();
     final List<Node> units = new ArrayList<>();
-    node.collect(units, true);
+    for (final Node top : tops) {
+      top.collect(units, true);
+    }
     final Node[] parents = new Node[units.size()];
     for (int i = 0; i < parents.length; i++) {
       parents[i] = units.get(i).parent;
@@ -655,6 +750,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
       one.parent = null;
     }
     int next = 0;
+    int placed = at;
     for (int revision = model.head() + 1; revision <= writing; revision++) {
       int end = units.size();
       if (revision < writing) {
@@ -677,8 +773,8 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
           one.created(revision);
           all.add(one);
         } else {
-          attach(one, to, next == 0
-              ? at
+          attach(one, to, parents[next] == null
+              ? placed++
               : to.children.size(), revision, true);
         }
       }

@@ -4,6 +4,9 @@
 package io.sirix.losssearch;
 
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeReadOnlyTrx;
+import io.sirix.api.NodeTrx;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +20,9 @@ final class Readers {
   private final List<Story<?, ?>> stories;
   private final AtomicReference<List<Model>> published = new AtomicReference<>();
   private final AtomicReference<Throwable> failure = new AtomicReference<>();
+  /** How often a reader reads through the same transaction; 0 for a new one each time. */
+  private static final int HELD = Integer.getInteger("loss.held", 0);
+
   private final AtomicLong readings = new AtomicLong();
   private final List<Thread> threads = new ArrayList<>();
   private volatile boolean stopped;
@@ -62,11 +68,28 @@ final class Readers {
         final int revision = random.nextBoolean()
             ? Math.max(1, newest - random.nextInt(3))
             : 1 + random.nextInt(newest);
-        new Checker<>(story.session, model, random.nextLong()).revision(revision);
-        readings.incrementAndGet();
+        if (HELD > 0) {
+          hold(story, model, revision, random);
+        } else {
+          new Checker<>(story.session, model, random.nextLong()).revision(revision);
+          readings.incrementAndGet();
+        }
       }
     } catch (final Throwable e) {
       failure.compareAndSet(null, e);
+    }
+  }
+
+  /** One reader stays at its revision and reads it again and again, while the writer goes on. */
+  private <R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> void hold(final Story<R, W> story,
+      final Model model, final int revision, final Random random) throws InterruptedException {
+    final Checker<R, W> checker = new Checker<>(story.session, model, random.nextLong());
+    try (R reader = story.session.beginNodeReadOnlyTrx(revision)) {
+      for (int i = 0; i < HELD && !stopped; i++) {
+        checker.held(reader, model.revisions.get(revision), "revision " + revision + " held, reading " + i);
+        readings.incrementAndGet();
+        Thread.sleep(random.nextInt(20));
+      }
     }
   }
 

@@ -69,11 +69,6 @@ import io.sirix.index.path.PCRCollector;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.path.xml.XmlPCRCollector;
-import io.sirix.index.projection.GlobalValueDictionary;
-import io.sirix.index.projection.ProjectionIndexFences;
-import io.sirix.index.projection.ProjectionIndexHOTStorage;
-import io.sirix.index.projection.ProjectionIndexMetadata;
-import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.losssearch.Model.Index;
 import io.sirix.losssearch.Model.Rec;
@@ -91,7 +86,6 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.lang.ref.SoftReference;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -104,7 +98,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -113,7 +106,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
-import java.util.stream.IntStream;
 
 /** Compares one resource with its model: every revision, by every way to read it. */
 final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> {
@@ -285,6 +277,16 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
         serialized((JsonResourceSession) session, number, revision.records(), where);
       }
       comparedRevisions++;
+    }
+  }
+
+  /** What one transaction reads of its revision: all nodes, and the indexes. */
+  void held(final R trx, final Revision revision, final String where) {
+    document(trx, revision.records(), where);
+    if (settings.withPathSummary && !SKIP.contains("paths")) {
+      try (PathSummaryReader summary = session.openPathSummary(revision.number())) {
+        indexes(trx, summary, session.getRtxIndexController(revision.number()), revision, where);
+      }
     }
   }
 
@@ -843,7 +845,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
         case NAME -> names(reader, controller, definition, revision, what);
         case PATH -> pathIndex(reader, controller, definition, index, revision, paths, what, trx);
         case CAS -> values(reader, controller, definition, index, revision, paths, what, trx);
-        case PROJECTION -> projection(reader, index, revision, what);
+        case PROJECTION -> projections.check(reader, index, revision.records(), json, what);
         case VALIDTIME -> validTime(reader, index, revision, what);
         default -> throw new IllegalStateException(index.type());
       }
@@ -1180,139 +1182,15 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
 
   // ----------------------------------------------------------------- projection and valid time
 
-  /** The items of the root array, each as name to record; an item that is no object has no fields. */
-  private static Map<Long, Map<String, Rec>> rows(final Rec[] records) {
-    final Map<Long, Map<String, Rec>> rows = new LinkedHashMap<>();
-    for (int i = 1; i < records.length; i++) {
-      final Rec rec = records[i];
-      if (rec.parent() == records[0].key()) {
-        rows.put(rec.key(), new HashMap<>());
-      } else if (rec.name() != null && rows.containsKey(rec.parent())) {
-        rows.get(rec.parent()).put(rec.name(), rec);
-      }
-    }
-    return rows;
-  }
+  final Projections projections = new Projections();
 
-  long staleProjections;
-  long servedProjections;
-  /** Projections whose row groups are not simply numbered from one. */
-  long splitProjections;
-
-  private void projection(final StorageEngineReader reader, final Index index, final Revision revision,
-      final String what) {
-    final Rec[] records = revision.records();
-    final Map<Long, Map<String, Rec>> rows = records.length > 0 && records[0].kind() == Model.ARRAY
-        ? rows(records)
-        : Map.of();
-    final ProjectionIndexMetadata metadata =
-        ProjectionIndexMetadata.parse(ProjectionIndexHOTStorage.readMetadataBlob(reader, index.id()));
-    if (metadata == null || metadata.isStale()) {
-      staleProjections++;
-      return;
-    }
-    servedProjections++;
-    final List<String> columns = index.paths().subList(1, index.paths().size());
-    final Map<Long, String> found = new LinkedHashMap<>();
-    // A group that was split or emptied leaves its number behind, so the numbers in use are asked for.
-    final int[] groups = ProjectionIndexFences.readPhysicalOrder(reader, index.id(), metadata.rowGroupCount());
-    if (groups.length > 1 && !IntStream.range(0, groups.length).allMatch(at -> groups[at] == at + 1)) {
-      splitProjections++;
-    }
-    for (final int group : groups) {
-      final byte[] stored = ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(reader, index.id(), group);
-      if (stored == null) {
-        throw new Wrong(what + ": row group " + group + " of " + metadata.rowGroupCount() + " cannot be read");
-      }
-      final ProjectionIndexRowGroupPage page = ProjectionIndexRowGroupPage.deserialize(stored);
-      for (int row = 0; row < page.getRowCount(); row++) {
-        final Map<String, Rec> expected = rows.get(page.recordKeys()[row]);
-        if (expected == null) {
-          throw new Wrong(what + ": a row for " + described(records, page.recordKeys()[row]) + ", which is no record");
-        }
-        final StringBuilder line = new StringBuilder();
-        for (int column = 0; column < columns.size(); column++) {
-          final String name = columns.get(column).substring(columns.get(column).lastIndexOf('/') + 1);
-          final Rec rec = expected.get(name);
-          final String type = index.content().split(",")[column];
-          final boolean present = (page.presenceColumnBits(column)[row >>> 6] & 1L << (row & 63)) != 0;
-          final Object cell = present
-              ? cell(reader, metadata, page, column, row)
-              : null;
-          final Object value = rec == null
-              ? null
-              : fitting(type, rec);
-          if (rec != null && value == null) {
-            // A value the column cannot hold: the column says so, and no reader uses the cell.
-            continue;
-          }
-          if (cell instanceof String text && text.equals("segment")) {
-            same(true, value != null, what + ": presence of " + name + " in row " + page.recordKeys()[row]);
-          } else {
-            same(value, cell, what + ": " + name + " in row " + page.recordKeys()[row]);
-          }
-        }
-        if (found.put(page.recordKeys()[row], line.toString()) != null) {
-          throw new Wrong(what + ": two rows for " + page.recordKeys()[row]);
-        }
-      }
-    }
-    if (found.size() != rows.size()) {
-      final Set<Long> missing = new TreeSet<>(rows.keySet());
-      missing.removeAll(found.keySet());
-      if (Scenario.AVOID && Arrays.stream(records)
-                                  .filter(rec -> missing.contains(rec.key()))
-                                  .allMatch(rec -> rec.kind() == Model.ARRAY)) {
-        return;
-      }
-      throw new Wrong(what + ": " + found.size() + " rows for " + rows.size() + " records, missing "
-          + Model.brief(missing));
-    }
-    if (!List.copyOf(found.keySet()).equals(List.copyOf(rows.keySet()))) {
-      throw new Wrong(what + ": the rows are not in the order of the records: " + Model.brief(found.keySet()));
-    }
-  }
-
-  private static String described(final Rec[] records, final long key) {
+  static String described(final Rec[] records, final long key) {
     for (final Rec rec : records) {
       if (rec.key() == key) {
         return Model.brief(rec) + " below " + described(records, rec.parent());
       }
     }
     return "key " + key + " (not in the document)";
-  }
-
-  private static Object fitting(final String type, final Rec rec) {
-    return switch (type) {
-      case "LON" -> rec.value() instanceof Integer || rec.value() instanceof Long
-          ? ((Number) rec.value()).longValue()
-          : null;
-      case "STR" -> rec.kind() == Model.STRING
-          ? rec.value()
-          : null;
-      case "BOOL" -> rec.kind() == Model.BOOLEAN
-          ? rec.value()
-          : null;
-      default -> throw new IllegalStateException(type);
-    };
-  }
-
-  private static Object cell(final StorageEngineReader reader, final ProjectionIndexMetadata metadata,
-      final ProjectionIndexRowGroupPage page, final int column, final int row) {
-    final byte kind = page.columnKind(column);
-    if (kind == ProjectionIndexRowGroupPage.COLUMN_KIND_BOOLEAN) {
-      return (page.booleanColumnBits(column)[row >>> 6] & 1L << (row & 63)) != 0;
-    }
-    if (kind == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_DICT) {
-      return new String(page.stringDictionary(column)[page.stringDictIdColumn(column)[row]], StandardCharsets.UTF_8);
-    }
-    if (kind == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL) {
-      return GlobalValueDictionary.value(metadata.valueDictionaryHeaderKey(column),
-          (int) page.numericColumn(column)[row], reader);
-    }
-    return kind == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT
-        ? "segment"
-        : page.numericColumn(column)[row];
   }
 
   private void validTime(final StorageEngineReader reader, final Index index, final Revision revision,

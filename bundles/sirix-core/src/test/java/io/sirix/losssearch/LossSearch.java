@@ -41,7 +41,8 @@ import java.util.stream.Stream;
  * The search for lost or wrong data. {@code write <dir> <seed>...} lives through the histories of the
  * seeds, {@code live <dir> <seed>} lives one life of a writer that may be killed and that goes on where
  * the one before was interrupted, {@code settle <dir> <seed>} checks what is left of it, {@code power
- * <dir> <seed>} checks what power losses leave, {@code beside <dir> <seed>…} runs
+ * <dir> <seed>} checks what power losses leave, {@code lose <dir> <seed>} leaves one such state, from which
+ * a recorded writer can go on and lose the power again ({@code -Dloss.base}), {@code beside <dir> <seed>…} runs
  * {@code -Dloss.threads} histories at a time in one process, {@code flip
  * <dir> <seed>} turns single bits of a finished store, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
  * does both in one, {@code shrink <dir> <seed>} looks for the steps a failure needs. With
@@ -142,6 +143,14 @@ public final class LossSearch {
         final String counts;
         if (args[0].equals("live")) {
           counts = live(plan, store);
+        } else if (args[0].equals("lose")) {
+          // One state is left behind, for a writer that goes on and loses the power once more.
+          final String base = System.getProperty("loss.base");
+          final PowerLoss losses = new PowerLoss(directory, Path.of(System.getProperty("loss.log")), base == null
+              ? null
+              : Path.of(base));
+          losses.lose(random(plan, 2_000_000_000L + Integer.getInteger("loss.state", 0)));
+          counts = losses.last;
         } else if (args[0].equals("power")) {
           counts = power(plan, directory, store);
         } else if (args[0].equals("flip")) {
@@ -168,7 +177,7 @@ public final class LossSearch {
         final StringWriter trace = new StringWriter();
         e.printStackTrace(new PrintWriter(trace));
         System.out.println("FAILED " + args[0] + " | " + plan + "\n" + trace);
-        if (!List.of("live", "settle", "power").contains(args[0])) {
+        if (!List.of("live", "settle", "power", "lose").contains(args[0])) {
           delete(store);
         }
       }
@@ -404,8 +413,11 @@ public final class LossSearch {
         + checker.columns.stored + " symbolColumns=" + checker.columns.withSymbols + " compressedTexts="
         + checker.columns.compressed + " columns=" + checker.columns.built + " columnValues=" + checker.columns.values
         + " xmlTexts="
-        + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " projections=" + checker.servedProjections
-        + " splitProjections=" + checker.splitProjections + " stale=" + checker.staleProjections;
+        + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " projections="
+        + checker.projections.served + " splitProjections=" + checker.projections.split + " stale="
+        + checker.projections.stale + " cells=" + checker.projections.cells + " segmentCells="
+        + checker.projections.segmentCells + " sortedViews=" + checker.projections.sortedViews + " sortedRows="
+        + checker.projections.sortedRows + " withoutView=" + checker.projections.withoutView;
   }
 
   // -------------------------------------------------------------------------- interrupted writing
@@ -443,7 +455,10 @@ public final class LossSearch {
    * the store, goes on with the history and checks again.
    */
   private static String power(final Scenario plan, final Path directory, final Path store) throws IOException {
-    final PowerLoss losses = new PowerLoss(directory, Path.of(System.getProperty("loss.log")));
+    final String base = System.getProperty("loss.base");
+    final PowerLoss losses = new PowerLoss(directory, Path.of(System.getProperty("loss.log")), base == null
+        ? null
+        : Path.of(base));
     final int only = Integer.getInteger("loss.state", -1);
     final int states = Integer.getInteger("loss.states", 20);
     final StringBuilder counts = new StringBuilder();

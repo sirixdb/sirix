@@ -31,8 +31,8 @@ another process compares every revision with the model. Product code is not chan
 | 16 | A transaction that commits in the background refuses everything but its close, because a commit that has just finished is taken for one whose thread has died. What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
 | 17 | A bulk load into a resource with FSST text, large enough to be flushed before its commit, loses long values: the samples for the symbol table give them new overflow pages that the flushed page does not name. The commit fails here with "invalid overflow page frame number 0" | yes, repaired | yes: **the commit succeeds and the values are gone** |
 | 18 | A transaction that commits in the background refuses everything but its close, because a commit goes on or finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
-| 19 | An XML projection index keeps the value of a field after an element was put beside the text of that field, and does not get it back when the element goes. Only programs that read such an index themselves see it: no query reads the projection index of an XML resource | yes | yes |
-| 20 | A transaction that commits in the background cannot move a record, or rename a field in XML, while the commit before is hardened, if a projection index has a sorted view: the change fails, and everything since that commit has to be rolled back | yes | no such code |
+| 19 | An XML projection index keeps the value of a field after an element was put beside the text of that field, and does not get it back when the element goes. Only programs that read such an index themselves see it: no query reads the projection index of an XML resource | yes, repaired | yes |
+| 20 | A transaction that commits in the background cannot move a record, or rename a field in XML, while the commit before is hardened, if a projection index has a sorted view: the change fails, and everything since that commit has to be rolled back | yes, repaired | no such code |
 
 ## Which cases still fail
 
@@ -383,6 +383,9 @@ comment, and moves of subtrees were right.
 Who sees it: a program that reads the index by the classes of `io.sirix.index.projection`. No query does, because
 `create-projection-index` and the readers of the query engine exist for JSON only, where a field holds its value itself.
 
+Repaired: a node directly inside the element of a field belongs to that field. Test: `XmlFieldContentProjectionTest`;
+[write-up](docs/postmortems/xml-projection-field-content.md).
+
 ### 20. A record cannot be moved while the commit before is hardened
 
 Found on 2 January by the same histories (seed 70000146, `KEEP_OPEN_ASYNC_COMMIT`).
@@ -394,6 +397,9 @@ than 1!", because the sorted view looks for the old place of the record in the r
 index then asks for a rollback. What was committed is right; the changes after that commit are lost, with this error. In
 XML the same happens when an element becomes a field by its new name. It depends on the time that the hardening takes, and
 no versioning type is spared. A commit waits for the one before, so ordinary changes do not show it.
+
+Repaired: the sorted view waits for the commit before, if it needs the old place of a record. Test:
+`SortedViewBehindPipelinedCommitTest`; [write-up](docs/postmortems/sorted-view-behind-background-commit.md).
 
 ## Seen, and not a fault by the specification
 
@@ -591,6 +597,22 @@ Turned bits, no answer was wrong:
 | page `validTime` | 3,266 | 2,358 | 908 |
 | everything else | 16,220 | 10,808 | 5,412 |
 | all | 26,239 | 17,951 | 8,288 |
+
+## The third search
+
+From 2 January 2027 on. New in the histories, each by its own option, so that the older ones stay as they were:
+
+- `-Dloss.forms=true`: projection indexes of every form, in JSON and XML. Columns of whole numbers, decimals and doubles, texts,
+  booleans, days, times and sets of texts, sorted views over one or two fields, indexes that are built while the document is
+  loaded, several files imported into one resource before and behind what is there, and subtrees moved and copied from one
+  record to another. Every cell is compared with the record, and a cell that a column cannot hold has to be marked. The sorted view
+  is compared key by key with one that the test makes from the document.
+- `-Dloss.held=N`: a reader keeps its transaction and compares its revision N times while the writer goes on.
+- `-Dloss.reverting=N`: one of N steps reverts to an older revision, also between commits in the background.
+- A second power loss: `lose` leaves one state of a power loss behind, a new writer goes on with it, and `power` with `-Dloss.base`
+  builds the states of the second loss on top of it.
+
+The first 50 XML histories with forms found cases 19 and 20.
 
 ## What was not covered
 

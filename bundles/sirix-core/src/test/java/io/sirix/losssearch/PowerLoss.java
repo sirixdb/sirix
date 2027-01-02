@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
 /**
  * Builds the states in which a power loss may leave a store, from the record of everything its writer
@@ -42,7 +43,12 @@ final class PowerLoss {
   /** The bytes of a file and the steps that made them, by number of the step. */
   private static final class Content {
     private final List<Integer> steps = new ArrayList<>();
+    private final byte[] before;
     private int forced = -1;
+
+    private Content(final byte[] before) {
+      this.before = before;
+    }
   }
 
   private final Path root;
@@ -52,10 +58,34 @@ final class PowerLoss {
   /** What the last state was made of. */
   String last = "";
 
-  PowerLoss(final Path root, final Path log) throws IOException {
+  /** What was on the disk when the writing began, by file, or empty when it began with nothing. */
+  private final Map<String, byte[]> before = new TreeMap<>();
+  private final List<String> directoriesBefore = new ArrayList<>();
+
+  /**
+   * @param base a copy of the store from when the writing began, or null. After a power loss all that is
+   *        there has been read from the disk, so all of it stays.
+   */
+  PowerLoss(final Path root, final Path log, final Path base) throws IOException {
     this.root = root;
+    if (base != null) {
+      try (Stream<Path> paths = Files.walk(base)) {
+        for (final Path path : paths.sorted().toList()) {
+          final String name = root.resolve(base.relativize(path)).toString();
+          if (Files.isDirectory(path)) {
+            if (!path.equals(base)) {
+              directoriesBefore.add(name);
+            }
+          } else {
+            before.put(name, Files.readAllBytes(path));
+          }
+        }
+      }
+    }
     final ByteBuffer in = ByteBuffer.wrap(Files.readAllBytes(log)).order(ByteOrder.LITTLE_ENDIAN);
-    int ready = -1;
+    int ready = base == null
+        ? -1
+        : 0;
     while (in.remaining() >= 21) {
       final char kind = (char) in.get();
       final byte[] path = new byte[in.getInt()];
@@ -120,7 +150,7 @@ final class PowerLoss {
     }
     for (final Map.Entry<String, Content> file : kept.entrySet()) {
       final Content content = file.getValue();
-      byte[] bytes = new byte[0];
+      byte[] bytes = content.before.clone();
       final int count = content.steps.size();
       for (int n = 0; n < count; n++) {
         final int i = content.steps.get(n);
@@ -189,6 +219,12 @@ final class PowerLoss {
     // A file keeps its content under every name; a write through a name that is not there any more
     // still reaches the file, so the contents follow the names of the writer.
     final Map<String, Content> running = new HashMap<>();
+    before.forEach((name, bytes) -> {
+      final Content content = new Content(bytes);
+      running.put(name, content);
+      names.put(name, content);
+    });
+    directories.addAll(directoriesBefore);
     for (int i = 0; i < end; i++) {
       final Step step = steps.get(i);
       switch (step.kind) {
@@ -205,7 +241,7 @@ final class PowerLoss {
           }
         }
         case 'C' -> {
-          final Content content = new Content();
+          final Content content = new Content(new byte[0]);
           running.put(step.path, content);
           if (!gone[i]) {
             names.put(step.path, content);

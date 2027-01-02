@@ -7,6 +7,7 @@ import com.google.gson.Strictness;
 import com.google.gson.stream.JsonWriter;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
+import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
@@ -23,6 +24,7 @@ import io.sirix.api.json.JsonNodeTrx.CheckParentNode;
 import io.sirix.api.json.JsonNodeTrx.Commit;
 import io.sirix.api.json.JsonNodeTrx.SkipRootToken;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexType;
 import io.sirix.losssearch.Model.Node;
 import io.sirix.losssearch.Model.Rec;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -35,9 +37,11 @@ import java.io.UncheckedIOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 /** A JSON history. */
 final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
@@ -136,14 +140,57 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
       add(record, new Node(Model.STRING, "from", day(from)));
       add(record, new Node(Model.STRING, "to", day(from + 1 + random.nextInt(60))));
     }
+    if (Scenario.FORMS) {
+      forms(random, record);
+    }
     if (random.nextInt(8) == 0) {
       add(record, tree(random, free(random, record), 1 + random.nextInt(8), 1));
     }
     return record;
   }
 
+  /** The fields that the other kinds of columns read. */
+  private static void forms(final Random random, final Node record) {
+    for (final String name : new String[] {"at", "day"}) {
+      if (random.nextInt(5) != 0) {
+        add(record, new Node(Model.STRING, name, time(name, random)));
+      }
+    }
+    for (final String name : new String[] {"dec", "dbl"}) {
+      if (random.nextInt(5) != 0) {
+        add(record, new Node(Model.NUMBER, name, random.nextInt(3) == 0
+            ? Values.number(random)
+            : random.nextInt(4_000) * 0.25));
+      }
+    }
+    if (random.nextInt(5) != 0) {
+      final Node tags = new Node(Model.ARRAY, "tags", null);
+      for (int i = random.nextInt(5); i > 0; i--) {
+        add(tags, new Node(Model.STRING, null, "t" + random.nextInt(40)));
+      }
+      add(record, tags);
+    }
+  }
+
   private static String day(final int day) {
     return Instant.parse("2020-01-01T00:00:00Z").plusSeconds(day * 86_400L).toString();
+  }
+
+  /** Whether a column of times reads this field, so that it has to hold one. */
+  private static boolean timed(final Node node) {
+    return "from".equals(node.name) || "to".equals(node.name)
+        || Scenario.FORMS && ("at".equals(node.name) || "day".equals(node.name));
+  }
+
+  private static String time(final String name, final Random random) {
+    final String day = day(random.nextInt(400));
+    return switch (name) {
+      case "day" -> day.substring(0, 10);
+      case "at" -> random.nextInt(8) == 0
+          ? day
+          : day.substring(0, 19);
+      default -> day;
+    };
   }
 
   static String json(final Node node) {
@@ -194,7 +241,8 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     } else {
       root = tree(random, null, 2 + random.nextInt(size()), 0);
     }
-    if ((root.kind == Model.ARRAY || !plan.nodeHistory) && bulk(random)) {
+    final boolean armed = Scenario.FORMS && plan.records && plan.summary && random.nextBoolean() && arm(random);
+    if ((root.kind == Model.ARRAY || !plan.nodeHistory) && bulk(random, armed)) {
       // What a store uses to load a document: pages are built by several threads, chunk by chunk.
       final String text = json(root);
       final int chunk = 1 + random.nextInt(random.nextBoolean()
@@ -208,15 +256,40 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
       return;
     }
     importAt(root, model.document, 0);
+    if (armed) {
+      // Until its commit an index that is built while loading takes nothing but further records at the end.
+      commit(random);
+    }
   }
 
   /** The bulk import takes neither hashes nor Dewey ids nor these two kinds of indexes. */
-  private boolean bulk(final Random random) {
+  private boolean bulk(final Random random, final boolean armed) {
     // An auto-commit in the middle of it ends with an exception, and so does a document that was emptied
     // after it had more than one page.
     return BULK && random.nextInt(3) > 0 && w.getMaxNodeKey() < 1_000
         && (plan.autoCommit == 0 || plan.after == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
-        && plan.hashes == HashType.NONE && !plan.dewey && model.indexes.stream().noneMatch(index -> index.type().equals("PROJECTION") || index.type().equals("VALIDTIME"));
+        && plan.hashes == HashType.NONE && !plan.dewey
+        && model.indexes.stream().noneMatch(index -> index.type().equals("PROJECTION") && !armed
+            || index.type().equals("VALIDTIME"));
+  }
+
+  /** Declares a projection index that is built from the import that comes next. */
+  private boolean arm(final Random random) {
+    pending();
+    if (model.indexes.stream().anyMatch(index -> index.type().equals("PROJECTION"))) {
+      return false;
+    }
+    final Projection projection = projection(random, next(IndexType.PROJECTION));
+    trace("build while loading " + projection.content() + ' ' + projection.paths());
+    w.moveToDocumentRoot();
+    final JsonIndexController controller =
+        ((JsonResourceSession) session).getWtxIndexController(w.getRevisionNumber());
+    controller.createProjectionIndexAtLoadStart(projection.definition(), w, random.nextBoolean()
+        ? -1
+        : 2_000);
+    pending();
+    declared(projection.definition(), projection.content(), projection.paths());
+    return true;
   }
 
   private int size() {
@@ -233,6 +306,21 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
 
   @Override
   void edit(final Random random) {
+    if (Scenario.FORMS && plan.records && model.document.children.getFirst().kind == Model.ARRAY) {
+      switch (random.nextInt(12)) {
+        case 0 -> {
+          files(random);
+          return;
+        }
+        case 1, 2, 3 -> {
+          across(random);
+          return;
+        }
+        default -> {
+          // an edit as in the other histories
+        }
+      }
+    }
     if (plan.records && random.nextInt(3) == 0) {
       final Node root = model.document.children.getFirst();
       if (root.kind == Model.ARRAY) {
@@ -251,6 +339,89 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
       case 10, 11 -> remove(random);
       case 12 -> move(random);
       default -> copy(random);
+    }
+  }
+
+  /** Loads some files beside what is there: all their records become records of the one array. */
+  private void files(final Random random) {
+    final Node root = model.document.children.getFirst();
+    for (int file = 1 + random.nextInt(3); file > 0; file--) {
+      final Node around = new Node(Model.ARRAY, null, null);
+      for (int i = 1 + random.nextInt(size() / 4); i > 0; i--) {
+        add(around, record(random));
+      }
+      final boolean behind = random.nextInt(4) != 0;
+      final String text = json(around);
+      trace("file of " + around.children.size() + " records, " + text.length() + " characters, " + (behind
+          ? "behind"
+          : "before") + " the " + root.children.size() + " of " + root.key);
+      w.moveTo(root.key);
+      if (behind) {
+        w.insertSubtreeAsLastChild(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES,
+            SkipRootToken.YES);
+      } else {
+        w.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), Commit.NO, CheckParentNode.YES,
+            SkipRootToken.YES);
+      }
+      arrived(List.copyOf(around.children), root, behind
+          ? root.children.size()
+          : 0, true);
+    }
+  }
+
+  /** Moves or copies a record, or what a record holds into another one. */
+  private void across(final Random random) {
+    final Node root = model.document.children.getFirst();
+    if (root.children.size() < 2) {
+      return;
+    }
+    final boolean whole = random.nextInt(3) == 0;
+    if (random.nextBoolean()) {
+      Node node = root.children.get(random.nextInt(root.children.size()));
+      if (whole) {
+        move(random, node, root);
+        return;
+      }
+      if (node.kind != Model.OBJECT || node.children.isEmpty()) {
+        return;
+      }
+      node = node.children.get(random.nextInt(node.children.size()));
+      final Node to = root.children.get(random.nextInt(root.children.size()));
+      if (to.kind == Model.OBJECT && to != node.parent && !holds(to, node.name)) {
+        move(random, node, to);
+      }
+      return;
+    }
+    pending();
+    w.awaitPendingAsyncCommit();
+    final int from = model.head() == 0
+        ? 0
+        : 1 + random.nextInt(model.head());
+    final Rec[] records = model.revisions.get(from).records();
+    if (records.length == 0 || records[0].kind() != Model.ARRAY) {
+      return;
+    }
+    final Set<Long> rows = new HashSet<>();
+    final List<Rec> sources = new ArrayList<>();
+    for (final Rec rec : records) {
+      if (rec.parent() == records[0].key()) {
+        rows.add(rec.key());
+        if (whole) {
+          sources.add(rec);
+        }
+      } else if (!whole && rec.name() != null && rows.contains(rec.parent())) {
+        sources.add(rec);
+      }
+    }
+    if (sources.isEmpty()) {
+      return;
+    }
+    final Rec chosen = sources.get(random.nextInt(sources.size()));
+    final Node to = whole
+        ? root
+        : root.children.get(random.nextInt(root.children.size()));
+    if (chosen.descendants() <= 300 && (whole || to.kind == Model.OBJECT && !holds(to, chosen.name()))) {
+      copy(random, from, records, chosen, to);
     }
   }
 
@@ -470,10 +641,10 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     if (node == null) {
       return;
     }
-    final boolean record = plan.records && ("from".equals(node.name) || "to".equals(node.name));
+    final boolean record = plan.records && timed(node);
     final Object value = switch (node.kind) {
       case Model.STRING -> record
-          ? day(random.nextInt(400))
+          ? time(node.name, random)
           : Values.text(random, big(random));
       case Model.NUMBER -> Values.number(random);
       default -> random.nextBoolean();
@@ -507,7 +678,7 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
   }
 
   private void replace(final Random random) {
-    final Node node = pick(random, at -> at.name != null && !"from".equals(at.name) && !"to".equals(at.name));
+    final Node node = pick(random, at -> at.name != null && !timed(at));
     if (node == null) {
       return;
     }
@@ -583,6 +754,10 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     if (parent == null || barred(node, parent) || barred(node, node.parent)) {
       return;
     }
+    move(random, node, parent);
+  }
+
+  private void move(final Random random, final Node node, final Node parent) {
     final int at = random.nextInt(parent.children.size() + 1);
     final int old = node.index();
     if (parent == node.parent && (at == old || at == old + 1)) {
@@ -630,9 +805,12 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     final Rec chosen = source;
     final Node parent = pick(random, at -> at.container() && (at.kind == Model.OBJECT) == (chosen.name() != null)
         && (chosen.name() == null || !holds(at, chosen.name())));
-    if (parent == null) {
-      return;
+    if (parent != null) {
+      copy(random, from, records, chosen, parent);
     }
+  }
+
+  private void copy(final Random random, final int from, final Rec[] records, final Rec chosen, final Node parent) {
     final Node node = subtree(records, chosen);
     if (barred(node, parent)) {
       return;
