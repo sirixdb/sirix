@@ -53,10 +53,12 @@ final class Scenario {
   /** Documents and fragments come in through each of the loaders. */
   static final boolean WAYS = Boolean.getBoolean("loss.ways");
   /**
-   * The calls that the other histories do not make: nodes that come back with their old key, members written in one call, subtrees
-   * that are replaced, moves to the left, several changes as one, and the question what became of a commit.
+   * The calls that the other histories do not make: members written in one call, subtrees that are replaced, moves to the left,
+   * several changes as one, and the question what became of a commit.
    */
   static final boolean CALLS = Boolean.getBoolean("loss.calls");
+  /** Removed nodes come back with the key they had. Their history is wrong until case 27 is decided. */
+  static final boolean BACK = Boolean.getBoolean("loss.back");
   /** One of so many steps goes back to an older revision. */
   static final int REVERTING = Integer.getInteger("loss.reverting", 0);
 

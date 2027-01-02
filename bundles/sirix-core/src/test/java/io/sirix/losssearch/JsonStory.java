@@ -347,7 +347,7 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
         return;
       }
     }
-    if (Scenario.CALLS && random.nextInt(6) == 0) {
+    if (Scenario.BACK && random.nextInt(6) == 0) {
       comeBack(random);
       return;
     }

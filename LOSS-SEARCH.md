@@ -498,7 +498,7 @@ Repaired: the rule is the one of case 24 (QRY-940, "No path summary"). Without a
 
 ### 27. A node that comes back with its old key has lost its history
 
-Found on 2 January by the calls that no history had made (`-Dloss.calls=true`, seed 4).
+Found on 2 January by the calls that no history had made (`-Dloss.back=true`).
 
 Smallest example: store `[1,2]` (revision 1; `2` has the key 3), remove it (revision 2), and let it come back with
 `copyNodeWithKey` from revision 1 (revision 3). `getRecordChangeRevisions(3)` gives `[3]`. Read in revision 2, the history is
@@ -509,6 +509,15 @@ one in which it is gone. That is `[1, 2, 3]`.
 
 What is lost: the history of this node in the new and every later revision. The older revisions themselves are intact. No query and
 no function of the store uses this call; a program that uses the Java interface can.
+
+Not repaired, because it needs a decision. A longer list alone does not help: the axes, `sdb:item-history` and the check before a
+conditional write all rely on VER-104 and VER-208, by which a key is made once and only a revert brings a node back. Two ways:
+
+- **The call refuses a key that a committed revision has used** (proposed). A key above the highest one of the last commit is taken
+  as before. This keeps VER-104 as it is written, changes no stored byte and costs one comparison. It takes back a sentence of the
+  interface ("a deleted key may be restored") and one test of it, `explicitCopyRecreatesDeletedSlots`.
+- **Such a commit is marked like a revert.** All readers then look for the node where they look after a revert. The call stays as it
+  is, but the revision root and the feature bit of such a resource change, and an export says "revert" for a commit that was none.
 
 ## Seen, and not a fault by the specification
 
