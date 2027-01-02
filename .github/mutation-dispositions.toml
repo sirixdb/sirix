@@ -6925,3 +6925,19 @@ checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
 justification = """The programs differ for an image of exactly the two bytes that say how long its label is. The original
 gives 0 less that length and the mutant 0. Both are below 1, which the caller takes for no record, and
 then the page keeps the slotted form and nobody asks for the length or the place of a label of it."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPageOpener"
+method = "place"
+descriptor = "(IIIIZ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [197]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "9d6755558b493c16dd70beb5819a33fa1b740e36"
+justification = """This rounds the bytes for the steps of the labels up to a multiple of eight. Each step has four bytes, so
+with an odd number of them both programs give the same end. With an even number the mutant leaves eight
+bytes free behind the last part of the page, which nobody reads or writes: every place in front of them
+is the same, and so is everything that the page answers. Nothing of this layout is stored. The memory for
+a page is taken in sizes of powers of two, so the page takes the same unless it ends exactly at such a
+size."""
