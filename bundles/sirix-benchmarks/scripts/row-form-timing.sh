@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Paired timing of the row form (FMT-260 to FMT-279): every read, every axis, the opening of pages, the queries of ClickBench,
+# Paired timing of the row form (FMT-260 to FMT-280): every read, every axis, the opening of pages, the queries of ClickBench,
 # JSONBench and Supply History 1, commits and a load, an older commit against this one. The counts that these times have to
 # confirm are in docs/ROW_FORM_BUILD.md; the verdicts follow CONV-302.
 #
@@ -17,7 +17,7 @@
 #   open     one node of every page with empty caches of the process
 #   query    every query, with the pages of the run before and with empty caches of the process
 #   commit   one changed record, and one on every page
-#   update   every kind of change of 1, 200 and 5,000 records with its commit: median and 99th percentile, in updates.md
+#   update   every kind of change of 1 and of 200 records with its commit: median and 99th percentile, in updates.md
 #   load     10,000 records into an empty resource: of one shape, of one shape with texts that all differ, of no shared shape
 #
 # This is a latency measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet machine. A pair whose
@@ -35,7 +35,7 @@
 #   MAX_BUSY_PERCENT        default 5
 #   UPDATE_ROUNDS, UPDATE_SECONDS, UPDATE_RECORDS, UPDATE_CASES, UPDATE_VERSIONING
 #                           rounds of both arms (default 5), seconds a process runs before its later commits are timed (default 10), and
-#                           what is changed (default "1 200 5000", every case of RowUpdateCounts, SLIDING_SNAPSHOT)
+#                           what is changed (default "1 200", every case of RowUpdateCounts, SLIDING_SNAPSHOT)
 #   JMH_ARGS                more arguments of every benchmark, such as `-wi 1 -i 1`
 #   RUNNER                  passed to the ledger; GRADLE_ARGS: more arguments of the two builds
 #   GRADLE_USER_HOME        default <output directory>/gradle; naming the usual one saves the downloads
@@ -194,7 +194,7 @@ stage_update() {
   sync
   for ((pair = 1; pair <= ${UPDATE_ROUNDS:-5}; pair++)); do
     if ((pair % 2)); then arms=(baseline candidate); else arms=(candidate baseline); fi
-    for data in CONTRACTS ORDERS; do for changes in ${UPDATE_RECORDS:-1 200 5000}; do
+    for data in CONTRACTS ORDERS; do for changes in ${UPDATE_RECORDS:-1 200}; do
       for case in ${UPDATE_CASES:-NUMBER TEXT WIDTH TYPE APPEND INSERT DELETE RENAME FIELD}; do
         while load=$(busy); ((load > max_busy)); do
           log "update: machine $load % busy, waiting"

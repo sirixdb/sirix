@@ -2220,7 +2220,7 @@ SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> task
 
 It builds both commits with the same benchmark and times reads of a node, the nine axes, the opening of pages, every query of ClickBench,
 JSONBench and Supply History 1, commits and a load, in pairs. Run it twice, with two directories: against main (`aa29328a9`) and against
-the joined format before the row form (`1853261e4`). The stages can be started one by one; the header of the script lists them. `answers`
+the joined format before the row form (`38159d7d4`). The stages can be started one by one; the header of the script lists them. `answers`
 compares what both commits answer to every query and stops the kit if one differs. What a query reads first from the disk is not timed
 here, for the page cache of the platform is left as it is; the campaigns of ClickBench and JSONBench do that.
 

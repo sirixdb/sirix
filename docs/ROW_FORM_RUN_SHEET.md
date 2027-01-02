@@ -7,8 +7,27 @@ For whoever takes the times. Nothing else has to be read first. The times confir
 | Arm | Commit | What it is |
 |---|---|---|
 | main | `aa29328a9348532e503ce97469673af6049f1687` | the state before the new format |
-| joined format | `1853261e43aee7143a0d3fcbe1e8dbe7819843ba` | landing 1, without row pages: the head of pull request 1740 on 1 January, with aggregate leaves of five chunks like the row form |
+| joined format | `38159d7d4f86becba687763ccd02644acdd5976d` | landing 1, without row pages: the finished joined branch, `claude/sirixdb-integrate-repairs-7bxmsm` on 2 January. The row form contains it |
 | row form | the head of `claude/row-form-writer-integration-610pm1` | landing 3, with the storage base of landing 2 and the joined repairs in it |
+
+## One command: reads, commits and updates, joined branch against row form
+
+With mains power, no other work, `JAVA_HOME` set to the JDK 25 and about 5 GB free in `/var/tmp`, in a checkout of sirix:
+
+```bash
+git fetch origin claude/row-form-writer-integration-610pm1 claude/sirixdb-integrate-repairs-7bxmsm && git checkout --detach origin/claude/row-form-writer-integration-610pm1 && \
+  mkdir -p ~/.local/state/sirix-bench && SIRIX_BENCH_LEDGER=~/.local/state/sirix-bench/ledger.jsonl GRADLE_USER_HOME=~/.gradle SH1_TIER=development \
+  taskset -c 0-11 bundles/sirix-benchmarks/scripts/row-form-timing.sh 38159d7d4f86becba687763ccd02644acdd5976d "$(git rev-parse HEAD)" \
+  /var/tmp/sirix-bitemporal/row-form/laptop build stores read commit update
+```
+
+It builds both commits, fills their stores and runs the two in turn. `read` and `commit` take 10 to 20 pairs and print a verdict for each benchmark; `update` runs five rounds of 72 processes, every kind of change of one and of 200 records with its commit, on flat records
+and on records with a list, and writes `laptop/updates.md`: the median and the 99th percentile of both arms, the ratio, and `better`, `worse` or `unclear`, where an arm is better or worse only if all its rounds lie on one side of the others. The dearest operation is the first row.
+The exit code is 0 only if nothing is a regression or worse. At the least it takes about 80 minutes for `read` and two and a half hours for `update`; whoever has less time leaves a stage away. A stage that was stopped starts again after its directory is removed, with its name alone at the end of the command.
+
+The command ran here on 2 January with one pair, small stores and two kinds of change: no error in any stage. Its times were not kept.
+
+## The whole campaign
 
 Two campaigns, each with the row form as the new arm: **A** against main, **B** against the joined format. A is the one that decides. If B is dropped for lack of time, nothing is lost for the decision.
 
@@ -26,7 +45,7 @@ Two campaigns, each with the row form as the new arm: **A** against main, **B** 
 cd <checkout of sirix>
 git fetch origin main claude/row-form-writer-integration-610pm1
 export NEW=$(git rev-parse origin/claude/row-form-writer-integration-610pm1)
-export MAIN=aa29328a9348532e503ce97469673af6049f1687 JOINED=1853261e43aee7143a0d3fcbe1e8dbe7819843ba
+export MAIN=aa29328a9348532e503ce97469673af6049f1687 JOINED=38159d7d4f86becba687763ccd02644acdd5976d
 export SIRIX_BENCH_LEDGER="$HOME/.local/state/sirix-bench/ledger.jsonl"
 export CLICKBENCH=<path>/hits-1m.json JSONBENCH=<path>/bluesky-1m-clean.ndjson
 export GRADLE_USER_HOME="$HOME/.gradle"
@@ -109,32 +128,17 @@ Each file has 100 single runs in `rawData`. Expected: run 1 equal (0.99 in instr
 
 ## The latency of an update
 
-`commit` of the kit has one changed number. This part times every kind of change of [What an update costs](ROW_FORM_BUILD.md#what-an-update-costs), with its commit: the median and the 99th percentile of the first 100 commits of a process, and of 1,000 commits (100 for 200 and 5,000 records)
-after it has run for 20 seconds. It needs the two jars of `build` and, for its events, the stage `stores`. Both arms run the program of the new commit, which uses only what main has too.
+`commit` of the kit has one changed number. The stage `update` times every kind of change of [What an update costs](ROW_FORM_BUILD.md#what-an-update-costs), with its commit: the first 100 commits of a process, and 1,000 commits (100 for 200 and 5,000 records) after it has run for ten
+seconds. It needs `build` only. Both arms run the program of the new commit, which uses only what main has too. Against main:
 
 ```bash
-UPD="$OUT/updates"; T=bundles/sirix-core/src/test/java/io/sirix/budget; mkdir -p "$UPD"
-FLAGS="--enable-preview --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED -Xms4g -Xmx4g"
-declare -A LINES=([EVENTS]="$OUT/main/events/events.jsonl" [CLICKBENCH]="$UPD/hits.ndjson" [JSONBENCH]="$JSONBENCH")
-head -n 6000 "$CLICKBENCH" | sed -E 's/^\[//; s/[],]+$//' | grep '^{' > "$UPD/hits.ndjson"   # an array with one record in a line
-for arm in baseline candidate; do
-  "$JAVA_HOME/bin/javac" -nowarn --release 25 --enable-preview --add-modules jdk.incubator.vector -cp "$OUT/main/$arm.jar" -d "$UPD/classes-$arm" "$T/RowUpdateCounts.java" "$T/RowReadCounts.java"
-  run() { "$JAVA_HOME/bin/java" $FLAGS -cp "$UPD/classes-$arm:$OUT/main/$arm.jar" "$@"; }
-  for data in CONTRACTS ORDERS; do run io.sirix.budget.RowUpdateCounts STORE "$UPD/$arm-$data" $data 6000; done
-  for data in EVENTS CLICKBENCH JSONBENCH; do run "-Drow.write.file=${LINES[$data]}" io.sirix.budget.RowUpdateCounts STORE "$UPD/$arm-$data" FILE 6000; done
-done
-
-for i in $(seq 10); do for data in CONTRACTS EVENTS ORDERS CLICKBENCH JSONBENCH; do for n in 1 200 5000; do
-  for case in NUMBER TEXT WIDTH TYPE APPEND INSERT DELETE RENAME FIELD; do for arm in $( ((i % 2)) && echo baseline candidate || echo candidate baseline); do
-    taskset -c 0-11 "$JAVA_HOME/bin/java" $FLAGS -cp "$UPD/classes-$arm:$OUT/main/$arm.jar" io.sirix.budget.RowUpdateCounts LATENCY "$UPD/$arm-$data" SLIDING_SNAPSHOT $case $n 20 \
-      | grep '^@L' | sed "s/^/$i $arm $data /" | tee -a "$UPD/latency.txt"
-  done; done; done; done; done
+UPDATE_ROUNDS=10 taskset -c 0-11 $KIT "$MAIN" "$NEW" "$OUT/main" update
 ```
 
-The warm part alone is 15 hours for all of it (2,700 processes of 20 seconds); `for n in 1` and `seq 5` make a first answer of 2.5 hours. For the other versioning types put `FULL`, `INCREMENTAL` or `DIFFERENTIAL` in the place of `SLIDING_SNAPSHOT`; the stores have all four. An arm is better or worse where its ten values
-lie on one side of the ten of the other. The loop ran here once for each arm with one case, with the classes of a build in the place of the jars, to see that it works; its times were not kept.
+`UPDATE_RECORDS="1 200 5000"` adds commits of 5,000 records, of which a process takes some minutes. `UPDATE_VERSIONING` names another versioning type (`FULL`, `INCREMENTAL`, `DIFFERENTIAL`), `UPDATE_CASES` some of the changes. Expected are the instructions of that table: 0.10 to 0.61 of main for the change and its
+commit. The time of a commit holds the sync of the disk as well, which both arms pay, so the ratio of a small commit is nearer to 1.
 
 ## What to send back
 
-`updates/latency.txt`, `sizes.txt`, `failed.txt` if there is one, the report of each stage (`python3 bundles/sirix-query/bench/common/bench_ledger.py report --run <directory>/<stage>` prints it again), and the lines that the run added to the ledger. With them the table of
+`update/latency.txt`, `updates.md`, `sizes.txt`, `failed.txt` if there is one, the report of each stage (`python3 bundles/sirix-query/bench/common/bench_ledger.py report --run <directory>/<stage>` prints it again), and the lines that the run added to the ledger. With them the table of
 [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md) gets its last column.
