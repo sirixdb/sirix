@@ -289,7 +289,7 @@ there is kept:
 |---|---|
 | `build` | a benchmark jar of each side |
 | `count` | two processes a side. One has fixed work and never collects garbage, for the allocated bytes as the code writes them (without escape analysis). The other one is for page reads, bytes written and the answers, which have to be the same. The machine need not be quiet |
-| `time` | pairs of fresh processes, before and after in turn. A pair that finds more than 5 % of the processors busy is replaced. It ends after 10 to 20 pairs, when CONV-302 allows a verdict |
+| `time` | needs an entry for the machine in [the record of conditions](bench/CONDITIONS.md) (CONV-303); a new kernel or firmware needs a new one. The script says so before it builds. Pairs of fresh processes, before and after in turn. A pair that finds more than 5 % of the processors busy is replaced. It ends after 10 to 20 pairs, when CONV-302 allows a verdict |
 
 The store has 200,000 records, each with one value and a period of validity, and four indexes: path, CAS, name and valid time. Half of the values have a list of about 100 node keys, three tenths one of about
 1,000, and one value a fifth of all. The cases: a lookup of each of the three kinds, a range, the whole CAS and path index, one name, the records valid at an instant, a lookup and a range behind an open with
@@ -301,7 +301,12 @@ The table names for each case the time before and after, the mean change, the no
 - no case allocates more or reads more pages;
 - no case is `unstable`: its times scattered too much to see 4 %, so it was not judged. The table says so, and that is no pass.
 
-Then it ends with "Every condition holds." and with status 0. `SMALL=1` tries all of it in a few minutes, without verdicts. The other settings are in the head of the script.
+Then it ends with "Every condition holds." and with status 0. On a virtual machine with four cores the
+build took 3 minutes, the counts 2 and a pair 3.4, so that 10 to 20 pairs take 35 to 70 minutes. The laptop of the record measures on its performance cores: `CPUS=0-11` in front of the
+command. `SMALL=1` tries all of it in a few minutes, without verdicts. The other settings are in the head of the script.
+
+Three pairs on that virtual machine were a trial of the script, not a measurement: reads scattered by up to 64 %. What stood out of the noise was faster: a commit of 100 keys by 8 %, a load by 56 % and indexes
+built afterwards by 15 %. The commit of one key changed by −2.2 %, with a noise of 6.1 %.
 
 ## Proof that nothing is lost
 

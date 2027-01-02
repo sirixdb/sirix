@@ -88,6 +88,14 @@ found=$("$java" -XshowSettings:properties -version 2>&1 | awk '$1 == "java.speci
 ((found >= needed)) || die "$java is Java $found, but the build targets Java $needed; set JAVA_HOME"
 export SIRIX_BENCH_LEDGER=${SIRIX_BENCH_LEDGER:-$out/ledger.jsonl}
 ledger=(python3 "$scripts/../../sirix-query/bench/common/bench_ledger.py")
+# The ledger refuses a machine that the record of conditions does not know, a hosted class apart. Say so before the
+# build and the counts, not after them.
+conditions=${SIRIX_BENCH_CONDITIONS:-$root/docs/bench/CONDITIONS.md}
+if [[ " ${stages[*]} " == *" time "* && -z ${RUNNER:-} ]]; then
+  fingerprint=$("${ledger[@]}" fingerprint | head -1)
+  grep -qF "$fingerprint" "$conditions" || die "no entry of $conditions has the fingerprint $fingerprint of this" \
+    "machine (CONV-303). Add one, or run the stages that need none: $0 $out build count"
+fi
 flags=(--enable-preview --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED
   --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED)
 
