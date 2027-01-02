@@ -339,69 +339,71 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 ### The whole branch against `main` at `c4f6733d7`
 
-The code of `99629bf89`, one process for each side and storage, the smallest of the runs in it; `FILE_CHANNEL`. `MEMORY_MAPPED` has the same differences within 0.3 points but for the maintenance of a derived index, whose threads
-make it differ from itself by more.
+The code of `14fde893c`, one process for each side and storage, the smallest of the runs in it; `FILE_CHANNEL`. `MEMORY_MAPPED` has the same differences within 0.4 points.
 
 | Operation | Bytecodes | Difference | Allocations | Forces | Channel writes | Channel reads | Bytes written |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 1000 ordinary inserts | 8,842,976 → 8,947,588 | **+1.18 %** | 3,029 | 0 | 0 | 0 | 0 |
-| commit of 1 records | 6,546,167 → 6,544,648 | −0.02 % | 1,002 → 1,007 | 4 | 12 | 38 | 21,984 → 21,968 |
-| commit of 200 records | 12,493,687 → 12,439,094 | −0.44 % | 12,172 → 12,177 | 4 | 12 | 38 | 22,352 → 22,128 |
-| commit of 20000 records | 797,039,001 → 793,402,786 | −0.46 % | 1,217,473 → 1,217,477 | 4 | 12 | 63 | 40,992 → 40,528 |
-| commit of 1000 records with background flushes, times 1 | 45,398,543 → 45,013,248 | −0.85 % | 60,019 → 60,023 | 4 | 12 | 45 | 31,392 → 30,528 |
-| commit of 1000 records with background flushes, times 5 | 205,517,805 → 202,793,989 | −1.33 % | 302,372 → 302,160 | 4 | 20 | 49 | 42,304 → 36,576 |
+| 1000 ordinary inserts | 8,842,976 → 8,836,394 | −0.07 % | 3,029 | 0 | 0 | 0 | 0 |
+| commit of 1 records | 6,546,167 → 6,540,651 | −0.08 % | 1,002 → 1,007 | 4 | 12 | 38 | 21,984 → 21,968 |
+| commit of 200 records | 12,493,687 → 12,162,563 | −2.65 % | 12,172 → 12,177 | 4 | 12 | 38 | 22,352 → 22,128 |
+| commit of 20000 records | 797,039,001 → 763,579,148 | −4.20 % | 1,217,473 → 1,217,477 | 4 | 12 | 63 | 40,992 → 40,528 |
+| commit of 1000 records with background flushes, times 1 | 45,398,543 → 43,591,479 | −3.98 % | 60,019 → 60,023 | 4 | 12 | 45 | 31,392 → 30,528 |
+| commit of 1000 records with background flushes, times 5 | 205,517,805 → 195,502,248 | −4.87 % | 302,372 → 302,160 | 4 | 20 | 49 | 42,304 → 36,576 |
 | open and close a storage reader | 3,212 → 3,213 | +0.03 % | 31 → 30 | 0 | 0 | 0 | 0 |
-| open and close a node reader | 5,824 → 5,308 | −8.86 % | 41 → 39 | 0 | 0 | 0 | 0 |
-| open a node reader, cold caches | 6,315,491 → 6,049,500 | −4.21 % | 608 → 590 | 0 | 0 | 11 → 10 | 0 |
-| 1000 point reads | 1,971,860 → 1,974,188 | +0.12 % | 4,965 | 0 | 0 | 0 | 0 |
-| scan of all nodes | 227,892,088 → 206,156,626 | −9.54 % | 1,461 | 0 | 0 | 0 | 0 |
-| 1000 steps to the right sibling | 558,332 → 489,341 | −12.36 % | 15 | 0 | 0 | 0 | 0 |
-| scan of all nodes, cold caches | 751,861,199 → 653,989,221 | −13.02 % | 8,338 → 8,382 | 0 | 0 | 367 → 366 | 0 |
-| commit of 200 changes, maintainer paused | 19,871,855 → 19,836,670 | −0.18 % | 8,957 → 8,904 | 4 | 12 | 70 | 45,128 → 44,794 |
-| maintenance of that commit | 1,643,700 → 1,637,287 | −0.39 % | 5,179 → 5,184 | 4 | 12 | 51 → 53 | 24,944 → 24,624 |
-| commit of 200 changes and its maintenance | 22,589,776 → 22,549,577 | −0.18 % | 14,704 → 14,655 | 8 | 24 | 127 → 126 | 74,158 → 72,656 |
+| open and close a node reader | 5,824 → 5,182 | −11.02 % | 41 → 39 | 0 | 0 | 0 | 0 |
+| open a node reader, cold caches | 6,315,491 → 6,049,288 | −4.22 % | 608 → 590 | 0 | 0 | 11 → 10 | 0 |
+| 1000 point reads | 1,971,860 → 1,849,070 | −6.23 % | 4,965 | 0 | 0 | 0 | 0 |
+| scan of all nodes | 227,892,088 → 206,119,748 | −9.55 % | 1,461 | 0 | 0 | 0 | 0 |
+| 1000 steps to the right sibling | 558,332 → 488,963 | −12.42 % | 15 | 0 | 0 | 0 | 0 |
+| scan of all nodes, cold caches | 751,861,199 → 653,950,778 | −13.02 % | 8,338 → 8,382 | 0 | 0 | 367 → 366 | 0 |
+| commit of 200 changes, maintainer paused | 19,871,855 → 19,727,750 | −0.73 % | 8,957 → 8,904 | 4 | 12 | 70 | 45,128 → 44,794 |
+| maintenance of that commit | 1,643,700 → 1,636,741 | −0.42 % | 5,179 → 5,184 | 4 | 12 | 51 → 53 | 24,944 → 24,624 |
+| commit of 200 changes and its maintenance | 22,589,776 → 22,432,766 | −0.70 % | 14,704 → 14,648 | 8 | 24 | 127 | 74,158 → 72,656 |
 | read through the aggregate | 217,740 → 211,822 | −2.72 % | 732 → 727 | 0 | 0 | 5 | 0 |
 | read through the aggregate, cold caches | 391,198 → 384,469 | −1.72 % | 989 | 0 | 0 | 25 | 0 |
-| 1000 inserts of an object with two members | 31,086,812 → 31,967,761 | **+2.83 %** | 9,058 | 0 | 0 | 0 | 0 |
-| 1000 renames of a member | 13,279,035 → 13,864,756 | **+4.41 %** | 12,516 → 11,516 | 0 | 0 | 0 | 0 |
-| 1000 changes of a number | 1,991,000 → 2,044,000 | **+2.66 %** | 0 | 0 | 0 | 0 | 0 |
-| commit of 1 objects with two members | 10,761,963 → 10,760,206 | −0.02 % | 1,808 → 1,822 | 4 | 12 | 48 | 26,320 |
-| commit of 200 objects with two members | 33,414,974 → 33,294,060 | −0.36 % | 27,418 → 27,431 | 4 | 12 | 50 | 30,672 → 30,128 |
-| scan that asks each node for its hash | 86,428,360 → 80,389,964 | −6.99 % | 746 | 0 | 0 | 0 | 0 |
-| 1000 inserts of an object with two members, with hashes | 80,139,090 → 81,475,892 | **+1.67 %** | 42,058 | 0 | 0 | 0 | 0 |
-| 1000 renames of a member, with hashes | 32,745,066 → 33,798,446 | **+3.22 %** | 21,516 → 20,516 | 0 | 0 | 0 | 0 |
-| 1000 changes of a number, with hashes | 5,523,000 → 5,435,000 | −1.59 % | 0 | 0 | 0 | 0 | 0 |
-| commit of 1 objects with two members, with hashes | 10,799,280 → 10,797,080 | −0.02 % | 1,843 → 1,857 | 4 | 12 | 48 | 26,448 → 26,432 |
-| commit of 200 objects with two members, with hashes | 43,245,776 → 43,265,896 | +0.05 % | 34,020 → 34,033 | 4 | 12 | 51 | 35,328 → 34,768 |
-| scan that asks each node for its hash, with hashes | 86,428,560 → 80,323,895 | −7.06 % | 746 | 0 | 0 | 0 | 0 |
-| axis child | 2,660,017 → 2,384,742 | −10.35 % | 60 | 0 | 0 | 0 | 0 |
-| axis descendant | 10,482,931 → 8,325,009 | −20.59 % | 131 | 0 | 0 | 0 | 0 |
-| axis post-order | 23,821,227 → 18,277,846 | −23.27 % | 240 | 0 | 0 | 0 | 0 |
-| axis level-order | 10,851,336 → 8,695,552 | −19.87 % | 153 | 0 | 0 | 0 | 0 |
-| axis following | 12,074,569 → 8,868,383 | −26.55 % | 172 | 0 | 0 | 0 | 0 |
-| axis preceding | 10,184,953 → 7,891,983 | −22.51 % | 182 | 0 | 0 | 0 | 0 |
-| axis following-sibling | 1,330,042 → 1,192,404 | −10.35 % | 30 | 0 | 0 | 0 | 0 |
-| axis preceding-sibling | 1,383,711 → 1,246,154 | −9.94 % | 50 | 0 | 0 | 0 | 0 |
-| axis ancestor, 1,000 times | 6,116,000 → 5,983,043 | −2.17 % | 10,000 | 0 | 0 | 0 | 0 |
-| first 100 commits of a resource, one object each | 196,408,580 → 194,877,621 | −0.78 % | 121,153 → 122,336 | 412 | 1,200 | 4,160 → 4,162 | 2,361,924 → 2,363,252 |
-| first 1000 commits of a resource, one object each | 8,920,024,971 → 8,833,075,871 | −0.97 % | 1,401,897 → 1,415,197 | 4,124 | 12,024 | 45,798 → 45,803 | 46,196,238 → 46,163,758 |
-| XML: 1000 inserts of an element with attribute and text, with hashes | 55,201,554 → 53,444,712 | −3.18 % | 17,028 | 0 | 0 | 0 | 0 |
-| XML: 1000 renames of an element, with hashes | 36,047,994 → 35,867,629 | −0.50 % | 18,032 | 0 | 0 | 0 | 0 |
-| XML: commit of 1 elements with attribute and text, with hashes | 6,652,314 → 5,838,814 | −12.23 % | 1,301 → 1,220 | 4 | 12 | 52 → 50 | 27,600 → 27,040 |
-| XML: commit of 200 elements with attribute and text, with hashes | 18,876,390 → 17,672,074 | −6.38 % | 4,725 → 4,643 | 4 | 12 | 56 → 52 | 35,024 → 34,224 |
-| XML: 1000 inserts of an element with attribute and text | 35,225,686 → 35,593,662 | **+1.04 %** | 16,028 | 0 | 0 | 0 | 0 |
-| XML: 1000 renames of an element | 27,483,286 → 27,861,921 | **+1.38 %** | 14,032 | 0 | 0 | 0 | 0 |
-| XML: commit of 1 elements with attribute and text | 6,629,435 → 5,821,940 | −12.18 % | 1,300 → 1,219 | 4 | 12 | 52 → 50 | 27,488 → 26,928 |
-| XML: commit of 200 elements with attribute and text | 14,796,900 → 14,023,502 | −5.23 % | 4,525 → 4,443 | 4 | 12 | 56 → 52 | 30,048 → 29,264 |
+| 1000 inserts of an object with two members | 31,086,812 → 31,557,414 | **+1.51 %** | 9,058 → 9,059 | 0 | 0 | 0 | 0 |
+| 1000 renames of a member | 13,279,035 → 13,486,530 | **+1.56 %** | 12,516 → 11,516 | 0 | 0 | 0 | 0 |
+| 1000 changes of a number | 1,991,000 → 1,954,000 | −1.86 % | 0 | 0 | 0 | 0 | 0 |
+| commit of 1 objects with two members | 10,761,963 → 10,751,705 | −0.10 % | 1,808 → 1,822 | 4 | 12 | 48 | 26,320 |
+| commit of 200 objects with two members | 33,414,974 → 32,652,038 | −2.28 % | 27,418 → 27,431 | 4 | 12 | 50 | 30,672 → 30,128 |
+| scan that asks each node for its hash | 86,428,360 → 80,371,276 | −7.01 % | 746 | 0 | 0 | 0 | 0 |
+| 1000 inserts of an object with two members, with hashes | 80,139,090 → 80,119,704 | −0.02 % | 42,058 | 0 | 0 | 0 | 0 |
+| 1000 renames of a member, with hashes | 32,745,066 → 33,042,446 | **+0.91 %** | 21,516 → 20,516 | 0 | 0 | 0 | 0 |
+| 1000 changes of a number, with hashes | 5,523,000 → 5,177,000 | −6.26 % | 0 | 0 | 0 | 0 | 0 |
+| commit of 1 objects with two members, with hashes | 10,799,280 → 10,787,419 | −0.11 % | 1,843 → 1,857 | 4 | 12 | 48 | 26,448 → 26,432 |
+| commit of 200 objects with two members, with hashes | 43,245,776 → 42,434,602 | −1.88 % | 34,020 → 34,033 | 4 | 12 | 51 | 35,328 → 34,768 |
+| scan that asks each node for its hash, with hashes | 86,428,560 → 80,305,121 | −7.08 % | 746 | 0 | 0 | 0 | 0 |
+| axis child | 2,660,017 → 2,383,230 | −10.41 % | 60 | 0 | 0 | 0 | 0 |
+| axis descendant | 10,482,931 → 8,321,690 | −20.62 % | 131 | 0 | 0 | 0 | 0 |
+| axis post-order | 23,821,227 → 18,271,798 | −23.30 % | 240 | 0 | 0 | 0 | 0 |
+| axis level-order | 10,851,336 → 8,691,772 | −19.90 % | 153 | 0 | 0 | 0 | 0 |
+| axis following | 12,074,569 → 8,864,056 | −26.59 % | 172 | 0 | 0 | 0 | 0 |
+| axis preceding | 10,184,953 → 7,887,404 | −22.56 % | 182 | 0 | 0 | 0 | 0 |
+| axis following-sibling | 1,330,042 → 1,191,648 | −10.41 % | 30 | 0 | 0 | 0 | 0 |
+| axis preceding-sibling | 1,383,711 → 1,244,894 | −10.03 % | 50 | 0 | 0 | 0 | 0 |
+| axis ancestor, 1,000 times | 6,116,000 → 5,731,000 | −6.29 % | 10,000 | 0 | 0 | 0 | 0 |
+| first 100 commits of a resource, one object each | 196,408,580 → 194,335,304 | −1.06 % | 121,153 → 122,336 | 412 | 1,200 | 4,160 → 4,162 | 2,361,924 → 2,363,252 |
+| first 1000 commits of a resource, one object each | 8,920,024,971 → 8,825,708,446 | −1.06 % | 1,401,897 → 1,415,197 | 4,124 | 12,024 | 45,798 → 45,803 | 46,196,238 → 46,163,758 |
+| XML: 1000 inserts of an element with attribute and text, with hashes | 55,201,554 → 52,910,242 | −4.15 % | 17,028 | 0 | 0 | 0 | 0 |
+| XML: 1000 renames of an element, with hashes | 36,047,994 → 35,186,403 | −2.39 % | 18,032 | 0 | 0 | 0 | 0 |
+| XML: commit of 1 elements with attribute and text, with hashes | 6,652,314 → 5,835,622 | −12.28 % | 1,301 → 1,220 | 4 | 12 | 52 → 50 | 27,600 → 27,040 |
+| XML: commit of 200 elements with attribute and text, with hashes | 18,876,390 → 17,562,252 | −6.96 % | 4,725 → 4,643 | 4 | 12 | 56 → 52 | 35,024 → 34,224 |
+| XML: 1000 inserts of an element with attribute and text | 35,225,686 → 35,227,622 | +0.01 % | 16,028 | 0 | 0 | 0 | 0 |
+| XML: 1000 renames of an element | 27,483,286 → 27,285,867 | −0.72 % | 14,032 | 0 | 0 | 0 | 0 |
+| XML: commit of 1 elements with attribute and text | 6,629,435 → 5,818,645 | −12.23 % | 1,300 → 1,219 | 4 | 12 | 52 → 50 | 27,488 → 26,928 |
+| XML: commit of 200 elements with attribute and text | 14,796,900 → 13,947,383 | −5.74 % | 4,525 → 4,443 | 4 | 12 | 56 → 52 | 30,048 → 29,264 |
 
-- **Reads** cost the same or less: a scan −9.5 %, a step to the right sibling −12.4 %, an axis −2 to −27 %, opening a node reader −8.9 %. 1,000 point reads execute 2 bytecodes more each (+0.12 %).
-- **Commits** cost the same or less, with the same forces and channel writes, and write up to 14 % fewer bytes; the first 100 commits of a resource write 0.06 % more. 1,000 ordinary commits: −0.97 %. The commits of an XML resource write five pages less if no name is new (FMT-505).
-- **Changes inside a transaction** cost 1 to 4.4 % more. Counted for each method, each of these is a repair:
-  - Every change takes the lock of the transaction, so that a timed commit cannot come in between, and asks whether the pages that wait for the commit have reached their bound (TXN-314): about 50 bytecodes for a
-    change. That is nearly all of a plain insert (+1.2 %), a change of a number (+2.7 %) and the XML rows.
-  - A member asks whether its object has the name already ([FMT-506](FORMAT_INTEGRATION.md#the-flag-of-a-repeated-member-name)), and a text or name whether it can be stored exactly (TXN-921): 300 bytecodes for an insert of an object with two
-    members (+2.8 %) and 200 for a rename (+4.4 %).
-  - A page names the cursor that stands on it (TXN-924), 8 bytecodes for each move to another page: +0.3 % of an insert and +0.3 to +0.9 % of a rename, counted against the head before that repair.
+- **Reads** cost less: a scan −9.6 %, a step to the right sibling −12.4 %, an axis −6 to −27 %, a point read −6.2 %, opening a node reader −11 %.
+- **Commits** cost the same or less, with the same forces and channel writes, and write up to 14 % fewer bytes; the first 100 commits of a resource write 0.06 % more. 1,000 ordinary commits: −1.06 %. The commits of an XML resource write five pages less if no name is new (FMT-505).
+- **Changes inside a transaction** cost −6.3 to +1.6 %. A plain insert cost 1.2 % and a rename 4.4 % more than on `main` at `99629bf89`. Two checks do the same with less work since then:
+  - The check of a record's route, which each access to a record makes, asks for the document first (`f39079eac`): about 16 bytecodes less for each access. It refuses each type that it does not know.
+  - A change compares the larger of its two page numbers with their bound, not each of them (`14fde893c`).
+- **What stays** is the work of the repairs, counted for each method, for one change:
+  - The lock of the transaction, so that a timed commit or a close cannot come in between (TXN-506): about 40 bytecodes with one compare-and-set. Without it a close would run beside the change.
+  - The question whether a member's object has the name already ([FMT-506](FORMAT_INTEGRATION.md#the-flag-of-a-repeated-member-name)): about 210 bytecodes for a rename, which leaves one path class and enters another, so both are looked up. The
+    flag says for each path class that no object has the name twice, and readers rely on it, so no member may pass without the question.
+  - Whether a text or a name can be stored exactly (TXN-921): about 70 for a rename. A name is asked before the first change and encoded after it.
+  - A page names the cursor that stands on it (TXN-924), 8 bytecodes for each move to another page.
 - **Allocations** grow by at most 14 for a commit, and by 13 for each of the 1,000 commits; changes and renames allocate the same or less. Atomic calls fall in every row that reads pages, because the state of a page is read as a field.
 
 ### The second round against `38159d7d4`
