@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.FutureTask;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -869,10 +870,10 @@ final class RowFormChoiceConformanceTest {
     assertEquals(List.of("row form"), chosen);
   }
 
-  /** FMT-265, the limit of a body: 1,000 labels beside the rows count for it with all their bytes. */
+  /** FMT-265, the limit of a body: 1,000 labels beside the rows count for it with all their bytes, also on a thread that wrote no page before. */
   @ParameterizedTest
   @CsvSource({"200, row form", "300, the row form is larger than a page may be"})
-  void theLabelsBesideTheRowsCountForTheLimitOfTheBody(final int divisions, final String form) {
+  void theLabelsBesideTheRowsCountForTheLimitOfTheBody(final int divisions, final String form) throws Exception {
     final KeyValueLeafPage page =
         RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a")).withLabel(17, 33)));
     final int[] label = new int[divisions];
@@ -880,7 +881,9 @@ final class RowFormChoiceConformanceTest {
     for (int slot = 10; slot < 1_010; slot++) {
       RowPageFixture.addRecordInOverflowPage(page, slot, 4_096, label);
     }
-    assertEquals(form, choose(page));
+    final FutureTask<String> choice = new FutureTask<>(() -> choose(page));
+    Thread.ofPlatform().start(choice);
+    assertEquals(form, choice.get());
   }
 
   /** FMT-265: the elements of a page with rows have at most 8,000 namespaces and attributes together. */

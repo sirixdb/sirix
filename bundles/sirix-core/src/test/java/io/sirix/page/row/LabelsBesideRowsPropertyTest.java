@@ -107,6 +107,13 @@ final class LabelsBesideRowsPropertyTest {
     labels.add(1_023, MemorySegment.ofArray(new byte[65_535]), 0, 65_535);
     labels.add(0, MemorySegment.ofArray(new byte[] {2}), 0, 1);
     assertEquals(65_535, labels.labelLength(1));
-    assertTrue(labels.retainedBytes() >= 65_535 + 2 + 2 + 2);
+  }
+
+  /** What a page says that it holds in memory has the bytes of its labels and three ints for each. */
+  @Test
+  void theMemoryOfALabelIsCounted() {
+    final LabelsBesideRows labels = new LabelsBesideRows(1);
+    labels.add(5, MemorySegment.ofArray(new byte[22]), 0, 22);
+    assertEquals(22 + 2 + 3 * Integer.BYTES, labels.retainedBytes());
   }
 }
