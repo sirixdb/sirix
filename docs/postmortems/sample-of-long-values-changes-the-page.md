@@ -25,8 +25,9 @@
   and 1,284. With 80 long values among them 1,035 to 1,155. That is not the price of the repair but of work that was
   wrongly left out: the flushes postponed every page with a long value each time, because its values had just become
   unwritten again. They now write these pages, and the commit encodes them once more, as it does every other flushed page
-  of such a resource (23 encoded pages instead of 18). A load of 60,000 records that is flushed on its own writes 1,200
-  long values instead of 1,439, and its file has the same size. Taking a sample allocates one array for a page with long
+  of such a resource (23 encoded pages instead of 18). A load of 20,000 records with 400 long values
+  that is flushed when its log is full takes 5,460 before and 5,421 after. One of 60,000 writes 1,200 long values instead
+  of 1,439, and its file has the same size. Taking a sample allocates one array for a page with long
   values, once for each flush.
 - Mutants: samples without the long values, values of spilled pages left out, a held record read a second time and a
   sample that ignores records are killed. Restoring records that are in the data file already is killed by
