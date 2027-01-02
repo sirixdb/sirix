@@ -143,7 +143,7 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
     final PathSummaryReader pathSummary = requireProjectionPathSummary(nodeWriteTrx, indexDef);
     nodeWriteTrx.awaitPendingAsyncCommit();
     ProjectionIndexBuilder.buildAndPersist(indexDef, pathSummary, nodeWriteTrx, nodeWriteTrx.getStorageEngineWriter(),
-        false);
+        true);
   }
 
   @Override

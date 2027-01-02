@@ -670,7 +670,7 @@ public final class ProjectionIndexBuilder {
     final Set<Path<QNm>> rootSet = new HashSet<>();
     rootSet.add(rootPath);
     final Set<Long> rootPcrs = pathSummary.getPCRsForPaths(rootSet);
-    if (rootPcrs.isEmpty() && !arrayElementRoot) {
+    if (rootPcrs.isEmpty() && !arrayElementRoot && indexDef.getDbType() != IndexDef.DbType.XML) {
       throw new IllegalStateException("Projection root path '" + rootPath + "' did not resolve to any pathNodeKey — "
           + "declare the index after the resource has records matching the root");
     }
