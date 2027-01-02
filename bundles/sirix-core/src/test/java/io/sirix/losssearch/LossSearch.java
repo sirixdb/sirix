@@ -349,7 +349,7 @@ public final class LossSearch {
       counts = "histories=1 resources=" + stories.size() + " commits=" + commits + " edits=" + edits + " midReads="
           + readings + " bulkImports=" + bulks + (readers == null
               ? ""
-              : " givenBack=" + readers.givenBack());
+              : " givenBack=" + readers.givenBack() + readers.copies());
       if (plan.storage == StorageType.IN_MEMORY) {
         for (final Story<?, ?> story : stories) {
           counts += ' ' + everything(story.session, story.model, plan.seed);
@@ -430,7 +430,8 @@ public final class LossSearch {
         + checker.columns.stored + " symbolColumns=" + checker.columns.withSymbols + " compressedTexts="
         + checker.columns.compressed + " columns=" + checker.columns.built + " columnValues=" + checker.columns.values
         + " xmlTexts="
-        + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " strangePrefixes=" + checker.strangePrefixes + " projections="
+        + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " copies=" + checker.copies.asked + " copiesGone=" + checker.copies.gone
+        + " strangePrefixes=" + checker.strangePrefixes + " projections="
         + checker.projections.served + " splitProjections=" + checker.projections.split + " stale="
         + checker.projections.stale + " cells=" + checker.projections.cells + " segmentCells="
         + checker.projections.segmentCells + " sortedViews=" + checker.projections.sortedViews + " sortedRows="

@@ -33,6 +33,8 @@ final class Readers {
 
   private final AtomicLong readings = new AtomicLong();
   private final AtomicLong givenBack = new AtomicLong();
+  private final AtomicLong copiesAsked = new AtomicLong();
+  private final AtomicLong copiesGone = new AtomicLong();
   private final List<Thread> threads = new ArrayList<>();
   private volatile boolean stopped;
 
@@ -63,6 +65,16 @@ final class Readers {
     } catch (final Throwable e) {
       failure.compareAndSet(null, e);
     }
+  }
+
+  private void count(final Copies copies) {
+    copiesAsked.addAndGet(copies.asked);
+    copiesGone.addAndGet(copies.gone);
+  }
+
+  /** How many copies of nodes the readers asked, and how many of them had lost their page. */
+  String copies() {
+    return " readersCopies=" + copiesAsked.get() + " readersCopiesGone=" + copiesGone.get();
   }
 
   /** How many bytes of pages were given back while somebody read or wrote. */
@@ -105,7 +117,9 @@ final class Readers {
         if (HELD > 0) {
           hold(story, model, revision, random);
         } else {
-          new Checker<>(story.session, model, random.nextLong()).revision(revision);
+          final Checker<?, ?> checker = new Checker<>(story.session, model, random.nextLong());
+          checker.revision(revision);
+          count(checker.copies);
           readings.incrementAndGet();
         }
       }
@@ -124,6 +138,7 @@ final class Readers {
         readings.incrementAndGet();
         Thread.sleep(random.nextInt(20));
       }
+      count(checker.copies);
     }
   }
 

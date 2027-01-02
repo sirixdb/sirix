@@ -142,6 +142,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   /** Path classes with a prefix that none of their nodes has any more: that of the node that made the class. */
   int strangePrefixes;
   long comparedRecordedDiffs;
+  /** Of XML only. */
+  final Copies copies;
+  private boolean copying;
   long refusedRecords;
 
   Checker(final ResourceSession<R, W> session, final Model model, final long seed) {
@@ -150,6 +153,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     random = new Random(seed);
     json = session instanceof JsonResourceSession;
     settings = session.getResourceConfig();
+    copies = new Copies(random, settings.storeChildCount(), settings.hasDescendantCounts(), settings.areDeweyIDsStored);
   }
 
   static void same(final Object expected, final Object found, final String what) {
@@ -300,6 +304,8 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
 
   /** Every record in document order, and a sample of the axes. */
   void document(final R trx, final Rec[] records, final String where) {
+    // The nodes of a writer are its own, and change with it.
+    copying = !json && !(trx instanceof NodeTrx);
     final Map<Long, Long> hashes = settings.hashType == HashType.ROLLING
         ? new HashMap<>()
         : null;
@@ -328,6 +334,8 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
           + Model.brief(records[at]));
     }
     comparedRecords += records.length;
+    copies.askAll();
+    copying = false;
     trx.moveToDocumentRoot();
     if (settings.hasDescendantCounts()) {
       same(structural, trx.getDescendantCount(), where + ": descendants of the document");
@@ -456,6 +464,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       if (rec.kind() == Model.ARRAY) {
         arrayPaths.put(rec.key(), trx.getPathNodeKey());
       }
+    }
+    if (copying) {
+      copies.take(trx, rec, where);
     }
   }
 
