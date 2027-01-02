@@ -38,7 +38,7 @@ another process compares every revision with the model. Product code is not chan
 | 23 | An XML element that is moved or renamed, when its page grows at that moment: its attributes keep the path class of the old place, which is then removed. Path and CAS indexes miss them, without an error | yes | yes |
 | 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes | yes |
 | 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes | yes |
-| 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes | not run |
+| 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes | yes |
 
 ## Which cases still fail
 
@@ -491,6 +491,9 @@ Specified is (QRY-940) that an index gives what the scan gives. Found: a name in
 summary. The query takes it, and then asks the path summary which of the nodes with the name are on the path.
 
 What is lost: nothing. A query or an update that names such a place fails as long as the index exists.
+
+Repaired: the rule is the one of case 24 (QRY-940, "No path summary"). Without a path summary the query is left to the scan. Test:
+`PathSummaryOffTest`, four more cases that failed. [Write-up](docs/postmortems/query-without-path-summary.md).
 
 ## Seen, and not a fault by the specification
 
