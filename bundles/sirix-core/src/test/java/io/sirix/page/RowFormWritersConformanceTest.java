@@ -266,10 +266,10 @@ final class RowFormWritersConformanceTest {
 
   @ParameterizedTest
   @EnumSource(value = HashType.class, names = "NONE", mode = EnumSource.Mode.EXCLUDE)
-  void aResourceWithHashesHasNoRowPage(final HashType hashes) throws IOException {
+  void aResourceWithHashesHasRowPages(final HashType hashes) throws IOException {
     try (final ForcedForms _ = ForcedForms.rows()) {
       final Path path = write("hashes", Way.COMMIT, VersioningType.FULL, builder -> builder.hashType(hashes));
-      assertEquals(0, StoredDocumentPages.count(resource(path), PageKind.ROW_PAGE));
+      assertTrue(StoredDocumentPages.count(resource(path), PageKind.ROW_PAGE) > 0);
       assertEquals(document(), read(path, -1));
     }
   }

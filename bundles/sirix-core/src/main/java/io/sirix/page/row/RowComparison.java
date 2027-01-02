@@ -26,11 +26,11 @@ public final class RowComparison {
    * Compare all that the pages say of a record: what the bytes of a slotted record say of it.
    *
    * @return false also when one of the pages has no row for the slot, or has the value in an overflow
-   *         page: then the caller has to read the records
+   *         page, and for every kind of XML: then the caller has to read the records
    */
   public boolean isSame(final RowPage before, final RowPage after, final int slot) {
     final int kind = left.moveTo(before, slot);
-    if (kind <= 0 || kind == RowRecord.REMOVED || kind != right.moveTo(after, slot)) {
+    if (kind <= 0 || kind == RowRecord.REMOVED || hasMore(kind) || kind != right.moveTo(after, slot)) {
       return false;
     }
     return left.nodeKey() == right.nodeKey() && left.pathNodeKey() == right.pathNodeKey()
@@ -39,7 +39,13 @@ public final class RowComparison {
         && left.leftSiblingKey() == right.leftSiblingKey() && left.rightSiblingKey() == right.rightSiblingKey()
         && left.firstChildKey() == right.firstChildKey() && left.lastChildKey() == right.lastChildKey()
         && left.childCount() == right.childCount() && left.descendantCount() == right.descendantCount()
+        && left.hash() == right.hash()
         && hasSameValue(before, after);
+  }
+
+  /** Whether a record has names or keys besides, which only records of XML have and nobody compares here. */
+  private static boolean hasMore(final int kind) {
+    return kind > 0 && RowRecordKinds.has(kind, RowRecordKinds.ONLY_XML);
   }
 
   /**
@@ -57,7 +63,7 @@ public final class RowComparison {
       records = slotted = new RowRecords();
     }
     // Without a row for the slot the kind is none of a record.
-    if (kind == RowRecord.REMOVED || !records.parse(page, rows.pageKey(), slot) || kind != records.kind[0]) {
+    if (kind == RowRecord.REMOVED || hasMore(kind) || !records.parse(page, rows.pageKey(), slot) || kind != records.kind[0]) {
       return false;
     }
     return left.pathNodeKey() == records.path[0] && left.nameKey() == records.name[0]
@@ -68,7 +74,7 @@ public final class RowComparison {
         && left.rightSiblingKey() == records.link[RowRecords.RIGHT][0]
         && left.firstChildKey() == records.link[RowRecords.FIRST][0]
         && left.lastChildKey() == records.link[RowRecords.LAST][0] && left.childCount() == records.children[0]
-        && left.descendantCount() == records.descendants[0] && hasSameValue(rows, records);
+        && left.descendantCount() == records.descendants[0] && left.hash() == records.storedHash(0) && hasSameValue(rows, records);
   }
 
   // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or

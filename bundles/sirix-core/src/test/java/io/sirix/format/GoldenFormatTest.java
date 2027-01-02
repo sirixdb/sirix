@@ -402,10 +402,8 @@ public final class GoldenFormatTest {
     }
 
     assertEquals(0x10, FormatReservations.RESERVED_ROW_HEADER_FLAG_LABELS);
-    assertEquals(0x20, FormatReservations.RESERVED_ROW_HEADER_FLAG_HASHES);
     assertEquals("labels", purpose(FormatReservations.refusedRowHeaderMessage(0x10), notYet));
-    assertEquals("hashes", purpose(FormatReservations.refusedRowHeaderMessage(0x20), notYet));
-    for (final int free : new int[] {0, 0x40, 0x80, 0xC0}) {
+    for (final int free : new int[] {0, 0x20, 0x40, 0x80, 0xC0}) {
       assertEquals("its header has a bit that is not assigned", FormatReservations.refusedRowHeaderMessage(free));
     }
   }

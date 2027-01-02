@@ -16,6 +16,7 @@ import java.util.Arrays;
 
 import static io.sirix.page.row.RowRecordKinds.BOOLEAN;
 import static io.sirix.page.row.RowRecordKinds.CONTAINER;
+import static io.sirix.page.row.RowRecordKinds.HASH;
 import static io.sirix.page.row.RowRecordKinds.KEYS;
 import static io.sirix.page.row.RowRecordKinds.NAME;
 import static io.sirix.page.row.RowRecordKinds.NO_CHILDREN;
@@ -88,6 +89,10 @@ final class RowRecords {
   final long[] descendants = new long[SLOTS];
   /** The names, namespaces and attributes of a page of XML; {@code null} as long as there was no such record. */
   @Nullable QualifiedRecords qualified;
+  /** The stored hash of a record whose kind has one; the others say nothing here, and none does as long as {@link #anyHash} is 0. */
+  final long[] hash = new long[SLOTS];
+  /** 0 if every stored hash is 0, as in a resource without hashes. */
+  long anyHash;
   final long[] previousRevision = new long[SLOTS];
   final long[] lastRevision = new long[SLOTS];
   /** The value of a number class. */
@@ -137,7 +142,7 @@ final class RowRecords {
     plainTexts.size = 0;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
     count = 0;
-    clearQualified();
+    startPage();
     word = 0;
     slotsLeft = PageLayout.getBitmapWord(page, 0);
   }
@@ -189,8 +194,16 @@ final class RowRecords {
     return names;
   }
 
+  /** The stored hash of a record, 0 for a kind without one. */
+  long storedHash(final int recordIndex) {
+    return anyHash != 0 && RowRecordKinds.has(kind[recordIndex], HASH)
+        ? hash[recordIndex]
+        : 0;
+  }
+
   /** Another page begins. */
-  void clearQualified() {
+  void startPage() {
+    anyHash = 0;
     if (qualified != null) {
       qualified.clear();
     }
@@ -223,7 +236,7 @@ final class RowRecords {
     texts = page;
     source = page;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
-    clearQualified();
+    startPage();
     final long entry = PageLayout.getDirEntry(page, only);
     count = parse(0, only, PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry)),
         PageLayout.dirEntryDataLength(entry), firstKey + only)
@@ -250,7 +263,7 @@ final class RowRecords {
     source = images;
     firstKey = others.firstKey;
     count = others.count;
-    clearQualified();
+    startPage();
     boolean all = true;
     for (int recordIndex = 0; recordIndex < count && all; recordIndex++) {
       all = parse(recordIndex, others.slot[recordIndex], starts[recordIndex],
@@ -321,7 +334,7 @@ final class RowRecords {
     lastRevision[recordIndex] = readInteger();
     if ((fields & CONTAINER) != 0) {
       requireField(table, data, field++);
-      readHash();
+      readHash(recordIndex);
       if ((fields & SIBLINGS) != 0) {
         requireField(table, data, field++);
         children[recordIndex] = readCount();
@@ -387,7 +400,7 @@ final class RowRecords {
       return exact && at == end;
     }
     requireField(table, data, field++);
-    readHash();
+    readHash(recordIndex);
     if ((fields & KEYS) != 0) {
       requireField(table, data, field++);
       children[recordIndex] = readCount();
@@ -499,12 +512,14 @@ final class RowRecords {
     return value << 1 ^ value >> 63;
   }
 
-  private void readHash() {
+  private void readHash(final int recordIndex) {
     if (end - at < HASH_BYTES) {
       exact = false;
       return;
     }
-    exact &= source.get(LE.LONG, at) == 0;
+    final long stored = source.get(LE.LONG, at);
+    hash[recordIndex] = stored;
+    anyHash |= stored;
     at += HASH_BYTES;
   }
 
@@ -736,7 +751,7 @@ final class RowRecords {
     to = VarInt.writeSigned(target, to, lastRevision[recordIndex]);
     if ((fields & CONTAINER) != 0) {
       target[field++] = (byte) (to - data);
-      Arrays.fill(target, to, to + HASH_BYTES, (byte) 0);
+      writeHash(target, to, recordIndex);
       to += HASH_BYTES;
       if ((fields & SIBLINGS) != 0) {
         target[field++] = (byte) (to - data);
@@ -785,7 +800,7 @@ final class RowRecords {
     if ((fields & VALUE) != 0) {
       return writeValue(target, to, recordIndex);
     }
-    Arrays.fill(target, to, to + HASH_BYTES, (byte) 0);
+    writeHash(target, to, recordIndex);
     to += HASH_BYTES;
     if ((fields & KEYS) != 0) {
       target[field++] = (byte) (to - data);
@@ -808,6 +823,12 @@ final class RowRecords {
       to = writeLink(target, to, keys[place], key);
     }
     return to;
+  }
+
+  private void writeHash(final byte[] target, final int to, final int recordIndex) {
+    RowPage.LONG_LE.set(target, to, anyHash == 0
+        ? 0L
+        : hash[recordIndex]);
   }
 
   private int writeDescendants(final byte[] target, final int to, final int recordIndex) {

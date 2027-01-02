@@ -211,6 +211,12 @@ final class RowPageFixture {
     if (records.isEmpty()) {
       records.add(RowRecordFixture.removed(1_023));
     }
+    if (random.nextInt(3) == 0) {
+      // A resource with hashes, in which one of 0 is possible too.
+      records.replaceAll(fixture -> fixture.withHash(random.nextInt(8) == 0
+          ? 0
+          : random.nextLong()));
+    }
     return records;
   }
 

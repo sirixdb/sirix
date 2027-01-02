@@ -47,6 +47,8 @@ final class RowRecordKinds {
   static final int PATH_OF_PARENT = 1 << 15;
 
   static final int VALUE = BOOLEAN | NUMBER | TEXT;
+  /** The slotted form has a hash of the record, and a row page has one behind flag 0x20. */
+  static final int HASH = CONTAINER | HASH_LAST;
   /** What a shape has of a kind of XML and of no kind of JSON, which answers all of that with one look. */
   static final int ONLY_XML = PARENT_ONLY | QUALIFIED | PATH_OF_PARENT;
 

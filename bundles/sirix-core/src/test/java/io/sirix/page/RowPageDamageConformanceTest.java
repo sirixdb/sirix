@@ -74,6 +74,24 @@ final class RowPageDamageConformanceTest {
     RowPageCheck.check(HexFormat.of().parseHex(EVERY_SECTION), shapes(1, RowPageConformanceTest.everySection()));
   }
 
+  /** FMT-268, rule 9, and a section that ends too soon; the page ends with two hashes and the byte of the row words. */
+  @Test
+  void hashesThatAreAllZeroOrCutAreRefused() {
+    final List<RowRecordFixture> records = List.of(
+        new RowRecordFixture(0, 31, new long[] {-1, -1, -1, 1, 1}, 1, 1, 0, 0, -1, 1, null).withHash(7),
+        new RowRecordFixture(1, 24, new long[] {0, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1, null));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(0, records, shapes);
+    RowPageCheck.check(image, shapes.table());
+    for (int cut = 1; cut <= 2 * Long.BYTES + 1; cut++) {
+      final byte[] shorter = Arrays.copyOf(image, image.length - cut);
+      assertThrows(SirixIOException.class, () -> RowPageCheck.check(shorter, shapes.table()));
+    }
+    image[image.length - 2 * Long.BYTES - 1] = 0;
+    final String message = assertThrows(SirixIOException.class, () -> RowPageCheck.check(image, shapes.table())).getMessage();
+    assertTrue(message.contains("it has hashes and each of them is 0"), message);
+  }
+
   /** Each line replaces a run of hex digits that occurs once and names what the refusal has to say. */
   @ParameterizedTest
   @CsvSource(delimiter = '|', textBlock = """
@@ -101,7 +119,6 @@ final class RowPageDamageConformanceTest {
       5e040e00   | 5e044e00         | a bit that is not assigned
       5e040e00   | 5e048e00         | a bit that is not assigned
       5e040e00   | 5e041e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
-      5e040e00   | 5e042e00         | flag 0x20 of the header of a row page is reserved for hashes and is not supported in this version
       5e040e00   | 5e043e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
       5e040e00   | 5e045e00         | flag 0x10 of the header of a row page is reserved for labels and is not supported in this version
       5e040e00   | 5e040e01         | a bit that is not assigned

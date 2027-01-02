@@ -77,8 +77,9 @@ public final class ShapeEntry {
     return nameKey & 0xFFFF_FFFFL | (parent & 0xFFFFL) << 32 | (long) rightSibling << 48;
   }
 
-  static long links(final int leftSibling, final int firstChild, final int lastChild) {
-    return leftSibling & 0xFFFFL | (firstChild & 0xFFFFL) << 16 | (lastChild & 0xFFFFL) << 32;
+  /** @param hashesInFront how many records in front of this one in the shape store a hash: it follows from their kinds */
+  static long links(final int leftSibling, final int firstChild, final int lastChild, final int hashesInFront) {
+    return leftSibling & 0xFFFFL | (firstChild & 0xFFFFL) << 16 | (lastChild & 0xFFFFL) << 32 | (long) hashesInFront << 48;
   }
 
   static long counts(final int children, final int descendants) {
@@ -156,6 +157,18 @@ public final class ShapeEntry {
   /** The last child; {@code links} is the third long of a record. */
   public static int lastChild(final long links) {
     return (short) (links >>> 32);
+  }
+
+  /** How many records in front of this one in the shape store a hash; {@code links} is the third long of a record. */
+  static int hashesInFront(final long links) {
+    return (int) (links >>> 48);
+  }
+
+  /** How many of the records up to this one store a hash, this one included. */
+  static int hashesUpTo(final long[] entries, final int entry) {
+    return hashesInFront(entries[entry + LINKS]) + (RowRecordKinds.has(kind(entries[entry]), RowRecordKinds.HASH)
+        ? 1
+        : 0);
   }
 
   /** The child count or {@link #COUNT_LISTED}, 0 for a leaf; {@code counts} is the fourth long. */

@@ -34,6 +34,7 @@ final class RowBodyEncoder {
       + 3 * (2 + Long.BYTES + 2 + RowPageLayout.MAX_ROWS * (2 + Long.BYTES))
       + 2 * (3 + RowPageLayout.MAX_REVISIONS_IN_DICTIONARY * Long.BYTES)
       + 2 + RowPageLayout.MAX_LISTED * (2 + Long.BYTES)
+      + RowRecords.SLOTS * Long.BYTES // hashes
       // The width of a text start and the columns: a descriptor, a base and a divisor.
       + 1 + RowRecords.SLOTS * (2 + Long.BYTES + Integer.BYTES)
       // Row words, and value words of at least one value each.
@@ -77,6 +78,10 @@ final class RowBodyEncoder {
     if (rows.listed > 0) {
       flags |= RowPageLayout.FLAG_LISTED;
       writeListed();
+    }
+    if (records.anyHash != 0) {
+      flags |= RowPageLayout.FLAG_HASHES;
+      writeHashes(records);
     }
     final long rowWords = leastBytesOfRowWords();
     // A page near the limit is often told by this, before its texts are compared with each other.
@@ -145,6 +150,32 @@ final class RowBodyEncoder {
     for (int i = 0; i < rows.listed; i++) {
       out.append(rows.listedValues[i], 1 << size);
     }
+  }
+
+  /** The hashes of all rows of a shape stand together. */
+  private void writeHashes(final RowRecords records) {
+    final ShapeBatch shapes = rows.shapes;
+    final long[] firstOfShape = perRow; // there are not more shapes than rows
+    long next = out.size;
+    for (int shape = 0; shape < shapes.size; shape++) {
+      firstOfShape[shape] = next;
+      next += (long) rows.rowsOfShape[shape] * hashesOfRow(shapes, shape) * Long.BYTES;
+    }
+    out.size = (int) next;
+    for (int row = 0; row < rows.rows; row++) {
+      final int shape = rows.shapeOfRow[row];
+      for (int recordIndex = rows.firstRecord[row]; recordIndex < rows.firstRecord[row + 1]; recordIndex++) {
+        if (RowRecordKinds.has(records.kind[recordIndex], RowRecordKinds.HASH)) {
+          // The rows with a shape come in their order, so the next hash goes behind the last one.
+          out.set((int) firstOfShape[shape], records.hash[recordIndex], Long.BYTES);
+          firstOfShape[shape] += Long.BYTES;
+        }
+      }
+    }
+  }
+
+  private static int hashesOfRow(final ShapeBatch shapes, final int shape) {
+    return ShapeEntry.hashesUpTo(shapes.entries, (shapes.firstRecord[shape] + shapes.records(shape) - 1) * ShapeEntry.LONGS);
   }
 
   private long leastBytesOfRowWords() {

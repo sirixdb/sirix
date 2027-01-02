@@ -27,6 +27,7 @@ import java.util.Arrays;
  * shapes     16 bytes for each shape that a row on the page has, and one more that ends the values
  * values     16 bytes for each value of these shapes
  * runs       8 bytes for each row that starts in a block with more than five
+ * hashes     8 bytes for each shape, on a page with node hashes
  * </pre>
  *
  * A <em>run</em> is what the page has of a row: all of its slots, or those that no newer fragment says
@@ -62,6 +63,8 @@ public final class RowPage {
   /** Says that the shapes of the page are those of its body in the same order, so that no list of them is needed. */
   private static final int NUMBER_OF_SHAPE = (1 << Byte.SIZE * RowPageLayout.SHAPE_NUMBER_BYTES) - 1;
   static final int SHAPES_AS_IN_BODY = 0;
+  /** Every stored hash of the page is 0. */
+  static final int NO_HASHES = 0;
 
   // A lane: its base and one long.
   static final int LANE_BYTES = 16;
@@ -121,7 +124,7 @@ public final class RowPage {
   private static final int SHORT_TEXT = 24;
   /** In {@link #nextValue()}, over the number of a value in its shape. */
   static final int SHIFT_OF_SHAPE = Integer.numberOfTrailingZeros(RowRecords.SLOTS);
-  private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+  static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   // A move to a record of another page loads this object from memory. What it reads comes last of each type and the
   // object has no field that follows from others, so that these fields seldom stand on two cache lines.
@@ -130,6 +133,8 @@ public final class RowPage {
   private final int fragments;
   private final int shapes;
   private final int sourcesAt;
+  /** Where the frame has for each shape what {@link RowPageDirectory#placeOfHashes} says, or {@link #NO_HASHES}. */
+  private final int hashesAt;
   private final int slots;
   final long firstKey;
   final int blocksAt;
@@ -158,6 +163,7 @@ public final class RowPage {
    * @param frame has the bodies and the table; the page owns it from here on
    * @param entries has the shapes of the page, at the places that the frame says
    * @param sourcesAt where the frame has for each shape which one of its body it is, or {@link #SHAPES_AS_IN_BODY}
+   * @param hashesAt where the frame has for each shape its hashes, or {@link #NO_HASHES}
    * @param slots how many slots its runs have
    */
   // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
@@ -165,7 +171,7 @@ public final class RowPage {
   @SuppressWarnings("java:S107")
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
       final long[] entries, final int blocksAt, final int blockShift, final int fragments, final int shapesAt,
-      final int shapes, final int sourcesAt, final int slots) {
+      final int shapes, final int sourcesAt, final int hashesAt, final int slots) {
     this.owned = frame;
     this.frame = RowFrames.toRead(frame);
     this.usedBytes = usedBytes;
@@ -178,6 +184,7 @@ public final class RowPage {
     this.shapesAt = shapesAt;
     this.shapes = shapes;
     this.sourcesAt = sourcesAt;
+    this.hashesAt = hashesAt;
     this.slots = slots;
   }
 
@@ -790,6 +797,33 @@ public final class RowPage {
     return entryLong(entry, ShapeEntry.LINKS);
   }
 
+  boolean hasHashes() {
+    return hashesAt != NO_HASHES;
+  }
+
+  /** Where the hashes of the rows of a shape are and how many each row has, or 0 if its body has none. */
+  long placeOfHashes(final int shape) {
+    return word(hashesAt + (long) shape * Long.BYTES);
+  }
+
+  /**
+   * The stored hash of a record whose kind has one.
+   *
+   * @param links the long from {@link #linksAt}
+   */
+  public long hash(final long links, final long run) {
+    return hashesAt == NO_HASHES
+        ? 0
+        : hashInBody(links, run);
+  }
+
+  private long hashInBody(final long links, final long run) {
+    final long place = placeOfHashes(shape(run));
+    return place == 0
+        ? 0
+        : word((int) place + (rank(run) * (place >>> Integer.SIZE) + ShapeEntry.hashesInFront(links)) * Long.BYTES);
+  }
+
   /** The long of a shape entry with the counts. */
   public long countsAt(final int entry) {
     return entryLong(entry, ShapeEntry.COUNTS);
@@ -968,6 +1002,17 @@ public final class RowPage {
     return stored > ShapeEntry.IN_LANE
         ? key + stored
         : farLinkAt(run, key, stored, RowRecords.LAST);
+  }
+
+  /** The stored hash of the record of a copy, whose kind has one. */
+  public long hashOfCopy(final long run, final long key) {
+    try {
+      final long stored = hash(linksAt(entryAt(run, key)), run);
+      requireOpen();
+      return stored;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
   }
 
   /** The number of children of the record of a copy. */

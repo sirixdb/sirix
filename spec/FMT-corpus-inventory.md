@@ -317,12 +317,12 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `StringRegion.TAG_KIND_NAME` | `json-without-extras` |
 | `StringRegion.TAG_KIND_PATH_NODE` | `json-temporal-aggregate` |
 | `StringRegion.TAG_ORPHAN_ELEMENTS` | `json-profile-optional-lanes` |
-| `StructuralKeyColumnCodec.FLAG_ALL_NULL` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_CONSTANT` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_HAS_BITMAP` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_NODEKEY_PREDICTED` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1` | `json-projection-of-inserts`, `xml-full` |
+| `StructuralKeyColumnCodec.FLAG_ALL_NULL` | `json-temporal-aggregate`, `xml-dewey-ids` |
+| `StructuralKeyColumnCodec.FLAG_CONSTANT` | `json-temporal-aggregate`, `xml-dewey-ids` |
+| `StructuralKeyColumnCodec.FLAG_HAS_BITMAP` | `json-temporal-aggregate`, `xml-sliding-snapshot` |
+| `StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH` | `json-temporal-aggregate`, `xml-dewey-ids` |
+| `StructuralKeyColumnCodec.FLAG_NODEKEY_PREDICTED` | `json-temporal-aggregate`, `xml-dewey-ids` |
+| `StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1` | `json-projection-of-inserts`, `xml-dewey-ids` |
 | `TemporalTextCodec.FORM_DATE` | `json-profile-optional-lanes` |
 | `TemporalTextCodec.FORM_DATETIME` | `json-profile-optional-lanes` |
 | `ZeroRunByteCodec.FRAME_MARKER` | part of `body-codec:0`: the frame of the codec |
@@ -346,8 +346,8 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 ## Row pages
 
 The second form of a document page (FMT-260). The scanner reads the descriptors of FMT-262 from the bytes of a
-page and the kinds and classes from the shapes it names. A resource with hashes has no such page (FMT-265). The
-members that hold the forms of the section before therefore store hashes, so that both forms of the page stay in the corpus.
+page and the kinds and classes from the shapes it names. A resource with DeweyIDs has no such page (FMT-265). The
+members that hold the forms of the section before therefore store DeweyIDs, so that both forms of the page stay in the corpus.
 
 | Form | Status |
 |---|---|
@@ -356,6 +356,7 @@ members that hold the forms of the section before therefore store hashes, so tha
 | `RowPageImage.FLAG_SALT` | `json-defaults` |
 | `RowPageLayout.FLAG_GAP_LANE` | `json-rows` |
 | `RowPageLayout.FLAG_GAP_LIST` | `json-rows` |
+| `RowPageLayout.FLAG_HASHES` | `json-counts-with-hashes` |
 | `RowPageLayout.FLAG_LISTED` | `json-rows` |
 | `RowPageLayout.FLAG_OWN_TEXTS` | `json-rows` |
 | `ValueClass.BOOLEAN` | `json-rows` |
@@ -378,19 +379,26 @@ members that hold the forms of the section before therefore store hashes, so tha
 | `row-number:base` | `json-rows` |
 | `row-number:divisor` | `json-rows` |
 | `row-record:ARRAY` | `json-rows` |
+| `row-record:ATTRIBUTE` | `xml-full` |
 | `row-record:BOOLEAN_VALUE` | `json-rows` |
+| `row-record:COMMENT` | `xml-full` |
 | `row-record:DELETE` | `json-rows` |
+| `row-record:ELEMENT` | `xml-full` |
 | `row-record:JSON_DOCUMENT` | `json-rows` |
+| `row-record:NAMESPACE` | `xml-full` |
 | `row-record:NULL_VALUE` | `json-rows` |
 | `row-record:NUMBER_VALUE` | `json-rows` |
-| `row-record:OBJECT` | `json-rows` |
 | `row-record:OBJECT_NAMED_ARRAY` | `json-rows` |
 | `row-record:OBJECT_NAMED_BOOLEAN` | `json-rows` |
 | `row-record:OBJECT_NAMED_NULL` | `json-rows` |
 | `row-record:OBJECT_NAMED_NUMBER` | `json-rows` |
 | `row-record:OBJECT_NAMED_OBJECT` | `json-rows` |
 | `row-record:OBJECT_NAMED_STRING` | `json-rows` |
+| `row-record:OBJECT` | `json-rows` |
+| `row-record:PROCESSING_INSTRUCTION` | `xml-full` |
 | `row-record:STRING_VALUE` | `json-rows` |
+| `row-record:TEXT` | `xml-full` |
+| `row-record:XML_DOCUMENT` | `xml-full` |
 | `row-revision:base` | `json-rows` |
 | `row-revision:dictionary` | `json-rows` |
 | `row-text:decimals` | `json-packed-texts` |
@@ -411,16 +419,16 @@ members that hold the forms of the section before therefore store hashes, so tha
 | `NodeKind.46.CURRENT_VERSION` | part of `NodeKind.VECTOR_NODE`: its only version |
 | `NodeKind.47.CURRENT_VERSION` | part of `NodeKind.VECTOR_INDEX_METADATA`: its only version |
 | `NodeKind.ARRAY` | `json-temporal-aggregate` |
-| `NodeKind.ATTRIBUTE` | `xml-sliding-snapshot` |
+| `NodeKind.ATTRIBUTE` | `xml-dewey-ids` |
 | `NodeKind.BOOLEAN_VALUE` | `json-values` |
-| `NodeKind.COMMENT` | `xml-sliding-snapshot` |
-| `NodeKind.DELETE` | `json-emptied`, `xml-full` |
-| `NodeKind.ELEMENT` | `xml-sliding-snapshot` |
+| `NodeKind.COMMENT` | `xml-dewey-ids` |
+| `NodeKind.DELETE` | `json-emptied`, `xml-dewey-ids` |
+| `NodeKind.ELEMENT` | `xml-dewey-ids` |
 | `NodeKind.FSST_SYMBOL_TABLE` | `json-fsst` |
 | `NodeKind.HASH_ENTRY` | `json-temporal-aggregate`, `xml-incremental` |
 | `NodeKind.HASH_NAME_COUNT_TO_NAME_ENTRY` | `json-temporal-aggregate`, `xml-incremental` |
 | `NodeKind.JSON_DOCUMENT` | `json-temporal-aggregate` |
-| `NodeKind.NAMESPACE` | `xml-sliding-snapshot` |
+| `NodeKind.NAMESPACE` | `xml-dewey-ids` |
 | `NodeKind.NULL_VALUE` | `json-values` |
 | `NodeKind.NUMBER_VALUE` | `json-values` |
 | `NodeKind.OBJECT` | `json-temporal-aggregate` |
@@ -431,11 +439,11 @@ members that hold the forms of the section before therefore store hashes, so tha
 | `NodeKind.OBJECT_NAMED_OBJECT` | `json-values` |
 | `NodeKind.OBJECT_NAMED_STRING` | `json-temporal-aggregate` |
 | `NodeKind.PATH` | `json-temporal-aggregate`, `xml-incremental` |
-| `NodeKind.PROCESSING_INSTRUCTION` | `xml-sliding-snapshot` |
+| `NodeKind.PROCESSING_INSTRUCTION` | `xml-dewey-ids` |
 | `NodeKind.REVISION_REFERENCES_NODE` | left out: a history is such a record only on a page of its own, see `NodeHistoryFrame.FLAG_OVERFLOW` |
 | `NodeKind.SEGMENT_DICTIONARY_DIRECTORY` | `json-segment-dictionary` |
 | `NodeKind.STRING_VALUE` | `json-temporal-aggregate` |
-| `NodeKind.TEXT` | `xml-sliding-snapshot` |
+| `NodeKind.TEXT` | `xml-dewey-ids` |
 | `NodeKind.VALUE_DICTIONARY_BLOCK_INDEX` | `json-profile-ranked-dictionary` |
 | `NodeKind.VALUE_DICTIONARY_COLLISION` | left out: needs two strings with the same 64-bit hash |
 | `NodeKind.VALUE_DICTIONARY_ENTRY` | `json-profile-ranked-dictionary` |
@@ -447,7 +455,7 @@ members that hold the forms of the section before therefore store hashes, so tha
 | `NodeKind.VALUE_DICTIONARY_VALUE_BUCKET` | `json-profile-optional-lanes` |
 | `NodeKind.VECTOR_INDEX_METADATA` | `json-vector-index` |
 | `NodeKind.VECTOR_NODE` | `json-vector-index` |
-| `NodeKind.XML_DOCUMENT` | `xml-sliding-snapshot` |
+| `NodeKind.XML_DOCUMENT` | `xml-dewey-ids` |
 | `ObjectNamedNumberNode.PAYLOAD_TYPE_OVERFLOW` | part of `NodeKind.OBJECT_NAMED_NUMBER`: the number on a page of its own, see `outside-its-page:OBJECT_NAMED_NUMBER` |
 | `ObjectNamedStringNode.PAYLOAD_FLAG_FSST` | part of `NodeKind.OBJECT_NAMED_STRING`: the text compressed; `json-fsst` holds it |
 | `ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW` | part of `NodeKind.OBJECT_NAMED_STRING`: the text on a page of its own, see `outside-its-page:OBJECT_NAMED_STRING` |

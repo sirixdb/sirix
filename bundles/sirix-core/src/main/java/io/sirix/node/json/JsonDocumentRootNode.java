@@ -209,7 +209,7 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
     lastChildKey = rowRecord.lastChildKey();
     childCount = rowRecord.childCount();
     descendantCount = rowRecord.descendantCount();
-    hash = 0;
+    hash = rowRecord.hash();
   }
 
   /** Check if this node is bound to a page MemorySegment. */

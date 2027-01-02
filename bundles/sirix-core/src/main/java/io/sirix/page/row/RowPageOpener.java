@@ -72,6 +72,7 @@ public final class RowPageOpener {
   private int sourcesAt;
   private int valuesAt;
   private int runsAt;
+  private int hashesAt;
 
   private RowPageOpener() {}
 
@@ -127,7 +128,7 @@ public final class RowPageOpener {
     }
     shapes = directory.shapes;
     final int textsEnd = directory.placeTexts(bodyBytes);
-    final int used = place(aligned(textsEnd), 1, directory.columns.places, 0);
+    final int used = place(aligned(textsEnd), 1, directory.columns.places, 0, directory.hasHashes());
     final boolean fits = used <= image.byteSize();
     frame = fits
         ? image
@@ -142,6 +143,11 @@ public final class RowPageOpener {
     for (int shape = 0; shape < shapes; shape++) {
       writeShape(shape, directory.firstLongOfShape[shape],
           valuesAt + directory.columns.firstPlace[shape] * VALUE_BYTES, lanesAt, 0);
+    }
+    if (directory.hasHashes()) {
+      for (int shape = 0; shape < shapes; shape++) {
+        frame.set(LE.LONG, hashesAt + (long) shape * Long.BYTES, directory.placeOfHashes(shape));
+      }
     }
     // A merge reads how many values a shape has from the shape behind it.
     writeShape(shapes, 0, valuesAt + directory.columns.places * VALUE_BYTES, lanesAt, 0);
@@ -309,6 +315,7 @@ public final class RowPageOpener {
     int values = 0;
     int kept = 0;
     long bytes = 0;
+    boolean hashes = false;
     for (int i = 0; i < fragments.size(); i++) {
       final RowPage fragment = fragments.get(i);
       if (fragment.pageKey() != pageKey || fragment.fragments() != 1) {
@@ -319,6 +326,7 @@ public final class RowPageOpener {
       values += addLiveRuns(fragment, i, table.size(), live);
       if (runs != before) {
         kept++;
+        hashes |= fragment.hasHashes();
         bytes += aligned(fragment.heldBytes(0));
       }
     }
@@ -332,7 +340,7 @@ public final class RowPageOpener {
     final ShapeStore store = table.with(numberOfShape, shapes);
     final int used = place((int) bytes, kept, values, hasShapesAsInBody(kept)
         ? 0
-        : shapes);
+        : shapes, hashes);
     frame = RowFrames.allocate(used);
     copyFragments(fragments, store.directory);
     writeBlocks();
@@ -466,6 +474,14 @@ public final class RowPageOpener {
       if (sourcesAt != valuesAt) {
         frame.set(LE.CHAR, sourcesAt + (long) shape * Character.BYTES, (char) from);
       }
+      if (hashesAt != RowPage.NO_HASHES) {
+        final long hashes = source.hasHashes()
+            ? source.placeOfHashes(from)
+            : 0;
+        frame.set(LE.LONG, hashesAt + (long) shape * Long.BYTES, hashes == 0
+            ? 0
+            : hashes + bodyAt);
+      }
       values += valueBytes(source, from);
     }
   }
@@ -474,8 +490,10 @@ public final class RowPageOpener {
    * Divide the frame, and return how many bytes are in use.
    *
    * @param sources for how many shapes the page says which one of their body they are
+   * @param hashes whether a body has node hashes
    */
-  private int place(final int bodies, final int fragments, final int values, final int sources) {
+  private int place(final int bodies, final int fragments, final int values, final int sources,
+      final boolean hashes) {
     blocksAt = bodies;
     blockShift = runs > ROWS_OF_LARGE_BLOCKS
         ? 5
@@ -492,7 +510,13 @@ public final class RowPageOpener {
         elsewhere += here + 1;
       }
     }
-    return runsAt + elsewhere * Long.BYTES;
+    final int end = runsAt + elsewhere * Long.BYTES;
+    if (!hashes) {
+      hashesAt = RowPage.NO_HASHES;
+      return end;
+    }
+    hashesAt = end;
+    return end + shapes * Long.BYTES;
   }
 
   private long startsOf(final int block) {
@@ -579,6 +603,6 @@ public final class RowPageOpener {
         sourcesAt == valuesAt
             ? RowPage.SHAPES_AS_IN_BODY
             : sourcesAt,
-        slots);
+        hashesAt, slots);
   }
 }

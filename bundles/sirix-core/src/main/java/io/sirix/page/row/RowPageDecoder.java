@@ -80,7 +80,7 @@ public final class RowPageDecoder {
   private void decode(final MemorySegment memory, final long from, final int length, final long pageKey,
       final ShapeTable table, final byte[] body) {
     records.count = 0;
-    records.clearQualified();
+    records.startPage();
     directory.open(memory, from, length, pageKey, table);
     records.firstKey = directory.firstKey;
     byte[] texts = body;
@@ -102,6 +102,24 @@ public final class RowPageDecoder {
     nextListed = 0;
     for (int row = 0; row < directory.rows; row++) {
       decodeRow(row);
+    }
+    if (directory.hasHashes()) {
+      decodeHashes();
+    }
+  }
+
+  private void decodeHashes() {
+    int recordIndex = 0;
+    for (int row = 0; row < directory.rows; row++) {
+      final int shape = directory.shapeOfRow[row];
+      int entry = directory.firstLongOfShape[shape];
+      for (int i = 0; i < directory.recordsOfShape[shape]; i++, entry += ShapeEntry.LONGS, recordIndex++) {
+        if (RowRecordKinds.has(records.kind[recordIndex], RowRecordKinds.HASH)) {
+          final long hash = directory.hash(row, entry);
+          records.hash[recordIndex] = hash;
+          records.anyHash |= hash;
+        }
+      }
     }
   }
 

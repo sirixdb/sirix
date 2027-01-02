@@ -220,7 +220,7 @@ public final class NamespaceNode extends AbstractFlyweightNode
     final long revisions = rowRecord.revisions();
     previousRevision = (int) revisions;
     lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
-    hash = 0;
+    hash = rowRecord.hash();
   }
 
   /** Check if this node is bound to a page MemorySegment. */

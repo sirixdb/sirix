@@ -244,7 +244,9 @@ public final class ShapeReader {
     final int at = recordIndex * ShapeEntry.LONGS;
     entries[at + ShapeEntry.HEAD] = ShapeEntry.head(kind, valueClass, valueIndex, path);
     entries[at + ShapeEntry.NAME] = ShapeEntry.name(name, parent, right);
-    entries[at + ShapeEntry.LINKS] = ShapeEntry.links(left, first, last);
+    entries[at + ShapeEntry.LINKS] = ShapeEntry.links(left, first, last, recordIndex == 0
+        ? 0
+        : ShapeEntry.hashesUpTo(entries, at - ShapeEntry.LONGS));
     entries[at + ShapeEntry.COUNTS] = ShapeEntry.counts(children, descendants);
     if ((fields & RowRecordKinds.QUALIFIED) != 0) {
       readExtension(recordIndex, records, fields);

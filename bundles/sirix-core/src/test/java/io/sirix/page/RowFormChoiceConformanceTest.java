@@ -99,13 +99,15 @@ final class RowFormChoiceConformanceTest {
   }
 
   @Test
-  void aResourceWithHashesOrDeweyIdsAndAnotherIndexHaveNoRowForm() {
+  void aResourceWithDeweyIdsAndAnotherIndexHaveNoRowForm() {
     final List<RowRecordFixture> records = List.of(text(RowRecordFixture.text("a")));
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final KeyValueLeafPage page = RowPageFixture.page(0, 1, records);
     assertEquals("row form", choose(RowPageFixture.CONFIG, page, shapes, RowPageRoundTrip.ALWAYS));
-    assertEquals(NO_ROW_FORM, choose(ResourceConfiguration.newBuilder("rows").hashType(HashType.ROLLING).build(), page,
-        shapes, RowPageRoundTrip.ALWAYS));
+    for (final HashType hashes : HashType.values()) {
+      assertEquals("row form", choose(ResourceConfiguration.newBuilder("rows").hashType(hashes).build(), page,
+          shapes, RowPageRoundTrip.ALWAYS), hashes::toString);
+    }
     assertEquals(NO_ROW_FORM, choose(ResourceConfiguration.newBuilder("rows").useDeweyIDs(true).build(), page, shapes,
         RowPageRoundTrip.ALWAYS));
     page.close();

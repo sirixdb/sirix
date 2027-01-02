@@ -55,11 +55,11 @@ final class CorpusMembers {
   private static final int SPARSE_COLUMNS = 60;
 
   /**
-   * Keeps every document page in the slotted form: a resource that stores hashes has no row page (FMT-265). For
+   * Keeps every document page in the slotted form: a resource that stores DeweyIDs has no row page (FMT-265). For
    * the members that hold a form of that page which the same data in rows would not have.
    */
   private static final UnaryOperator<ResourceConfiguration.Builder> SLOTTED =
-      settings -> settings.hashType(HashType.ROLLING);
+      settings -> settings.useDeweyIDs(true);
 
   private CorpusMembers() {}
 

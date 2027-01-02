@@ -66,6 +66,7 @@ final class RowPageDirectory {
   final int[] firstLongOfShape = new int[MAX_SHAPES];
   final int[] recordsOfShape = new int[MAX_SHAPES];
   private final int[] rowsOfShape = new int[MAX_SHAPES];
+  private final long[] hashesOfShape = new long[MAX_SHAPES];
   private final int[] firstValueOfShape = new int[MAX_SHAPES];
   private final int[] valuesOfShape = new int[MAX_SHAPES];
   private int[] fieldsOfValues = new int[0];
@@ -189,6 +190,7 @@ final class RowPageDirectory {
       }
     }
     readListed();
+    readHashes();
     readColumns();
     placeRowWords();
     for (int shape = 0; shape < shapes; shape++) {
@@ -940,6 +942,43 @@ final class RowPageDirectory {
 
   private static long list(final int listAt, final int size) {
     return (long) listAt << RowPage.LANE_LIST_SHIFT | (long) Integer.numberOfTrailingZeros(size) << RowPage.LANE_SIZE_SHIFT;
+  }
+
+  boolean hasHashes() {
+    return has(RowPageLayout.FLAG_HASHES);
+  }
+
+  private void readHashes() {
+    if (!hasHashes()) {
+      return;
+    }
+    int hashes = 0;
+    for (int shape = 0; shape < shapes; shape++) {
+      final int ofRow = ShapeEntry.hashesUpTo(entries, firstLongOfShape[shape] + (recordsOfShape[shape] - 1) * ShapeEntry.LONGS);
+      hashesOfShape[shape] = hashes | (long) ofRow << Integer.SIZE;
+      hashes += ofRow * rowsOfShape[shape]; // not more than there are records, as the gaps are read already
+    }
+    final int hashesAt = take((long) hashes * Long.BYTES, "hashes");
+    for (int shape = 0; shape < shapes; shape++) {
+      hashesOfShape[shape] = hashesAt + (hashesOfShape[shape] & 0xFFFF_FFFFL) * Long.BYTES | hashesOfShape[shape] >>> Integer.SIZE << Integer.SIZE;
+    }
+    int index = 0;
+    while (index < hashes && unsigned(hashesAt + index * Long.BYTES, Long.BYTES) == 0) {
+      index++;
+    }
+    require(index < hashes, "it has hashes and each of them is 0");
+  }
+
+  /** Where the hashes of the rows of a shape are, and in the high half how many each row has; only if the page {@link #hasHashes}. */
+  long placeOfHashes(final int shape) {
+    return hashesOfShape[shape];
+  }
+
+  /** The hash of a record whose kind has one; only if the page {@link #hasHashes}. */
+  long hash(final int row, final int entry) {
+    final long place = placeOfHashes(shapeOfRow[row]);
+    return unsigned((int) place + (rankOfRow[row] * (int) (place >>> Integer.SIZE)
+        + ShapeEntry.hashesInFront(entries[entry + ShapeEntry.LINKS])) * Long.BYTES, Long.BYTES);
   }
 
   /** Where the listed values are, as a {@link RowPage} has it. */

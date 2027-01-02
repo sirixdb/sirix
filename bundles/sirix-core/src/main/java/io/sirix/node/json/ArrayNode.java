@@ -300,7 +300,7 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
       descendantCount = rows.descendantCount(counts, run, key);
       final long head = rows.headAt(entry);
       pathNodeKey = ShapeEntry.pathNodeKey(head);
-      hash = 0;
+      hash = rows.hash(links, run);
       final long lanes = rows.lanesAt(run);
       final long revisions = rows.revisions(run, lanes);
       previousRevision = (int) revisions;
@@ -332,7 +332,7 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
     lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
     childCount = row.childCount();
     descendantCount = row.descendantCount();
-    hash = 0;
+    hash = row.hash();
     lazyFieldsParsed = true;
   }
 
@@ -639,6 +639,9 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
   public long getHash() {
     if (page != null) {
       return readLongField(NodeFieldLayout.ARRAY_HASH);
+    }
+    if (lazySource instanceof RowPage rows) {
+      return rows.hashOfCopy(lazyOffset, nodeKey);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();

@@ -4,7 +4,6 @@
 package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.node.HashType;
 import io.sirix.index.IndexType;
 import io.sirix.io.IOStorage;
 import io.sirix.node.BytesOut;
@@ -234,7 +233,7 @@ final class RowFormChoice {
   }
 
   private static boolean hasRowForm(final KeyValueLeafPage page, final ResourceConfiguration config) {
-    return page.getIndexType() == IndexType.DOCUMENT && config.hashType == HashType.NONE && !config.areDeweyIDsStored;
+    return page.getIndexType() == IndexType.DOCUMENT && !config.areDeweyIDsStored;
   }
 
   /** Whether an overflow page is not in the data file yet, so that the image to be made is never stored. */

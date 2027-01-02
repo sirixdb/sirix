@@ -6,6 +6,7 @@ package io.sirix.access.node.json;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.InternalNodeReadOnlyTrx;
 import io.sirix.access.trx.node.json.InternalJsonNodeReadOnlyTrx;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
@@ -127,12 +128,14 @@ final class RowCursorConformanceTest {
 
   // ------------------------------------------------------------------------------------- the document
 
-  private static Database<JsonResourceSession> create(final Path path, final VersioningType versioning) {
+  private static Database<JsonResourceSession> create(final Path path, final VersioningType versioning,
+      final HashType hashes) {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                  .versioningApproach(versioning)
                                                  .maxNumberOfRevisionsToRestore(3)
+                                                 .hashType(hashes)
                                                  .build());
     return database;
   }
@@ -177,8 +180,13 @@ final class RowCursorConformanceTest {
   /** Revisions of a document over several pages, by operations that a seed decides. */
   static void write(final Path path, final VersioningType versioning, final long seed,
       final int revisions) {
+    write(path, versioning, seed, revisions, HashType.NONE);
+  }
+
+  static void write(final Path path, final VersioningType versioning, final long seed, final int revisions,
+      final HashType hashes) {
     final Random random = new Random(seed);
-    try (final Database<JsonResourceSession> database = create(path, versioning);
+    try (final Database<JsonResourceSession> database = create(path, versioning, hashes);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertArrayAsFirstChild();
@@ -273,7 +281,8 @@ final class RowCursorConformanceTest {
 
   static Stream<Arguments> settings() {
     return Stream.of(VersioningType.values())
-                 .flatMap(versioning -> Stream.of(Arguments.of(versioning, true), Arguments.of(versioning, false)));
+                 .flatMap(versioning -> Stream.of(Arguments.of(versioning, true, HashType.NONE),
+                     Arguments.of(versioning, false, HashType.NONE), Arguments.of(versioning, false, HashType.ROLLING)));
   }
 
   private static ForcedForms rows(final boolean all) {
@@ -284,15 +293,16 @@ final class RowCursorConformanceTest {
 
   @ParameterizedTest
   @MethodSource("settings")
-  void aCursorGivesTheAnswersOfAStoreWithoutRowPages(final VersioningType versioning, final boolean all) {
+  void aCursorGivesTheAnswersOfAStoreWithoutRowPages(final VersioningType versioning, final boolean all,
+      final HashType hashes) {
     final Path slotted = directory.resolve("slotted");
     final Path rows = directory.resolve("rows");
     try (final ForcedForms _ = ForcedForms.slotted()) {
-      write(slotted, versioning, 7, REVISIONS);
+      write(slotted, versioning, 7, REVISIONS, hashes);
     }
     final long rowPages = ForcedForms.rowPages();
     try (final ForcedForms _ = rows(all)) {
-      write(rows, versioning, 7, REVISIONS);
+      write(rows, versioning, 7, REVISIONS, hashes);
     }
     assertTrue(ForcedForms.rowPages() > rowPages + 8, "too few row pages: " + ForcedForms.declined());
     final long expanded = ForcedForms.expandedPages();
@@ -646,7 +656,7 @@ final class RowCursorConformanceTest {
   void theAnswersAreThoseOfTheDocument(final boolean rows) {
     final Path path = directory.resolve("small");
     try (final ForcedForms _ = ForcedForms.on((_, _) -> rows);
-        final Database<JsonResourceSession> database = create(path, VersioningType.FULL);
+        final Database<JsonResourceSession> database = create(path, VersioningType.FULL, HashType.NONE);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(
@@ -688,7 +698,7 @@ final class RowCursorConformanceTest {
     }
     final Path path = directory.resolve("texts");
     try (final ForcedForms _ = ForcedForms.on((_, _) -> rows);
-        final Database<JsonResourceSession> database = create(path, VersioningType.FULL);
+        final Database<JsonResourceSession> database = create(path, VersioningType.FULL, HashType.NONE);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(

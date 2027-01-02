@@ -5,6 +5,7 @@ package io.sirix.page.row;
 
 import static io.sirix.page.row.RowRecordKinds.CONTAINER;
 import static io.sirix.page.row.RowRecordKinds.ELEMENT;
+import static io.sirix.page.row.RowRecordKinds.HASH;
 import static io.sirix.page.row.RowRecordKinds.KEYS;
 import static io.sirix.page.row.RowRecordKinds.ONLY_XML;
 import static io.sirix.page.row.RowRecordKinds.PARENT_ONLY;
@@ -169,6 +170,7 @@ final class RowSplitter {
     final long[] entries = shapes.entries;
     int entry = shapes.nextLong();
     int values = 0;
+    int hashes = 0;
     for (int recordIndex = first; recordIndex < end; recordIndex++, entry += ShapeEntry.LONGS) {
       final int kind = records.kind[recordIndex];
       final int fields = RowRecordKinds.fields(kind);
@@ -201,10 +203,13 @@ final class RowSplitter {
           ? ShapeEntry.NO_VALUE
           : values++, records.path[recordIndex]);
       entries[entry + ShapeEntry.NAME] = ShapeEntry.name(records.name[recordIndex], parent, right);
-      entries[entry + ShapeEntry.LINKS] = ShapeEntry.links(left, firstChild, lastChild);
+      entries[entry + ShapeEntry.LINKS] = ShapeEntry.links(left, firstChild, lastChild, hashes);
       entries[entry + ShapeEntry.COUNTS] = ShapeEntry.counts(children, descendants);
       if ((fields & ONLY_XML) != 0) {
         next = describeXml(records, recordIndex, first, end, entry, next);
+      }
+      if ((fields & HASH) != 0) {
+        hashes++;
       }
     }
     return ShapeExtension.size(end - first, next - behind);

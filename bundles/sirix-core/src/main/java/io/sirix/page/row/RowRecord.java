@@ -457,6 +457,14 @@ public final class RowRecord {
             : stored;
   }
 
+  /** The stored hash, 0 for a kind without one and in a resource without hashes. */
+  public long hash() {
+    final RowPage current = page();
+    return current.hasHashes() && RowRecordKinds.has(ShapeEntry.kind(head), RowRecordKinds.HASH)
+        ? current.hash(inShape(ShapeEntry.LINKS), run)
+        : 0;
+  }
+
   /** Where the page has the value of the record, for its methods that read one. The record has a value. */
   public long valueReference() {
     pageWithPlaces();

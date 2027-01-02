@@ -6,6 +6,7 @@ package io.sirix.access.node.json;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
@@ -111,10 +112,10 @@ final class RowCopyConformanceTest {
     final Path slottedPath = directory.resolve("slotted");
     final Path rowPath = directory.resolve("rows");
     try (final ForcedForms _ = ForcedForms.slotted()) {
-      RowCursorConformanceTest.write(slottedPath, VersioningType.FULL, 7, 3);
+      RowCursorConformanceTest.write(slottedPath, VersioningType.FULL, 7, 3, HashType.ROLLING);
     }
     try (final ForcedForms _ = ForcedForms.rows()) {
-      RowCursorConformanceTest.write(rowPath, VersioningType.FULL, 7, 3);
+      RowCursorConformanceTest.write(rowPath, VersioningType.FULL, 7, 3, HashType.ROLLING);
     }
     Databases.clearGlobalCaches();
     slottedDatabase = Databases.openJsonDatabase(slottedPath);

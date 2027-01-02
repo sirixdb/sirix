@@ -163,6 +163,28 @@ final class RowPageConformanceTest {
     assertEquals(14, model.rows.size());
   }
 
+  /** FMT-262, hashes: a record of a kind that stores one has 8 bytes, whatever its hash is, as soon as one of the page is not 0. */
+  @Test
+  void theHashesOfThePageStandShapeByShape() {
+    final List<RowRecordFixture> records = List.of(
+        new RowRecordFixture(0, 31, new long[] {-1, -1, -1, 1, 1}, 1, 3, 0, 0, -1, 1, null).withHash(0x0807060504030201L),
+        new RowRecordFixture(1, 24, new long[] {0, -1, -1, 2, 2}, 1, 1, 0, 0, -1, 1, null).withHash(0),
+        new RowRecordFixture(2, 52, new long[] {1, -1, -1, 3, 3}, 1, 1, 4, 5, -1, 1, null).withHash(2),
+        new RowRecordFixture(3, 51, new long[] {2, -1, -1, -1, -1}, 0, 0, 4, 6, -1, 1, null).withHash(3),
+        new RowRecordFixture(4, 24, new long[] {0, -1, -1, 5, 5}, 1, 1, 0, 0, -1, 1, null).withHash(4),
+        new RowRecordFixture(5, 52, new long[] {4, -1, -1, 6, 6}, 1, 1, 4, 5, -1, 1, null).withHash(-5),
+        new RowRecordFixture(6, 51, new long[] {5, -1, -1, -1, -1}, 0, 0, 4, 6, -1, 1, null));
+    final String image = HexFormat.of().formatHex(encode(0, 1, 0, records, new ShapeAppender(ShapeTable.EMPTY)));
+    assertTrue(image.endsWith("0102030405060708" // the document root
+        + "0000000000000000" + "0200000000000000" + "0400000000000000" + "fbffffffffffffff" // two rows of one shape
+        + "06"), image); // the row words: shapes 0, 1, 1
+    assertEquals("20", image.substring(10, 12));
+    assertTrue(model(0, records).sections.contains("hashes"));
+    final List<RowRecordFixture> without = records.stream().map(fixture -> fixture.withHash(0)).toList();
+    final String shorter = HexFormat.of().formatHex(encode(0, 1, 0, without, new ShapeAppender(ShapeTable.EMPTY)));
+    assertEquals(image.substring(0, 10) + "00" + image.substring(12, image.length() - 82) + "06", shorter);
+  }
+
   /** An optional extension that nobody knows is skipped (FMT-203), and the page has its salt and its references still. */
   @Test
   void anExtensionInFrontOfTheOtherFieldsIsSkipped() {
@@ -549,7 +571,7 @@ final class RowPageConformanceTest {
       reached.addAll(model(seed % 3, RowPageFixture.random(random, seed % 3)).sections);
     }
     assertEquals(new TreeSet<>(Arrays.asList("64 bits", "absolute links", "class 1", "class 11", "class 12", "class 2",
-        "class 4", "class 5", "class 6", "class 7", "class 8", "dictionary", "divisor", "gap lane", "gap list",
+        "class 4", "class 5", "class 6", "class 7", "class 8", "dictionary", "divisor", "gap lane", "gap list", "hashes",
         "letters", "listed", "no link", "numbers", "numbers of decimals", "outliers", "own", "own of decimals", "own texts",
         "relative links", "revision dictionary")), reached);
   }

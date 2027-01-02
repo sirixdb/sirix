@@ -8,6 +8,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
@@ -60,6 +61,9 @@ final class XmlRowHistoryPropertyTest {
   private static final int REVERT_AT = 6;
   private static final int CHANGES_OF_A_FLUSH = 5;
 
+  /** Of the history with this seed; with hashes each ancestor of a change is another record too. */
+  private static final HashType[] HASHES = {HashType.NONE, HashType.ROLLING};
+
   @TempDir
   Path directory;
 
@@ -103,6 +107,7 @@ final class XmlRowHistoryPropertyTest {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .versioningApproach(versioning)
                                                    .maxNumberOfRevisionsToRestore(window)
+                                                   .hashType(HASHES[(int) (seed / 2) % HASHES.length])
                                                    .build());
       try (XmlResourceSession session = database.beginResourceSession("resource");
           XmlNodeTrx writer = seed % 3 == 2
@@ -190,7 +195,7 @@ final class XmlRowHistoryPropertyTest {
         cursor.moveTo(key);
       }
     }
-    text.append(" revisions ").append(cursor.getNode().getPreviousRevisionNumber()).append(' ')
+    text.append(" hash ").append(cursor.getHash()).append(" revisions ").append(cursor.getNode().getPreviousRevisionNumber()).append(' ')
         .append(cursor.getNode().getLastModifiedRevisionNumber());
     if (cursor.isNameNode()) {
       text.append(" name ").append(cursor.getName()).append(' ').append(cursor.getPrefixKey()).append(' ')

@@ -137,6 +137,20 @@ public final class RowPageModel {
       sections.add("listed");
       readListed(listed);
     }
+    final Map<Integer, Long> hashes = new HashMap<>();
+    if ((flags & 32) != 0) {
+      sections.add("hashes");
+      for (int shape = 0; shape < shapeCount; shape++) {
+        for (int row = 0; row < rowCount; row++) {
+          for (int i = 0; codes[row] == shape && i < shapes.get(shape).entries().size(); i++) {
+            if (RowRecordFixture.WITH_HASH.contains(shapes.get(shape).entries().get(i).kind())) {
+              hashes.put(first[row] + i, signed(Long.BYTES));
+            }
+          }
+        }
+      }
+      assertTrue(hashes.values().stream().anyMatch(hash -> hash != 0), "every hash is 0");
+    }
     final int startWidth = (flags & 8) == 0
         ? 0
         : unsigned(1);
@@ -255,7 +269,7 @@ public final class RowPageModel {
         records.put(slot, removed
             ? new byte[] {5}
             : image(entry, slot, key, rootLinks, i == 0, forms[3].revision(lanes[3][row]),
-                forms[4].revision(lanes[4][row]), listed, value));
+                forms[4].revision(lanes[4][row]), listed, value, hashes.getOrDefault(slot, 0L)));
       }
     }
     assertTrue(listed.isEmpty(), "listed without being asked for: " + listed);
@@ -871,7 +885,8 @@ public final class RowPageModel {
 
   /** The record image, in the field order of the slotted form. */
   private static byte[] image(final Entry entry, final int slot, final long key, final long[] rootLinks,
-      final boolean root, final int previous, final int last, final Map<Integer, Deque<Long>> listed, final byte @Nullable [] value) {
+      final boolean root, final int previous, final int last, final Map<Integer, Deque<Long>> listed, final byte @Nullable [] value,
+      final long hash) {
     final long own = key + slot;
     final long[] links = new long[5];
     final int[] stored = {entry.parent(), entry.right(), entry.left(), entry.first(), entry.last()};
@@ -905,6 +920,6 @@ public final class RowPageModel {
     return new RowRecordFixture(slot, entry.kind(), links, children, descendants, entry.name(), entry.path(), previous,
         last, stated, new RowRecordFixture.Xml(entry.qualified().prefix(), entry.qualified().uri(),
             keys(entry.qualified().namespaces(), slot, own, listed),
-            keys(entry.qualified().attributes(), slot, own, listed))).image(key);
+            keys(entry.qualified().attributes(), slot, own, listed)), hash).image(key);
   }
 }

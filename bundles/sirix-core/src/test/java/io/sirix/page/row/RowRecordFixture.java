@@ -6,6 +6,8 @@ package io.sirix.page.row;
 import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Set;
@@ -18,10 +20,11 @@ import java.util.Set;
  * @param descendants -1 in a resource without descendant counts
  * @param value the stored value with everything in front of it, or {@code null}
  * @param xml what a record of XML has besides
+ * @param hash the stored hash, 0 for a kind without one
  */
 @SuppressWarnings("ArrayRecordComponent")
 public record RowRecordFixture(int slot, int kind, long[] links, long children, long descendants, int name, int path,
-    int previous, int last, byte @Nullable [] value, Xml xml) {
+    int previous, int last, byte @Nullable [] value, Xml xml, long hash) {
 
   /** The rest of the name of a record of XML, and the node keys of the namespaces and attributes of an element. */
   public record Xml(int prefix, int uri, long[] namespaces, long[] attributes) {
@@ -30,11 +33,12 @@ public record RowRecordFixture(int slot, int kind, long[] links, long children, 
 
   public RowRecordFixture(final int slot, final int kind, final long[] links, final long children, final long descendants,
       final int name, final int path, final int previous, final int last, final byte @Nullable [] value) {
-    this(slot, kind, links, children, descendants, name, path, previous, last, value, Xml.NONE);
+    this(slot, kind, links, children, descendants, name, path, previous, last, value, Xml.NONE, 0);
   }
 
   private static final Set<Integer> WITH_NAME = Set.of(48, 49, 50, 51, 52, 53);
   private static final Set<Integer> WITH_PATH = Set.of(25, 48, 49, 50, 51, 52, 53);
+  static final Set<Integer> WITH_HASH = Set.of(1, 9, 13, 24, 25, 31, 52, 53);
   private static final Set<Integer> CONTAINERS = Set.of(9, 24, 25, 31, 52, 53);
 
   /** A removed marker. */
@@ -43,7 +47,14 @@ public record RowRecordFixture(int slot, int kind, long[] links, long children, 
   }
 
   public RowRecordFixture withChildren(final long count) {
-    return new RowRecordFixture(slot, kind, links, count, descendants, name, path, previous, last, value, xml);
+    return new RowRecordFixture(slot, kind, links, count, descendants, name, path, previous, last, value, xml, hash);
+  }
+
+  /** The record with a hash if its kind stores one (FMT-262, hashes). */
+  public RowRecordFixture withHash(final long stored) {
+    return WITH_HASH.contains(kind)
+        ? new RowRecordFixture(slot, kind, links, children, descendants, name, path, previous, last, value, xml, stored)
+        : this;
   }
 
   /** A stored text that is not compressed. */
@@ -110,7 +121,7 @@ public record RowRecordFixture(int slot, int kind, long[] links, long children, 
     signed(table, fields, last);
     if (CONTAINERS.contains(kind)) {
       table.write(fields.size());
-      fields.writeBytes(new byte[8]);
+      fields.writeBytes(ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN).putLong(hash).array());
       if (kind != 31 && kind != 9) {
         counts(table, fields);
       }
@@ -145,7 +156,7 @@ public record RowRecordFixture(int slot, int kind, long[] links, long children, 
     if (value != null) {
       fields.writeBytes(value);
     } else {
-      fields.writeBytes(new byte[8]);
+      fields.writeBytes(ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN).putLong(hash).array());
     }
     if (kind == 1) {
       counts(table, fields);

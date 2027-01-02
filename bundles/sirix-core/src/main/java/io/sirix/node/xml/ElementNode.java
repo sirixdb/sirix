@@ -330,7 +330,6 @@ public final class ElementNode extends AbstractFlyweightNode
     prefixKey = rowRecord.prefixKey();
     localNameKey = rowRecord.nameKey();
     uriKey = rowRecord.uriKey();
-    hash = 0;
   }
 
   private void readRowCounts(final RowRecord rowRecord) {
@@ -339,6 +338,7 @@ public final class ElementNode extends AbstractFlyweightNode
     lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
     childCount = rowRecord.childCount();
     descendantCount = rowRecord.descendantCount();
+    hash = rowRecord.hash();
   }
 
   /** Everything of a record of a row page that is read later. */
@@ -1193,9 +1193,7 @@ public final class ElementNode extends AbstractFlyweightNode
     if (page != null) {
       return readLongField(NodeFieldLayout.ELEM_HASH);
     }
-    if (!lazyFieldsParsed) {
-      parseLazyFields();
-    }
+    requireCounts();
     return hash;
   }
 

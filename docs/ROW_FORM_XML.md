@@ -4,7 +4,7 @@ The row form of document pages ([ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), 
 [FMT-260 to FMT-278](../spec/FMT-disk-format.md#fmt-260--row-page)) was built for JSON. This document says what it needs for XML, for stored
 node hashes and for stored DeweyIDs (*labels* below). It decides nothing by itself: what is accepted here goes into the specification before code.
 
-**State on 2 January 2027:** rows of XML are written, read, changed and kept over revisions on this branch. Labels and hashes are designed here and not built; a resource
+**State on 2 January 2027:** rows of XML are written, read, changed and kept over revisions on this branch, and the rows of both, XML and JSON, hold node hashes. Labels are designed here and not built; a resource
 with them keeps the slotted form. This branch is a new function, so it is merged after the freeze of 10 January 2027 and after a full week of searching that finds no new lost or
 wrong data. What the freeze needs of it is [a part of its own](#the-format-part). Sizes are counts of stored bytes; nothing here was timed.
 
@@ -125,8 +125,8 @@ record kinds `1`, `2`, `3`, `7`, `8`, `9` and `13` in a shape. A 1.0 reader refu
 
 Main had no row form at all on 2 January 2027 (`622ca440`), so the ten values reach it together with FMT-260 to FMT-269 of that branch.
 
-It holds no code of XML rows. Nothing else of this branch is needed for the freeze: no JSON page and no shape of JSON has another byte because of it. On this branch FMT-269 reserves only the two flags,
-because the seven kinds and the listed value are in use here. So that text of FMT-269 must not go to main before the rows of XML do.
+It holds no code of XML rows. Nothing else of this branch is needed for the freeze: no JSON page and no shape of JSON has another byte because of it. On this branch FMT-269 reserves only the flag of the labels,
+because the seven kinds, the listed value and the flag of the hashes are in use here. So that text of FMT-269 must not go to main before the rows of XML do.
 
 Repairs of faults that main has today: none so far. The one wrong read that the histories found, keys of listed attributes, was in the reader of XML rows, which main does not have.
 

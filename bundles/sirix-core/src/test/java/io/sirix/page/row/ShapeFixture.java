@@ -66,9 +66,9 @@ public final class ShapeFixture {
       return new Entry(kind, valueClass, parent, right, left, NONE, NONE, name, path, 0, 0);
     }
 
-    private long[] longs(final int valueIndex) {
+    private long[] longs(final int valueIndex, final int hashesInFront) {
       return new long[] {ShapeEntry.head(kind, valueClass, valueIndex, path), ShapeEntry.name(name, parent, right),
-          ShapeEntry.links(left, first, last), ShapeEntry.counts(children, descendants)};
+          ShapeEntry.links(left, first, last, hashesInFront), ShapeEntry.counts(children, descendants)};
     }
   }
 
@@ -171,11 +171,15 @@ public final class ShapeFixture {
     long[] longs() {
       long[] longs = new long[entries.size() * ShapeEntry.LONGS];
       int values = 0;
+      int hashes = 0;
       for (int i = 0; i < entries.size(); i++) {
         final Entry entry = entries.get(i);
         System.arraycopy(entry.longs(entry.valueClass == 0
             ? ShapeEntry.NO_VALUE
-            : values++), 0, longs, i * ShapeEntry.LONGS, ShapeEntry.LONGS);
+            : values++, hashes), 0, longs, i * ShapeEntry.LONGS, ShapeEntry.LONGS);
+        if (RowRecordFixture.WITH_HASH.contains(entry.kind)) {
+          hashes++;
+        }
       }
       int end = longs.length;
       for (int i = 0; i < entries.size(); i++) {
