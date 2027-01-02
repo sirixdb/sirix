@@ -34,7 +34,7 @@ Every test of `LossSearchFindingsTest` is enabled. Run on the joined format with
 | --- | --- | --- | --- |
 | 1 | commit message of an older commit | passes | passes |
 | 2 | long compressed XML text cannot be read | passes | **fails** |
-| 3 | new projection index, then an insert, cannot commit | **fails** | **fails** |
+| 3 | new projection index, then an insert, cannot commit | **fails**, repaired since | **fails** |
 | 4 | merged text stays in the value index | passes | passes |
 | 5 | path summary of a truncated revision answers | passes | **fails** |
 | 6 | arrays among the records of a projection index (three tests) | passes | passes |
@@ -47,7 +47,7 @@ Every test of `LossSearchFindingsTest` is enabled. Run on the joined format with
 
 Case 8 passes for the direct rename only because FMT-504 gives the new name its key before the old name is
 released. When the old name goes first, the new one gets its key, and neither hash nor diff changes. The test
-`aNameThatGetsTheKeyOfARemovedOneIsADifference` was added for it. Cases 8 and 10 were repaired here, 3 is next; the other cases came repaired with the joined format.
+`aNameThatGetsTheKeyOfARemovedOneIsADifference` was added for it. Cases 8, 10 and 3 were repaired here; the other cases came repaired with the joined format.
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -87,6 +87,8 @@ released. When the old name goes first, the new one gets its key, and neither ha
   `ProjectionIndexChangeListener.beforeCommit` write the same row group again, and
   `index/projection/ProjectionIndexHOTStorage.java:5229` refuses to replace a side page that is staged
   and not yet published. Nothing is wrong on disk; a commit between the two steps avoids it.
+- Repaired: the storage has the staged page written before it replaces it (TXN-914,
+  [write-up](docs/postmortems/projection-build-then-edit.md)). The stored form does not change.
 
 ### 4. A merged text keeps its entry in the value index
 

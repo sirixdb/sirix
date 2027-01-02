@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). One
+  transaction may build a projection and edit the document; the size of a value does not decide whether it can commit.
 - Amend [TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) with clauses 7 to 9, and TXN-910. The
   hash of a named record covers the text of its name and no longer the key of the name, which another name can get
   later. Comparisons of two revisions compare names and not keys. Stored hashes of named records change.

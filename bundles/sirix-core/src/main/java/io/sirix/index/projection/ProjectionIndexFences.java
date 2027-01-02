@@ -420,8 +420,8 @@ public final class ProjectionIndexFences {
       // once the writer learns whether another leaf follows — the next append links and writes it, and
       // finish writes it with the link cleared. Writing it now with a predicted link would make finish
       // REPLACE the blob whenever the prediction fails (a leaf count that is a multiple of the chunk
-      // size), and a bulk load's side pages are append-only until publication: the replace was refused
-      // and the whole load failed at commit. Every chunk is now written exactly once.
+      // size), and a side page that the load already handed to the append batch would be written only to
+      // be replaced. Every chunk is written exactly once.
     }
 
     void finish(final ProjectionIndexHOTStorage storage) {
