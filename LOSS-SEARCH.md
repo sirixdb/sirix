@@ -50,6 +50,8 @@ Every test of `LossSearchFindingsTest` is enabled. Run on the joined format with
 | 10 | change file of a bulk import that is not the first commit | **fails**, repaired since | **fails** |
 | 11 | FSST texts read wrong by a column scan | passes | **fails** |
 | 12 | bulk import with more than 511 field names (found on 2 January) | **fails**, repaired since | **fails** |
+| 15 | old copy of a record on a page that stays in the log (`CapturedRecordOfPinnedPageTest`, found on 2 January) | **fails**, repaired since | **fails** |
+| 17 | flushed bulk load with FSST text and long values (`SymbolTableSampleOfLongValuesTest`, found on 2 January) | **fails**: the commit is refused; repaired since | **fails**: the values are lost |
 
 Case 8 passes for the direct rename only because FMT-504 gives the new name its key before the old name is
 released. When the old name goes first, the new one gets its key, and neither hash nor diff changes. The test
