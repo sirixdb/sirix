@@ -357,6 +357,8 @@ final class RowLeafConformanceTest {
         arguments[i] = slot;
       } else if (types[i] == long.class) {
         arguments[i] = (pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot;
+      } else if (types[i] == boolean.class) {
+        arguments[i] = (slot & 1) != 0;
       } else {
         throw new AssertionError(method + " is not classified: does it read slots?");
       }
@@ -377,7 +379,7 @@ final class RowLeafConformanceTest {
       }
       if (method.getParameterCount() == 0) {
         slots.subList(1, slots.size()).clear();
-      } else if (method.getName().endsWith("SlotBitmapWord")) {
+      } else if (method.getName().endsWith("SlotBitmapWord") || method.getName().equals("getInlineRecords")) {
         slots.replaceAll(slot -> slot >>> 6);
       }
       final Set<Integer> kinds = KINDS.get(method.getName());
