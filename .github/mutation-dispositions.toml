@@ -68,6 +68,7 @@ justification = """contentEnd is -1, or the end of the last record or the offset
 Both lie behind the opening bracket, so it is never 0, the one value for which the two differ."""
 
 # REST-309/310: individually reviewed identities from PR #1552's complete PIT report.
+
 [[mutant]]
 class = "io.sirix.service.json.serialize.DiffReadWork"
 method = "position"
@@ -160,6 +161,7 @@ The hosted sampled report executed 600 tests and retained this exact boundary mu
 # FMT-305: two boundaries the NAME key encoding and the frontier route walk make unreachable.
 # Each argument was checked by applying the mutant to a source copy and running the behaviour
 # tests, not by reading the code alone.
+
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "blockRoutesToPart"
@@ -223,6 +225,7 @@ checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
 justification = """TXN-613 CLI reporting: This internal CLI formatter receives only backup/restore summaries: each derived resourceName is Path.getFileName().toString() for an existing resource directory and cannot be null. Null names cannot be supplied through either public command. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
 
 # FMT-216 overflow frame decoders: diagnostic text of a refusal.
+
 [[mutant]]
 class = "io.sirix.page.ByteRunCodec"
 method = "decode"
@@ -253,6 +256,7 @@ type before either decoder runs; only the message text differs, which no contrac
 
 # The lane runs where the bundled library loads, so returning true there is the real answer; with the
 # decoder disabled the availability contract test refuses it (evidence below).
+
 [[mutant]]
 class = "io.sirix.page.SirixLZ77NativeDecoder"
 method = "isGuardedAvailable"
@@ -332,6 +336,7 @@ path = "bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.ja
 sha256 = "25dd015d2325ec33c46128873c960d8fc57e400bca49613f8645bf90b2bb0c02"
 
 # SirixLZ77Codec Java fallback: loosened extension bounds that refuse the same frames later.
+
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
 method = "decodeCoreSafe"
@@ -413,6 +418,7 @@ same IllegalStateException. Valid frames take identical steps. On a refused fram
 ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # JavaLz4BlockDecoder: copy-strategy boundaries (decision 102's cost-only boundary class).
+
 [[mutant]]
 class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
 method = "decodeHeap"
@@ -649,6 +655,7 @@ because storedLength - position is negative. Ordinary and projection reads there
 IllegalStateException before exposing data, with no decoded-payload reservation."""
 
 # Cost-only or practically unreachable boundaries approved by the maintainer.
+
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "ensureMutableSlotMemory"
@@ -883,6 +890,7 @@ above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # PR #1562: Auth.handle's unused Route return, required so Kotlin 2.5.0 compiles
 # RoutingContext.currentRoute() as Route rather than Route?.
+
 [[mutant]]
 class = "io.sirix.rest.Auth"
 method = "handle"
@@ -983,6 +991,7 @@ justification = """MEM-103 wait loop: `totalWaitedNanos < MAX_WAIT_NANOS` versus
 # is a log call. Each arm's BEHAVIOUR — that the failure neither propagates to the durable
 # operation that called it nor touches another entry — is asserted by a named test; the log call
 # itself has no observable effect, so no behaviour test can distinguish its removal.
+
 [[mutant]]
 class = "io.sirix.diff.JsonDiffSidecar"
 method = "removeAbove"
@@ -1096,6 +1105,7 @@ rewrites the parent key of this kind beside every other field and reads all of t
 # Both discards are redundant under an invariant of today's code and are kept on purpose as a guard
 # on a data-safety path (a maintainer's decision, 2026-12-08), which is why they are recorded here
 # and not removed as CONV-201's last sentence would otherwise ask.
+
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
 method = "revertInMemory"
@@ -1143,6 +1153,7 @@ The call is kept deliberately as a guard on a data-safety path for a later brack
 without marking the transaction rollback-only; a comment at the call site says so."""
 
 # TXN-403: the reader of a writer is taken off the old page transaction before it gets the new one.
+
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
 method = "revertInMemory"
@@ -1160,6 +1171,7 @@ the transaction is closed, and then the second fails in the same way. So no resu
 access differs."""
 
 # MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
+
 [[mutant]]
 class = "io.sirix.cache.CompactImagePool"
 method = "blockBytesFor"
@@ -1280,6 +1292,7 @@ ScalarRecordFieldUpdateTest rewrites the parent key of this kind beside every ot
 all of them back."""
 
 # VER-206 / REST-222: exact identities reviewed from the completed PR PIT report.
+
 [[mutant]]
 class = "io.sirix.service.json.serialize.JsonRevisionMetadata"
 method = "write"
@@ -1292,6 +1305,7 @@ checked_at = "b35de872fae2c09cdf7c643a1d774d6777496f10"
 justification = """REST-222 decimal output: the changed comparison differs only at zero, selecting the negation arm rather than the unchanged-zero arm (or conversely). Primitive integer negation maps zero to zero, so the digit routine receives exactly the same value and emits the same bytes. All other signed inputs take the original arms. The only possible cost difference is one constant-time negation at this single boundary input, within the CONV-201 boundary-step exception; no allocation, IO or iteration differs. The completed PR report measured SURVIVED."""
 
 # VER-206 / REST-222: exact identities reviewed from the completed PR PIT report.
+
 [[mutant]]
 class = "io.sirix.service.xml.serialize.XmlSerializer"
 method = "writeSignedDecimal"
@@ -1304,6 +1318,7 @@ checked_at = "b35de872fae2c09cdf7c643a1d774d6777496f10"
 justification = """REST-222 decimal output: the changed comparison differs only at zero, selecting the negation arm rather than the unchanged-zero arm (or conversely). Primitive integer negation maps zero to zero, so the digit routine receives exactly the same value and emits the same bytes. All other signed inputs take the original arms. The only possible cost difference is one constant-time negation at this single boundary input, within the CONV-201 boundary-step exception; no allocation, IO or iteration differs. The completed PR report measured SURVIVED."""
 
 # FMT-106: the reused-slot probe of the lazy revision record.
+
 [[mutant]]
 class = "io.sirix.io.filechannel.FileChannelWriter"
 method = "slotHoldsValidRecord"
@@ -1323,6 +1338,7 @@ and completes the record, so it does not reach the mutated return either. No res
 state or cost differs on a regular file."""
 
 # TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
+
 [[mutant]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
 method = "adaptPathForRenamedOrMovedNode"
@@ -1338,6 +1354,7 @@ below the document root are children: the document root has key 0 and is nobody'
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
 
 # FMT-237/FMT-238: change-log slabs and flag blocks, and the packed runs they are made of.
+
 [[mutant]]
 class = "io.sirix.page.pax.HeapBits"
 method = "unpack"
@@ -1520,6 +1537,7 @@ answer. FMT-238 promises no number of attempts. The bound only stops a leaf that
 reported with the same exception one attempt later."""
 
 # FMT-240: integer lanes of a projection column body.
+
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIntegerForms"
 method = "encode"
@@ -1691,6 +1709,7 @@ codes * width ones, at most 63, which are all the bits sumOfBlock takes from it.
 the difference is one shift and one AND per call, as only the last block can have left == codes."""
 
 # FMT-249: bounds that no input of the contract can reach.
+
 [[mutant]]
 class = "io.sirix.io.filechannel.FileChannelReader"
 method = "readRegionsFromChunk"
@@ -2089,6 +2108,7 @@ sha256 = "e6deb231352d45246c438c3715118a37612216c3b75bbd52479565d093ff2ab8"
 # REST-204/REST-212: the two node-key guards of WriteTarget.precondition, from the changed-line
 # PIT report of this change. Their boundary input is the document root, which every factory has
 # already turned into the resource target.
+
 [[mutant]]
 class = "io.sirix.rest.crud.WriteTarget"
 method = "precondition"
@@ -2132,6 +2152,7 @@ WritePrecondition.insertionPointUnchanged otherwise, so the request is answered 
 and one conditional jump either way, with no extra step, allocation or read."""
 
 # TXN-705 clause 7: the one process-ending call of the command line (CONV-202's exception).
+
 [[mutant]]
 class = "io.sirix.cli.MainKt$main$1"
 method = "invoke"
@@ -2182,6 +2203,7 @@ path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/Main.kt"
 sha256 = "f2ea33c234200b01513d1fb88c5a2a0ec60081ce8afae4eb6ce4404ccfc6eb6e"
 
 # JAPI-306: the one undetected mutant of the net effect of recorded operations.
+
 [[mutant]]
 class = "io.sirix.diff.JsonNetOperations"
 method = "keepLongestRuns"
@@ -2202,6 +2224,7 @@ steps, no other effect. JsonNetOperationsTest and JsonDiffReplayPropertyTest run
 several groups and orders."""
 
 # VER-208: the one exit of a ranged axis that yields no transaction.
+
 [[mutant]]
 class = "io.sirix.axis.temporal.FutureAxis"
 method = "computeNext"
@@ -2218,6 +2241,7 @@ returned value with null, the value it already is. State, result, the transactio
 the statement and the work done are identical for every input."""
 
 # FMT-218: the log line of the catch arm that turns an unusable commit file into a recomputed diff.
+
 [[mutant]]
 class = "io.sirix.rest.crud.DiffHandler"
 method = "readPublicCompactSidecar"
@@ -2239,6 +2263,7 @@ computed operations."""
 
 # CONV-310: the width decision of the HOT search. Its forms return the same mask, so only the lookup
 # budget in a JVM of the narrower width can tell which one ran.
+
 [[mutant]]
 class = "io.sirix.index.hot.SparsePartialKeys"
 method = "searchBytes"
@@ -2422,6 +2447,7 @@ original returns true in every case. The mutant keeps the call and replaces only
 result, error, stored page or cost differs."""
 
 # FMT-601 to FMT-604: aggregate parts in narrow columns, from the lane's complete report of the core module.
+
 [[mutant]]
 class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
 method = "field"
@@ -2528,6 +2554,7 @@ returns 0. The stored width, base and bytes are the same, and at this single bou
 mutant leaves out one constant-time step."""
 
 # VER-208: the two axes end with `return endOfData();`, the contract of AbstractComputingIterator.
+
 [[mutant]]
 class = "io.sirix.axis.temporal.PastAxis"
 method = "computeNext"
@@ -2557,6 +2584,7 @@ four bytes as the first word of the packed key tail, the mutant assembles the sa
 one through packedKeyByte; both return the same big-endian int."""
 
 # HOTLeafPage: masked immutability guards, SIMD path choice and heap estimate (pit-cost-boundaries-4).
+
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
 method = "requireAscendingWords"
@@ -2882,6 +2910,7 @@ fit, because 8,192 ordinals of eight bytes fill a slot region without the length
 every entry has besides. The mutant does less work for this input and the same for every other."""
 
 # FMT-241: node history as runs, and the packer its lanes share with the other packed columns.
+
 [[mutant]]
 class = "io.sirix.page.NodeHistoryEncoder"
 method = "encodeStarts"
@@ -2971,6 +3000,7 @@ affected. Nothing is allocated. The boundary input costs at most eight byte comp
 comparison, a constant which does not grow with the value."""
 
 # FMT-309, large values in a HOT index: four mutants which change no result, error, page or cost.
+
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "leafSplitKeepsTrieCondition"
@@ -3016,6 +3046,7 @@ one value for which the two differ. With 0 the answer would be true both times, 
 in order with the keys the subtree has."""
 
 # REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
+
 [[mutant]]
 class = "io.sirix.rest.crud.ReadResponseKt"
 method = "isReadAsXml"
@@ -3052,6 +3083,7 @@ differs; the reader is released at the end of the same request instead of a few 
 report of this commit measured SURVIVED over 4 tests."""
 
 # QRY-806: the bounded wait of a query's scope for its running reads.
+
 [[mutant]]
 class = "io.sirix.access.ReadTransactionScope"
 method = "awaitTasks"
@@ -3789,7 +3821,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [13]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "a58ea28aecb74ca1281e01f1a151ea8c080cfd4a"
 justification = """The shift starts at 0 and grows by 7: 0, 7, ..., 56, 63, 70. It is never 64, the only value for which
 shift < 64 and shift <= 64 differ. Both loops take at most ten bytes, and refuse the same images."""
 
@@ -4022,6 +4054,7 @@ least three bytes and is therefore neither -1 nor 0. Both programs refuse the sa
 number of steps."""
 
 # The writer of the row form (FMT-265): local PIT reports of the classes of the choice and of the encoders.
+
 [[mutant]]
 class = "io.sirix.page.row.SpilledShapes"
 method = "number"
@@ -4763,6 +4796,7 @@ names its owner, which HnswGraphDeletionPropertyTest checks after every step. Fo
 `>=` agree, so the same vectors look for a new place, with the same reads and writes."""
 
 # TXN-404: the order of a truncation's announcement and its look at the open readers.
+
 [[mutant]]
 class = "io.sirix.access.trx.node.TruncationFence"
 method = "beginRemoval"
@@ -4785,6 +4819,7 @@ documented guarantee for a runtime that orders less."""
 # REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
 # QRY-806: the bounded wait of a query's scope for its running reads.
 # REST-501 to REST-504: the path-summary route.
+
 [[mutant]]
 class = "io.sirix.rest.crud.PathSummaryHandler"
 method = "read"
@@ -4878,6 +4913,7 @@ stops. The block then reads and closes what it opened, and `withContext` still e
 cancellation, so the result is discarded and no response differs."""
 
 # REST-226: the scopes of the node delete and the turns of one resource, from the changed-line PIT report.
+
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractDeleteHandler"
 method = "removeSubtree"
@@ -5020,6 +5056,7 @@ beyond == 0 takes the other arm, wordAt(bytes, fixed - 8) >>> (0 << 3), and star
 both arms load the same eight bytes of the array and the shift is by 0 bits."""
 
 # The net under the writer's teardown (MEM-201), reached only without a rollback.
+
 [[mutant]]
 class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
 method = "closeOrphanedPage"
@@ -5069,6 +5106,7 @@ HeapBits.maskFor(0), which is 0: the result is 0 as without the load. One load m
 that starts at the end of the chunk."""
 
 # TXN-504, TXN-707: the ends of three waits, from the changed-line PIT report.
+
 [[mutant]]
 class = "io.sirix.access.trx.page.BoundedParallelPass"
 method = "awaitHelpers"
@@ -5158,19 +5196,6 @@ bytes more in a merge of a part with one endpoint."""
 
 [[mutant]]
 class = "io.sirix.page.PageKind$1"
-method = "buildRegionTable"
-descriptor = "(Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;Lio/sirix/access/ResourceConfiguration;I[I[S[ILio/sirix/page/pax/RegionTable;Lio/sirix/page/row/RowSizeBound;)Lio/sirix/page/pax/RegionTable;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [1419]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "cb653997fb407a1db42f6961c984de2725ccd8ac"
-justification = """FMT-265: count > 0 becomes >= 0, which differs for a page without a number of its own column alone, and only where it
-has another region. RowSizeBound.addNumbers then clears its table once, takes no number and adds no column, so the
-bound, the choice and the image are the same. It is one constant step for that one input."""
-
-[[mutant]]
-class = "io.sirix.page.PageKind$1"
 method = "writeSlottedPage"
 descriptor = "(Lio/sirix/access/ResourceConfiguration;Lio/sirix/node/BytesOut;Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;Lio/sirix/page/pax/RegionTable;ZLio/sirix/page/RowFormChoice;)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
@@ -5236,6 +5261,7 @@ checked_at = "74eef772e2fbfadbee32f24c0dc248fe10fb526f"
 justification = """The only caller, materializeSpilledPage, looks at the same fragment keys of the same reference first and throws for a spill key. Between the two checks nobody changes this list: only combining for a modification does, and the page is read back for a rewrite. So the second check never throws. It stays as a guard of the data file."""
 
 # TXN-506: the limited wait for the lock of a write transaction.
+
 [[mutant]]
 class = "io.sirix.access.trx.node.TransactionExecutionLock"
 method = "await"
@@ -5333,6 +5359,7 @@ copy into a larger table goes through this method, so all of them walk the same 
 lengths on average. Only the order of the slots differs, which no result gives a meaning to."""
 
 # QRY-940: lines of the index routes that PIT reports as SURVIVED.
+
 [[mutant]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
 method = "isAscending"
@@ -5516,6 +5543,7 @@ checked_at = "3167b8ef1075f879e2982060fc6c015c91b2e0b2"
 justification = """JAPI-309: this fallback scores exactly one word over one posting range. Shifting left before narrowing makes its weight 1 instead of either 1 or 4. Every candidate score is scaled by the same positive constant; better compares normalized scores by cross multiplication and document order, so its order is unchanged. The exact similarity and threshold are recomputed from bags, independently of these proposal scores. Bags cap each node at 4096 words, preventing overflow in either form. Both forms traverse the same range and candidates, with identical work and allocation."""
 
 # JAPI-320: the readers of XML documents. Settings that repeat a lock, and two calls without effect.
+
 [[mutant]]
 class = "io.sirix.service.xml.shredder.XmlDocumentReaders$PrologScan"
 method = "isUndecided"
@@ -5630,6 +5658,7 @@ result, refusal, open file or allocation differs. The call keeps the contract of
 interface."""
 
 # FMT-605: the totals of a part of one chunk, read where the chunk is stored.
+
 [[mutant]]
 class = "io.sirix.query.function.xml.diff.XmlDiffScript"
 method = "replaceRootElement"
@@ -6281,6 +6310,7 @@ the checked commit); this change moved it by one instruction."""
 
 # FMT-311: the checks of a HOT insert. Identities from the reports of run 53187761701 (parts 20 and 21) and of the
 # local run of the same lines on 109bc3025c, which holds the lines part 22 did not finish.
+
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "splitLeafAndDischargeOverflow"
@@ -6346,6 +6376,7 @@ return tallest. HOTInsertCheckBoundsTest.theTallestChildIsKnownWithoutAPageWhere
 that input."""
 
 # FMT-311, continued. Identities from the reports of run 53233188844 on ffafe62c60 (parts 25 to 28 and 35 of 116).
+
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "strandDischargeSplitIntegrate"
@@ -6456,6 +6487,8 @@ differ only for column == count. column is count - 32 + Integer.numberOfLeadingZ
 count only if the number of leading zeros is 32, that is, if difference is 0; the method has returned -1 for
 a difference of 0 in its first statement. So no input reaches the value at which the two differ, and the
 same comparisons are executed."""
+
+# The keys and texts that the encoder of a page reads once for its columns and its rows.
 
 [[mutant]]
 class = "io.sirix.page.row.ShapeExtension"
@@ -7124,3 +7157,67 @@ justification = """The array is kept from page to page and made anew when it is 
 when it has exactly the length that is needed. The bytes are copied into it behind this condition in both
 programs, and only the first bytes up to that length are read, so the records that come out are the same;
 only one array more is made."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$1"
+method = "buildRegionTable"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;Lio/sirix/access/ResourceConfiguration;I[I[S[ILio/sirix/page/pax/RegionTable;Lio/sirix/page/row/RowSizeBound;)Lio/sirix/page/pax/RegionTable;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [1305]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a58ea28aecb74ca1281e01f1a151ea8c080cfd4a"
+justification = """FMT-265: count > 0 becomes >= 0, which differs for a page without a number of its own column alone, and only where it
+has another region. RowSizeBound.addNumbers then clears its table once, takes no number and adds no column, so the
+bound, the choice and the image are the same. It is one constant step for that one input."""
+
+[[mutant]]
+class = "io.sirix.page.FieldKeys"
+method = "read"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IIJI[I[J[I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [50]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "a58ea28aecb74ca1281e01f1a151ea8c080cfd4a"
+justification = """The line reads the parent at fields + (first & 0xFF). The first byte of the offset table is the offset of the first
+field from the start of the fields, which every writer of a record sets to 0, so adding and subtracting it give the
+same address. The same instructions run."""
+
+[[mutant]]
+class = "io.sirix.page.FieldKeys"
+method = "varint"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [9]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a58ea28aecb74ca1281e01f1a151ea8c080cfd4a"
+justification = """The comparison asks whether eight bytes are left from the place of the number. The programs differ only when exactly
+eight are left: the mutant then reads the number byte by byte with DeltaVarIntCodec.readVarLongFromSegment, which gives
+the same value for every varint. It happens for one place at the end of a frame."""
+
+[[mutant]]
+class = "io.sirix.page.FieldKeys"
+method = "varint"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [21]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "a58ea28aecb74ca1281e01f1a151ea8c080cfd4a"
+justification = """The mutant never takes the short way for a number of one byte, as (word | 0x80) is not 0. The code behind it takes the
+bytes up to the first that does not go on, which is that one byte, and gives its seven bits: the same value, by eight
+instructions more without a branch, a load or an object."""
+
+[[mutant]]
+class = "io.sirix.page.KeyValueLeafPage"
+method = "copyStoredText"
+descriptor = "(I[B)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [141]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a58ea28aecb74ca1281e01f1a151ea8c080cfd4a"
+justification = """length > 0 becomes length >= 0. They differ for an empty text, of which the mutant copies no byte. The result, the
+length with its bit, is the same. It is one constant step for that one input."""
