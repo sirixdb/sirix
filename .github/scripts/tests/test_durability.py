@@ -19,6 +19,7 @@ SPEC.loader.exec_module(durability)
 POWER = 'io.sirix.crash.PowerLossSimulationTest'
 KILL = 'io.sirix.crash.CrashRecoveryInjectionTest'
 DERIVED = 'io.sirix.index.aggregate.DerivedIndexCrashRecoveryTest'
+XML_PROJECTION = 'io.sirix.crash.XmlProjectionCrashRecoveryTest'
 
 
 class DurabilityTest(unittest.TestCase):
@@ -29,6 +30,7 @@ class DurabilityTest(unittest.TestCase):
         self.report(POWER, 3)
         self.report(KILL, 1)
         self.report(DERIVED, 20)
+        self.report(XML_PROJECTION, 1)
 
     def report(self, name, count, outcome=None):
         suite = ET.Element('testsuite', name=name, tests=str(count), time='1.5')
@@ -41,7 +43,7 @@ class DurabilityTest(unittest.TestCase):
     def test_complete_run_reports_each_duration(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             durability.verify(self.results)
-        for name, count in [(POWER, 3), (KILL, 1), (DERIVED, 20)]:
+        for name, count in [(POWER, 3), (KILL, 1), (DERIVED, 20), (XML_PROJECTION, 1)]:
             self.assertIn(f'{name} ({count} passed in 1.5 seconds)', output.getvalue())
 
     def test_missing_harness(self):
@@ -54,7 +56,7 @@ class DurabilityTest(unittest.TestCase):
                 report.write_bytes(saved)
 
     def test_empty_or_incomplete_suite(self):
-        for name, count in [(KILL, 0), (POWER, 2), (DERIVED, 19)]:
+        for name, count in [(KILL, 0), (POWER, 2), (DERIVED, 19), (XML_PROJECTION, 0)]:
             with self.subTest(name=name):
                 self.report(name, count)
                 with self.assertRaisesRegex(ValueError, name), contextlib.redirect_stdout(io.StringIO()):

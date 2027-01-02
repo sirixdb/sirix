@@ -378,7 +378,7 @@ test {
     }
 }
 
-// Run only the three fork-heavy recovery harnesses. The normal test task also depends on
+// Run only the four fork-heavy recovery harnesses. The normal test task also depends on
 // unrelated startup and allocation checks, which have their own PR lanes.
 def durabilityTest = tasks.register('durabilityTest', Test) {
     group = 'verification'
@@ -390,6 +390,7 @@ def durabilityTest = tasks.register('durabilityTest', Test) {
         includeTestsMatching 'io.sirix.crash.PowerLossSimulationTest'
         includeTestsMatching 'io.sirix.crash.CrashRecoveryInjectionTest'
         includeTestsMatching 'io.sirix.index.aggregate.DerivedIndexCrashRecoveryTest'
+        includeTestsMatching 'io.sirix.crash.XmlProjectionCrashRecoveryTest'
     }
 }
 

@@ -10,6 +10,7 @@ MINIMUM_CASES = {
     'io.sirix.crash.PowerLossSimulationTest': 3,
     'io.sirix.crash.CrashRecoveryInjectionTest': 1,
     'io.sirix.index.aggregate.DerivedIndexCrashRecoveryTest': 20,
+    'io.sirix.crash.XmlProjectionCrashRecoveryTest': 1,
 }
 
 
