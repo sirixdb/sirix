@@ -59,6 +59,7 @@ reports help readers understand and use those contracts.
 | [DISK_FORMAT.md](DISK_FORMAT.md) | Reference | The V0 on-disk format: pages, superblock, binary encoding, and the byte-level contract a format version has to keep. |
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
 | [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
+| [PROJECTION_INDEX_XML.md](PROJECTION_INDEX_XML.md) | Design | Projection indexes on XML: what is stored and frozen, which rows and cells exist, which queries read them, the measured cost and the proof. |
 | [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) | Guide | Declaring and maintaining versioned grouped point aggregates over a covering projection, with admission and fallback rules. |
 | [PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md) | Reference | Normative contract for the V0 storage format: exact record lookup, document-order routing, and local update/delete/insert/move maintenance. |
 | [SEGMENT_PROJECTION_INDEXES.md](SEGMENT_PROJECTION_INDEXES.md) | Reference | Specification of the projection storage format, dictionaries, sorted views, read structures, query routes and I/O layer, with the 2026 ClickBench/JSONBench campaign record, its measured results and open questions. |
