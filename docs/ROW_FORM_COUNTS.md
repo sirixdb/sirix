@@ -1,13 +1,13 @@
 # The row form: every read, axis, commit and load against main
 
 This is the table for the timing on a quiet machine ([Timing it](ROW_FORM_BUILD.md#timing-it)): what each operation costs in counts, so that a time which
-disagrees with its count can be looked at first. Counted on 1 January for the joined state: page kinds 22 and 23 on top of the joined format, the storage base and the joined repairs.
+disagrees with its count can be looked at first. Reads, axes, scans, commits and loads were counted on 2 January for three states, the cold reads on 1 January for the joined state: page kinds 22 and 23 on top of the joined format, the storage base and the joined repairs.
 
-- **Main** is `aa29328a9`. This branch was counted at `085304aa6`; the merges behind it changed caches after a truncation, the flush of a writer, XML, the check of a commit that is tried again and the refusal of updates that came too late, and none of the code that is counted here. The cold reads of all 60 queries were counted again at `f71ee4032`, and those of Supply History 1 once more at `465ed3888`, with the leaf limit of pull request 1740, five chunks; there each query ran in a process of its own too, with the same pages. At `d3988b29e`, the last state of everything that is joined, all 60 were read once more: the same pages in every query.
+- **Main** is `622ca4405`, **before** this branch at `10856d0ad`, **after** the product code of `468fa46f4`, the last change of it. The cold reads are of `aa29328a9` and `085304aa6`, those of all 60 queries again at `f71ee4032`, of Supply History 1 at `465ed3888`, and all 60 once more at `d3988b29e`: the same pages in every query.
 - **Rows** is this branch with row pages, **slotted** this branch with pages that keep their slots.
 - A cell is instructions / L1 data misses for one operation, in compiled code (callgrind; the first cache for data has 48 KB in 12 ways). Below 1.00 is cheaper than main.
-- 441 of the 442 ratios of reads and axes are below 1.00. The one above is `time` on the page that the cursor holds.
-- Each operation ran 600 times 2,048 reads before its count, an axis 12 times over a store or 300 times over a page (1,200 in a write transaction on ClickBench), and the opening of a page 300 times. With too few rounds a part still runs in code of the first compiler: `links` on a slotted page had 1.63 of main after 60 rounds and has 0.91 after 600.
+- 287 of the 288 ratios of reads and axes are below 1.00. The other, `ancestor` in a write transaction on ClickBench, is level with main ([counts](#reads-and-axes)).
+- Each read ran 600 times 2,048 reads before its count, an axis 12 times over a store or 300 times over a page (1,200 in a write transaction on ClickBench, 600 on JSONBench), and the opening of a page 300 times. With too few rounds a part still runs in code of the first compiler: `links` on a slotted page had 1.63 of main after 60 rounds and has 0.91 after 600.
   Axes of a whole store change by 2 to 3 % with five times as many rounds.
 - The queries of ClickBench, JSONBench and Supply History 1 stand in [Scans](ROW_FORM_BUILD.md#scans), their cold page reads [below](#cold-reads).
 
@@ -18,12 +18,14 @@ disagrees with its count can be looked at first. Counted on 1 January for the jo
 | Load of records that share no shape, a page, top compiler | 15.94 M | 16.22 M | +1.8 %. Whether a record shares its shape can only be known from its fields; the writer looks at the first 64 of a page (it was 256, and +4.4 % counted the same way) |
 | Load of GitHub events, a page, top compiler | 18.69 M | 18.91 M | +1.2 %, counted on 31 December with the look at 256 |
 | ClickBench Q36 warm, 300 runs before | 4.01, 4.14 and 4.19 M | 4.14 to 4.35 M | 0 to +4 %, four processes of this branch and three of main. 59,000 instructions ask the path summary whether a field lies below an array (QRY-208, rule 10), which main does not ask; 30,000 read the records of rows that no lane decides |
-| `time` of the record that the cursor holds | 719 | 789 | +70 instructions: a time is stored as a number, and its 20 characters are made when it is read; main copies them. In the order of the keys it is at 0.94, at a random key at 0.6 |
 | Bytes of a cold query, ClickBench and JSONBench | | | +70 to 100 kB for each query, for the newest page of the shape table |
+| First read after a commit, one record, code of the first compiler | 0.13 to 7.9 M | 0.12 to 0.79 M | 39 of 257 counts are above main, two repeated ones by 3 and 5 % in the middle; all together 0.53 ([why](ROW_FORM_BUILD.md#what-an-update-costs)) |
+| The commit alone, `FULL`, 200 records with a value of another type | | | +18 to +37 %; with its change 0.46 to 0.57 of main |
 | L1 data misses of a load, one count | 115 to 167 k | 141 to 174 k | 1 to 22 % more. Single counts do not repeat; see [What a commit costs](ROW_FORM_BUILD.md#what-a-commit-costs) |
 
 Not dearer any more:
 
+- `time` of the record that the cursor holds, which had +70 instructions (719 and 789): 0.84 of main now. Its 20 characters are still made when it is read, 260 instructions; what was saved are questions about the class of the value and a decoding of UTF-8 ([write-up](postmortems/a-stored-time-read-dearer-than-its-text.md)).
 - Supply History 1 Q4 warm (+0.5 % on 31 December) is level with main: 10.44 to 11.20 million instructions in four processes, main 10.42 to 10.92, with 10 page reads and 19. A count of 1 January that said 7 % below was made after too few runs.
 - The publication of one changed record of the temporal aggregates, which had +12 and +23 % with leaves of four chunks, is 7 % below main with five chunks: 3.20 and 3.45 million instructions with 1,500 rows, 10.72 and 11.57 million with 20,000, the mean of 100
   publications after 800 others, at 24 and 32 % of the bytes.
@@ -167,332 +169,501 @@ What a query reads from the files with every cache empty. A cell is page reads /
 
 ## Reads and axes
 
+Counted on 2 January. *Main* is `622ca4405`. *Before* is this branch at `10856d0ad`, *after* with the repair of the reads of a time, main at `622ca4405` and the reserved values in it: the product code of `468fa46f4`, which has not changed since. *Slotted* is *after* with pages that keep their slots.
+
+**287 of the 288 ratios against main are below 1.00,** the next highest are 0.99 (`level-order`, axes, ClickBench, read transaction, one page) and 0.98 (`millis:string`, every way to read a value, on the page that the cursor holds).
+
+**One is not: `ancestor` in a write transaction over the whole store of ClickBench, 1.05 in the table below.** More counts put it level with main: main took 4,418, 4,484, 4,564, 4,606 and 4,643 instructions for each node (mean 4,543), this branch 4,486, 4,608, 4,622 and 4,699 (mean 4,604, +1.3 %), and two counts of main alone differ by 5 %. It is the one axis that leaves its page in every walk, for the array and the root on the first page and back. A writer looks for a page that it has not changed twice in each move and makes an object of the record, in both forms, and this is most of what the axis takes. In a read transaction the same axis is at 0.58.
+
+| What | Operations | After / main | After / before |
+|---|---:|---:|---:|
+| Reads on the page that the cursor holds | 28 | 0.33 to 0.95 | 0.75 to 1.05 |
+| Reads of a whole page in the order of its keys | 28 | 0.35 to 0.89 | 0.87 to 1.07 |
+| Reads at a random key | 28 | 0.41 to 0.90 | 0.86 to 1.11 |
+| Reads at a random key, FULL versioning | 28 | 0.36 to 0.95 | 0.86 to 1.00 |
+| Opening a page | 1 | 0.05 to 0.05 | 1.00 to 1.00 |
+| Every way to read a value, on the page that the cursor holds | 53 | 0.61 to 0.98 | 0.78 to 0.99 |
+| Axes, Supply History 1, read transaction, the whole store | 9 | 0.36 to 0.58 | 0.90 to 1.00 |
+| Axes, Supply History 1, read transaction, one page | 9 | 0.37 to 0.74 | 0.87 to 1.00 |
+| Axes, Supply History 1, write transaction, the whole store | 9 | 0.78 to 0.96 | 1.00 to 1.02 |
+| Axes, Supply History 1, write transaction, one page | 9 | 0.79 to 0.94 | 0.97 to 0.99 |
+| Axes, ClickBench, read transaction, the whole store | 9 | 0.34 to 0.60 | 0.89 to 1.09 |
+| Axes, ClickBench, read transaction, one page | 9 | 0.33 to 0.99 | 0.91 to 1.12 |
+| Axes, ClickBench, write transaction, the whole store | 9 | 0.84 to 1.05 | 0.98 to 0.98 |
+| Axes, ClickBench, write transaction, one page | 9 | 0.79 to 0.97 | 0.98 to 1.02 |
+| Axes, JSONBench, read transaction, the whole store | 9 | 0.38 to 0.59 | 0.84 to 0.97 |
+| Axes, JSONBench, read transaction, one page | 9 | 0.41 to 0.82 | 0.91 to 1.13 |
+| Axes, JSONBench, write transaction, the whole store | 9 | 0.78 to 0.91 | 0.98 to 0.99 |
+| Axes, JSONBench, write transaction, one page | 9 | 0.75 to 0.89 | 0.97 to 0.99 |
+| Axes between revisions, one page | 7 | 0.77 to 0.84 | 0.87 to 0.99 |
+| Axes between revisions, the whole store | 7 | 0.76 to 0.84 | 0.93 to 0.98 |
+
+*After / before* goes up and down by a tenth between runs of one build, because the compiler puts small methods in place in one process and calls them in another. Where a group was above 1.00, the count was repeated with more rounds or the methods were compared one by one: copies of nodes (`record-name`, `record-text`, `record-children`) had 1.05 to 1.07 after 200 rounds and have
+0.99 to 1.00 after 600, and take 0 to 5 instructions less when the same methods are put in place. Two counts of the old build on one page of ClickBench in a write transaction differ by 8 to 10 %. `links` and `fields` are above in one order of the keys and below in another.
+
 ### Reads on the page that the cursor holds
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| `move` | 337 / 0.00 | 173 / 0.00 | 246 / 0.00 | 0.51 | 0.73 |
-| `move:OBJECT` | 240 / 0.00 | 158 / 0.00 | 177 / 0.00 | 0.66 | 0.74 |
-| `move:OBJECT_NAMED_BOOLEAN` | 239 / 0.00 | 158 / 0.00 | 177 / 0.00 | 0.66 | 0.74 |
-| `move:OBJECT_NAMED_NUMBER` | 375 / 0.00 | 165 / 0.00 | 254 / 0.00 | 0.44 | 0.68 |
-| `move:OBJECT_NAMED_STRING` | 406 / 0.00 | 166 / 0.00 | 288 / 0.00 | 0.41 | 0.71 |
-| `move:OBJECT_NAMED_NULL` | 231 / 0.00 | 149 / 0.00 | 188 / 0.00 | 0.65 | 0.81 |
-| `move:OBJECT_NAMED_OBJECT` | 241 / 0.00 | 158 / 0.00 | 178 / 0.00 | 0.66 | 0.74 |
-| `move:OBJECT_NAMED_ARRAY` | 240 / 0.00 | 158 / 0.00 | 179 / 0.00 | 0.66 | 0.74 |
-| `move:STRING_VALUE` | 265 / 0.00 | 158 / 0.00 | 211 / 0.00 | 0.60 | 0.80 |
-| `move:BOOLEAN_VALUE` | 239 / 0.00 | 158 / 0.00 | 177 / 0.00 | 0.66 | 0.74 |
-| `move:NUMBER_VALUE` | 240 / 0.00 | 158 / 0.00 | 178 / 0.00 | 0.66 | 0.74 |
-| `move:NULL_VALUE` | 240 / 0.00 | 158 / 0.00 | 197 / 0.00 | 0.66 | 0.82 |
-| `links` | 1,212 / 0.00 | 559 / 0.00 | 1,092 / 0.00 | 0.46 | 0.90 |
-| `name` | 600 / 0.00 | 222 / 0.00 | 492 / 0.00 | 0.37 | 0.82 |
-| `text` | 715 / 1.36 | 573 / 0.95 | 604 / 1.38 | 0.80 | 0.85 |
-| `time` | 715 / 1.60 | 785 / 1.09 | 605 / 1.61 | 1.10 | 0.85 |
-| `number` | 501 / 0.08 | 299 / 0.00 | 360 / 0.10 | 0.60 | 0.72 |
-| `fields` | 3,993 / 0.00 | 1,492 / 0.00 | 3,448 / 0.00 | 0.37 | 0.86 |
-| `record` | 654 / 2.72 | 490 / 2.35 | 525 / 2.35 | 0.75 | 0.80 |
-| `record-kept` | 1,158 / 2.87 | 911 / 2.52 | 1,035 / 2.52 | 0.79 | 0.89 |
-| `record-previous` | 694 / 2.76 | 525 / 2.35 | 567 / 2.34 | 0.76 | 0.82 |
-| `record-changed` | 695 / 2.75 | 524 / 2.36 | 566 / 2.34 | 0.75 | 0.81 |
-| `record-name` | 747 / 2.82 | 466 / 2.46 | 619 / 2.46 | 0.62 | 0.83 |
-| `record-text` | 864 / 3.34 | 745 / 2.98 | 738 / 2.97 | 0.86 | 0.85 |
-| `record-time` | 868 / 3.46 | 795 / 3.09 | 741 / 3.09 | 0.92 | 0.85 |
-| `record-number` | 785 / 2.84 | 600 / 2.46 | 657 / 2.47 | 0.76 | 0.84 |
-| `record-boolean` | 598 / 2.46 | 563 / 2.08 | 471 / 2.10 | 0.94 | 0.79 |
-| `record-children` | 642 / 3.25 | 498 / 2.84 | 513 / 2.84 | 0.78 | 0.80 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `move:NULL_VALUE` | 301 / 0.39 | 219 / 0.33 | 215 / 0.31 | 0.71 | 0.98 | 260 / 0.36 |
+| `move:OBJECT_NAMED_ARRAY` | 301 / 0.35 | 224 / 0.39 | 222 / 0.43 | 0.74 | 0.99 | 242 / 0.34 |
+| `text` | 784 / 1.85 | 631 / 1.46 | 640 / 1.44 | 0.82 | 1.02 | 670 / 1.88 |
+| `record-kept` | 1,217 / 3.23 | 983 / 2.92 | 972 / 2.94 | 0.80 | 0.99 | 1,093 / 2.89 |
+| `record-boolean` | 661 / 2.87 | 630 / 2.47 | 630 / 2.53 | 0.95 | 1.00 | 533 / 2.55 |
+| `time` | 779 / 1.95 | 808 / 1.53 | 651 / 1.46 | 0.84 | 0.81 | 668 / 2.04 |
+| `record-name` | 807 / 3.17 | 527 / 2.83 | 535 / 2.90 | 0.66 | 1.01 | 678 / 2.83 |
+| `move:OBJECT_NAMED_BOOLEAN` | 306 / 0.44 | 222 / 0.34 | 217 / 0.37 | 0.71 | 0.98 | 266 / 0.68 |
+| `name` | 661 / 0.33 | 284 / 0.37 | 277 / 0.32 | 0.42 | 0.97 | 553 / 0.35 |
+| `move:OBJECT_NAMED_STRING` | 490 / 0.67 | 230 / 0.37 | 221 / 0.36 | 0.45 | 0.96 | 356 / 0.48 |
+| `move:BOOLEAN_VALUE` | 299 / 0.32 | 221 / 0.36 | 216 / 0.33 | 0.72 | 0.98 | 241 / 0.34 |
+| `record-time` | 928 / 3.78 | 858 / 3.52 | 808 / 3.51 | 0.87 | 0.94 | 806 / 3.59 |
+| `number` | 566 / 0.55 | 365 / 0.47 | 348 / 0.34 | 0.62 | 0.96 | 426 / 0.53 |
+| `move:OBJECT` | 302 / 0.36 | 222 / 0.35 | 217 / 0.36 | 0.72 | 0.98 | 244 / 0.40 |
+| `record` | 713 / 3.06 | 554 / 2.73 | 555 / 2.74 | 0.78 | 1.00 | 583 / 2.71 |
+| `links` | 1,275 / 0.50 | 585 / 0.32 | 558 / 0.49 | 0.44 | 0.96 | 1,167 / 0.46 |
+| `record-previous` | 754 / 3.08 | 588 / 2.72 | 591 / 2.79 | 0.78 | 1.01 | 624 / 2.69 |
+| `move:STRING_VALUE` | 325 / 0.34 | 220 / 0.34 | 215 / 0.32 | 0.66 | 0.98 | 276 / 0.36 |
+| `record-changed` | 757 / 3.14 | 593 / 2.83 | 593 / 2.81 | 0.78 | 1.00 | 629 / 2.80 |
+| `move:OBJECT_NAMED_OBJECT` | 312 / 0.46 | 232 / 0.40 | 226 / 0.37 | 0.72 | 0.97 | 253 / 0.36 |
+| `move:OBJECT_NAMED_NULL` | 290 / 0.32 | 217 / 0.41 | 218 / 0.50 | 0.75 | 1.00 | 252 / 0.37 |
+| `move` | 398 / 0.33 | 236 / 0.32 | 228 / 0.35 | 0.57 | 0.97 | 310 / 0.33 |
+| `fields` | 4,055 / 0.36 | 1,785 / 0.33 | 1,334 / 0.35 | 0.33 | 0.75 | 3,523 / 0.34 |
+| `move:OBJECT_NAMED_NUMBER` | 436 / 0.39 | 230 / 0.40 | 242 / 0.63 | 0.55 | 1.05 | 319 / 0.38 |
+| `move:NUMBER_VALUE` | 300 / 0.31 | 245 / 0.64 | 215 / 0.32 | 0.72 | 0.88 | 241 / 0.31 |
+| `record-number` | 845 / 3.18 | 656 / 2.83 | 661 / 2.85 | 0.78 | 1.01 | 716 / 2.81 |
+| `record-children` | 701 / 3.56 | 565 / 3.26 | 562 / 3.18 | 0.80 | 0.99 | 571 / 3.18 |
+| `record-text` | 926 / 3.72 | 808 / 3.44 | 810 / 3.39 | 0.88 | 1.00 | 800 / 3.41 |
 
 ### Reads of a whole page in the order of its keys
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| `move` | 341 / 0.10 | 123 / 0.00 | 250 / 0.03 | 0.36 | 0.73 |
-| `move:OBJECT` | 296 / 0.00 | 151 / 0.00 | 217 / 0.00 | 0.51 | 0.73 |
-| `move:OBJECT_NAMED_BOOLEAN` | 295 / 0.00 | 152 / 0.00 | 216 / 0.00 | 0.51 | 0.73 |
-| `move:OBJECT_NAMED_NUMBER` | 418 / 0.00 | 137 / 0.00 | 283 / 0.00 | 0.33 | 0.68 |
-| `move:OBJECT_NAMED_STRING` | 453 / 0.00 | 136 / 0.00 | 320 / 0.00 | 0.30 | 0.70 |
-| `move:OBJECT_NAMED_NULL` | 295 / 0.00 | 151 / 0.00 | 239 / 0.00 | 0.51 | 0.81 |
-| `move:OBJECT_NAMED_OBJECT` | 297 / 0.00 | 152 / 0.00 | 218 / 0.00 | 0.51 | 0.73 |
-| `move:OBJECT_NAMED_ARRAY` | 296 / 0.00 | 151 / 0.00 | 217 / 0.00 | 0.51 | 0.73 |
-| `move:STRING_VALUE` | 328 / 0.00 | 151 / 0.00 | 260 / 0.00 | 0.46 | 0.79 |
-| `move:BOOLEAN_VALUE` | 295 / 0.00 | 149 / 0.00 | 216 / 0.00 | 0.51 | 0.73 |
-| `move:NUMBER_VALUE` | 296 / 0.00 | 151 / 0.00 | 218 / 0.00 | 0.51 | 0.74 |
-| `move:NULL_VALUE` | 295 / 0.00 | 150 / 0.00 | 241 / 0.00 | 0.51 | 0.82 |
-| `links` | 1,220 / 0.55 | 497 / 0.00 | 1,125 / 0.53 | 0.41 | 0.92 |
-| `name` | 690 / 0.01 | 212 / 0.00 | 554 / 0.00 | 0.31 | 0.80 |
-| `text` | 835 / 1.50 | 566 / 0.95 | 700 / 1.48 | 0.68 | 0.84 |
-| `time` | 836 / 1.74 | 782 / 1.07 | 700 / 1.72 | 0.94 | 0.84 |
-| `number` | 552 / 0.25 | 267 / 0.00 | 398 / 0.23 | 0.48 | 0.72 |
-| `fields` | 3,989 / 0.33 | 1,663 / 0.00 | 3,240 / 0.38 | 0.42 | 0.81 |
-| `record` | 652 / 3.22 | 431 / 2.34 | 522 / 2.82 | 0.66 | 0.80 |
-| `record-kept` | 1,156 / 3.40 | 847 / 2.51 | 1,032 / 2.99 | 0.73 | 0.89 |
-| `record-previous` | 694 / 3.25 | 467 / 2.33 | 564 / 2.82 | 0.67 | 0.81 |
-| `record-changed` | 693 / 3.22 | 466 / 2.32 | 565 / 2.85 | 0.67 | 0.81 |
-| `record-name` | 748 / 2.87 | 441 / 2.45 | 620 / 2.48 | 0.59 | 0.83 |
-| `record-text` | 862 / 3.40 | 720 / 2.94 | 733 / 2.97 | 0.83 | 0.85 |
-| `record-time` | 866 / 3.51 | 767 / 3.07 | 737 / 3.12 | 0.89 | 0.85 |
-| `record-number` | 777 / 3.85 | 558 / 2.44 | 649 / 2.96 | 0.72 | 0.83 |
-| `record-boolean` | 599 / 2.51 | 537 / 2.06 | 469 / 2.09 | 0.90 | 0.78 |
-| `record-children` | 642 / 3.26 | 473 / 2.83 | 513 / 2.86 | 0.74 | 0.80 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `move:NULL_VALUE` | 358 / 0.43 | 210 / 0.32 | 198 / 0.34 | 0.55 | 0.94 | 302 / 0.31 |
+| `move:OBJECT_NAMED_ARRAY` | 360 / 0.48 | 217 / 0.44 | 209 / 0.41 | 0.58 | 0.96 | 284 / 0.41 |
+| `text` | 901 / 1.97 | 641 / 1.46 | 617 / 1.43 | 0.68 | 0.96 | 767 / 1.97 |
+| `record-kept` | 1,208 / 3.75 | 888 / 2.93 | 872 / 2.92 | 0.72 | 0.98 | 1,090 / 3.37 |
+| `record-boolean` | 655 / 2.93 | 583 / 2.57 | 580 / 2.57 | 0.89 | 0.99 | 619 / 2.56 |
+| `time` | 896 / 2.10 | 721 / 1.54 | 639 / 1.48 | 0.71 | 0.89 | 765 / 2.16 |
+| `record-name` | 799 / 3.19 | 480 / 2.82 | 480 / 2.84 | 0.60 | 1.00 | 758 / 2.84 |
+| `move:OBJECT_NAMED_BOOLEAN` | 378 / 0.63 | 214 / 0.40 | 202 / 0.40 | 0.53 | 0.94 | 284 / 0.50 |
+| `name` | 751 / 0.38 | 273 / 0.33 | 261 / 0.33 | 0.35 | 0.95 | 616 / 0.37 |
+| `move:OBJECT_NAMED_STRING` | 517 / 0.46 | 219 / 0.66 | 200 / 0.63 | 0.39 | 0.91 | 384 / 0.38 |
+| `move:BOOLEAN_VALUE` | 354 / 0.31 | 210 / 0.33 | 202 / 0.44 | 0.57 | 0.96 | 279 / 0.35 |
+| `record-time` | 920 / 3.87 | 807 / 3.50 | 756 / 3.48 | 0.82 | 0.94 | 879 / 3.49 |
+| `number` | 606 / 0.63 | 337 / 0.40 | 311 / 0.43 | 0.51 | 0.92 | 458 / 0.69 |
+| `move:OBJECT` | 357 / 0.33 | 214 / 0.38 | 201 / 0.36 | 0.56 | 0.94 | 281 / 0.34 |
+| `record` | 705 / 3.59 | 472 / 2.79 | 471 / 2.70 | 0.67 | 1.00 | 580 / 3.21 |
+| `links` | 1,259 / 0.99 | 524 / 0.37 | 560 / 0.43 | 0.45 | 1.07 | 1,174 / 0.90 |
+| `record-previous` | 744 / 3.55 | 506 / 2.73 | 510 / 2.79 | 0.68 | 1.01 | 708 / 3.20 |
+| `move:STRING_VALUE` | 386 / 0.31 | 211 / 0.32 | 199 / 0.37 | 0.52 | 0.94 | 322 / 0.36 |
+| `record-changed` | 748 / 3.61 | 510 / 2.80 | 511 / 2.83 | 0.68 | 1.00 | 711 / 3.23 |
+| `move:OBJECT_NAMED_OBJECT` | 368 / 0.41 | 222 / 0.36 | 211 / 0.40 | 0.57 | 0.95 | 292 / 0.42 |
+| `move:OBJECT_NAMED_NULL` | 356 / 0.33 | 216 / 0.41 | 206 / 0.38 | 0.58 | 0.95 | 302 / 0.34 |
+| `move` | 401 / 0.48 | 185 / 0.33 | 161 / 0.35 | 0.40 | 0.87 | 313 / 0.43 |
+| `fields` | 4,046 / 0.67 | 1,685 / 0.35 | 1,778 / 0.33 | 0.44 | 1.06 | 3,528 / 0.88 |
+| `move:OBJECT_NAMED_NUMBER` | 478 / 0.40 | 198 / 0.34 | 180 / 0.39 | 0.38 | 0.91 | 345 / 0.36 |
+| `move:NUMBER_VALUE` | 356 / 0.34 | 212 / 0.33 | 200 / 0.35 | 0.56 | 0.94 | 279 / 0.32 |
+| `record-number` | 828 / 4.11 | 598 / 2.83 | 593 / 2.83 | 0.72 | 0.99 | 787 / 3.26 |
+| `record-children` | 693 / 3.56 | 511 / 3.21 | 510 / 3.21 | 0.74 | 1.00 | 658 / 3.21 |
+| `record-text` | 922 / 3.90 | 765 / 3.44 | 761 / 3.40 | 0.83 | 0.99 | 879 / 3.43 |
 
 ### Reads at a random key
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| `move` | 1,393 / 8.95 | 697 / 1.69 | 602 / 2.69 | 0.50 | 0.43 |
-| `move:OBJECT` | 1,299 / 7.78 | 692 / 1.67 | 565 / 2.25 | 0.53 | 0.43 |
-| `move:OBJECT_NAMED_BOOLEAN` | 1,298 / 7.78 | 693 / 1.70 | 564 / 2.25 | 0.53 | 0.43 |
-| `move:OBJECT_NAMED_NUMBER` | 1,535 / 8.23 | 691 / 1.67 | 630 / 3.81 | 0.45 | 0.41 |
-| `move:OBJECT_NAMED_STRING` | 1,567 / 8.31 | 691 / 1.65 | 668 / 3.79 | 0.44 | 0.43 |
-| `move:OBJECT_NAMED_NULL` | 1,298 / 7.76 | 692 / 1.67 | 585 / 2.28 | 0.53 | 0.45 |
-| `move:OBJECT_NAMED_OBJECT` | 1,300 / 7.76 | 692 / 1.66 | 564 / 2.30 | 0.53 | 0.43 |
-| `move:OBJECT_NAMED_ARRAY` | 1,300 / 7.78 | 692 / 1.66 | 566 / 2.29 | 0.53 | 0.44 |
-| `move:STRING_VALUE` | 1,333 / 7.81 | 694 / 1.73 | 606 / 2.30 | 0.52 | 0.45 |
-| `move:BOOLEAN_VALUE` | 1,299 / 7.76 | 692 / 1.67 | 564 / 2.28 | 0.53 | 0.43 |
-| `move:NUMBER_VALUE` | 1,300 / 7.75 | 692 / 1.70 | 565 / 2.28 | 0.53 | 0.43 |
-| `move:NULL_VALUE` | 1,299 / 7.74 | 692 / 1.68 | 588 / 2.26 | 0.53 | 0.45 |
-| `links` | 2,249 / 11.66 | 1,174 / 2.88 | 1,470 / 5.72 | 0.52 | 0.65 |
-| `name` | 1,808 / 8.31 | 756 / 1.69 | 899 / 3.86 | 0.42 | 0.50 |
-| `text` | 1,958 / 10.49 | 1,166 / 5.06 | 1,047 / 5.87 | 0.60 | 0.53 |
-| `time` | 1,960 / 10.88 | 1,369 / 5.20 | 1,048 / 6.30 | 0.70 | 0.53 |
-| `number` | 1,665 / 8.47 | 859 / 3.93 | 736 / 3.99 | 0.52 | 0.44 |
-| `fields` | 5,205 / 14.60 | 2,195 / 2.20 | 3,781 / 10.04 | 0.42 | 0.73 |
-| `record` | 1,082 / 9.24 | 882 / 5.90 | 838 / 7.35 | 0.82 | 0.77 |
-| `record-kept` | 1,581 / 10.38 | 1,332 / 9.73 | 1,344 / 8.55 | 0.84 | 0.85 |
-| `record-previous` | 1,123 / 9.35 | 920 / 6.52 | 880 / 7.46 | 0.82 | 0.78 |
-| `record-changed` | 1,122 / 9.36 | 921 / 6.54 | 880 / 7.53 | 0.82 | 0.78 |
-| `record-name` | 1,172 / 8.78 | 860 / 5.05 | 943 / 6.92 | 0.73 | 0.80 |
-| `record-text` | 1,291 / 9.65 | 1,146 / 8.03 | 1,062 / 7.79 | 0.89 | 0.82 |
-| `record-time` | 1,296 / 9.88 | 1,186 / 8.02 | 1,067 / 8.06 | 0.92 | 0.82 |
-| `record-number` | 1,200 / 8.73 | 991 / 7.26 | 972 / 6.95 | 0.83 | 0.81 |
-| `record-boolean` | 1,023 / 8.19 | 955 / 6.57 | 776 / 6.35 | 0.93 | 0.76 |
-| `record-children` | 1,067 / 9.29 | 891 / 5.56 | 819 / 7.50 | 0.84 | 0.77 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `move:NULL_VALUE` | 1,333 / 8.03 | 731 / 2.00 | 685 / 2.07 | 0.51 | 0.94 | 624 / 2.51 |
+| `move:OBJECT_NAMED_ARRAY` | 1,338 / 8.07 | 736 / 2.10 | 693 / 2.22 | 0.52 | 0.94 | 611 / 2.64 |
+| `text` | 1,991 / 10.87 | 1,196 / 5.41 | 1,164 / 5.32 | 0.58 | 0.97 | 1,086 / 6.19 |
+| `record-kept` | 1,636 / 10.61 | 1,388 / 9.90 | 1,338 / 10.15 | 0.82 | 0.96 | 1,402 / 8.67 |
+| `record-boolean` | 1,086 / 8.61 | 1,019 / 6.87 | 979 / 6.90 | 0.90 | 0.96 | 838 / 6.75 |
+| `time` | 1,987 / 11.17 | 1,362 / 5.25 | 1,177 / 5.42 | 0.59 | 0.86 | 1,083 / 6.53 |
+| `record-name` | 1,211 / 9.03 | 920 / 5.34 | 881 / 5.48 | 0.73 | 0.96 | 1,001 / 7.23 |
+| `move:OBJECT_NAMED_BOOLEAN` | 1,355 / 8.37 | 733 / 2.10 | 712 / 2.42 | 0.53 | 0.97 | 603 / 2.59 |
+| `name` | 1,836 / 8.61 | 793 / 1.96 | 749 / 2.09 | 0.41 | 0.94 | 932 / 4.06 |
+| `move:OBJECT_NAMED_STRING` | 1,604 / 8.60 | 732 / 1.96 | 691 / 2.23 | 0.43 | 0.94 | 710 / 4.07 |
+| `move:BOOLEAN_VALUE` | 1,332 / 7.98 | 738 / 2.06 | 694 / 2.18 | 0.52 | 0.94 | 606 / 2.65 |
+| `record-time` | 1,340 / 10.28 | 1,249 / 8.18 | 1,154 / 8.35 | 0.86 | 0.92 | 1,128 / 8.56 |
+| `number` | 1,699 / 8.79 | 897 / 4.02 | 852 / 4.06 | 0.50 | 0.95 | 779 / 4.27 |
+| `move:OBJECT` | 1,335 / 8.09 | 730 / 2.01 | 686 / 2.07 | 0.51 | 0.94 | 622 / 2.77 |
+| `record` | 1,135 / 9.49 | 946 / 6.24 | 902 / 6.29 | 0.79 | 0.95 | 896 / 7.51 |
+| `links` | 2,271 / 11.56 | 1,201 / 3.29 | 1,182 / 3.26 | 0.52 | 0.98 | 1,503 / 6.02 |
+| `record-previous` | 1,176 / 9.67 | 980 / 6.83 | 941 / 7.08 | 0.80 | 0.96 | 938 / 7.60 |
+| `move:STRING_VALUE` | 1,367 / 8.10 | 734 / 2.08 | 691 / 2.22 | 0.51 | 0.94 | 645 / 2.56 |
+| `record-changed` | 1,177 / 9.63 | 986 / 6.97 | 948 / 7.11 | 0.81 | 0.96 | 944 / 7.69 |
+| `move:OBJECT_NAMED_OBJECT` | 1,345 / 8.11 | 761 / 2.30 | 698 / 2.15 | 0.52 | 0.92 | 611 / 2.55 |
+| `move:OBJECT_NAMED_NULL` | 1,343 / 8.18 | 736 / 2.06 | 687 / 2.08 | 0.51 | 0.93 | 623 / 2.54 |
+| `move` | 1,427 / 9.27 | 735 / 2.01 | 690 / 2.14 | 0.48 | 0.94 | 639 / 3.00 |
+| `fields` | 5,035 / 14.84 | 1,932 / 2.20 | 2,145 / 2.35 | 0.43 | 1.11 | 3,741 / 10.25 |
+| `move:OBJECT_NAMED_NUMBER` | 1,570 / 8.50 | 730 / 1.97 | 689 / 2.17 | 0.44 | 0.94 | 667 / 3.99 |
+| `move:NUMBER_VALUE` | 1,334 / 8.05 | 733 / 2.07 | 685 / 2.04 | 0.51 | 0.93 | 601 / 2.52 |
+| `record-number` | 1,241 / 8.97 | 1,051 / 7.52 | 1,008 / 7.59 | 0.81 | 0.96 | 1,029 / 7.18 |
+| `record-children` | 1,124 / 9.62 | 951 / 5.96 | 911 / 6.40 | 0.81 | 0.96 | 879 / 7.80 |
+| `record-text` | 1,336 / 10.02 | 1,209 / 8.41 | 1,170 / 8.53 | 0.88 | 0.97 | 1,123 / 8.16 |
 
 ### Reads at a random key, FULL versioning
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| `move` | 1,394 / 8.65 | 684 / 1.85 | 600 / 2.62 | 0.49 | 0.43 |
-| `move:OBJECT` | 1,303 / 7.43 | 681 / 1.74 | 562 / 2.03 | 0.52 | 0.43 |
-| `move:OBJECT_NAMED_BOOLEAN` | 1,302 / 7.41 | 681 / 1.75 | 562 / 2.03 | 0.52 | 0.43 |
-| `move:OBJECT_NAMED_NUMBER` | 1,538 / 7.86 | 681 / 1.83 | 627 / 3.43 | 0.44 | 0.41 |
-| `move:OBJECT_NAMED_STRING` | 1,570 / 7.87 | 681 / 1.77 | 666 / 3.45 | 0.43 | 0.42 |
-| `move:OBJECT_NAMED_NULL` | 1,303 / 7.44 | 681 / 1.76 | 584 / 2.04 | 0.52 | 0.45 |
-| `move:OBJECT_NAMED_OBJECT` | 1,303 / 7.41 | 681 / 1.74 | 563 / 2.03 | 0.52 | 0.43 |
-| `move:OBJECT_NAMED_ARRAY` | 1,304 / 7.42 | 682 / 1.78 | 563 / 2.03 | 0.52 | 0.43 |
-| `move:STRING_VALUE` | 1,335 / 7.39 | 681 / 1.76 | 605 / 2.04 | 0.51 | 0.45 |
-| `move:BOOLEAN_VALUE` | 1,303 / 7.40 | 681 / 1.74 | 563 / 2.04 | 0.52 | 0.43 |
-| `move:NUMBER_VALUE` | 1,304 / 7.41 | 681 / 1.78 | 563 / 2.02 | 0.52 | 0.43 |
-| `move:NULL_VALUE` | 1,303 / 7.41 | 681 / 1.75 | 586 / 2.01 | 0.52 | 0.45 |
-| `links` | 2,238 / 10.57 | 1,267 / 4.45 | 1,457 / 5.46 | 0.57 | 0.65 |
-| `name` | 1,811 / 7.89 | 745 / 1.78 | 897 / 3.58 | 0.41 | 0.50 |
-| `text` | 1,961 / 9.95 | 1,203 / 6.18 | 1,048 / 5.50 | 0.61 | 0.53 |
-| `time` | 1,963 / 10.38 | 1,314 / 4.92 | 1,049 / 5.91 | 0.67 | 0.53 |
-| `number` | 1,667 / 8.05 | 848 / 3.74 | 739 / 3.64 | 0.51 | 0.44 |
-| `fields` | 5,201 / 14.02 | 1,852 / 1.99 | 3,799 / 9.60 | 0.36 | 0.73 |
-| `record` | 1,084 / 8.60 | 882 / 5.95 | 838 / 6.90 | 0.81 | 0.77 |
-| `record-kept` | 1,585 / 9.69 | 1,453 / 11.69 | 1,344 / 7.95 | 0.92 | 0.85 |
-| `record-previous` | 1,126 / 8.73 | 965 / 8.50 | 880 / 6.94 | 0.86 | 0.78 |
-| `record-changed` | 1,126 / 8.71 | 962 / 8.45 | 880 / 6.91 | 0.86 | 0.78 |
-| `record-name` | 1,176 / 8.29 | 861 / 4.91 | 942 / 6.55 | 0.73 | 0.80 |
-| `record-text` | 1,294 / 9.11 | 1,193 / 8.97 | 1,061 / 7.41 | 0.92 | 0.82 |
-| `record-time` | 1,298 / 9.42 | 1,192 / 7.76 | 1,066 / 7.66 | 0.92 | 0.82 |
-| `record-number` | 1,203 / 8.20 | 992 / 7.09 | 972 / 6.51 | 0.82 | 0.81 |
-| `record-boolean` | 1,026 / 7.71 | 956 / 6.32 | 776 / 6.05 | 0.93 | 0.76 |
-| `record-children` | 1,070 / 8.84 | 891 / 5.43 | 819 / 7.13 | 0.83 | 0.77 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `move:NULL_VALUE` | 1,293 / 7.80 | 724 / 2.17 | 684 / 2.24 | 0.53 | 0.94 | 643 / 2.49 |
+| `move:OBJECT_NAMED_ARRAY` | 1,295 / 7.83 | 726 / 2.18 | 684 / 2.26 | 0.53 | 0.94 | 620 / 2.46 |
+| `text` | 1,950 / 10.51 | 1,224 / 6.28 | 1,229 / 6.58 | 0.63 | 1.00 | 1,107 / 6.03 |
+| `record-kept` | 1,595 / 10.31 | 1,521 / 11.71 | 1,479 / 11.72 | 0.93 | 0.97 | 1,400 / 8.45 |
+| `record-boolean` | 1,036 / 8.14 | 1,018 / 6.74 | 985 / 6.95 | 0.95 | 0.97 | 839 / 6.63 |
+| `time` | 1,946 / 10.76 | 1,358 / 5.25 | 1,164 / 5.39 | 0.60 | 0.86 | 1,106 / 6.40 |
+| `record-name` | 1,167 / 8.72 | 917 / 5.74 | 887 / 5.60 | 0.76 | 0.97 | 993 / 7.12 |
+| `move:OBJECT_NAMED_BOOLEAN` | 1,317 / 8.12 | 749 / 2.47 | 709 / 2.59 | 0.54 | 0.95 | 623 / 2.49 |
+| `name` | 1,795 / 8.38 | 788 / 2.16 | 746 / 2.28 | 0.42 | 0.95 | 953 / 3.96 |
+| `move:OBJECT_NAMED_STRING` | 1,561 / 8.33 | 729 / 2.24 | 688 / 2.35 | 0.44 | 0.94 | 742 / 4.14 |
+| `move:BOOLEAN_VALUE` | 1,294 / 7.83 | 725 / 2.18 | 691 / 2.33 | 0.53 | 0.95 | 619 / 2.44 |
+| `record-time` | 1,291 / 9.76 | 1,248 / 8.04 | 1,167 / 8.44 | 0.90 | 0.94 | 1,120 / 8.32 |
+| `number` | 1,658 / 8.55 | 896 / 4.05 | 855 / 4.33 | 0.52 | 0.95 | 796 / 4.12 |
+| `move:OBJECT` | 1,295 / 7.83 | 724 / 2.08 | 684 / 2.20 | 0.53 | 0.94 | 619 / 2.45 |
+| `record` | 1,090 / 9.11 | 939 / 6.19 | 910 / 6.33 | 0.83 | 0.97 | 894 / 7.33 |
+| `links` | 2,248 / 11.06 | 1,304 / 4.97 | 1,274 / 5.20 | 0.57 | 0.98 | 1,500 / 5.82 |
+| `record-previous` | 1,130 / 9.21 | 1,021 / 8.67 | 991 / 8.93 | 0.88 | 0.97 | 936 / 7.42 |
+| `move:STRING_VALUE` | 1,326 / 7.90 | 727 / 2.20 | 684 / 2.20 | 0.52 | 0.94 | 663 / 2.49 |
+| `record-changed` | 1,135 / 9.29 | 1,025 / 8.65 | 995 / 8.84 | 0.88 | 0.97 | 942 / 7.53 |
+| `move:OBJECT_NAMED_OBJECT` | 1,303 / 7.85 | 735 / 2.18 | 695 / 2.29 | 0.53 | 0.95 | 632 / 2.50 |
+| `move:OBJECT_NAMED_NULL` | 1,300 / 7.94 | 726 / 2.17 | 685 / 2.27 | 0.53 | 0.94 | 640 / 2.43 |
+| `move` | 1,386 / 8.81 | 729 / 2.19 | 689 / 2.12 | 0.50 | 0.94 | 657 / 3.19 |
+| `fields` | 5,015 / 14.37 | 1,935 / 2.36 | 1,823 / 2.49 | 0.36 | 0.94 | 3,863 / 10.22 |
+| `move:OBJECT_NAMED_NUMBER` | 1,528 / 8.27 | 724 / 2.14 | 688 / 2.35 | 0.45 | 0.95 | 684 / 3.83 |
+| `move:NUMBER_VALUE` | 1,294 / 7.82 | 726 / 2.20 | 683 / 2.20 | 0.53 | 0.94 | 619 / 2.40 |
+| `record-number` | 1,197 / 8.64 | 1,049 / 7.42 | 1,015 / 8.03 | 0.85 | 0.97 | 1,022 / 7.08 |
+| `record-children` | 1,081 / 9.28 | 947 / 5.92 | 917 / 6.04 | 0.85 | 0.97 | 878 / 7.64 |
+| `record-text` | 1,293 / 9.72 | 1,253 / 9.24 | 1,222 / 9.59 | 0.95 | 0.98 | 1,117 / 8.07 |
 
 ### Opening a page
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| open a page | 4,253,222 / 9,373.52 | 211,868 / 1,212.43 | 4,045,717 / 9,344.01 | 0.05 | 0.95 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `open` | 4,229,829 / 8,980.65 | 192,336 / 818.05 | 191,445 / 846.26 | 0.05 | 1.00 | 4,073,951 / 9,041.62 |
+
+### Every way to read a value, on the page that the cursor holds
+
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `millis:bytes` | 616 / 1.06 | 713 / 1.02 | 603 / 1.06 | 0.98 | 0.85 | – |
+| `day:copy` | 581 / 0.45 | 539 / 0.42 | 484 / 0.37 | 0.83 | 0.90 | – |
+| `millis:copy` | 579 / 0.33 | 667 / 0.33 | 550 / 0.38 | 0.95 | 0.82 | – |
+| `zulu:equals-not` | 657 / 1.79 | 706 / 1.77 | 553 / 1.11 | 0.84 | 0.78 | – |
+| `name:move` | 398 / 0.56 | 292 / 0.56 | 264 / 0.57 | 0.66 | 0.90 | – |
+| `day:equals` | 672 / 1.62 | 618 / 1.53 | 554 / 1.03 | 0.82 | 0.90 | – |
+| `item-0:move` | 402 / 0.30 | 283 / 0.36 | 252 / 0.31 | 0.63 | 0.89 | – |
+| `blank:bytes` | 619 / 1.13 | 673 / 1.09 | 576 / 1.12 | 0.93 | 0.86 | – |
+| `at:move` | 392 / 0.37 | 284 / 0.37 | 256 / 0.41 | 0.65 | 0.90 | – |
+| `open:boolean` | 415 / 0.43 | 423 / 0.25 | 396 / 0.34 | 0.95 | 0.94 | – |
+| `item-1:move` | 403 / 0.33 | 281 / 0.30 | 252 / 0.34 | 0.63 | 0.90 | – |
+| `large:string` | 942 / 1.72 | 706 / 1.70 | 695 / 1.64 | 0.74 | 0.99 | – |
+| `count:string` | 822 / 1.46 | 614 / 1.44 | 598 / 1.43 | 0.73 | 0.97 | – |
+| `zulu:move` | 391 / 0.36 | 285 / 0.45 | 255 / 0.40 | 0.65 | 0.89 | – |
+| `name:bytes` | 645 / 1.48 | 584 / 1.51 | 516 / 1.50 | 0.80 | 0.88 | – |
+| `zulu:equals` | 677 / 1.91 | 721 / 1.91 | 576 / 1.26 | 0.85 | 0.80 | – |
+| `item-1:equals-not` | 685 / 1.15 | 703 / 1.73 | 555 / 1.18 | 0.81 | 0.79 | – |
+| `item-0:string` | 819 / 2.13 | 766 / 1.46 | 665 / 1.51 | 0.81 | 0.87 | – |
+| `blank:move` | 393 / 0.45 | 281 / 0.33 | 252 / 0.31 | 0.64 | 0.90 | – |
+| `blank:string` | 761 / 2.18 | 836 / 1.56 | 716 / 1.46 | 0.94 | 0.86 | – |
+| `day:bytes` | 610 / 1.01 | 573 / 1.01 | 542 / 1.03 | 0.89 | 0.95 | – |
+| `zulu:copy` | 580 / 0.35 | 633 / 0.31 | 517 / 0.32 | 0.89 | 0.82 | – |
+| `count:number` | 696 / 0.69 | 497 / 0.65 | 462 / 0.64 | 0.66 | 0.93 | – |
+| `millis:equals` | 669 / 1.78 | 755 / 1.75 | 646 / 1.12 | 0.97 | 0.85 | – |
+| `day:equals-not` | 665 / 1.55 | 623 / 1.67 | 552 / 1.01 | 0.83 | 0.89 | – |
+| `price:number` | 1,053 / 3.46 | 662 / 1.89 | 644 / 1.88 | 0.61 | 0.97 | – |
+| `price:string` | 1,083 / 3.38 | 847 / 1.82 | 666 / 1.77 | 0.61 | 0.79 | – |
+| `item-1:equals` | 768 / 1.12 | 715 / 1.78 | 568 / 1.09 | 0.74 | 0.79 | – |
+| `day:move` | 401 / 0.49 | 284 / 0.36 | 260 / 0.45 | 0.65 | 0.91 | – |
+| `day:string` | 753 / 1.93 | 741 / 1.39 | 689 / 1.45 | 0.91 | 0.93 | – |
+| `name:string` | 760 / 2.20 | 766 / 1.49 | 669 / 1.50 | 0.88 | 0.87 | – |
+| `name:equals-not` | 658 / 1.85 | 538 / 1.17 | 513 / 1.25 | 0.78 | 0.95 | – |
+| `millis:equals-not` | 657 / 1.80 | 745 / 1.79 | 603 / 1.23 | 0.92 | 0.81 | – |
+| `blank:equals` | 677 / 1.93 | 714 / 1.78 | 582 / 1.20 | 0.86 | 0.81 | – |
+| `at:equals-not` | 661 / 1.84 | 704 / 1.78 | 562 / 1.22 | 0.85 | 0.80 | – |
+| `at:equals` | 677 / 1.91 | 715 / 1.78 | 585 / 1.23 | 0.86 | 0.82 | – |
+| `item-0:equals-not` | 690 / 1.23 | 540 / 1.21 | 509 / 1.18 | 0.74 | 0.94 | – |
+| `blank:copy` | 581 / 0.38 | 634 / 0.35 | 519 / 0.30 | 0.89 | 0.82 | – |
+| `item-0:bytes` | 667 / 1.05 | 549 / 1.05 | 483 / 1.04 | 0.72 | 0.88 | – |
+| `millis:move` | 392 / 0.37 | 282 / 0.33 | 251 / 0.25 | 0.64 | 0.89 | – |
+| `name:equals` | 677 / 1.91 | 585 / 1.26 | 555 / 1.26 | 0.82 | 0.95 | – |
+| `large:number` | 726 / 0.80 | 508 / 0.78 | 475 / 0.88 | 0.65 | 0.93 | – |
+| `item-1:string` | 820 / 2.17 | 830 / 1.44 | 710 / 1.42 | 0.87 | 0.85 | – |
+| `item-1:bytes` | 668 / 1.10 | 672 / 1.05 | 564 / 1.06 | 0.85 | 0.84 | – |
+| `name:copy` | 586 / 0.53 | 539 / 0.51 | 491 / 0.49 | 0.84 | 0.91 | – |
+| `at:bytes` | 624 / 1.20 | 673 / 1.07 | 576 / 1.08 | 0.92 | 0.85 | – |
+| `blank:equals-not` | 663 / 1.87 | 706 / 1.81 | 565 / 1.27 | 0.85 | 0.80 | – |
+| `zulu:bytes` | 617 / 1.14 | 674 / 1.08 | 570 / 1.17 | 0.92 | 0.85 | – |
+| `zulu:string` | 757 / 2.16 | 833 / 1.54 | 708 / 1.40 | 0.94 | 0.85 | – |
+| `at:string` | 766 / 2.28 | 837 / 1.51 | 720 / 1.57 | 0.94 | 0.86 | – |
+| `item-0:equals` | 746 / 1.16 | 574 / 1.12 | 544 / 1.10 | 0.73 | 0.95 | – |
+| `millis:string` | 762 / 2.23 | 866 / 1.50 | 748 / 1.53 | 0.98 | 0.86 | – |
+| `at:copy` | 587 / 0.44 | 637 / 0.39 | 525 / 0.43 | 0.89 | 0.82 | – |
 
 ### Axes, Supply History 1, read transaction, the whole store
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 806 / 1.08 | 419 / 0.40 | 622 / 1.07 | 0.52 | 0.77 |
-| descendant | 816 / 0.56 | 434 / 0.05 | 649 / 0.56 | 0.53 | 0.80 |
-| following | 1,608 / 0.57 | 650 / 0.08 | 1,163 / 0.57 | 0.40 | 0.72 |
-| preceding | 1,290 / 0.59 | 617 / 0.08 | 998 / 0.56 | 0.48 | 0.77 |
-| following-sibling | 807 / 0.91 | 405 / 0.16 | 608 / 0.89 | 0.50 | 0.75 |
-| preceding-sibling | 928 / 0.93 | 443 / 0.16 | 693 / 0.89 | 0.48 | 0.75 |
-| ancestor | 1,686 / 2.42 | 1,001 / 0.33 | 986 / 0.49 | 0.59 | 0.59 |
-| post-order | 1,712 / 0.58 | 739 / 0.07 | 1,312 / 0.55 | 0.43 | 0.77 |
-| level-order | 819 / 0.84 | 427 / 0.15 | 652 / 0.83 | 0.52 | 0.80 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 814 / 0.89 | 382 / 0.19 | 378 / 0.19 | 0.46 | 0.99 | – |
+| `preceding` | 1,285 / 0.61 | 608 / 0.18 | 561 / 0.12 | 0.44 | 0.92 | – |
+| `preceding-sibling` | 932 / 1.04 | 406 / 0.23 | 390 / 0.28 | 0.42 | 0.96 | – |
+| `following` | 1,606 / 0.60 | 603 / 0.12 | 583 / 0.12 | 0.36 | 0.97 | – |
+| `post-order` | 1,719 / 0.64 | 724 / 0.12 | 721 / 0.13 | 0.42 | 1.00 | – |
+| `ancestor` | 1,654 / 2.44 | 1,004 / 0.34 | 960 / 0.35 | 0.58 | 0.96 | – |
+| `descendant` | 793 / 0.60 | 429 / 0.09 | 388 / 0.10 | 0.49 | 0.90 | – |
+| `following-sibling` | 803 / 0.95 | 360 / 0.21 | 348 / 0.21 | 0.43 | 0.96 | – |
+| `child` | 804 / 1.12 | 359 / 0.35 | 355 / 0.36 | 0.44 | 0.99 | – |
 
 ### Axes, Supply History 1, read transaction, one page
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 824 / 1.13 | 370 / 0.92 | 721 / 1.09 | 0.45 | 0.87 |
-| descendant | 902 / 0.51 | 429 / 0.21 | 804 / 0.51 | 0.47 | 0.89 |
-| following | 1,590 / 1.21 | 573 / 0.14 | 1,213 / 0.76 | 0.36 | 0.76 |
-| preceding | 1,276 / 1.19 | 580 / 0.14 | 1,039 / 0.92 | 0.45 | 0.81 |
-| following-sibling | 779 / 0.32 | 303 / 0.16 | 672 / 0.39 | 0.39 | 0.86 |
-| preceding-sibling | 904 / 0.40 | 346 / 0.17 | 758 / 0.36 | 0.38 | 0.84 |
-| ancestor | 1,355 / 1.68 | 734 / 1.16 | 1,243 / 1.65 | 0.54 | 0.92 |
-| post-order | 1,883 / 0.51 | 766 / 0.17 | 1,517 / 0.52 | 0.41 | 0.81 |
-| level-order | 725 / 0.54 | 529 / 0.51 | 686 / 0.54 | 0.73 | 0.95 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 698 / 0.66 | 596 / 0.60 | 517 / 0.61 | 0.74 | 0.87 | – |
+| `preceding` | 1,279 / 1.66 | 673 / 0.89 | 600 / 0.97 | 0.47 | 0.89 | – |
+| `preceding-sibling` | 907 / 0.96 | 380 / 0.68 | 354 / 0.55 | 0.39 | 0.93 | – |
+| `following` | 1,569 / 1.35 | 624 / 0.50 | 580 / 0.53 | 0.37 | 0.93 | – |
+| `post-order` | 1,825 / 0.78 | 868 / 0.46 | 758 / 0.56 | 0.42 | 0.87 | – |
+| `ancestor` | 1,346 / 1.96 | 746 / 1.62 | 723 / 1.57 | 0.54 | 0.97 | – |
+| `descendant` | 880 / 0.97 | 461 / 0.51 | 459 / 0.53 | 0.52 | 1.00 | – |
+| `following-sibling` | 769 / 0.74 | 323 / 0.57 | 316 / 0.61 | 0.41 | 0.98 | – |
+| `child` | 878 / 2.39 | 454 / 1.73 | 399 / 1.59 | 0.45 | 0.88 | – |
 
 ### Axes, Supply History 1, write transaction, the whole store
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 2,974 / 4.50 | 2,366 / 3.42 | 2,747 / 4.07 | 0.80 | 0.92 |
-| descendant | 2,573 / 3.46 | 2,012 / 2.64 | 2,379 / 3.09 | 0.78 | 0.92 |
-| following | 7,076 / 9.44 | 5,500 / 7.70 | 6,474 / 8.11 | 0.78 | 0.91 |
-| preceding | 5,273 / 6.67 | 4,199 / 5.41 | 4,861 / 5.84 | 0.80 | 0.92 |
-| following-sibling | 3,002 / 4.34 | 2,341 / 3.18 | 2,760 / 3.89 | 0.78 | 0.92 |
-| preceding-sibling | 3,701 / 5.18 | 2,933 / 3.85 | 3,419 / 4.54 | 0.79 | 0.92 |
-| ancestor | 4,442 / 6.00 | 4,170 / 4.69 | 4,236 / 4.84 | 0.94 | 0.95 |
-| post-order | 7,274 / 9.30 | 5,719 / 7.69 | 6,672 / 8.12 | 0.79 | 0.92 |
-| level-order | 2,667 / 3.78 | 2,116 / 2.74 | 2,474 / 3.39 | 0.79 | 0.93 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 2,712 / 3.80 | 2,191 / 2.78 | 2,206 / 2.78 | 0.81 | 1.01 | – |
+| `preceding` | 5,426 / 6.66 | 4,351 / 5.51 | 4,347 / 5.50 | 0.80 | 1.00 | – |
+| `preceding-sibling` | 3,769 / 5.16 | 3,022 / 3.90 | 3,039 / 3.91 | 0.81 | 1.01 | – |
+| `following` | 7,259 / 9.29 | 5,644 / 7.72 | 5,676 / 7.73 | 0.78 | 1.01 | – |
+| `post-order` | 7,477 / 9.32 | 5,881 / 7.74 | 5,909 / 7.74 | 0.79 | 1.00 | – |
+| `ancestor` | 4,555 / 5.93 | 4,291 / 4.71 | 4,372 / 4.72 | 0.96 | 1.02 | – |
+| `descendant` | 2,621 / 3.55 | 2,086 / 2.67 | 2,100 / 2.67 | 0.80 | 1.01 | – |
+| `following-sibling` | 3,044 / 4.37 | 2,427 / 3.24 | 2,440 / 3.23 | 0.80 | 1.01 | – |
+| `child` | 3,028 / 4.54 | 2,433 / 3.38 | 2,449 / 3.38 | 0.81 | 1.01 | – |
 
 ### Axes, Supply History 1, write transaction, one page
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 3,010 / 4.98 | 2,460 / 4.06 | 2,831 / 4.49 | 0.82 | 0.94 |
-| descendant | 3,347 / 4.87 | 2,763 / 3.87 | 3,155 / 4.35 | 0.83 | 0.94 |
-| following | 6,946 / 9.51 | 5,599 / 8.20 | 6,490 / 8.40 | 0.81 | 0.93 |
-| preceding | 5,211 / 6.95 | 4,300 / 6.00 | 4,897 / 6.24 | 0.83 | 0.94 |
-| following-sibling | 2,990 / 4.30 | 2,388 / 3.33 | 2,816 / 3.82 | 0.80 | 0.94 |
-| preceding-sibling | 3,715 / 5.11 | 3,012 / 4.15 | 3,506 / 4.54 | 0.81 | 0.94 |
-| ancestor | 5,369 / 8.02 | 4,556 / 6.69 | 5,071 / 7.21 | 0.85 | 0.94 |
-| post-order | 7,748 / 10.00 | 6,227 / 8.30 | 7,287 / 8.81 | 0.80 | 0.94 |
-| level-order | 2,660 / 4.01 | 2,453 / 3.38 | 2,535 / 3.55 | 0.92 | 0.95 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 2,612 / 4.07 | 2,479 / 3.45 | 2,454 / 3.45 | 0.94 | 0.99 | – |
+| `preceding` | 5,176 / 7.44 | 4,344 / 6.44 | 4,272 / 6.46 | 0.83 | 0.98 | – |
+| `preceding-sibling` | 3,682 / 5.63 | 3,024 / 4.47 | 2,975 / 4.47 | 0.81 | 0.98 | – |
+| `following` | 6,902 / 9.80 | 5,603 / 8.31 | 5,485 / 8.33 | 0.79 | 0.98 | – |
+| `post-order` | 7,661 / 10.37 | 6,256 / 8.66 | 6,137 / 8.66 | 0.80 | 0.98 | – |
+| `ancestor` | 5,276 / 8.33 | 4,648 / 7.07 | 4,502 / 7.04 | 0.85 | 0.97 | – |
+| `descendant` | 3,331 / 5.58 | 2,764 / 4.16 | 2,724 / 4.11 | 0.82 | 0.99 | – |
+| `following-sibling` | 2,950 / 4.65 | 2,399 / 3.96 | 2,364 / 3.62 | 0.80 | 0.99 | – |
+| `child` | 3,028 / 6.14 | 2,485 / 4.57 | 2,456 / 4.63 | 0.81 | 0.99 | – |
 
 ### Axes, ClickBench, read transaction, the whole store
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 703 / 0.92 | 321 / 0.36 | 550 / 0.88 | 0.46 | 0.78 |
-| descendant | 760 / 0.63 | 363 / 0.12 | 627 / 0.60 | 0.48 | 0.82 |
-| following | 1,574 / 0.62 | 582 / 0.11 | 1,122 / 0.60 | 0.37 | 0.71 |
-| preceding | 1,219 / 0.62 | 536 / 0.12 | 948 / 0.62 | 0.44 | 0.78 |
-| following-sibling | 683 / 0.66 | 302 / 0.13 | 526 / 0.65 | 0.44 | 0.77 |
-| preceding-sibling | 711 / 0.67 | 316 / 0.13 | 547 / 0.65 | 0.44 | 0.77 |
-| ancestor | 1,646 / 2.43 | 1,043 / 0.33 | 997 / 0.49 | 0.63 | 0.61 |
-| post-order | 1,691 / 0.63 | 720 / 0.11 | 1,247 / 0.60 | 0.43 | 0.74 |
-| level-order | 776 / 0.65 | 361 / 0.13 | 629 / 0.64 | 0.47 | 0.81 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 828 / 0.71 | 357 / 0.17 | 391 / 0.17 | 0.47 | 1.09 | – |
+| `preceding` | 1,303 / 0.73 | 521 / 0.16 | 530 / 0.21 | 0.41 | 1.02 | – |
+| `preceding-sibling` | 769 / 0.73 | 332 / 0.23 | 300 / 0.18 | 0.39 | 0.90 | – |
+| `following` | 1,613 / 0.67 | 587 / 0.15 | 550 / 0.15 | 0.34 | 0.94 | – |
+| `post-order` | 1,801 / 0.68 | 683 / 0.15 | 695 / 0.15 | 0.39 | 1.02 | – |
+| `ancestor` | 1,676 / 2.45 | 1,116 / 0.35 | 998 / 0.35 | 0.60 | 0.89 | – |
+| `descendant` | 812 / 0.65 | 338 / 0.15 | 365 / 0.14 | 0.45 | 1.08 | – |
+| `following-sibling` | 738 / 0.71 | 310 / 0.17 | 283 / 0.17 | 0.38 | 0.91 | – |
+| `child` | 756 / 0.93 | 323 / 0.32 | 299 / 0.33 | 0.40 | 0.93 | – |
 
 ### Axes, ClickBench, read transaction, one page
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 744 / 1.12 | 342 / 1.02 | 652 / 1.10 | 0.46 | 0.88 |
-| descendant | 778 / 0.34 | 334 / 0.10 | 687 / 0.21 | 0.43 | 0.88 |
-| following | 1,580 / 1.39 | 563 / 0.16 | 1,183 / 0.85 | 0.36 | 0.75 |
-| preceding | 1,302 / 1.47 | 519 / 0.31 | 1,030 / 1.00 | 0.40 | 0.79 |
-| following-sibling | 673 / 0.33 | 267 / 0.11 | 579 / 0.18 | 0.40 | 0.86 |
-| preceding-sibling | 691 / 0.20 | 278 / 0.10 | 597 / 0.21 | 0.40 | 0.86 |
-| ancestor | 1,319 / 1.71 | 806 / 1.20 | 1,207 / 1.70 | 0.61 | 0.92 |
-| post-order | 1,740 / 0.23 | 638 / 0.11 | 1,349 / 0.21 | 0.37 | 0.77 |
-| level-order | 1,507 / 2.95 | 1,272 / 1.90 | 1,179 / 3.30 | 0.84 | 0.78 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 1,253 / 10.08 | 1,177 / 11.63 | 1,238 / 11.69 | 0.99 | 1.05 | – |
+| `preceding` | 1,371 / 1.42 | 556 / 0.92 | 561 / 0.92 | 0.41 | 1.01 | – |
+| `preceding-sibling` | 749 / 0.62 | 294 / 0.59 | 279 / 0.56 | 0.37 | 0.95 | – |
+| `following` | 1,625 / 0.73 | 559 / 0.46 | 538 / 0.41 | 0.33 | 0.96 | – |
+| `post-order` | 1,780 / 0.65 | 671 / 0.49 | 700 / 0.54 | 0.39 | 1.04 | – |
+| `ancestor` | 1,462 / 2.07 | 732 / 1.59 | 816 / 1.52 | 0.56 | 1.12 | – |
+| `descendant` | 838 / 0.62 | 348 / 0.52 | 342 / 0.41 | 0.41 | 0.98 | – |
+| `following-sibling` | 725 / 0.52 | 283 / 0.62 | 258 / 0.48 | 0.36 | 0.91 | – |
+| `child` | 908 / 2.62 | 428 / 1.75 | 413 / 1.79 | 0.45 | 0.96 | – |
 
 ### Axes, ClickBench, write transaction, the whole store
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 2,696 / 4.20 | 2,184 / 3.17 | 2,535 / 3.74 | 0.81 | 0.94 |
-| descendant | 2,641 / 3.83 | 2,132 / 2.84 | 2,480 / 3.43 | 0.81 | 0.94 |
-| following | 7,308 / 10.42 | 5,757 / 8.88 | 6,918 / 9.26 | 0.79 | 0.95 |
-| preceding | 5,267 / 7.50 | 4,240 / 5.96 | 4,994 / 6.62 | 0.80 | 0.95 |
-| following-sibling | 2,682 / 3.92 | 2,164 / 2.91 | 2,519 / 3.53 | 0.81 | 0.94 |
-| preceding-sibling | 2,849 / 4.03 | 2,326 / 3.09 | 2,689 / 3.62 | 0.82 | 0.94 |
-| ancestor | 4,484 / 6.05 | 4,351 / 4.99 | 4,353 / 5.00 | 0.97 | 0.97 |
-| post-order | 7,495 / 10.49 | 5,946 / 8.91 | 7,124 / 9.33 | 0.79 | 0.95 |
-| level-order | 2,727 / 3.85 | 2,219 / 2.85 | 2,563 / 3.47 | 0.81 | 0.94 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 2,678 / 3.64 | – | 2,288 / 2.89 | 0.85 | – | – |
+| `preceding` | 5,175 / 7.07 | 4,483 / 5.93 | 4,406 / 6.10 | 0.85 | 0.98 | – |
+| `preceding-sibling` | 2,798 / 3.85 | – | 2,406 / 3.08 | 0.86 | – | – |
+| `following` | 7,162 / 9.68 | 6,126 / 8.86 | 5,995 / 8.88 | 0.84 | 0.98 | – |
+| `post-order` | 7,353 / 9.73 | – | 6,210 / 8.94 | 0.84 | – | – |
+| `ancestor` | 4,418 / 5.90 | – | 4,622 / 4.99 | 1.05 | – | – |
+| `descendant` | 2,595 / 3.60 | 2,238 / 2.87 | 2,199 / 2.87 | 0.85 | 0.98 | – |
+| `following-sibling` | 2,635 / 3.70 | 2,275 / 2.93 | 2,236 / 2.95 | 0.85 | 0.98 | – |
+| `child` | 2,647 / 3.97 | 2,296 / 3.16 | 2,253 / 3.12 | 0.85 | 0.98 | – |
 
 ### Axes, ClickBench, write transaction, one page
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 2,762 / 4.86 | 2,044 / 3.64 | 2,521 / 4.10 | 0.74 | 0.91 |
-| descendant | 2,745 / 4.07 | 2,025 / 2.87 | 2,506 / 3.35 | 0.74 | 0.91 |
-| following | 7,317 / 10.55 | 5,285 / 8.93 | 6,578 / 8.60 | 0.72 | 0.90 |
-| preceding | 5,580 / 8.12 | 4,148 / 6.45 | 5,066 / 6.51 | 0.74 | 0.91 |
-| following-sibling | 2,697 / 3.96 | 1,975 / 2.76 | 2,458 / 3.30 | 0.73 | 0.91 |
-| preceding-sibling | 2,859 / 4.08 | 2,130 / 2.90 | 2,621 / 3.38 | 0.75 | 0.92 |
-| ancestor | 5,609 / 8.35 | 4,518 / 7.43 | 5,151 / 7.26 | 0.81 | 0.92 |
-| post-order | 7,780 / 10.69 | 5,618 / 9.01 | 7,061 / 8.74 | 0.72 | 0.91 |
-| level-order | 3,501 / 6.20 | 3,319 / 5.81 | 3,310 / 5.92 | 0.95 | 0.95 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 4,032 / 17.59 | 3,966 / 17.81 | 3,895 / 16.68 | 0.97 | 0.98 | – |
+| `preceding` | 5,663 / 8.23 | 4,601 / 6.86 | 4,582 / 6.92 | 0.81 | 1.00 | – |
+| `preceding-sibling` | 2,882 / 4.30 | 2,381 / 3.78 | 2,357 / 3.44 | 0.82 | 0.99 | – |
+| `following` | 7,397 / 10.06 | 5,868 / 9.26 | 5,871 / 9.25 | 0.79 | 1.00 | – |
+| `post-order` | 7,758 / 10.30 | 6,238 / 9.38 | 6,211 / 9.39 | 0.80 | 1.00 | – |
+| `ancestor` | 5,651 / 8.40 | 4,915 / 7.88 | 4,993 / 7.98 | 0.88 | 1.02 | – |
+| `descendant` | 2,763 / 4.13 | 2,236 / 3.33 | 2,246 / 3.36 | 0.81 | 1.00 | – |
+| `following-sibling` | 2,714 / 4.09 | 2,181 / 3.21 | 2,192 / 3.25 | 0.81 | 1.00 | – |
+| `child` | 2,843 / 5.83 | 2,286 / 4.42 | 2,319 / 4.77 | 0.82 | 1.01 | – |
 
 ### Axes, JSONBench, read transaction, the whole store
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 989 / 1.78 | 515 / 0.87 | 795 / 1.72 | 0.52 | 0.80 |
-| descendant | 840 / 0.94 | 435 / 0.15 | 682 / 0.93 | 0.52 | 0.81 |
-| following | 1,549 / 0.94 | 746 / 0.22 | 1,187 / 0.90 | 0.48 | 0.77 |
-| preceding | 1,483 / 0.97 | 844 / 0.21 | 1,152 / 0.91 | 0.57 | 0.78 |
-| following-sibling | 1,063 / 1.69 | 501 / 0.58 | 834 / 1.64 | 0.47 | 0.78 |
-| preceding-sibling | 1,434 / 1.73 | 643 / 0.55 | 1,106 / 1.68 | 0.45 | 0.77 |
-| ancestor | 1,358 / 1.80 | 800 / 0.25 | 864 / 0.43 | 0.59 | 0.64 |
-| post-order | 1,672 / 0.96 | 770 / 0.14 | 1,295 / 0.93 | 0.46 | 0.77 |
-| level-order | 861 / 1.67 | 464 / 0.48 | 697 / 1.63 | 0.54 | 0.81 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 783 / 1.75 | 433 / 0.57 | 418 / 0.56 | 0.53 | 0.97 | – |
+| `preceding` | 1,413 / 1.04 | 737 / 0.32 | 639 / 0.26 | 0.45 | 0.87 | – |
+| `preceding-sibling` | 1,348 / 1.86 | 597 / 0.63 | 579 / 0.73 | 0.43 | 0.97 | – |
+| `following` | 1,479 / 1.10 | 595 / 0.20 | 555 / 0.21 | 0.38 | 0.93 | – |
+| `post-order` | 1,594 / 1.01 | 731 / 0.21 | 683 / 0.21 | 0.43 | 0.93 | – |
+| `ancestor` | 1,285 / 1.83 | 784 / 0.27 | 752 / 0.27 | 0.59 | 0.96 | – |
+| `descendant` | 767 / 0.98 | 445 / 0.20 | 373 / 0.20 | 0.49 | 0.84 | – |
+| `following-sibling` | 985 / 1.77 | 472 / 0.61 | 445 / 0.62 | 0.45 | 0.94 | – |
+| `child` | 908 / 1.73 | 452 / 0.75 | 434 / 0.73 | 0.48 | 0.96 | – |
 
 ### Axes, JSONBench, read transaction, one page
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 1,053 / 2.03 | 523 / 1.15 | 891 / 2.12 | 0.50 | 0.85 |
-| descendant | 940 / 0.92 | 472 / 0.33 | 784 / 1.05 | 0.50 | 0.83 |
-| following | 1,573 / 1.65 | 739 / 0.26 | 1,165 / 1.34 | 0.47 | 0.74 |
-| preceding | 1,546 / 1.77 | 784 / 0.33 | 1,200 / 1.39 | 0.51 | 0.78 |
-| following-sibling | 1,117 / 1.72 | 466 / 0.42 | 854 / 1.77 | 0.42 | 0.76 |
-| preceding-sibling | 1,550 / 1.81 | 632 / 0.41 | 1,131 / 1.78 | 0.41 | 0.73 |
-| ancestor | 965 / 0.82 | 554 / 0.49 | 706 / 0.81 | 0.57 | 0.73 |
-| post-order | 1,782 / 1.02 | 829 / 0.21 | 1,399 / 1.01 | 0.47 | 0.79 |
-| level-order | 916 / 0.71 | 712 / 0.59 | 742 / 0.73 | 0.78 | 0.81 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 871 / 0.94 | 685 / 0.77 | 715 / 0.78 | 0.82 | 1.04 | – |
+| `preceding` | 1,473 / 1.88 | 783 / 0.80 | 716 / 0.41 | 0.49 | 0.91 | – |
+| `preceding-sibling` | 1,511 / 2.33 | 628 / 1.00 | 662 / 1.38 | 0.44 | 1.06 | – |
+| `following` | 1,521 / 1.67 | 608 / 0.37 | 625 / 0.37 | 0.41 | 1.03 | – |
+| `post-order` | 1,757 / 1.15 | 815 / 0.41 | 848 / 0.35 | 0.48 | 1.04 | – |
+| `ancestor` | 922 / 0.98 | 474 / 0.64 | 478 / 0.64 | 0.52 | 1.01 | – |
+| `descendant` | 887 / 1.14 | 426 / 0.48 | 483 / 0.48 | 0.54 | 1.13 | – |
+| `following-sibling` | 1,082 / 2.20 | 469 / 0.84 | 487 / 0.84 | 0.45 | 1.04 | – |
+| `child` | 1,077 / 3.21 | 551 / 1.83 | 538 / 1.81 | 0.50 | 0.98 | – |
 
 ### Axes, JSONBench, write transaction, the whole store
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
-|---|---:|---:|---:|---:|---:|
-| child | 3,913 / 6.68 | 3,127 / 5.63 | 3,703 / 6.09 | 0.80 | 0.95 |
-| descendant | 2,660 / 4.36 | 2,183 / 3.57 | 2,514 / 4.01 | 0.82 | 0.94 |
-| following | 7,358 / 11.19 | 5,901 / 9.78 | 6,950 / 10.03 | 0.80 | 0.94 |
-| preceding | 6,475 / 9.47 | 5,282 / 8.21 | 6,155 / 8.50 | 0.82 | 0.95 |
-| following-sibling | 4,246 / 7.45 | 3,506 / 6.13 | 4,016 / 6.80 | 0.83 | 0.95 |
-| preceding-sibling | 6,617 / 10.78 | 5,292 / 9.21 | 6,277 / 9.77 | 0.80 | 0.95 |
-| ancestor | 4,014 / 5.48 | 3,682 / 4.58 | 3,781 / 4.59 | 0.92 | 0.94 |
-| post-order | 7,545 / 11.21 | 6,097 / 9.78 | 7,140 / 10.06 | 0.81 | 0.95 |
-| level-order | 2,781 / 5.32 | 2,326 / 4.00 | 2,621 / 4.93 | 0.84 | 0.94 |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 2,720 / 5.36 | 2,318 / 4.11 | 2,295 / 4.10 | 0.84 | 0.99 | – |
+| `preceding` | 6,448 / 9.49 | 5,275 / 8.53 | 5,179 / 8.47 | 0.80 | 0.98 | – |
+| `preceding-sibling` | 6,588 / 10.95 | 5,274 / 9.64 | 5,166 / 9.39 | 0.78 | 0.98 | – |
+| `following` | 7,330 / 11.17 | 5,885 / 10.01 | 5,768 / 9.99 | 0.79 | 0.98 | – |
+| `post-order` | 7,538 / 11.20 | 6,078 / 9.98 | 5,978 / 9.95 | 0.79 | 0.98 | – |
+| `ancestor` | 3,955 / 5.51 | 3,663 / 4.64 | 3,606 / 4.65 | 0.91 | 0.98 | – |
+| `descendant` | 2,614 / 4.41 | 2,176 / 3.66 | 2,138 / 3.66 | 0.82 | 0.98 | – |
+| `following-sibling` | 4,198 / 7.50 | 3,458 / 6.29 | 3,424 / 6.28 | 0.82 | 0.99 | – |
+| `child` | 3,859 / 6.74 | 3,108 / 5.62 | 3,035 / 5.59 | 0.79 | 0.98 | – |
 
 ### Axes, JSONBench, write transaction, one page
 
-| Operation | Main | Rows | Slotted | Rows / main | Slotted / main |
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `level-order` | 3,115 / 4.50 | 2,832 / 3.98 | 2,771 / 3.91 | 0.89 | 0.98 | – |
+| `preceding` | 6,905 / 10.60 | 5,401 / 10.10 | 5,296 / 9.24 | 0.77 | 0.98 | – |
+| `preceding-sibling` | 7,644 / 12.55 | 5,793 / 11.52 | 5,708 / 11.35 | 0.75 | 0.99 | – |
+| `following` | 7,668 / 11.73 | 5,851 / 10.71 | 5,769 / 10.62 | 0.75 | 0.99 | – |
+| `post-order` | 8,408 / 12.13 | 6,482 / 11.18 | 6,397 / 11.05 | 0.76 | 0.99 | – |
+| `ancestor` | 3,931 / 5.64 | 3,018 / 5.16 | 2,940 / 5.09 | 0.75 | 0.97 | – |
+| `descendant` | 3,633 / 5.81 | 2,810 / 5.14 | 2,747 / 5.17 | 0.76 | 0.98 | – |
+| `following-sibling` | 4,743 / 8.40 | 3,699 / 7.52 | 3,628 / 7.46 | 0.76 | 0.98 | – |
+| `child` | 4,313 / 8.34 | 3,281 / 7.12 | 3,226 / 7.49 | 0.75 | 0.98 | – |
+
+### Axes between revisions, one page
+
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `first` | 10,897 / 84.24 | 8,976 / 64.80 | 8,433 / 60.72 | 0.77 | 0.94 | 8,539 / 66.28 |
+| `past` | 9,364 / 90.96 | 8,195 / 71.05 | 7,829 / 72.93 | 0.84 | 0.96 | 7,750 / 66.02 |
+| `previous` | 10,075 / 70.58 | 9,652 / 70.18 | 8,440 / 60.08 | 0.84 | 0.87 | 8,596 / 65.21 |
+| `all-times` | 9,344 / 114.23 | 8,168 / 101.95 | 7,815 / 102.69 | 0.84 | 0.96 | 7,725 / 94.50 |
+| `future` | 9,408 / 91.47 | 8,231 / 71.55 | 7,860 / 70.58 | 0.84 | 0.95 | 7,777 / 73.35 |
+| `next` | 14,630 / 116.48 | 11,508 / 89.86 | 11,398 / 95.93 | 0.78 | 0.99 | 15,506 / 120.04 |
+| `last` | 10,356 / 76.12 | 9,026 / 61.56 | 8,642 / 63.04 | 0.83 | 0.96 | 8,629 / 67.27 |
+
+### Axes between revisions, the whole store
+
+| Operation | Main | Before | After | After / main | After / before | Slotted |
+|---|---:|---:|---:|---:|---:|---:|
+| `first` | 11,144 / 86.20 | 9,228 / 73.66 | 8,953 / 73.73 | 0.80 | 0.97 | 8,760 / 75.11 |
+| `past` | 9,579 / 95.86 | 8,189 / 77.37 | 8,028 / 79.78 | 0.84 | 0.98 | 7,839 / 76.21 |
+| `previous` | 11,127 / 86.41 | 9,241 / 73.11 | 8,922 / 70.13 | 0.80 | 0.97 | 8,904 / 76.24 |
+| `all-times` | 9,558 / 117.95 | 8,229 / 102.98 | 8,036 / 104.42 | 0.84 | 0.98 | 7,835 / 95.70 |
+| `future` | 9,630 / 94.96 | 8,251 / 78.71 | 8,069 / 76.18 | 0.84 | 0.98 | 7,872 / 73.46 |
+| `next` | 15,094 / 134.87 | 12,381 / 104.30 | 11,458 / 101.50 | 0.76 | 0.93 | 10,146 / 95.33 |
+| `last` | 12,095 / 99.57 | 10,090 / 82.44 | 9,809 / 84.60 | 0.81 | 0.97 | 9,594 / 86.47 |
+
+## Scans, warm
+
+Millions of instructions of the thread of the query, the least of six runs after 15 others; 3,002 rows of ClickBench and 6,000 posts of JSONBench, each answer compared. The queries of Supply History 1 were not counted again. *Before* and *after* read the same store.
+
+| Query | Main | Before | After | After / main | After / before |
 |---|---:|---:|---:|---:|---:|
-| child | 4,124 / 7.30 | 3,213 / 6.32 | 3,783 / 6.61 | 0.78 | 0.92 |
-| descendant | 3,528 / 5.58 | 2,808 / 4.85 | 3,235 / 5.02 | 0.80 | 0.92 |
-| following | 7,409 / 11.61 | 5,881 / 10.39 | 6,706 / 10.46 | 0.79 | 0.91 |
-| preceding | 6,635 / 10.05 | 5,315 / 9.01 | 6,067 / 9.07 | 0.80 | 0.91 |
-| following-sibling | 4,570 / 8.04 | 3,684 / 6.88 | 4,188 / 7.29 | 0.81 | 0.92 |
-| preceding-sibling | 7,365 / 11.99 | 5,769 / 10.67 | 6,710 / 10.86 | 0.78 | 0.91 |
-| ancestor | 3,857 / 5.52 | 3,010 / 4.93 | 3,544 / 4.95 | 0.78 | 0.92 |
-| post-order | 8,130 / 12.04 | 6,473 / 10.74 | 7,445 / 10.69 | 0.80 | 0.92 |
-| level-order | 3,051 / 4.32 | 2,799 / 3.71 | 2,822 / 3.92 | 0.92 | 0.92 |
+| ClickBench Q0 | 7.2 | 7.1 | 7.0 | 0.98 | 0.99 |
+| ClickBench Q1 | 37.4 | 24.3 | 22.6 | 0.60 | 0.93 |
+| ClickBench Q2 | 38.3 | 29.6 | 29.1 | 0.76 | 0.98 |
+| ClickBench Q3 | 36.3 | 28.0 | 26.8 | 0.74 | 0.96 |
+| ClickBench Q4 | 240.7 | 94.3 | 92.8 | 0.39 | 0.98 |
+| ClickBench Q5 | 239.1 | 102.6 | 100.5 | 0.42 | 0.98 |
+| ClickBench Q6 | 477.4 | 185.7 | 179.9 | 0.38 | 0.97 |
+| ClickBench Q7 | 117.1 | 58.4 | 57.2 | 0.49 | 0.98 |
+| ClickBench Q8 | 70.7 | 44.7 | 43.3 | 0.61 | 0.97 |
+| ClickBench Q9 | 208.1 | 104.1 | 97.0 | 0.47 | 0.93 |
+| ClickBench Q10 | 99.3 | 49.6 | 49.2 | 0.50 | 0.99 |
+| ClickBench Q11 | 102.9 | 55.0 | 54.7 | 0.53 | 1.00 |
+| ClickBench Q12 | 114.1 | 62.1 | 60.7 | 0.53 | 0.98 |
+| ClickBench Q13 | 123.2 | 66.9 | 65.0 | 0.53 | 0.97 |
+| ClickBench Q14 | 128.7 | 68.0 | 64.9 | 0.50 | 0.95 |
+| ClickBench Q15 | 44.5 | 29.6 | 28.8 | 0.65 | 0.97 |
+| ClickBench Q16 | 142.9 | 76.7 | 81.7 | 0.57 | 1.07 |
+| ClickBench Q17 | 252.6 | 105.9 | 103.2 | 0.41 | 0.97 |
+| ClickBench Q18 | 173.7 | 101.8 | 99.3 | 0.57 | 0.98 |
+| ClickBench Q19 | 40.0 | 24.5 | 24.0 | 0.60 | 0.98 |
+| ClickBench Q20 | 252.2 | 92.1 | 88.3 | 0.35 | 0.96 |
+| ClickBench Q21 | 55.1 | 56.0 | 50.1 | 0.91 | 0.90 |
+| ClickBench Q22 | 114.6 | 56.9 | 56.4 | 0.49 | 0.99 |
+| ClickBench Q23 | 56.9 | 38.2 | 37.3 | 0.66 | 0.98 |
+| ClickBench Q24 | 112.3 | 58.4 | 57.2 | 0.51 | 0.98 |
+| ClickBench Q25 | 117.8 | 59.4 | 58.7 | 0.50 | 0.99 |
+| ClickBench Q26 | 119.5 | 62.1 | 60.3 | 0.50 | 0.97 |
+| ClickBench Q27 | 78.7 | 69.9 | 63.2 | 0.80 | 0.90 |
+| ClickBench Q28 | 156.4 | 134.9 | 134.4 | 0.86 | 1.00 |
+| ClickBench Q29 | 396.6 | 374.3 | 364.9 | 0.92 | 0.97 |
+| ClickBench Q30 | 130.0 | 67.4 | 66.5 | 0.51 | 0.99 |
+| ClickBench Q31 | 122.9 | 64.5 | 61.8 | 0.50 | 0.96 |
+| ClickBench Q32 | 54.0 | 38.6 | 39.4 | 0.73 | 1.02 |
+| ClickBench Q33 | 67.2 | 68.0 | 61.8 | 0.92 | 0.91 |
+| ClickBench Q34 | 68.6 | 47.2 | 47.0 | 0.69 | 1.00 |
+| ClickBench Q35 | 52.8 | 41.5 | 39.8 | 0.75 | 0.96 |
+| ClickBench Q36 | 182.7 | 93.9 | 92.4 | 0.51 | 0.98 |
+| ClickBench Q37 | 185.1 | 104.1 | 103.0 | 0.56 | 0.99 |
+| ClickBench Q38 | 278.6 | 128.1 | 124.1 | 0.45 | 0.97 |
+| ClickBench Q39 | 77.0 | 45.4 | 43.2 | 0.56 | 0.95 |
+| ClickBench Q40 | 258.7 | 111.5 | 109.1 | 0.42 | 0.98 |
+| ClickBench Q41 | 261.7 | 123.7 | 120.5 | 0.46 | 0.97 |
+| ClickBench Q42 | 220.4 | 108.8 | 106.4 | 0.48 | 0.98 |
+| JSONBench Q1 | 79.9 | 57.4 | 57.7 | 0.72 | 1.00 |
+| JSONBench Q2 | 131.6 | 97.5 | 96.4 | 0.73 | 0.99 |
+| JSONBench Q3 | 117.8 | 85.8 | 86.4 | 0.73 | 1.01 |
+| JSONBench Q4 | 71.3 | 49.0 | 48.7 | 0.68 | 0.99 |
+| JSONBench Q5 | 73.4 | 50.9 | 50.4 | 0.69 | 0.99 |
 
 ## Commits and loads
 
 Millions of instructions and thousands of L1 data misses of the thread that writes, for a small change by commit, for the others by page of 1,024 nodes that the commit or the load writes. The changes are in the
 count. Code of the first compiler tier, so that it does not depend on when the second one is ready. The programs ran 30 rounds before the count; the table of 31 December had other rounds, so only the two columns of one row compare.
 
-| Data | Work | Main | This branch | Instructions |
-|---|---|---:|---:|---:|
-| Supply History 1 | commit of a small change | 80.57 / 178.1 | 20.42 / 161.8 | -74.7 % |
-| Supply History 1 | commit of a change on every page | 47.57 / 31.2 | 13.01 / 20.6 | -72.7 % |
-| Supply History 1 | commit of a change of every tenth record | 49.12 / 36.4 | 14.76 / 24.4 | -69.9 % |
-| Supply History 1 | load | 60.28 / 115.1 | 52.32 / 140.5 | -13.2 % |
-| JSONBench | commit of a small change | 50.05 / 167.9 | 22.19 / 163.8 | -55.7 % |
-| JSONBench | commit of a change on every page | 44.19 / 40.1 | 18.62 / 32.9 | -57.9 % |
-| JSONBench | commit of a change of every tenth record | 45.21 / 43.7 | 19.78 / 35.7 | -56.3 % |
-| JSONBench | load | 65.00 / 156.7 | 61.62 / 157.9 | -5.2 % |
-| generated contracts | commit of a small change | 42.21 / 165.5 | 17.12 / 163.7 | -59.4 % |
-| generated contracts | commit of a change on every page | 44.13 / 33.0 | 15.05 / 24.6 | -65.9 % |
-| generated contracts | commit of a change of every tenth record | 46.56 / 40.9 | 20.36 / 32.1 | -56.3 % |
-| generated contracts | load | 60.62 / 136.0 | 54.96 / 147.8 | -9.3 % |
-| fields of their own | load | 62.51 / 167.0 | 59.99 / 173.9 | -4.0 % |
+| Data | Work | Main | Before | After | After / main | After / before |
+|---|---|---:|---:|---:|---:|---:|
+| Supply History 1 | commit of a small change | 80.48 / 177.0 | 21.16 / 162.0 | 20.13 / 158.1 | 0.25 | 0.95 |
+| Supply History 1 | commit of a change on every page | 47.38 / 31.0 | 13.01 / 20.5 | 13.02 / 20.6 | 0.27 | 1.00 |
+| Supply History 1 | commit of a change of every tenth record | 48.96 / 36.1 | 14.74 / 24.1 | 14.74 / 24.5 | 0.30 | 1.00 |
+| Supply History 1 | load | 59.94 / 123.7 | 52.20 / 126.0 | 52.21 / 161.0 | 0.87 | 1.00 |
+| JSONBench | commit of a small change | 50.12 / 162.4 | 21.55 / 157.5 | 21.61 / 160.9 | 0.43 | 1.00 |
+| JSONBench | commit of a change on every page | 44.16 / 39.7 | 18.30 / 32.8 | 18.30 / 32.8 | 0.41 | 1.00 |
+| JSONBench | commit of a change of every tenth record | 45.17 / 43.7 | 19.70 / 35.2 | 19.68 / 35.6 | 0.44 | 1.00 |
+| JSONBench | load | 64.99 / 149.7 | 61.60 / 161.7 | 61.58 / 159.8 | 0.95 | 1.00 |
+| generated contracts | commit of a small change | 42.06 / 164.8 | 16.03 / 154.2 | 15.76 / 151.4 | 0.37 | 0.98 |
+| generated contracts | commit of a change on every page | 44.12 / 33.1 | 14.90 / 24.6 | 14.87 / 24.5 | 0.34 | 1.00 |
+| generated contracts | commit of a change of every tenth record | 46.40 / 40.2 | 20.32 / 32.0 | 20.31 / 31.8 | 0.44 | 1.00 |
+| generated contracts | load | 60.65 / 142.3 | 54.88 / 147.8 | 54.88 / 157.3 | 0.90 | 1.00 |
+| fields of their own | load | 61.90 / 165.8 | 59.80 / 167.7 | 59.77 / 163.8 | 0.97 | 1.00 |
 
 ### Commits of 1, 200 and 20,000 records
 

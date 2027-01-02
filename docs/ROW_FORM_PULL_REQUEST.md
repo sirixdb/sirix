@@ -90,7 +90,7 @@ Two faults came with the joined format (pull request 1740) and are repaired here
 | --- | --- | --- |
 | The advantages to protect | aligns | Fragments, windows and node keys are as they were: a changed record of a row page becomes a fragment with that record (`RowFormChoice`, `RowRecords`), under each of the four versioning types |
 | History is the data model | aligns | Row pages and slotted pages stand in one chain and one tree; `ModelHistoryConformanceTest` reads every revision after every commit. Old revisions keep their form |
-| Speed is part of correctness | aligns in counts, **cannot tell** in time | 442 ratios of reads and axes, one above main (`docs/ROW_FORM_COUNTS.md`). What is above main is listed under *Notes for reviewers*. Times are outstanding |
+| Speed is part of correctness | aligns in counts, **cannot tell** in time | 288 ratios of reads and axes, one not below main: `ancestor` of a writer on ClickBench, level with it in repeated counts (`docs/ROW_FORM_COUNTS.md`). What is above main is listed under *Notes for reviewers*. Times are outstanding |
 | A fast answer is the same answer | aligns | A scan declines what it cannot prove (`RowPredicate`, `RowFieldScan`) and the cursor answers; `RowScanValuesConformanceTest` compares both |
 | The specification decides behaviour | aligns | FMT-260 to FMT-273, FMT-278 and FMT-279 with their tests |
 | One format, one route | aligns | No setting, no reader of an older store. Two forms of a document page exist, and the writer picks the smaller: FMT-265 decides it, not a user. Unknown flags are refused (FMT-268, FMT-269) |
