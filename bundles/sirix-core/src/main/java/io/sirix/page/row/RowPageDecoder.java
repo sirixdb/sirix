@@ -195,12 +195,16 @@ public final class RowPageDecoder {
       final int recordIndex = records.count++;
       final long head = directory.entries[entry + ShapeEntry.HEAD];
       records.slot[recordIndex] = directory.slotOfRow[row] + i;
-      records.kind[recordIndex] = ShapeEntry.kind(head);
+      final int kind = ShapeEntry.kind(head);
+      records.kind[recordIndex] = kind;
       records.path[recordIndex] = ShapeEntry.pathNodeKey(head);
       records.name[recordIndex] = ShapeEntry.nameKey(directory.entries[entry + ShapeEntry.NAME]);
       records.previousRevision[recordIndex] = previousRevision;
       records.lastRevision[recordIndex] = lastRevision;
       decodeLinks(row, first, recordIndex, entry);
+      if (RowRecordKinds.isQualified(kind)) {
+        decodeName(recordIndex, entry);
+      }
       final int valueClass = ShapeEntry.valueClass(head);
       records.valueClass[recordIndex] = valueClass;
       if (valueClass != ValueClass.NONE) {
@@ -231,9 +235,6 @@ public final class RowPageDecoder {
     records.descendants[recordIndex] = ShapeEntry.descendantCount(counts) == ShapeEntry.COUNT_ABSENT
         ? RowRecords.COUNT_ABSENT
         : count(ShapeEntry.descendantCount(counts));
-    if (RowRecordKinds.has(records.kind[recordIndex], RowRecordKinds.QUALIFIED)) {
-      decodeName(recordIndex, entry);
-    }
   }
 
   private void decodeName(final int recordIndex, final int entry) {
@@ -243,6 +244,7 @@ public final class RowPageDecoder {
     final int namespaces = ShapeExtension.namespaces(entries, entry);
     final int attributes = ShapeExtension.attributes(entries, entry);
     final int first = names.add(recordIndex, namespaces, attributes);
+    records.makeRoomForKeys(namespaces + attributes);
     for (int index = 0; index < namespaces + attributes; index++) {
       names.keys[first + index] = link(recordIndex, ShapeExtension.key(entries, entry, index));
     }

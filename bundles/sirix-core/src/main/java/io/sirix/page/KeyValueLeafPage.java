@@ -3273,6 +3273,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (sidecar != null) {
       return sidecar.has(slotNumber);
     }
+    if (rowLeaf == null) {
+      return false; // so that the compiler puts the answer for a slotted page into the loop that asks
+    }
+    return hasLabelBesideRows(slotNumber);
+  }
+
+  private boolean hasLabelBesideRows(final int slotNumber) {
     final LabelsBesideRows labels = labelsBesideRows();
     return labels != null && labels.find(slotNumber) >= 0;
   }

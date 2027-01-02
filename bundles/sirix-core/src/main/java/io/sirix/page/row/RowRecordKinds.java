@@ -37,6 +37,8 @@ final class RowRecordKinds {
   static final int PARENT_ONLY = 1 << 10;
   /** The name has a prefix and a URI, and the path node key stands in front of it in the slotted form. */
   static final int QUALIFIED = 1 << 11;
+  /** The largest number of a kind that has {@link #QUALIFIED}. */
+  private static final int LAST_QUALIFIED = NodeKind.NAMESPACE.getId();
   /** The keys of the namespaces and attributes: an element, to which rule 8 of FMT-261 applies. */
   static final int KEYS = 1 << 12;
   /** The slotted form has the fields of a container, all of them empty: a processing instruction. */
@@ -137,6 +139,11 @@ final class RowRecordKinds {
 
   static boolean has(final int kind, final int field) {
     return (FIELDS[kind] & field) != 0;
+  }
+
+  /** Whether the kind has {@link #QUALIFIED}. One comparison for a kind of JSON, all of which have larger numbers. */
+  static boolean isQualified(final int kind) {
+    return kind <= LAST_QUALIFIED && has(kind, QUALIFIED);
   }
 
   /** The fields of a record image of the kind, 0 for a removed marker, which has one byte. */

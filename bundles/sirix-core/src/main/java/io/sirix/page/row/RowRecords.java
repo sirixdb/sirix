@@ -89,6 +89,7 @@ final class RowRecords {
   final long[] descendants = new long[SLOTS];
   /** The names, namespaces and attributes of a page of XML; {@code null} as long as there was no such record. */
   @Nullable QualifiedRecords qualified;
+  private int maxBytesWithoutText = MAX_FIXED_BYTES;
   /** The stored hash of a record whose kind has one; the others say nothing here, and none does as long as {@link #anyHash} is 0. */
   final long[] hash = new long[SLOTS];
   /** 0 if every stored hash is 0, as in a resource without hashes. */
@@ -238,6 +239,7 @@ final class RowRecords {
     anyLabel = 0;
     beside = null;
     if (qualified != null) {
+      maxBytesWithoutText = MAX_FIXED_BYTES;
       qualified.clear();
     }
   }
@@ -737,19 +739,16 @@ final class RowRecords {
     }
   }
 
-  /** The most bytes that {@link #write} takes for a record. */
+  /** The most bytes that {@link #write} takes for a record. Short, so that the compiler puts it into the loop over the records. */
   int maxBytes(final int recordIndex) {
-    return MAX_FIXED_BYTES + (ValueClass.isBytes(valueClass[recordIndex])
+    return maxBytesWithoutText + (ValueClass.isBytes(valueClass[recordIndex])
         ? textLength[recordIndex]
-        : 0) + (qualified == null
-            ? 0
-            : maxKeyBytes(qualified, recordIndex));
+        : 0);
   }
 
-  private int maxKeyBytes(final QualifiedRecords names, final int recordIndex) {
-    return RowRecordKinds.has(kind[recordIndex], KEYS)
-        ? MAX_KEY_BYTES * names.keysOf(recordIndex)
-        : 0;
+  /** The decoded page has an element with so many namespaces and attributes. */
+  void makeRoomForKeys(final int keys) {
+    maxBytesWithoutText = Math.max(maxBytesWithoutText, MAX_FIXED_BYTES + MAX_KEY_BYTES * keys);
   }
 
   /**
