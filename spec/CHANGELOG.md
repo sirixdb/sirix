@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-916](TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection): which rows
+  an XML projection has, and what a field that is missing, empty, repeated, mixed, namespaced or not
+  of the declared type gives. Add
+  [FMT-312](FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection): what the column flags,
+  row keys and order labels mean on an XML projection. No stored byte changes its form.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.
