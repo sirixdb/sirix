@@ -113,7 +113,8 @@ final class LoneConfirmationTest {
 
   private int pit(final @Nullable Path entries) throws Exception {
     final Path classes = Files.createDirectories(directory.resolve("classes"));
-    final Path source = Files.createDirectories(directory.resolve("source/lone"));
+    final Path sources = directory.resolve("source");
+    final Path source = Files.createDirectories(sources.resolve("lone"));
     Files.writeString(source.resolve("Subject.java"), """
         package lone;
         public class Subject {
@@ -167,8 +168,8 @@ final class LoneConfirmationTest {
       command.add("-D" + LoneConfirmation.ENTRIES_PROPERTY + "=" + entries);
     }
     command.addAll(List.of("-cp", classpath, "org.pitest.mutationtest.commandline.MutationCoverageReport",
-        "--reportDir", directory.resolve("report").toString(), "--sourceDirs", source.getParent().toString(),
-        "--targetClasses", "lone.Subject", "--targetTests", "lone.SubjectTest", "--classPath",
+        "--reportDir", directory.resolve("report").toString(), "--sourceDirs", sources.toString(), "--targetClasses",
+        "lone.Subject", "--targetTests", "lone.SubjectTest", "--classPath",
         classes + "," + Path.of(Assert.class.getProtectionDomain().getCodeSource().getLocation().toURI()) + ","
             + Path.of(Matcher.class.getProtectionDomain().getCodeSource().getLocation().toURI()),
         "--mutators", "MATH", "--threads", "2", "--outputFormats", "XML,STREAM", "--timestampedReports", "false",

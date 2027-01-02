@@ -715,6 +715,10 @@ of the whole class. The other lines of `AbstractHOTIndexWriter` were not measure
 classes ran alone with the class of the test that had killed it, and with all its tests only when that did not
 kill it. 67 mutants of `FrameSlotAllocator` that no test reaches are not counted.
 
+The lane itself ran over `NodeHistoryEncoder` twice more on an idle machine: `addRuns` [47] was killed first and
+alive alone both times. On a machine with three to four times as many busy threads as cores the second run of
+the same mutant timed out once; the lane reported an error, as CONV-208 says, and not a pass.
+
 To run every mutant alone costs far more than it finds: each JVM runs all covering test classes once before its
 mutant. For `CompactImagePool` the ordinary analysis took 32 seconds and the one in separate JVMs 14 minutes.
 
