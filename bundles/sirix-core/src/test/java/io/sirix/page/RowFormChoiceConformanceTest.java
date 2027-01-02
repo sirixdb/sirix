@@ -872,7 +872,8 @@ final class RowFormChoiceConformanceTest {
 
   /** FMT-265, the limit of a body: 1,000 labels beside the rows count for it with all their bytes, also on a thread that wrote no page before. */
   @ParameterizedTest
-  @CsvSource({"200, row form", "300, the row form is larger than a page may be"})
+  @CsvSource({"200, row form", "300, the row form is larger than a page may be",
+      "1000, the row form is larger than a page may be"})
   void theLabelsBesideTheRowsCountForTheLimitOfTheBody(final int divisions, final String form) throws Exception {
     final KeyValueLeafPage page =
         RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a")).withLabel(17, 33)));
