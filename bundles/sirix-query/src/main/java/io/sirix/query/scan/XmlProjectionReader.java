@@ -312,7 +312,7 @@ public final class XmlProjectionReader implements AutoCloseable {
     if (kind != ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG) {
       return null;
     }
-    final boolean adds = "sum".equals(function) || "avg".equals(function);
+    final boolean adds = adds(function);
     final long[] stats = executor.projectedLongs(source, aggregate.predicate(), column, adds
         ? "all"
         : function);
@@ -335,6 +335,10 @@ public final class XmlProjectionReader implements AutoCloseable {
       case "min" -> stats[2];
       default -> stats[3];
     }));
+  }
+
+  private static boolean adds(final String function) {
+    return "sum".equals(function) || "avg".equals(function);
   }
 
   /** The document adds doubles one after the other. Every one of those sums is exact up to 2^53. */
@@ -423,7 +427,7 @@ public final class XmlProjectionReader implements AutoCloseable {
           } else if (!(group.value(part + 1) instanceof Int64 least)
               || !(group.value(part + 2) instanceof Int64 greatest)) {
             values[keys + aggregate] = nothing(function);
-          } else if (!addsExactly(size, least.longValue(), greatest.longValue())
+          } else if (adds(function) && !addsExactly(size, least.longValue(), greatest.longValue())
               || !(group.value(part) instanceof Numeric value)) {
             return null;
           } else {
