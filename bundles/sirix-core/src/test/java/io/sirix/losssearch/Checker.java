@@ -113,6 +113,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 
 /** Compares one resource with its model: every revision, by every way to read it. */
 final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor> {
@@ -1195,6 +1196,8 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
 
   long staleProjections;
   long servedProjections;
+  /** Projections whose row groups are not simply numbered from one. */
+  long splitProjections;
 
   private void projection(final StorageEngineReader reader, final Index index, final Revision revision,
       final String what) {
@@ -1212,7 +1215,11 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     final List<String> columns = index.paths().subList(1, index.paths().size());
     final Map<Long, String> found = new LinkedHashMap<>();
     // A group that was split or emptied leaves its number behind, so the numbers in use are asked for.
-    for (final int group : ProjectionIndexFences.readPhysicalOrder(reader, index.id(), metadata.rowGroupCount())) {
+    final int[] groups = ProjectionIndexFences.readPhysicalOrder(reader, index.id(), metadata.rowGroupCount());
+    if (groups.length > 1 && !IntStream.range(0, groups.length).allMatch(at -> groups[at] == at + 1)) {
+      splitProjections++;
+    }
+    for (final int group : groups) {
       final byte[] stored = ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(reader, index.id(), group);
       if (stored == null) {
         throw new Wrong(what + ": row group " + group + " of " + metadata.rowGroupCount() + " cannot be read");

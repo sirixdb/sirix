@@ -382,7 +382,7 @@ public final class LossSearch {
         + checker.columns.compressed + " columns=" + checker.columns.built + " columnValues=" + checker.columns.values
         + " xmlTexts="
         + checker.xmlText.texts + " xmlWithoutText=" + checker.xmlText.without + " projections=" + checker.servedProjections
-        + " stale=" + checker.staleProjections;
+        + " splitProjections=" + checker.splitProjections + " stale=" + checker.staleProjections;
   }
 
   // -------------------------------------------------------------------------- interrupted writing
