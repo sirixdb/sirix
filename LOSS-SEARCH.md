@@ -752,6 +752,9 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
   the nodes that the model says.
 - `-Dloss.calls=true`: members written in one call, XML subtrees replaced by a text or by an older subtree, moves to the left,
   several XML changes as one, and the question what became of a commit. `-Dloss.back=true` is for case 27.
+- `PartitionSearch`: files of records as one array, as an array in an object and as lines are cut into partitions and imported by
+  several writers at once, with an index made before the last commit. Read one after the other, the parts have to be the file; a
+  writer then goes on in each.
 - `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is
   compared, and scans of the value, path and name index are compared with a count in the tree.
 - `PeriodSearch`: JSON and XML records with a period of validity. The functions for an instant, in the newest and in old
