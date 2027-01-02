@@ -27,7 +27,7 @@ another process compares every revision with the model. Product code is not chan
 | 12 | A bulk import with more than 511 different field names counts one occurrence of a name for another; later a field loses its name, or the import is refused | yes | yes |
 | 13 | A rename below a projection index reads its record from memory that is no longer its own, and goes on with a foreign name key, path class and neighbours; the transaction breaks off | since the first repair of case 3, repaired | no, case 3 comes first |
 | 14 | A field that leaves its object is counted for the object directly before it: the name gets the mark of a repeated name, which no object has. Answers stay right, queries over the field read more than they must | yes, repaired | no such mark |
-| 15 | With background flushes after every few changed pages, a record gets a stored number of descendants that is one too low (seed 38900003, revision 83; being examined) | yes | not run yet |
+| 15 | A record gets a wrong number of descendants, hash or link: an old copy of it answers after a background flush could not write its page. Needs a projection index and a value that the flush cannot write ahead | yes, repaired | yes |
 
 ## Which cases still fail
 
@@ -303,6 +303,18 @@ released. When the old name goes first, the new one gets its key, and neither ha
 - Cause: `RepeatedNames.memberRemoved` stored the key of the object minus one, which is the key of its neighbour.
 - Found by `RepeatedNameFlagPropertyTest` with a seed that no run before had. Repaired (TXN-915,
   [write-up](docs/postmortems/repeated-name-flag-of-the-neighbour.md)). Of the stored bytes only that flag differs.
+
+### 15. An old copy of a record answers for a page that stays in the log
+
+- Wrong: the stored number of descendants, the hash or the links of a record. In the found history record 34741 has 6
+  descendants and stores 5, from revision 83 on.
+- History: seed 38900003 with a flush after every 6 changed pages (`-Dloss.flush=true
+  -Dsirix.asyncFlush.maxLogEntries=6`); `CapturedRecordOfPinnedPageTest` needs one record, one long value beside it and
+  a projection index. All of its four kinds of change fail before the repair.
+- Cause: the projection index copies records before a flush. The copy counts until the page is put into the log again. A
+  page the flush cannot write stays in the log and is changed without another put, so the next change starts from the
+  copy. Repaired (TXN-314, [write-up](docs/postmortems/copy-of-a-record-on-a-pinned-page.md)). The form of the
+  stored bytes is the same.
 
 ## Seen, and not a fault by the specification
 
