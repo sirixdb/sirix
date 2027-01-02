@@ -398,7 +398,7 @@ FMT-604 separately verifies the aggregate writer's production leaf byte limit, i
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TransactionIntentLog.java](../bundles/sirix-core/src/main/java/io/sirix/cache/TransactionIntentLog.java):`holdChangingRecordPages`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`asyncFlush`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`reclaimHeap`
-- **Verified by:** [FlushWrittenPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushWrittenPagesTest.java) (the pages an import leaves in the file, JSON and XML, every versioning type); [RecordPageHeapReuseTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeapReuseTest.java) (records written again and again against a model; which of them go to an overflow page); [RecordPageHeapReclaimTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeapReclaimTest.java) (the limits of garbage and room, the frames the page holds, bound nodes, a damaged directory); [TransactionIntentLogHeldPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/cache/TransactionIntentLogHeldPagesTest.java) (which pages a flush takes and which it leaves, the bound); [HeldRecordPagesAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HeldRecordPagesAllocationBudgetTest.java) (the choice allocates nothing); [FlushHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/FlushHistoryPropertyTest.java) (random histories with flushes at random places against a model outside the store; every revision and its path summary after a reopen); [FlushPowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/FlushPowerLossSimulationTest.java) (such histories with a power loss at every write and every sync; opt-in like the test of TXN-302)
+- **Verified by:** [FlushWrittenPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushWrittenPagesTest.java) (the pages an import leaves in the file, JSON and XML, every versioning type); [RecordPageHeapReuseTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeapReuseTest.java) (records written again and again against a model; which of them go to an overflow page); [RecordPageHeapReclaimTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeapReclaimTest.java) (the limits of garbage and room, the frames the page holds, bound nodes, a damaged directory); [TransactionIntentLogHeldPagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/cache/TransactionIntentLogHeldPagesTest.java) (which pages a flush takes and which it leaves, the bound); [CapturedRecordOfPinnedPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/CapturedRecordOfPinnedPageTest.java) (changes of a record on a page that stays in the log, against the same changes without a flush); [SymbolTableSampleOfLongValuesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/SymbolTableSampleOfLongValuesTest.java) (loads with FSST text and long values, flushed before the commit; how many long values the flushes write); [HeldRecordPagesAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HeldRecordPagesAllocationBudgetTest.java) (the choice allocates nothing); [FlushHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/FlushHistoryPropertyTest.java) (random histories with flushes at random places against a model outside the store; every revision and its path summary after a reopen); [FlushPowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/FlushPowerLossSimulationTest.java) (such histories with a power loss at every write and every sync; opt-in like the test of TXN-302)
 - **Evidence class:** code+test
 - **Gap/note:** HOT pages are outside this requirement. The writer puts them into the file ahead of the commit to bound the memory the log pins, and a page of a large index that random keys return to is then stored more than once. TXN-313 covers what the commit stores of them.
 
@@ -419,7 +419,9 @@ It follows that a page which changes between every two flushes of an import stan
 
 **A record page reuses its heap.** Bytes of a record that was replaced or resized on a page are garbage. Garbage MUST NOT push a record out of line: a record of at most 1,023 bytes stays on its page when the live records and it fit into the largest frame, except that up to one eighth of the frame may be lost to garbage. The records take their place in the order of their slots: one that the same commit deletes or shrinks in a later slot still counts as live for those before it. Before a flush or the commit places a record on a page, fewer than 2,046 bytes (a record and its second copy with the DeweyID) left in the largest frame and at least one eighth of the frame garbage make the page remove its garbage by moving the live records to a new frame. The guarantees of TXN-912 for a page that grows hold for this move as well. An operation of the transaction MUST NOT cause the move, because it can hold a node that is bound to its place on the page. An update that finds no room leaves its record in memory for the flush or the commit.
 
-**An overflow page is written once per state of its record.** While the record does not change, the page of the record keeps naming the overflow page it has, whether a flush or the commit wrote it.
+**A page that stays in the log answers for itself.** A flush leaves a page in the log for the rest of the transaction if it cannot write one of its overflow pages. Such a page goes on changing in place. From the flush that leaves it there, every read of one of its records MUST come from the page. A copy of a record that index maintenance took before (TXN-914) MUST NOT answer for it, however late it was taken.
+
+**An overflow page is written once per state of its record.** While the record does not change, the page of the record keeps naming the overflow page it has, whether a flush or the commit wrote it. Whatever a flush reads for another purpose, such as the samples for the symbol table, MUST leave the page and its references as they are. A page written by a flush MUST NOT hold a reference without a place.
 
 **Nothing of it is visible.** A page written before the commit MUST NOT be reachable from an older revision, and a rollback, a failed flush or a crash leaves the state TXN-303 and TXN-702 describe.
 
@@ -1871,11 +1873,13 @@ The *background part* of a pipelined commit is everything that another thread do
    came is kept for the caller and does not reach the commit.
 3. **A part that has started.** The caller waits while the part goes from one step to the next: before the hardening, the
    hardening, what follows the commit point. It gives a step at most the stall time, and a thread
-   that has ended gets none. Then the outcome is the one that the reached step allows: before the hardening
-   starts the commit is known not to have happened (TXN-305) and the part MUST NOT harden it later; from there to the commit point the
-   outcome is unknown, the resource is fenced (TXN-705) and the part MUST NOT publish the revision later;
-   behind the commit point the revision is durable (TXN-307), and the call reports that its
-   publication has not ended. Later calls do not wait again.
+   that has ended inside the part gets none. A part that is finished MUST NOT be given up, also while its slot
+   is still on the way back: that it does not run any more says nothing about its thread. After a step that was
+   given up, the outcome is the one that the reached step allows: before the hardening starts the commit is
+   known not to have happened (TXN-305) and the part MUST NOT harden it later; from there to the commit point
+   the outcome is unknown, the resource is fenced (TXN-705) and the part MUST NOT publish the revision later;
+   behind the commit point the revision is durable (TXN-307), and the call reports that its publication has not
+   ended. Later calls do not wait again.
 4. **The writer.** After any failure of the background part the writer refuses every mutation,
    commit, rollback, revert, truncation and maintenance, whether or not a call has waited for the
    part before. The refusal has the first failure as its cause. The revisions that were published before stay readable.
@@ -2500,10 +2504,10 @@ widened.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** `computeHash` of every record class under [node/json](../bundles/sirix-core/src/main/java/io/sirix/node/json) and [node/xml](../bundles/sirix-core/src/main/java/io/sirix/node/xml); [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java); [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java); [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`beginInsertHashes`; [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java). [XmlNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeHashing.java) (`beforeRelink`, `relinkLeft`, `applyChange`, `inserted`, `closeElement`, `finishImport`) and [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java) (`adaptForInsert`, `adaptForRemove`, `insertSubtree`).
-- **Verified by:** [JsonHashedDiffReorderTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonHashedDiffReorderTest.java):`hashedDiffReportsEveryEditOfTheMatrix`, `hashedDiffReportsAnInteriorReorderOfAScalarArray`, `hashedDiffReportsAnInteriorReorderOfNumbersAndMixedScalars`, `hashedDiffReportsAReorderInsideAnOtherwiseUnchangedSubtree`, `publicJsonDiffReportsAnInteriorReorderOfAScalarArray`, `interiorReorderOfAScalarArrayChangesTheHashOfTheArrayAndOfItsAncestors`, `anAppendLeavesTheHashOfThePreviousSiblingAsItIs`, `hashedDiffReportsAReorderAtEitherEndOfAScalarArray`, `hashedDiffReportsAReorderOfContainersAndOfObjectMembers`, `hashedDiffReportsASameDepthMoveToAnotherParent`; [XmlHashedDiffReorderTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffReorderTest.java):`hashedDiffReportsEveryEditOfTheMatrix`, `hashedDiffReportsATextNodeMovedAmongItsSiblings`, `hashedDiffReportsATextNodeMovedToTheFirstPosition`, `hashedDiffReportsACommentAndAProcessingInstructionMovedAmongTheirSiblings`, `hashedDiffReportsAMoveInsideAnOtherwiseUnchangedSubtree`, `aTextNodeMovedAmongItsSiblingsChangesTheHashOfItsAncestors`, `hashedDiffReportsAnElementMovedAmongItsSiblings`, `hashedDiffReportsASameDepthMoveToAnotherParent`, `aRenameChangesTheHashOfEveryAncestorAndOfNothingElse` (an element, an attribute, a processing instruction); [HashedDiffEditSequenceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/HashedDiffEditSequenceTest.java):`jsonHashedDiffReportsEveryEditAndStoredHashesEqualARecomputation`, `xmlHashedDiffReportsEveryEditAndStoredHashesEqualARecomputation`, `hashedDiffReportsWhatAnFmseImportChanged` (the FMSE import turning a stored document into four given ones); [ObjectNamedLeafHashTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/ObjectNamedLeafHashTest.java) (the fields of an object member's own hash); [JsonStructuralHashInvariantTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonStructuralHashInvariantTest.java) (every JSON stored hash equals the recomputation of clause 1, for every operation kind); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java):`keyValueLeafPageBytesArePinned` (the stored hash of two XML elements, as bytes of a page); [ScalarRecordFieldUpdateTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ScalarRecordFieldUpdateTest.java) (the left sibling key of a JSON boolean or null value in its page is rewritten alone, beside every other field). The two matrix tests run every move inside one parent and to another parent, every insert, append, removal and rename at the first, a middle and the last position, for every record kind, and require the hashed diff to report exactly the differences of the full comparison. The sequence test does the same for 40 random edit histories of six revisions per data model, over every revision pair. [XmlHashedDiffSubtreeAggregateTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffSubtreeAggregateTest.java):`namespaceRenameAndRemovalPreserveHashContributionsAfterReopen` (inline and overflow namespace hashes), `renamedValueHashIsCurrentBeforeCommit`, `relinkedValueHashIsCurrentBeforeCommit` (short and overflow value reads before and after commit); [LeafHashTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/LeafHashTest.java):`hashesFollowFieldsAndCannotBeOverridden`, `aLeafWithoutAHashFunctionReportsZero` (all eight leaf kinds, bound, detached, decoded and snapshotted), `aBoundLeafHashesTheValueItsPageStores` (a bound text, comment and processing instruction hash the value their page stores: empty, at the widths of the stored length, and stored compressed), `aBoundLeafBehindAnotherRecordHashesItsOwnStoredValue` (the same behind another record of the page and with link fields several bytes wide). Clause 6 is checked by [XmlHashedDiffSubtreeAggregateTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffSubtreeAggregateTest.java) (`importsAndTextMergesRefreshTheWholePathAndTheSurvivingNeighbour`, `insertingTextBeforeAnElementRelinksBothSidesAcrossCommit`, `rollbackDiscardsUnfinishedImportFrames`, `everyRevisionPublishedDuringImportHasExactHashes`), [RollingHashEditScriptPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/RollingHashEditScriptPropertyTest.java) (both models, including committed readers), [XmlHashRefreshWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlHashRefreshWorkBudgetTest.java) (`structuralChangesCarryOncePerAncestor`) and [XmlHashFoldAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlHashFoldAllocationBudgetTest.java) (the import fold and inverse carry over writable records, CONV-306).
+- **Code:** `computeHash` of every record class under [node/json](../bundles/sirix-core/src/main/java/io/sirix/node/json) and [node/xml](../bundles/sirix-core/src/main/java/io/sirix/node/xml); [AbstractNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeHashing.java); [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java); [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`beginInsertHashes`; [NameHash.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/NameHash.java) (the name part); [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java) (`isSameName`). [XmlNodeHashing.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeHashing.java) (`beforeRelink`, `relinkLeft`, `applyChange`, `inserted`, `closeElement`, `finishImport`) and [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java) (`adaptForInsert`, `adaptForRemove`, `insertSubtree`).
+- **Verified by:** [NameInNodeHashTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/NameInNodeHashTest.java) (clauses 7 to 9); [JsonHashedDiffReorderTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonHashedDiffReorderTest.java):`hashedDiffReportsEveryEditOfTheMatrix`, `hashedDiffReportsAnInteriorReorderOfAScalarArray`, `hashedDiffReportsAnInteriorReorderOfNumbersAndMixedScalars`, `hashedDiffReportsAReorderInsideAnOtherwiseUnchangedSubtree`, `publicJsonDiffReportsAnInteriorReorderOfAScalarArray`, `interiorReorderOfAScalarArrayChangesTheHashOfTheArrayAndOfItsAncestors`, `anAppendLeavesTheHashOfThePreviousSiblingAsItIs`, `hashedDiffReportsAReorderAtEitherEndOfAScalarArray`, `hashedDiffReportsAReorderOfContainersAndOfObjectMembers`, `hashedDiffReportsASameDepthMoveToAnotherParent`; [XmlHashedDiffReorderTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffReorderTest.java):`hashedDiffReportsEveryEditOfTheMatrix`, `hashedDiffReportsATextNodeMovedAmongItsSiblings`, `hashedDiffReportsATextNodeMovedToTheFirstPosition`, `hashedDiffReportsACommentAndAProcessingInstructionMovedAmongTheirSiblings`, `hashedDiffReportsAMoveInsideAnOtherwiseUnchangedSubtree`, `aTextNodeMovedAmongItsSiblingsChangesTheHashOfItsAncestors`, `hashedDiffReportsAnElementMovedAmongItsSiblings`, `hashedDiffReportsASameDepthMoveToAnotherParent`, `aRenameChangesTheHashOfEveryAncestorAndOfNothingElse` (an element, an attribute, a processing instruction); [HashedDiffEditSequenceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/HashedDiffEditSequenceTest.java):`jsonHashedDiffReportsEveryEditAndStoredHashesEqualARecomputation`, `xmlHashedDiffReportsEveryEditAndStoredHashesEqualARecomputation`, `hashedDiffReportsWhatAnFmseImportChanged` (the FMSE import turning a stored document into four given ones); [ObjectNamedLeafHashTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/json/ObjectNamedLeafHashTest.java) (the fields of an object member's own hash); [JsonStructuralHashInvariantTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonStructuralHashInvariantTest.java) (every JSON stored hash equals the recomputation of clause 1, for every operation kind); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java):`keyValueLeafPageBytesArePinned` (the stored hash of two XML elements, as bytes of a page); [ScalarRecordFieldUpdateTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ScalarRecordFieldUpdateTest.java) (the left sibling key of a JSON boolean or null value in its page is rewritten alone, beside every other field). The two matrix tests run every move inside one parent and to another parent, every insert, append, removal and rename at the first, a middle and the last position, for every record kind, and require the hashed diff to report exactly the differences of the full comparison. The sequence test does the same for 40 random edit histories of six revisions per data model, over every revision pair. [XmlHashedDiffSubtreeAggregateTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffSubtreeAggregateTest.java):`namespaceRenameAndRemovalPreserveHashContributionsAfterReopen` (inline and overflow namespace hashes), `renamedValueHashIsCurrentBeforeCommit`, `relinkedValueHashIsCurrentBeforeCommit` (short and overflow value reads before and after commit); [LeafHashTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/LeafHashTest.java):`hashesFollowFieldsAndCannotBeOverridden`, `aLeafWithoutAHashFunctionReportsZero` (all eight leaf kinds, bound, detached, decoded and snapshotted), `aBoundLeafHashesTheValueItsPageStores` (a bound text, comment and processing instruction hash the value their page stores: empty, at the widths of the stored length, and stored compressed), `aBoundLeafBehindAnotherRecordHashesItsOwnStoredValue` (the same behind another record of the page and with link fields several bytes wide). Clause 6 is checked by [XmlHashedDiffSubtreeAggregateTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlHashedDiffSubtreeAggregateTest.java) (`importsAndTextMergesRefreshTheWholePathAndTheSurvivingNeighbour`, `insertingTextBeforeAnElementRelinksBothSidesAcrossCommit`, `rollbackDiscardsUnfinishedImportFrames`, `everyRevisionPublishedDuringImportHasExactHashes`), [RollingHashEditScriptPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/RollingHashEditScriptPropertyTest.java) (both models, including committed readers), [XmlHashRefreshWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlHashRefreshWorkBudgetTest.java) (`structuralChangesCarryOncePerAncestor`) and [XmlHashFoldAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlHashFoldAllocationBudgetTest.java) (the import fold and inverse carry over writable records, CONV-306).
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the maintainer on 2026-12-11: every own hash covers the left sibling key and none covers the right sibling key; stored hash values of ROLLING resources change once, before the 1.0 format freeze, with no compatibility path. Before, the own hash of a JSON array element holding a string, number, boolean or null and of an XML text, comment or processing instruction covered no sibling key, so a move of such a record among its siblings changed no hash and the hashed diff reported nothing ([write-up](../docs/postmortems/rolling-hash-position-blind-own-hashes.md)); containers, object members and elements covered both sibling keys. The left key alone is enough: the left sibling keys of a container's children determine their order, and a moved record always gets a new left sibling. Without the right key an append does not change the hash of the record it is appended behind, and a JSON insert, move, removal or subtree import at the last-child or left-sibling position no longer captures and rewrites the left neighbour it detaches from or attaches behind. XML inserts, removals and imports must also refresh relinked records (maintainer decision, 2026-12-14). TXN-903 to TXN-905 were written while own hashes covered the right sibling key: their frontier corrections for a closed child whose next sibling arrives are no longer needed for that link.
+- **Gap/note:** Clauses 7 to 9 were added on 2027-01-02 ([write-up](../docs/postmortems/name-key-in-node-hash.md)): the own hash covered the 32-bit name keys and not the names, and both comparisons compared the keys, so a rename from one name to another with the same Java string hash could change no hash and appear in no diff. Stored hashes of ROLLING resources with names change once, before the 1.0 format freeze, with no compatibility path. Decided by the maintainer on 2026-12-11: every own hash covers the left sibling key and none covers the right sibling key; stored hash values of ROLLING resources change once, before the 1.0 format freeze, with no compatibility path. Before, the own hash of a JSON array element holding a string, number, boolean or null and of an XML text, comment or processing instruction covered no sibling key, so a move of such a record among its siblings changed no hash and the hashed diff reported nothing ([write-up](../docs/postmortems/rolling-hash-position-blind-own-hashes.md)); containers, object members and elements covered both sibling keys. The left key alone is enough: the left sibling keys of a container's children determine their order, and a moved record always gets a new left sibling. Without the right key an append does not change the hash of the record it is appended behind, and a JSON insert, move, removal or subtree import at the last-child or left-sibling position no longer captures and rewrites the left neighbour it detaches from or attaches behind. XML inserts, removals and imports must also refresh relinked records (maintainer decision, 2026-12-14). TXN-903 to TXN-905 were written while own hashes covered the right sibling key: their frontier corrections for a closed child whose next sibling arrives are no longer needed for that link.
 
 On a resource whose `hashKind` is ROLLING, every document record has a hash. The hashed diff, and
 every reader that compares two hashes, treats equal hashes of the same node key in two revisions as
@@ -2516,13 +2520,15 @@ every reader that compares two hashes, treats equal hashes of the same node key 
    that has siblings, its left sibling key. It MUST NOT cover its right sibling key. In addition,
    the own hash of a record that can have children (a JSON object, array or object member holding
    one, an XML element, the document root) MUST cover its child count, its descendant count, its
-   first child key and, where the record stores one, its last child key; the own hash of a named
-   record MUST cover its name keys; and the own hash of a record with a value MUST cover the value.
-   A value is covered by its bytes, a number by its typed encoding, and no length prefix is included.
+   first child key and, where the record stores one, its last child key; and the own hash of a record
+   with a value MUST cover the value. A value is covered by its bytes, a number by its typed
+   encoding, and no length prefix is included. The own hash of a named record MUST cover its name, as
+   clause 7 states.
 3. A record that cannot have children (a JSON string, number, boolean or null, as an array element
    or as an object member; an XML text, comment, processing instruction or attribute) stores no
-   hash: its hash is its own hash, computed from its present fields. An XML namespace record stores
-   a hash, and because it has no children that stored hash equals its own hash.
+   hash: its hash is its own hash, computed from its present fields and its name. An XML namespace
+   record stores a hash, and because it has no children that stored hash equals its own hash; one
+   that is kept outside its page stores none, and a reader computes it.
 4. Between two committed revisions, a change of the order or of the membership of a container's
    children, of a record's parent, of a name or of a value MUST change the hash of the changed
    record's parent, or former and new parents, and of each of their ancestors, up to a 64-bit
@@ -2535,6 +2541,29 @@ every reader that compares two hashes, treats equal hashes of the same node key 
    in the committed revision, every stored hash MUST equal a fresh computation under clause 1.
    An import MUST include each imported record exactly once with its final links and counts.
    A failed import MUST NOT publish a partial aggregate (TXN-902).
+7. The own hash of a named record is, in wrapping 64-bit arithmetic, the XXH3-64 of the fields of
+   clause 2 plus its *name part*. The name part depends on the node key and on the text of the name.
+   It MUST NOT depend on the name keys: the key of a removed name can belong to another name in a
+   later revision (FMT-503), and a name that comes back can get another key. With `h(t)` the XXH3-64,
+   seed 0, of the UTF-8 bytes of a text, and 0 for a part the record does not have (key −1):
+
+   ```text
+   w    = h(local name) + rotateLeft(h(prefix), 21) + rotateLeft(h(namespace URI), 42)
+   x    = w xor (node key * 0x9E3779B97F4A7C15)
+   x    = (x xor (x >>> 30)) * 0xBF58476D1CE4E5B9
+   x    = (x xor (x >>> 27)) * 0x94D049BB133111EB
+   part = x xor (x >>> 31)
+   ```
+
+   A JSON member has a local name only. The node key is inside the mixing because the hashes of
+   siblings are added: without it, two siblings that exchange their names would leave their parent's
+   hash as it was.
+8. A change that leaves the name of a record as it is leaves its name part as it is. The writer MUST
+   NOT read a name to maintain hashes for such a change, neither the one of the changed record nor
+   those of its neighbours and ancestors. It reads one where a named record is created, removed,
+   renamed or moved to another parent; each of these changes uses the name dictionary in any case.
+9. A comparison of two records of different revisions, hashed or full, MUST compare their names and
+   not their name keys.
 
 Equal hashes remain 64-bit, non-cryptographic evidence. A decision that needs proof of equality
 MUST NOT rest on them (TXN-311, REST-308).
@@ -2581,12 +2610,13 @@ cover (TXN-909). On a ROLLING resource:
    MUST read them through the write path and MUST NOT read one a second way. A move that merges
    two adjacent texts removes a record, which changes the descendant count of every ancestor;
    clause 1 then covers both paths up to the document root.
-7. An XML rename changes the own hash of the renamed record alone. The writer MUST write each
+7. An XML rename changes the own hash of the renamed record alone, and in it the name part alone
+   (TXN-909 clause 7). The writer MUST write each
    ancestor of the renamed record once, MUST compute no own hash of an ancestor, and MUST NOT read
    an ancestor it writes a second way.
 8. A rename MUST store the name keys that the creation of a record of that kind with that name
-   stores. A record renamed back to a former name then holds the fields it held under that name:
-   when nothing else changed, its hash and the hash of each ancestor are the ones from before.
+   stores. A record renamed back to a former name then has the hash it had under that name, and so
+   has each ancestor, when nothing else changed; also when the name has another key now.
 
 ### TXN-911 — Path summary consistency after every write
 
@@ -2704,16 +2734,32 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
-- **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`; [RootArrayGateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateWorkBudgetTest.java); [RootArrayGateAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateAllocationBudgetTest.java); [LiveWriterArrayFieldRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldRegressionTest.java); [LiveWriterArrayFieldPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldPropertyTest.java); [PathSummaryArrayChildPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/PathSummaryArrayChildPropertyTest.java); [TimedCommitRootCheckTest.java](../bundles/sirix-query/src/test/java/io/sirix/access/trx/node/TimedCommitRootCheckTest.java)
+- **Code:** [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putSegmentPage`, `removeSegmentPage`; [IndexDefs.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexDefs.java):`requireArrayRecordPath`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
+- **Verified by:** [ProjectionBuildThenEditTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionBuildThenEditTest.java) (a build and edits in one transaction); [ProjectionIndexDescriptorStorageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexDescriptorStorageTest.java):`aSidePageThatTheAppendBatchStillOwnsIsReplacedAndRemoved`, `aReplacedSegmentOfTheSameBuildIsCommittedWholeOrNotAtAll`, `aReplacedRowGroupOfTheSameBuildIsCommittedWholeOrNotAtAll`, `aPatchedColumnOfTheSameBuildIsCommittedWholeOrNotAtAll`, `aDeletedRowGroupOfTheSameBuildIsGoneOrTheCommitIsRefused`; [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java):`aProjectionEditedByItsBuildIsWholeAfterACrashAtAnyWrite`; [JsonProjectionRecordPathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionRecordPathTest.java); [ProjectionBuildWalkWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ProjectionBuildWalkWorkBudgetTest.java); [JsonProjectionRecordPathQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/JsonProjectionRecordPathQueryTest.java); [ProjectionRecordPathHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ProjectionRecordPathHttpTest.kt); [QueryTest.kt](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/commands/QueryTest.kt):`aProjectionRecordPathWithoutAnArrayIsRefused`; [ProjectionAccessPolicyTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/ProjectionAccessPolicyTest.java):`noToolDefinesAProjection`; [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`; [RootArrayGateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateWorkBudgetTest.java); [RootArrayGateAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateAllocationBudgetTest.java); [LiveWriterArrayFieldRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldRegressionTest.java); [LiveWriterArrayFieldPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldPropertyTest.java); [PathSummaryArrayChildPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/PathSummaryArrayChildPropertyTest.java); [TimedCommitRootCheckTest.java](../bundles/sirix-query/src/test/java/io/sirix/access/trx/node/TimedCommitRootCheckTest.java)
 - **Evidence class:** code+test (source inspection and focused execution)
 - **Gap/note:** The explicit abandonment route for an unsupported maintenance operation is not exercised by these histories.
 
-A JSON projection whose root path selects array elements MUST contain precisely one row for each
+The record path of a JSON projection MUST end in an array: its rows are the elements of the arrays
+that it selects. `/[]`, `/records/[]`, `/a/[]/b/[]`, `//records/[]` and `/.""/[]`
+([CONF-116](CONF-configuration.md#conf-116--an-empty-member-name-in-a-json-path)) are record paths. The empty text, `/a`,
+`/a/[]/b` and `/`, the member with the empty name, are not, whatever the documents hold there. Every way to define a projection over JSON MUST
+refuse such a path: the query functions and through them REST, which answers 400 in its ordinary error
+form, and the command line; the definitions of the Java API; and a definition given before the load.
+MCP offers no tool that defines an index. The refusal MUST come before anything is written. It leaves
+no revision, no definition, no write transaction and no changed byte, and an open write transaction
+keeps its uncommitted changes. Its message MUST be one sentence that names the refused path, the reason
+and an example of a right path. Reading a catalogue that holds such a definition is an error. An XML
+projection is not affected: each element that its record path selects is a row.
+
+A JSON projection MUST contain precisely one row for each
 direct element of each matching array, in document order. Scalar, null and nested array
 elements contribute rows with no declared fields present. Descendants of those elements and
-the matching array container itself do not contribute additional rows. A missing or differently
+the matching array container itself do not contribute additional rows. What is not an array at the
+place of the record path, an object, a scalar or `null` in some revision, contributes no row; it MUST
+neither be served as one nor make a commit fail, and a query reads it from the document. A missing or differently
 typed field of an object follows the existing column presence and representability rules. If no array matches, the projection is empty or unavailable.
+A build MUST find every matching array, also below objects that have no name of their own, and MUST
+read nothing of the document but the way to those arrays, their elements and the fields of these.
 
 Every committed revision MUST satisfy this rule independently of the mutation route or versioning
 type. In particular, replacing a matching array or its elements, moving a subtree and renaming an
@@ -2734,6 +2780,20 @@ If the writer cannot establish correct maintenance for a supported document, the
 be marked unavailable from that revision onward, with a diagnostic and an explicit rebuild route.
 The document edit and commit MUST succeed. Genuine inconsistent persistent state remains an error.
 Previously committed revisions retain their own projection state.
+
+One transaction may build a projection and edit the document before its commit, in any order and any
+number of times; the committed projection is the one that two transactions, one for the build and one
+for the edits, leave. An edit MAY replace or remove a side page that the append batch of the build still
+owns. It does so by the reference in the leaf alone, never in the batch, which still writes the old page.
+The space of that page is the price: with `KEEP_OPEN_ASYNC_FLUSH`, whose batch goes into the data file, the
+bytes stay there without a reference, at most once for each page of the build that an edit touches. In the
+other modes the batch goes to the spill file, the commit copies only pages with a reference, and nothing
+stays unused. If a write fails in the middle of such a replacement or removal, the transaction MUST become
+rollback-only: its commit is refused with that failure as the cause. After a power loss at any write, the
+revision before is whole, and the new one is there with its projection and its edits or not at all.
+Index maintenance in the middle of an operation MUST NOT wait for the background flush: the end of a flush
+gives back record pages, and the writer of the operation stands on one of them. The size of a value decides
+whether its page is such a side page; it MUST NOT decide whether the transaction can commit.
 
 Whether the source is an array, and whether a compared field holds arrays, is decided once for each
 committed revision. A repeated query over the same source and fields MUST NOT allocate or read a record
@@ -2779,7 +2839,8 @@ in every revision in which an object has the name twice. Every write of a JSON n
    - a member of the same class was the last one taken out of the object, as in a replacement;
    - the caller has looked the name up in the revision that the transaction continues.
 5. **The bound of the walk.** Otherwise it reads the names of the members, and only on pages that the same change has
-   read. If a member lies on another page, it MUST set the flag without reading it. The first walk looks for the one name,
+   read. If a member lies on another page, it MUST set the flag without reading it. In no other case
+   does a write set a flag without a repetition; a member that left its object counts for no object. The first walk looks for the one name,
    a second one keeps the classes of all members. After that they are known until the commit, so n inserts into one object
    read its members twice at most.
 6. **Work.** No write reads a page for the flag. The memory for clauses 4 and 5 is bounded by the number of path classes,
@@ -2790,6 +2851,66 @@ removals, commits, rollbacks and reverts, over names from a small alphabet and f
 after the store was opened again and while older readers are open, a walk over all objects finds a name twice only in classes
 with the flag. Histories without a repeated name whose objects fit into a page have no flag at all. Count the members read:
 none for the cases of clause 4, each member twice at most for 10,000 inserts one after the other into one object.
+
+### TXN-916 — Rows and cells of an XML projection
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java)
+- **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java); [XmlNumberTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlNumberTextTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** No XML query reads such an index yet; see [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
+
+An XML projection is declared by a record path, and by field paths that each begin with the record
+path and end at an element or an attribute. Two names are equal when their namespace URI and their
+local name are equal; the prefix does not count, and a name without a prefix in the declaration has
+no namespace unless the declaration was made where a default element namespace is in scope.
+
+1. **Rows.** In every revision the projection MUST hold precisely one row for each element that the
+   record path selects, in document order. A record inside another record has its own row, after
+   the row of the outer one. No record gives an empty projection, not an error.
+2. **Fields.** The field of a record is what the rest of the field path, after the record path,
+   selects when it starts at that record. With the record path `//r`, the field `//r/n` is the child
+   `n` of that record and not one of a record inside it, and the field `//r//n` is every `n` below it.
+3. **Cells.** A cell is in one of three states.
+
+   | The field selects | Cell |
+   |---|---|
+   | nothing | absent |
+   | one attribute, or one element without element children | present, with its text; the text of an element is all its text nodes put together, and comments and processing instructions do not count |
+   | one empty attribute or element | present, with the empty text |
+   | one element with element children, also in mixed content | present, without a value |
+   | more than one node | present, without a value |
+
+4. **Values.** The declared type decides which texts a present cell can hold. Any other text MUST give
+   a cell that is present without a value. It MUST NOT give a wrong value, and MUST NOT fail the
+   edit, the build or the commit.
+
+   | Declared type | Texts with a value | Value |
+   |---|---|---|
+   | string | every text | the text, unchanged |
+   | long, integer, int | a number as below, integral, at most 2^53 in magnitude, and not negative zero | the integer |
+   | double, decimal, float | a number as below whose value is finite and not negative zero | the `xs:double` that the text casts to |
+   | boolean | `true`, `false` | the boolean |
+   | date, dateTime | the canonical text of FMT for the column kind | the instant |
+
+   A number is, after white space (space, tab, line feed, carriage return) is removed at both ends, an
+   optional sign, ASCII digits with at most one decimal point and at least one digit, and an optional
+   exponent. `INF`, `NaN`, hexadecimal forms, type suffixes and other digits are not numbers here.
+5. **The text of a number.** A numeric column MUST record whether the text of each of its cells is the
+   plain form of the number ([FMT-312](FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection)).
+   Where it is not, as in ` 3 `, `007`, `1e2` or `1.50`, the value answers numeric
+   questions only, and everything that depends on the text MUST read the document.
+6. **Maintenance.** Items 1 to 5 MUST hold in every committed revision, whatever edits led to it: new
+   and removed nodes, changed text and attribute values, moves and renames of records, fields and the
+   elements above or below them, replaced subtrees, and texts that merge. This is independent of the
+   versioning type, of whether the index was created before or after the load, and of other indexes.
+   An index MUST NOT make an edit or a commit fail. If correct maintenance cannot be
+   established, the projection becomes unavailable from that revision onward, as in TXN-914.
+7. **Queries.** A query answered from the projection MUST give the result, or the error, of the
+   document. A cell present without a value, a cell whose type does not fit the question, and
+   anything else the rows do not decide MUST be read from the document.
 
 ### TXN-921 — A value is stored exactly, or the call fails
 
@@ -2815,7 +2936,8 @@ none for the cases of clause 4, each member twice at most for 10,000 inserts one
    This applies also to invalid node kinds, insertion positions, move sources and replacement
    targets. A move to either sibling of the document root MUST be refused. A refusal must be determined before mutation accounting or a count-based commit, and
    any cursor movement used to validate the request must restore the original position. A structural move
-   or rename refused during an append-only projection load obeys the same admission rule. A rename or replacement
+   or rename that a JSON writer refuses during an append-only projection load obeys the same admission rule; an XML
+   writer makes the change and the load gives its index up (TXN-916, item 6). A rename or replacement
    of an XML attribute or namespace MUST refuse an expanded attribute name or namespace prefix already owned by
    another record of the same element before changing or removing the old record. An XML element or
    attribute rename MUST refuse a prefix that conflicts with another name or an explicit namespace
@@ -3094,4 +3216,5 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
 | TXN-914 | See [TXN-914 verification](#txn-914--json-array-projection-membership-and-maintenance). | partial |
 | TXN-915 | See [TXN-915 verification](#txn-915--who-sets-the-flag-of-a-repeated-name). | partial |
+| TXN-916 | See [TXN-916](#txn-916--rows-and-cells-of-an-xml-projection) for tests and open cases. | partial |
 | TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |

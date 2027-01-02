@@ -74,6 +74,7 @@ import io.sirix.node.DeletedNode;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.delegates.NodeDelegate;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.index.name.NameHash;
 import io.sirix.index.name.Names;
 import io.sirix.node.NodeKind;
 import io.sirix.node.RevisionReferencesNode;
@@ -371,13 +372,23 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /**
    * This revision's name dictionaries, indexed by dictionary offset, memoized as they are reached
    * through {@link #alreadyBuiltNames(NodeKind)}. Sized to cover every offset
-   * {@link NamePage#dictionaryOffset(NodeKind)} can return (0–3), and {@code null} before the first name.
+   * {@link NamePage#dictionaryOffset(NodeKind)} can return, and {@code null} before the first name.
    *
    * <p>
    * Entries are the shared, immutable {@code NamesCache} copies for this reader's revision, so
    * holding them for the reader's lifetime is a reference, not a copy.
    */
   private Names @Nullable [] namesByOffset;
+
+  /** Marks a place of {@link #nameHashes} that is filled: the key 0 is a name's too. */
+  private static final long NAME_HASH_PRESENT = 1L << Integer.SIZE;
+
+  /**
+   * The hashes of names this reader was asked for, as pairs of the marked key and the hash, with
+   * {@link NameHash#PLACES} places for each dictionary. A committed revision does not change, so an
+   * entry is never wrong. {@code null} until the first one.
+   */
+  private long @Nullable [] nameHashes;
 
   /**
    * Most recently read pages by type and index. Using specific fields instead of generic cache for
@@ -1996,6 +2007,32 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return namePage().getRawName(nameKey, nodeKind, this);
   }
 
+  @Override
+  public long getNameHash(final int nameKey, final NodeKind nodeKind) {
+    assertNotClosed();
+    final int dictionary = NamePage.dictionaryOffset(nodeKind);
+    if (trxIntentLog != null || dictionary < 0) {
+      return namePage().getNameHash(nameKey, nodeKind, this);
+    }
+    long[] known = nameHashes;
+    if (known == null) {
+      known = new long[NamePage.DICTIONARIES * NameHash.PLACES * 2];
+      nameHashes = known;
+    }
+    final int place = (dictionary * NameHash.PLACES + NameHash.place(nameKey)) * 2;
+    final long present = NAME_HASH_PRESENT | Integer.toUnsignedLong(nameKey);
+    if (known[place] == present) {
+      return known[place + 1];
+    }
+    final Names names = alreadyBuiltNames(nodeKind);
+    final long hash = names != null
+        ? names.getNameHash(nameKey)
+        : namePage().getNameHash(nameKey, nodeKind, this);
+    known[place] = present;
+    known[place + 1] = hash;
+    return hash;
+  }
+
   /**
    * This revision's name dictionary for {@code nodeKind}, but ONLY if reaching it costs nothing —
    * otherwise {@code null}, and the caller resolves it the long way through {@link #namePage()}.
@@ -2032,7 +2069,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // NO_DICTIONARY, or an offset this array was not sized for: the name page stays the authority.
     // getName in particular answers ARRAY and OBJECT with synthetic literals and no dictionary at
     // all, and the path summary asks it for exactly those.
-    if (offset < 0 || offset >= NAME_DICTIONARIES) {
+    if (offset < 0 || offset >= NamePage.DICTIONARIES) {
       return null;
     }
     final Names memo = namesByOffset == null
@@ -2045,7 +2082,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         resourceBufferManager.getNamesCache().get(new NamesCacheKey(databaseId, resourceId, revisionNumber, offset));
     if (cached != null) {
       if (namesByOffset == null) {
-        namesByOffset = new Names[NAME_DICTIONARIES];
+        namesByOffset = new Names[NamePage.DICTIONARIES];
       }
       namesByOffset[offset] = cached;
     }
@@ -2469,9 +2506,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
   }
 
-  /** One more than the last name dictionary that a {@link NamePage} has for the names of paths. */
-  private static final int NAME_DICTIONARIES = NamePage.PROCESSING_INSTRUCTION_REFERENCE_OFFSET + 1;
-
   @Override
   public void readPathSummaryWithNames() {
     if (trxIntentLog != null || databaseId == 0 || pageReader.returnsSharedPages()
@@ -2484,9 +2518,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         return;
       }
       final NamePage names = getNamePage(rootPage);
-      final List<PageReference> leaves = new ArrayList<>(1 + NAME_DICTIONARIES);
+      final List<PageReference> leaves = new ArrayList<>(1 + NamePage.DICTIONARIES);
       leaves.add(summary);
-      for (int dictionary = 0; dictionary < NAME_DICTIONARIES; dictionary++) {
+      for (int dictionary = 0; dictionary < NamePage.DICTIONARIES; dictionary++) {
         final PageReference leaf = names.hasNames(dictionary)
             ? getLeafPageReference(0, dictionary, IndexType.NAME)
             : null;
@@ -3520,7 +3554,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case RECORD_TO_REVISIONS -> mostRecentRecordToRevisionsPage = entry;
       case NAME -> {
         if (mostRecentNamePages == null) {
-          mostRecentNamePages = new RecordPage[NAME_DICTIONARIES];
+          mostRecentNamePages = new RecordPage[NamePage.DICTIONARIES];
         }
         mostRecentNamePages[index] = entry;
       }

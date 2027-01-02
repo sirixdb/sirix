@@ -185,6 +185,11 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   }
 
   @Override
+  public long getNameHash(final int nameKey, final NodeKind kind) {
+    return delegate().getNameHash(nameKey, kind);
+  }
+
+  @Override
   public void close() {
     delegate().close();
   }

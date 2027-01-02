@@ -35,7 +35,6 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.visitor.VisitResult;
 import io.sirix.api.visitor.XmlNodeVisitor;
-import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.DeltaVarIntCodec;
@@ -603,25 +602,15 @@ public final class NamespaceNode extends AbstractFlyweightNode
     resizeRevisionField(NodeFieldLayout.NS_LAST_MOD_REVISION, revision);
   }
 
+  /**
+   * The stored hash, 0 if there is none: a record outside its page keeps none. The one derived from
+   * the fields would lack the name part (TXN-909 clause 7), so whoever asks adds both.
+   */
   @Override
   public long getHash() {
-    if (page != null) {
-      // Bound: read hash from MemorySegment. If non-zero (set by rollingAdd/rollingUpdate),
-      // return it as-is to preserve rolling hash arithmetic. If zero (never set), compute.
-      final long storedHash = readLongField(NodeFieldLayout.NS_HASH);
-      if (storedHash != 0L) {
-        return storedHash;
-      }
-      if (hashFunction != null) {
-        return computeHash(Bytes.threadLocalHashBuffer());
-      }
-      return 0L;
-    }
-    // Unbound (in-memory): return stored hash if set by rollingAdd, else compute
-    if (hash == 0L && hashFunction != null) {
-      hash = computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return hash;
+    return page != null
+        ? readLongField(NodeFieldLayout.NS_HASH)
+        : hash;
   }
 
   @Override
@@ -732,7 +721,6 @@ public final class NamespaceNode extends AbstractFlyweightNode
       return 0L;
     bytes.clear();
     bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId());
-    bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
     return bytes.hashDirect(hashFunction);
   }
 

@@ -6133,10 +6133,10 @@ class = "io.sirix.index.projection.ProjectionIndexChangeListener"
 method = "resolveRecordKey"
 descriptor = "(JLio/sirix/node/NodeKind;JJ)J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [313]
+indexes = [287]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "0f706c73808319d725f0bb785a6a561d7fcca47b"
+checked_at = "8a76f61eca8df23664ec664e1c76761fce6e96de"
 justification = "TXN-914. The raw parent has no path key (-1) or a positive path key; rootPcrs contains only matching root paths. A path key is -1 or positive and 0 is the document root, never a root path. The changed boundary differs only at zero, so results, errors, persisted bytes, work and allocation are identical."
 
 [[mutant]]

@@ -712,17 +712,18 @@ public final class ProjectionIndexFunctionTest extends AbstractJsonTest {
     // A declared path that does not sit strictly under the declared root has no relative chain, so
     // lookup falls back to comparing the bare trailing name — the one shape where a recurring name
     // really is ambiguous, and the one this guard still has to refuse. Here the record set is
-    // '/[]/addr' while the column is declared at '/[]/age', outside it: no chain can be formed, and
-    // '/[]/addr/age' is a second 'age' under the record set that name matching would confuse it with.
+    // '/[]/addr/[]' while the column is declared at '/[]/age', outside it: no chain can be formed, and
+    // '/[]/addr/[]/age' is a second 'age' under the record set that name matching would confuse it
+    // with.
     query("""
           jn:store('json-path1','amb2.jn','[
-            {"age": 30, "addr": {"age": 99}},
-            {"age": 45, "addr": {"age": 12}}
+            {"age": 30, "addr": [{"age": 99}]},
+            {"age": 45, "addr": [{"age": 12}]}
           ]')
         """);
     final String create = """
           let $doc := jn:doc('json-path1','amb2.jn')
-          return jn:create-projection-index($doc, '/[]/addr',
+          return jn:create-projection-index($doc, '/[]/addr/[]',
               ('/[]/age'), ('long'))
         """;
     final QueryException e = Assertions.assertThrows(QueryException.class, () -> query(create));

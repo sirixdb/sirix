@@ -33,7 +33,7 @@ Observed ==
   \/ E("GivenUp", GiveUp /\ act' = "GiveUp")
   \/ E("CloseRefused", UNCHANGED vars /\ act' = "-" /\ upc = "given-up" /\ permit = 0)
   \/ E("GoesOn", GoOn /\ act' = "GoOn")
-  \/ E("Published", Is("Publish", Publish(W)) \/ At("Published", hard[W].step = "close"))
+  \/ E("Published", Is("Publish", Publish(W)) \/ At("Published", hard[W].step = "close" /\ head >= hard[W].rev))
   \/ E("WriterClosed", Is("CloseWriter", CloseWriter(W)) \/ At("WriterClosed", hard[W].step \in {"release", "idle"}))
   \/ E("WorkerDies", Is("WorkerDies", WorkerDies))
   \/ E("OtherStartsWorker", Is("OtherStartsWorker", OtherStartsWorker))
@@ -46,6 +46,9 @@ Silent ==
   /\ \/ Is("Acquire", Acquire) \/ Is("Submit", Submit /\ upc' = "next") \/ Is("Next1", Next1)
      \* A task whose part the writer has taken over: the pool drops it, and no code reports that.
      \/ Is("Take", Take /\ hard' = hard)
+     \* The writer learns the failure at its next change, before it asks for another commit: it accepts
+     \* nothing and goes to its close, as if it had written and then waited.
+     \/ Is("Write", Write /\ S.fenced)
      \/ \E w \in {User, Pool} :
           \/ Is("StartHardening", StartHardening(w))
           \/ Is("Harden", Harden(w) /\ (hard'[w].step = "publish" \/ S.fenced))

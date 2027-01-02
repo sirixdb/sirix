@@ -27,14 +27,17 @@ public interface ImmutableNode extends DataRecord {
 
   /**
    * Getting the hash: the stored one where the record stores one, and otherwise the hash derived from
-   * the record's present fields (TXN-909 clause 3).
+   * the record's present fields (TXN-909 clause 3). Of a named record that stores none this lacks the
+   * name part, which takes the dictionary of a revision: the hash of the node is the one its
+   * transaction returns.
    *
    * @return the hash code
    */
   long getHash();
 
   /**
-   * Compute the hash code.
+   * Compute the hash of the record's fields: its own hash without the name part (TXN-909 clause 7),
+   * which the record does not know.
    *
    * @param bytes the bytes to serialize the node to before hashing
    * @return the computed hash code

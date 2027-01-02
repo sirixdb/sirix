@@ -1844,7 +1844,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private void readComparedShapes(final String[] sourcePath, final PredicateNode whole) {
     final LinkedHashSet<String> fields = new LinkedHashSet<>();
     collectLiterals(whole, fields, new LinkedHashSet<>());
-    final String[] ancestors = namedAncestorChain(sourcePath);
     try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
       // Not closed: it would close the reader of the transaction, which it shares.
       final PathSummaryReader summary = PathSummaryReader.getInstance(rtx.getStorageEngineReader(), session);
@@ -1852,7 +1851,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         if (knownCountPathScope(sourcePath, field) != null) {
           continue;
         }
-        final CountPathScope scope = computeCountPathScope(summary, ancestors, field);
+        final CountPathScope scope = computeCountPathScope(summary, sourcePath, field);
         keepCountPathScope(sourcePath, field, scope);
         // A field below this source has its name in the document; any other is left to resolveFieldKey.
         if (!scope.absent()) {
@@ -6367,10 +6366,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   private long computeTargetPathNodeKey(final String[] sourcePath, final String field) {
-    final String[] expectedAncestors = namedAncestorChain(sourcePath);
-    // Ancestor chain is walked from deepest (closest to the candidate) upward;
-    // compare against `expectedAncestors` in reverse order (last source-path
-    // segment = closest ancestor).
     try (var rtx = session.beginNodeReadOnlyTrx(revision)) {
       final PathSummaryReader summary = rtx.getResourceSession().openPathSummary(revision);
       try {
@@ -6379,7 +6374,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           return -1L;
         long onlyMatch = -1L;
         for (final PathNode candidate : candidates) {
-          if (!candidateMatchesAncestorChain(summary, candidate, expectedAncestors))
+          if (!candidateMatchesSourcePath(summary, candidate, sourcePath, lengthOf(sourcePath)))
             continue;
           if (onlyMatch != -1L) {
             // Ambiguous — two PathNodes share the same qualified prefix.
@@ -6535,7 +6530,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
       // Not closed: it would close the reader of the transaction, which it shares.
       final PathSummaryReader summary = PathSummaryReader.getInstance(rtx.getStorageEngineReader(), session);
-      resolved = computeCountPathScope(summary, namedAncestorChain(sourcePath), field);
+      resolved = computeCountPathScope(summary, sourcePath, field);
     }
     keepCountPathScope(sourcePath, field, resolved);
     return resolved;
@@ -6572,11 +6567,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  private static CountPathScope computeCountPathScope(final PathSummaryReader summary, final String[] ancestors,
-      final String field) {
+  private static CountPathScope computeCountPathScope(final PathSummaryReader summary,
+      final String @Nullable [] sourcePath, final String field) {
     PathNode onlyMatch = null;
     for (final PathNode candidate : summary.findPathsByLocalName(field)) {
-      if (!candidateMatchesAncestorChain(summary, candidate, ancestors)) {
+      if (!candidateMatchesSourcePath(summary, candidate, sourcePath, lengthOf(sourcePath))) {
         continue;
       }
       if (onlyMatch != null) {
@@ -6644,9 +6639,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (isRootArraySource(sourcePath)) {
       return rootIsArray();
     }
-    final String[] named = namedAncestorChain(sourcePath);
+    final int leaf = lastNamedStep(sourcePath);
     // A live writer's answers come from the projection alone, which has rows for this path only.
-    if (named.length == 0 || wtx != null) {
+    if (leaf < 0 || wtx != null) {
       return true;
     }
     // No summary means no claim either way — keep the previous behaviour rather than decline
@@ -6659,7 +6654,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (cached != null) {
       return cached.booleanValue();
     }
-    final boolean present = computeSourcePathIsPresent(named);
+    final boolean present = computeSourcePathIsPresent(sourcePath, leaf);
     sourcePathPresenceCache.putIfAbsent(cacheKey, Boolean.valueOf(present));
     return present;
   }
@@ -6827,20 +6822,21 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Resolve {@code named} — the source path's named steps, outermost first — against the path
-   * summary. Uses the same exact-position match {@link #computeTargetPathNodeKey} applies to a field,
-   * so "present" here means the query path really exists rather than merely sharing a local name with
-   * something deeper. An ambiguous name is present (several nodes sit at that path); only "no node
-   * sits there at all" is absence.
+   * Resolve the source path against the path summary. Uses the same position match
+   * {@link #computeTargetPathNodeKey} applies to a field, so "present" here means the query path
+   * really exists rather than merely sharing a local name with something deeper. The array steps
+   * behind the last name are not asked for: a field is found only below the arrays of its path. An
+   * ambiguous name is present (several nodes sit at that path); only "no node sits there at all" is
+   * absence.
+   *
+   * @param leaf the index of the last named step, which only array steps follow
    */
-  private boolean computeSourcePathIsPresent(final String[] named) {
-    final String leaf = named[named.length - 1];
-    final String[] expectedAncestors = Arrays.copyOf(named, named.length - 1);
+  private boolean computeSourcePathIsPresent(final String[] sourcePath, final int leaf) {
     try (var rtx = session.beginNodeReadOnlyTrx(revision)) {
       final PathSummaryReader summary = rtx.getResourceSession().openPathSummary(revision);
       try {
-        for (final PathNode candidate : summary.findPathsByLocalName(leaf)) {
-          if (candidateMatchesAncestorChain(summary, candidate, expectedAncestors)) {
+        for (final PathNode candidate : summary.findPathsByLocalName(sourcePath[leaf])) {
+          if (candidateMatchesSourcePath(summary, candidate, sourcePath, leaf)) {
             return true;
           }
         }
@@ -6851,64 +6847,57 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  /**
-   * The named ancestors a candidate path node must carry, in source-path order. Anonymous
-   * array-descent segments are dropped because the PathSummary does not materialise them.
-   */
-  private static String[] namedAncestorChain(final String[] sourcePath) {
-    // Build the expected named-ancestor chain: sourcePath with "[]" entries
-    // stripped (array-descent nodes aren't materialised in the PathSummary),
-    // reversed so walking up getParent() from a candidate yields it in order.
-    final int srcLen = sourcePath == null
+  private static int lengthOf(final String @Nullable [] sourcePath) {
+    return sourcePath == null
         ? 0
         : sourcePath.length;
-    int namedCount = 0;
-    for (int i = 0; i < srcLen; i++) {
-      final String seg = sourcePath[i];
-      if (seg != null && !"[]".equals(seg))
-        namedCount++;
+  }
+
+  /** The index of the last step that is no array step, or {@code -1}. */
+  private static int lastNamedStep(final String @Nullable [] sourcePath) {
+    int step = lengthOf(sourcePath) - 1;
+    while (step >= 0 && (sourcePath[step] == null || "[]".equals(sourcePath[step]))) {
+      step--;
     }
-    final String[] expectedAncestors = new String[namedCount];
-    int w = 0;
-    for (int i = 0; i < srcLen; i++) {
-      final String seg = sourcePath[i];
-      if (seg != null && !"[]".equals(seg))
-        expectedAncestors[w++] = seg;
-    }
-    return expectedAncestors;
+    return step;
   }
 
   /**
-   * Whether one candidate path node sits at EXACTLY the queried path: every expected named ancestor
-   * matches walking upward, and no further named ancestor remains above them.
+   * Whether one candidate path node sits at the queried path: walking upward, every named step
+   * matches the next named ancestor, every array step an array, and no further named ancestor remains
+   * above them. The path of a field of an object that stands where the query expects an array has one
+   * array less, so it does not match.
+   *
+   * @param length the number of steps of {@code sourcePath} that lie above the candidate
    */
-  private static boolean candidateMatchesAncestorChain(final PathSummaryReader summary, final PathNode candidate,
-      final String[] expectedAncestors) {
+  private static boolean candidateMatchesSourcePath(final PathSummaryReader summary, final PathNode candidate,
+      final String @Nullable [] sourcePath, final int length) {
     PathNode cursor = candidate.getParent();
-    boolean ok = true;
-    for (int i = expectedAncestors.length - 1; i >= 0; i--) {
-      // Skip anonymous ancestors (array layers, non-ELEMENT/OBJECT_KEY roots).
-      while (cursor != null && resolvedLocalName(summary, cursor) == null) {
-        cursor = cursor.getParent();
+    for (int i = length - 1; i >= 0; i--) {
+      final String step = sourcePath[i];
+      if (step == null) {
+        continue;
       }
-      if (cursor == null) {
-        ok = false;
-        break;
-      }
-      final String name = resolvedLocalName(summary, cursor);
-      if (!expectedAncestors[i].equals(name)) {
-        ok = false;
-        break;
+      if ("[]".equals(step)) {
+        if (cursor == null || cursor.getPathKind() != NodeKind.ARRAY) {
+          return false;
+        }
+      } else {
+        // Skip anonymous ancestors (array layers, non-ELEMENT/OBJECT_KEY roots).
+        while (cursor != null && resolvedLocalName(summary, cursor) == null) {
+          cursor = cursor.getParent();
+        }
+        if (cursor == null || !step.equals(resolvedLocalName(summary, cursor))) {
+          return false;
+        }
       }
       cursor = cursor.getParent();
     }
-    if (!ok)
-      return false;
-    // Post-condition: after consuming expectedAncestors, the remaining
+    // Post-condition: after consuming the source path, the remaining
     // ancestor chain must contain NO more named ancestors (otherwise the
     // candidate lives deeper than the query path — e.g. pet.dept when
-    // the query is $u.dept). Without this check, an empty
-    // expectedAncestors matches every candidate regardless of depth.
+    // the query is $u.dept). Without this check, an empty source path
+    // matches every candidate regardless of depth.
     while (cursor != null && resolvedLocalName(summary, cursor) == null) {
       cursor = cursor.getParent();
     }
@@ -10140,7 +10129,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // An open write transaction has arrays that no revision knows; the caller holds its lock.
       return wtx == null
           ? committedScope(path, name)
-          : computeCountPathScope(wtx.getPathSummary(), namedAncestorChain(path), name);
+          : computeCountPathScope(wtx.getPathSummary(), path, name);
     }
 
     private CountPathScope committedScope(final String[] path, final String name) {
@@ -10151,7 +10140,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (committed == null) {
         committed = session.openPathSummary(revision);
       }
-      final CountPathScope resolved = computeCountPathScope(committed, namedAncestorChain(path), name);
+      final CountPathScope resolved = computeCountPathScope(committed, path, name);
       keepCountPathScope(path, name, resolved);
       return resolved;
     }

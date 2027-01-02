@@ -25,10 +25,12 @@ import org.mockito.MockedStatic;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static io.sirix.access.trx.node.BackgroundCommitFixture.awaitUninterruptibly;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -105,6 +107,79 @@ final class BackgroundCommitTest {
     assertFalse(left.isRunning());
     assertFalse(left.isFinished());
     assertFalse(left.claim(), "a part that was started is not started again");
+  }
+
+  @Test
+  void onlyAPartWhoseThreadEndedInsideItIsAbandoned() throws InterruptedException {
+    final BackgroundCommit commit = commit(new AtomicInteger());
+    assertFalse(commit.isAbandoned(), "not started");
+    assertTrue(commit.claim());
+    assertFalse(commit.isAbandoned(), "running");
+    commit.finish();
+    assertFalse(commit.isAbandoned(), "finished, its thread goes on");
+
+    final BackgroundCommit ended = commit(new AtomicInteger());
+    final Thread worker = new Thread(() -> {
+      ended.claim();
+      ended.finish();
+    });
+    worker.start();
+    worker.join();
+    assertFalse(ended.isAbandoned(), "finished, its thread has ended");
+
+    final BackgroundCommit left = commit(new AtomicInteger());
+    final Thread lost = new Thread(left::claim);
+    lost.start();
+    lost.join();
+    assertTrue(left.isAbandoned(), "its thread has ended inside it");
+  }
+
+  /**
+   * The part finishes while a call looks at it, and its slot comes back only after the call has
+   * looked once more. The commit is durable and its thread lives, so that the transaction goes on.
+   */
+  @ParameterizedTest
+  @EnumSource(Flavor.class)
+  void aPartThatFinishesDuringALookIsNotGivenUp(final Flavor flavor) throws Exception {
+    final CountDownLatch published = new CountDownLatch(1);
+    final CountDownLatch looked = new CountDownLatch(1);
+    final CountDownLatch finished = new CountDownLatch(1);
+    final CountDownLatch lookedAgain = new CountDownLatch(1);
+    try (BackgroundCommitFixture store = new BackgroundCommitFixture(flavor, VersioningType.INCREMENTAL, 3)) {
+      store.onCommit(1, stage -> {
+        switch (stage) {
+          case "before-pending-root-cleanup" -> {
+            published.countDown();
+            awaitUninterruptibly(looked);
+          }
+          case "part-finished" -> {
+            finished.countDown();
+            awaitUninterruptibly(lookedAgain);
+          }
+          case "slot-look" -> {
+            if (finished.getCount() == 0) {
+              lookedAgain.countDown();
+            }
+            looked.countDown();
+            awaitUninterruptibly(finished);
+          }
+          default -> {
+            // The other steps go on.
+          }
+        }
+      });
+      store.insertUntilPipelined(1);
+      awaitUninterruptibly(published);
+      try {
+        store.wtx.awaitPendingAsyncCommit();
+      } finally {
+        lookedAgain.countDown();
+      }
+      store.assertPublished(2);
+      store.insertUntilPipelined(2);
+      store.wtx.commit();
+      assertEquals(1, store.slot().availablePermits());
+    }
   }
 
   /** The thread that started the part is gone and left no trace: neither a failure nor the slot. */

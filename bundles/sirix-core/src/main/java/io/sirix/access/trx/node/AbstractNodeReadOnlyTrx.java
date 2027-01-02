@@ -16,12 +16,15 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.index.IndexType;
+import io.sirix.index.name.NameHash;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.StructNode;
+import io.sirix.node.interfaces.immutable.ImmutableNameNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.json.ArrayNode;
@@ -1645,14 +1648,30 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   @Override
   public long getHash() {
     assertNotClosed();
+    final ImmutableNode node;
+    final NodeKind kind;
     if (SINGLETON_ENABLED && singletonMode) {
-      return currentSingleton != null
-          ? currentSingleton.getHash()
-          : bindViewOfRow().getHash();
+      node = currentSingleton != null
+          ? currentSingleton
+          : bindViewOfRow();
+      kind = currentNodeKind;
+    } else {
+      node = currentNode;
+      kind = node == null
+          ? null
+          : node.getKind();
     }
-    return currentNode != null
-        ? currentNode.getHash()
-        : 0L;
+    if (node == null) {
+      return 0L;
+    }
+    final long hash = node.getHash();
+    // A record without children stores no hash, and does not know the text of its name (TXN-909).
+    if (AbstractNodeHashing.isNamedValueNode(kind)) {
+      return hash + NameHash.part(storageEngineReader, (ImmutableNameNode) node, kind);
+    }
+    return hash == 0L && kind == NodeKind.NAMESPACE
+        ? node.computeHash(Bytes.threadLocalHashBuffer()) + NameHash.partOf(storageEngineReader, node)
+        : hash;
   }
 
   @Override

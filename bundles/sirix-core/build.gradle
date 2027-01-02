@@ -236,6 +236,10 @@ test {
     systemProperty 'sirix.replay.workDiag', System.getProperty('sirix.replay.workDiag', 'true')
     systemProperty 'sirix.rowform.workDiag', System.getProperty('sirix.rowform.workDiag', 'true')
 
+    // The same contract for the counts of a load that misses rows, which ProjectionBulkLoadFailureTest
+    // reads in the message of its refusal: also a static-final gate on the path of a notification.
+    systemProperty 'sirix.projection.bulkDiag', System.getProperty('sirix.projection.bulkDiag', 'true')
+
     // Same assert-and-provide contract for the page-section diagnostic: PageSectionDiagCountersTest
     // asserts the gate is on, this line provides it. The gate is a static-final read at class init
     // (it sits inside the page serializer's hot pre-scan and must fold away in production), so a test

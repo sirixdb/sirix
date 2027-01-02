@@ -22,8 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class GroupTableSpillPassPlanTest {
 
+  /**
+   * The budget of each test, so that none depends on the grants that other classes hold. Group tables
+   * can have an eighth of it, more than twice what the largest test here takes.
+   */
+  private static final long OWN_BUDGET_BYTES = 1L << 30;
+
   @RegisterExtension
-  static final GroupMemory MEMORY = new GroupMemory();
+  static final GroupMemory MEMORY = GroupMemory.withOwnBudget(OWN_BUDGET_BYTES);
 
   @Test
   @DisplayName("every pass count partitions the key space into consecutive shares differing by at most one")
@@ -171,7 +177,7 @@ final class GroupTableSpillPassPlanTest {
     // The TABLE spill's recycling: a flush merges the worker table into the shared ones and hands
     // its chunks straight back. The stripe spill's chunk lifecycle is its own witness below.
     final int stripes = GroupTableSpill.setStripeSpillForTesting(0);
-    try (GroupWorkspace workspace = new GroupWorkspace()) {
+    try (GroupWorkspace workspace = MEMORY.workspace()) {
       // 2^12 entries hinted: every stripe chunk has the full length from the first insertion.
       final GroupTableSpill spill =
           new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 1 << 12, true, 0L, 0)).inWorkspace(workspace);
@@ -215,7 +221,7 @@ final class GroupTableSpillPassPlanTest {
   @Test
   @DisplayName("the dense layout's index chunks follow the stripes: reused by the next table, handed back by the release, returned by the scan's close")
   void releasedIndexChunksAreTheNextTablesIndex() {
-    final GroupWorkspace workspace = new GroupWorkspace();
+    final GroupWorkspace workspace = MEMORY.workspace();
     try (workspace) {
       // Eight lanes per stripe is above the dense crossing, and a hint whose capacity spans whole
       // index chunks gives the index the stripes' chunk length: one free list serves both.
@@ -275,7 +281,7 @@ final class GroupTableSpillPassPlanTest {
   @Test
   @DisplayName("the scan's workspace outlives the pass: an aborted pass's tables are the next spill's tables")
   void workspaceOutlivesTheSpill() {
-    try (GroupWorkspace workspace = new GroupWorkspace()) {
+    try (GroupWorkspace workspace = MEMORY.workspace()) {
       final GroupTableSpill first =
           new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 1 << 12, true, 0L, 0), 0, 32, 50L).inWorkspace(
               workspace);
@@ -314,7 +320,7 @@ final class GroupTableSpillPassPlanTest {
   @Test
   @DisplayName("a spill takes its memory from one workspace: the scan's when attached, a private one otherwise")
   void aSpillHasOneWorkspace() {
-    try (GroupWorkspace workspace = new GroupWorkspace(); GroupWorkspace other = new GroupWorkspace()) {
+    try (GroupWorkspace workspace = MEMORY.workspace(); GroupWorkspace other = MEMORY.workspace()) {
       final GroupTableSpill spill =
           new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 1 << 12, true, 0L, 0)).inWorkspace(workspace);
       assertSame(spill, spill.inWorkspace(workspace), "attaching the same workspace again is a no-op");
@@ -323,8 +329,8 @@ final class GroupTableSpillPassPlanTest {
       spill.close();
       assertFalse(workspace.isClosed(), "a spill does not close the workspace of its scan");
     }
-    final GroupTableSpill alone =
-        MEMORY.keep(new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 1 << 12, true, 0L, 0)));
+    // The private workspace is on the budget of the process, and keep() would attach another one.
+    final GroupTableSpill alone = new GroupTableSpill(32, 59, () -> new NumericGroupAggTable(1, 1 << 12, true, 0L, 0));
     final NumericGroupAggTable local = alone.freshLocal();
     final GroupWorkspace own = alone.workspace();
     assertSame(own, local.workspace(), "its tables draw from the workspace it opened");

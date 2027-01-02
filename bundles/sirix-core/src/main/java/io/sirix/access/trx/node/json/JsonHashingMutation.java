@@ -6,6 +6,7 @@ import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.PostOrderAxis;
 import io.sirix.index.IndexType;
+import io.sirix.index.name.NameHash;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.StructNode;
@@ -13,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
+import static io.sirix.access.trx.node.AbstractNodeHashing.isNamedValueNode;
 import static io.sirix.access.trx.node.AbstractNodeHashing.isValueNode;
 
 /**
@@ -102,11 +104,41 @@ final class JsonHashingMutation {
     }
   }
 
+  /**
+   * Captures a record that leaves its parent, and its path. What its parent holds for it includes its
+   * name part, which the finish can no longer read from a removed record. The neighbours and
+   * ancestors keep their names, so their captures leave the part out on both sides (TXN-909 clause
+   * 8). Call it before any other capture can reach the record.
+   *
+   * @param key the record
+   */
+  void captureLeaving(final long key) {
+    capturePath(key);
+    final StructNode node = writer.getRecord(key, IndexType.DOCUMENT, -1);
+    if (isNamedValueNode(node.getKind())) {
+      final int offset = offsets.get(key) + OLD_HASH;
+      states.set(offset, states.getLong(offset) + NameHash.partOf(writer, node));
+    }
+  }
+
+  /**
+   * Replaces the name part in the own hash of a captured record that got another name.
+   *
+   * @param key the renamed record
+   * @param formerPart its name part before the rename
+   * @param presentPart its name part now
+   */
+  void replaceNamePart(final long key, final long formerPart, final long presentPart) {
+    // The finish adds what the own hash is now minus this base.
+    final int offset = offsets.get(key) + OLD_BASE;
+    states.set(offset, states.getLong(offset) + formerPart - presentPart);
+  }
+
   void captureNeighborhood(final long key) {
     final StructNode node = writer.getRecord(key, IndexType.DOCUMENT, -1);
     final long right = node.getRightSiblingKey();
     final long first = node.getFirstChildKey();
-    capturePath(key);
+    captureLeaving(key);
     capturePath(right);
     // Moving to first child changes the former first child's left link.
     capturePath(first);
@@ -185,7 +217,7 @@ final class JsonHashingMutation {
       }
       final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
       node.setDescendantCount(count);
-      hash = node.computeHash(bytes) + childHashes * PRIME;
+      hash = node.computeHash(bytes) + NameHash.partOf(writer, node) + childHashes * PRIME;
       node.setHash(hash);
       writer.persistRecord(node, IndexType.DOCUMENT, -1);
       containerStored.run();
@@ -205,7 +237,14 @@ final class JsonHashingMutation {
 
   private void addNewContribution(final long key) {
     final StructNode node = writer.getRecord(key, IndexType.DOCUMENT, -1);
-    contribute(node.getParentKey(), node.getHash(), node.getDescendantCount() + 1);
+    contribute(node.getParentKey(), hashOf(node), node.getDescendantCount() + 1);
+  }
+
+  /** The whole hash of a stored record: one without children does not know its name part. */
+  private long hashOf(final StructNode node) {
+    return isNamedValueNode(node.getKind())
+        ? node.getHash() + NameHash.partOf(writer, node)
+        : node.getHash();
   }
 
   private void contribute(final long parent, final long hash, final long count) {
@@ -262,7 +301,8 @@ final class JsonHashingMutation {
   /** The hash of a finished boundary record; a container's is stored with its descendant count. */
   private long finishedHash(final int offset, final long key, final StructNode original, final long descendants) {
     if (isValueNode(original.getKind())) {
-      return original.computeHash(bytes);
+      // The two captures differ by the name part of a record that left its parent or got a new name.
+      return original.computeHash(bytes) + states.getLong(offset + OLD_HASH) - states.getLong(offset + OLD_BASE);
     }
     final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
     node.setDescendantCount(descendants);
@@ -297,12 +337,12 @@ final class JsonHashingMutation {
     while (child >= 0) {
       final StructNode node = writer.getRecord(child, IndexType.DOCUMENT, -1);
       descendants += node.getDescendantCount() + 1;
-      aggregate += node.getHash() * PRIME;
+      aggregate += hashOf(node) * PRIME;
       child = node.getRightSiblingKey();
     }
     final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
     node.setDescendantCount(descendants);
-    node.setHash(node.computeHash(bytes) + aggregate);
+    node.setHash(node.computeHash(bytes) + NameHash.partOf(writer, node) + aggregate);
     writer.persistRecord(node, IndexType.DOCUMENT, -1);
   }
 }

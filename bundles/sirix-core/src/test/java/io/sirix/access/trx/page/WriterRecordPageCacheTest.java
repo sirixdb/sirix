@@ -19,6 +19,7 @@ import io.sirix.page.NamePage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.ValuePage;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -256,6 +257,37 @@ final class WriterRecordPageCacheTest {
         assertTrue(reads.take().containsKey("KeyValueLeafPage"));
         assertNotNull(writer.getRecord(1, IndexType.NAME, NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET));
         assertEquals(Map.of(), reads.take());
+        trx.rollback();
+      }
+    }
+  }
+
+  /**
+   * TXN-314: reading a page that the last flush held back is no change, so the next flush writes it.
+   */
+  @Test
+  @Verifies("TXN-314")
+  void aHeldPageThatIsOnlyReadIsWrittenByTheNextFlush() {
+    final Path path = directory.resolve("held");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(
+          ResourceConfiguration.newBuilder("resource").storageType(StorageType.FILE_CHANNEL).build());
+      try (JsonResourceSession session = database.beginResourceSession("resource");
+          JsonNodeTrx trx = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final long node = trx.insertObjectAsFirstChild().getNodeKey();
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) trx.getStorageEngineWriter();
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+        assertTrue(writer.getLog().heldEntryCount() > 0, "the next insert changes the last page of the document");
+
+        for (int read = 0; read < 2; read++) {
+          assertNotNull(writer.getRecord(node, IndexType.DOCUMENT, -1));
+        }
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+        assertEquals(0, writer.getLog().heldEntryCount(), "nothing changed the page since");
+        assertNotNull(writer.getRecord(node, IndexType.DOCUMENT, -1));
         trx.rollback();
       }
     }

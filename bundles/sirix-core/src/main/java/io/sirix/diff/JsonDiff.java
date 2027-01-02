@@ -115,7 +115,7 @@ final class JsonDiff extends AbstractDiff<JsonNodeReadOnlyTrx, JsonNodeTrx> {
   }
 
   private boolean checkNamesForEquality(JsonNodeReadOnlyTrx newRtx, JsonNodeReadOnlyTrx oldRtx) {
-    return newRtx.getNameKey() == oldRtx.getNameKey();
+    return isSameName(newRtx, newRtx.getNameKey(), oldRtx, oldRtx.getNameKey(), newRtx.getKind());
   }
 
   @Override

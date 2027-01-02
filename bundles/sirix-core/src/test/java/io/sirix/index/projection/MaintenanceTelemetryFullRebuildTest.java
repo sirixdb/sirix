@@ -64,8 +64,7 @@ final class MaintenanceTelemetryFullRebuildTest {
     }
     try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
         final var wtx = session.beginNodeTrx()) {
-      ProjectionIndexBuilder.buildAndPersist(definition, wtx.getPathSummary(), wtx, wtx.getStorageEngineWriter(),
-          false);
+      ProjectionIndexBuilder.buildAndPersist(definition, wtx.getPathSummary(), wtx, wtx.getStorageEngineWriter());
       wtx.commit();
     }
     final long afterBuild = ProjectionIndexChangeListener.maintenanceTelemetry().fullRebuilds();
@@ -94,7 +93,7 @@ final class MaintenanceTelemetryFullRebuildTest {
         List.of(parse("/[]/value", PathParser.Type.JSON)), List.of(Type.LON), INDEX_NUMBER + 1, IndexDef.DbType.JSON);
     try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
         final var wtx = session.beginNodeTrx()) {
-      ProjectionIndexBuilder.buildAndPersist(fresh, wtx.getPathSummary(), wtx, wtx.getStorageEngineWriter(), false);
+      ProjectionIndexBuilder.buildAndPersist(fresh, wtx.getPathSummary(), wtx, wtx.getStorageEngineWriter());
       wtx.rollback();
     }
     assertEquals(1L, ProjectionIndexChangeListener.maintenanceTelemetry().fullRebuilds(),

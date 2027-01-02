@@ -17,3 +17,6 @@
 - Regression test: `RefusedMutationTest`, the three XML cases "during append-only projection load" (each failed with
   a count of 2 instead of 1) and `xmlCallsThatChangeNoStructureAreAcceptedDuringAnAppendOnlyLoad`.
 - Lesson: see the fragment `xml-refused-move-count.md` in [lessons.d](../lessons.d/README.md).
+- Later: an XML writer no longer refuses these calls. The load gives its index up and the edit stands
+  ([TXN-916](../../spec/TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection), item 6). The three XML
+  cases are now edits of `ProjectionIndexXmlLoadTest`; JSON refuses as before.
