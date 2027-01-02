@@ -244,6 +244,7 @@ final class OverflowRecordOwnershipTest {
 
       try (NodeTrx writer = session.beginNodeTrx(Integer.MAX_VALUE, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
         setValue(writer, key, FLUSHED);
+        insertNewerDocumentPages(writer);
         final var storage = writer.getStorageEngineWriter();
         storage.asyncFlush();
         storage.awaitPendingAsyncFlush();
@@ -308,6 +309,17 @@ final class OverflowRecordOwnershipTest {
       return xml.insertCommentAsRightSibling(UNCHANGED).getNodeKey();
     }
     return ((JsonNodeTrx) writer).insertStringValueAsRightSibling(UNCHANGED).getNodeKey();
+  }
+
+  /** An epoch leaves the two newest document pages open (TXN-701): insert two, so that it writes the first. */
+  private static void insertNewerDocumentPages(final NodeTrx writer) {
+    for (int i = 0; i < 2 * Constants.NDP_NODE_COUNT; i++) {
+      if (writer instanceof XmlNodeTrx xml) {
+        xml.insertCommentAsRightSibling("newer");
+      } else {
+        ((JsonNodeTrx) writer).insertStringValueAsRightSibling("newer");
+      }
+    }
   }
 
   private static void assertCarrierWritten(final StorageEngineWriter storage, final long key, final boolean spilled) {

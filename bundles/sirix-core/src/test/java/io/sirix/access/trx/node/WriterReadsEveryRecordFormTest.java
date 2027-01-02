@@ -74,7 +74,8 @@ final class WriterReadsEveryRecordFormTest {
         }
         writer.commit();
 
-        changeAndRead(writer, root, children, writer::setStringValue, writer::getValue, writer::remove);
+        changeAndRead(writer, root, children, writer::setStringValue, writer::getValue, writer::remove,
+            () -> new Child(writer.insertStringValueAsLeftSibling("newer").getNodeKey(), "newer"));
 
         try (final var reader = session.beginNodeReadOnlyTrx()) {
           assertChildren(reader, root, children, reader::getValue);
@@ -103,7 +104,8 @@ final class WriterReadsEveryRecordFormTest {
         }
         writer.commit();
 
-        changeAndRead(writer, root, children, writer::setValue, writer::getValue, writer::remove);
+        changeAndRead(writer, root, children, writer::setValue, writer::getValue, writer::remove,
+            () -> new Child(writer.insertElementAsLeftSibling(new QNm("newer")).getNodeKey(), ""));
 
         try (final var reader = session.beginNodeReadOnlyTrx()) {
           assertChildren(reader, root, children, reader::getValue);
@@ -115,16 +117,22 @@ final class WriterReadsEveryRecordFormTest {
   /**
    * Changes the shortest string twice, with a flush between: the page written ahead of the commit is
    * read back for the second change, so under every versioning type the writer holds its records.
-   * Then removes a string that the page stores in the general form, which relinks its neighbours.
+   * Then removes a string that the page stores in the general form, which relinks its neighbours. An
+   * epoch leaves the two newest document pages open (TXN-701), so two are filled before the flush, next
+   * to the changed string, where no string in the general form is relinked.
    */
   private static <W extends NodeTrx & NodeCursor> void changeAndRead(final W writer, final long root,
       final List<Child> children, final Consumer<String> setValue, final Supplier<String> value,
-      final Runnable remove) {
+      final Runnable remove, final Supplier<Child> insertBefore) {
     for (final String changed : List.of("changed", "changed again")) {
       assertTrue(writer.moveTo(children.getLast().key()));
       setValue.accept(changed);
       children.set(children.size() - 1, new Child(children.getLast().key(), changed));
       if (changed.equals("changed")) {
+        for (int i = 0; i < 2 * Constants.NDP_NODE_COUNT; i++) {
+          assertTrue(writer.moveTo(children.getLast().key()));
+          children.add(children.size() - 1, insertBefore.get());
+        }
         writer.getStorageEngineWriter().asyncFlush();
         writer.getStorageEngineWriter().awaitPendingAsyncFlush();
       }
@@ -165,7 +173,8 @@ final class WriterReadsEveryRecordFormTest {
     final KeyValueLeafPage page =
         writer.getStorageEngineWriter().getModifiedPageForRead(0, IndexType.DOCUMENT, Constants.NULL_ID_INT);
     return children.stream()
-                   .filter(child -> PageLayout.isSlotPopulated(page.getSlottedPage(), (int) child.key())
+                   .filter(child -> child.key() < Constants.NDP_NODE_COUNT
+                       && PageLayout.isSlotPopulated(page.getSlottedPage(), (int) child.key())
                        && page.getSlotNodeKindId((int) child.key()) == 0)
                    .findFirst()
                    .orElseThrow();
