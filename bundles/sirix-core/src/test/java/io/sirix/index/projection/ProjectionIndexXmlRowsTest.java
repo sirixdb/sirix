@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -256,6 +257,20 @@ final class ProjectionIndexXmlRowsTest {
       }
       XmlProjectionOracle.assertIndex(session, 2, definition, each.name());
       XmlProjectionOracle.assertIndex(session, 1, definition, each.name() + ", older revision");
+    }
+  }
+
+  @Test
+  void aCommentInAFieldLeavesItsValue() {
+    final IndexDef definition = definition("/rs/r", 0);
+    try (final var database = open(); final var session = database.beginResourceSession("r")) {
+      load(session, "<rs><r><s>1<!--c-->2</s></r></rs>", false, Set.of(definition));
+      ProjectionIndexCatalog.clearCache();
+      final var handle = ProjectionIndexCatalog.load(session, 1, definition);
+      final var page = ProjectionIndexRowGroupPage.deserialize(
+          handle.rowGroupPayloads(ProjectionIndexCatalog.rowGroupMaterializer(session, 1, 0, 1)).getFirst());
+      assertFalse(page.columnUnrepresentable(2));
+      assertEquals(12, page.numericColumn(2)[0]);
     }
   }
 

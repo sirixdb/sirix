@@ -2,7 +2,7 @@
 
 State of 2 January 2027, before the disk format of 1.0 is fixed on 10 January. The rules are
 [TXN-916](../spec/TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection) (rows and
-cells) and [FMT-312](../spec/FMT-disk-format.md#fmt-312--column-flags-of-an-xml-projection) (stored bytes).
+cells) and [FMT-312](../spec/FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection) (stored bytes).
 
 ## Answer for the freeze
 
@@ -23,6 +23,30 @@ they decide which of the existing bytes are written. FMT-312 describes them.
 stores such a number, so the bit would be unused there. Without it an index could not tell `1.50` from `1.5`,
 and a query that prints or groups by the field would have to read the document for every number. The bit is
 already carried in row groups, open tails, chunk batches and flag summaries.
+
+## The commits that main needs before the freeze
+
+They are a line of their own from 622ca44054, each one built and tested without the ones after it, and none of them
+holds a new function. The branch `claude/projection-indexes-xml-dtjdvs` joins them by a merge.
+
+**The format**
+
+| Commit | Content |
+|---|---|
+| d5bd9524c6 | FMT-312 (column flags `0x02` and `0x04`, row keys and order labels of XML) and TXN-916 with the tests of these rules: `XmlProjectionFormatTest`, `XmlNumberTextTest` and the cases of `ProjectionIndexXmlRowsTest`. It also corrects how a number is read from an XML text, because that decides which flags and values are written: `1d` and `0x1p3` are no numbers, `-0` and whole numbers beyond 2^53 are in no long column. |
+
+**Repairs of faults that main has today**, one commit each. They build on the format commit, in this order.
+
+| Commit | Fault |
+|---|---|
+| cf35dfd506 | A date in another form failed the edit. |
+| 4c3ce2b840 | An element or a comment inserted in a field did not reach the index. |
+| 3395c49d77 | A rename or a move that keeps a path class failed the edit or left a cell absent. |
+| a76dfe903a | An index could not be created on a document without records. |
+| 384c2f15fb | A record inside a record failed the creation or had no row. |
+| e9412d10a9 | An edit of a record already built by an armed load failed the commit. |
+
+fcbcfd86e0 adds the random histories that compare every revision with its document; it holds no change of code.
 
 ## What works
 

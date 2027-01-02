@@ -2042,9 +2042,9 @@ neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java)
-- **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java); [XmlProjectionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlProjectionHistoryTest.java); [XmlNumberTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlNumberTextTest.java)
+- **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java); [XmlProjectionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlProjectionHistoryTest.java); [ProjectionIndexXmlLoadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlLoadTest.java); [XmlNumberTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlNumberTextTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** No XML query reads such an index yet; see [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
+- **Gap/note:** The queries that read such an index are QRY-912; see [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
 
 An XML projection is declared by a record path, and by field paths that each begin with the record
 path and end at an element or an attribute. Two names are equal when their namespace URI and their
@@ -2083,7 +2083,7 @@ no namespace unless the declaration was made where a default element namespace i
    optional sign, ASCII digits with at most one decimal point and at least one digit, and an optional
    exponent. `INF`, `NaN`, hexadecimal forms, type suffixes and other digits are not numbers here.
 5. **The text of a number.** A numeric column MUST record whether the text of each of its cells is the
-   plain form of the number ([FMT-312](FMT-disk-format.md#fmt-312--column-flags-of-an-xml-projection)).
+   plain form of the number ([FMT-312](FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection)).
    Where it is not, as in ` 3 `, `007`, `1e2` or `1.50`, the value answers numeric
    questions only, and everything that depends on the text MUST read the document.
 6. **Maintenance.** Items 1 to 5 MUST hold in every committed revision, whatever edits led to it: new
