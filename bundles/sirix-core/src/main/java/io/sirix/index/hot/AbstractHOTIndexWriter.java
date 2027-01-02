@@ -10324,17 +10324,40 @@ public abstract class AbstractHOTIndexWriter<K> {
   /**
    * Judge a kept child by keys: the last key in front of it, its own first and last key and the first
    * key behind it are in order, and the node leads each of them to the child which holds it. Reads
-   * the leaves at those edges; this is what the checks ask of a child the transaction changed.
+   * the leaves at those edges; this is what the checks ask of a child the transaction changed. No
+   * child stands in front of the first child of a node and none behind the last, so no edge holds the
+   * first key of the one and the last key of the other: the node has to lead that key to the child as
+   * well ({@link #outerKeyMisled}).
    */
   private boolean keptChildOutOfPlace(final HOTIndirectPage parent, final int slot) {
     STRUCTURAL_KEPT_CHILD_READ.incrementAndGet();
     edgeKeysMustRoute = true;
     try {
-      return slot > 0 && edgeOutOfPlace(parent, slot - 1)
-          || slot + 1 < parent.getNumChildren() && edgeOutOfPlace(parent, slot);
+      final int last = parent.getNumChildren() - 1;
+      return slot > 0 && edgeOutOfPlace(parent, slot - 1) || slot < last && edgeOutOfPlace(parent, slot)
+          || slot == 0 && outerKeyMisled(parent, slot, 0) || slot == last && outerKeyMisled(parent, slot, 1);
     } finally {
       edgeKeysMustRoute = false;
     }
+  }
+
+  /**
+   * Whether {@code parent} leads the smallest ({@code side == 0}) or greatest ({@code side == 1}) key
+   * below its child at {@code slot} to another child. The leaf of a child that is a leaf is in memory
+   * after the edge beside it was judged; below a child that is a node this is one more descent. An
+   * empty subtree says nothing.
+   */
+  private boolean outerKeyMisled(final HOTIndirectPage parent, final int slot, final int side) {
+    final HOTLeafPage leaf = extremeLeafOfSubtree(parent.getChildReference(slot), side);
+    if (leaf == null) {
+      return false;
+    }
+    final int entry = side == 0
+        ? 0
+        : leaf.getEntryCount() - 1;
+    final int length = leaf.getKeyLength(entry);
+    previousLastKey = keyCopiedInto(previousLastKey, leaf, entry, length);
+    return parent.findChildIndex(previousLastKey, length) != slot;
   }
 
   /**

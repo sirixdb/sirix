@@ -54,6 +54,8 @@ After the first join was accepted:
 | `6a5f43a07` | `claude/sirixdb-1-0-faults-ssyveq`, `5d01b968fa` | More tests of the flag of a repeated name |
 | `441ca5bba` | `claude/crc32c-native-image-perf-exdtfh`, `d08fc1ea6e`, as signed-off copies of its 20 commits | CRC32C on the processor's instruction in the native programs, which need CLMUL now (decided by the project owner); memory layouts as constants of the image |
 | `8eb2ed646` | `claude/sirixdb-1-0-faults-ssyveq`, `e185211c74` | No file: it takes the numbers TXN-915 and FMT-506, which are in use here |
+| `63ca8386c`, `b0775ec52` | `claude/sirixdb-rest-rollback-zl4b3p`, `853dc5fbc3`, and `claude/sirixdb-1-0-faults-ssyveq`, `06d421f523` | No file |
+| `12a1beebe` | #1740, `ffafe62c60` | An insert into a HOT index is refused if a node misleads the first key of its first child or the last key of its last one (FMT-311), with the tests of each check |
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
 that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).
@@ -171,6 +173,9 @@ just before is gone from the newest revision, by JAPI-118, and stays in the hist
 - **The lists of tests had come apart.** A merge by lines had mixed eleven entries of the mutation associations, and one wrong entry voids the whole file. Seven work
   budgets of three branches were missing from the inventory, and the change scope of the CI did not know the module of the API manifest. The branches, too, lacked the budgets; the tests of the
   scripts find all of it now.
+- **Two tests broke the rules that another branch had made stricter.** `BulkLoadCrashTest` reads from an endless `Reader` that returned 0 when it was asked for one character, which a `Reader` must not do. The
+  check for a byte order mark asks for exactly one, and nine loads ended with "unexpected character". `RestPathSummaryHistoryProperty` wrote a line break into a name of a JSON text without escaping it, and every
+  import refuses that now (TXN-922). Both tests are corrected; the product was right.
 
 ## The locks
 
@@ -195,26 +200,27 @@ Bytes of the calling thread for one operation, the least of several, through `FI
 | Operation | Base | Joined |
 |---|---:|---:|
 | 1,000 ordinary inserts | 95,440 | 95,440 |
-| Commit of 1 record | 387,040 to 387,104 | 386,504 to 386,752 |
-| Commit of 200 records | 1,289,104 to 1,289,112 | 1,288,176 to 1,288,336 |
-| Commit of 20,000 records | 98,352,176 to 98,353,056 | 98,350,416 to 98,351,240 |
-| Commit of 1,000 records with flushes in the background | 5,079,240 to 5,079,584 | 5,078,760 to 5,078,824 |
-| The same five times | 24,942,688 to 24,943,072 | 24,941,880 to 24,942,000 |
+| Commit of 1 record | 387,176 to 387,184 | 386,720 to 386,808 |
+| Commit of 200 records | 1,288,592 to 1,288,824 | 1,288,680 |
+| Commit of 20,000 records | 98,354,656 to 98,358,888 | 98,350,920 to 98,352,328 |
+| Commit of 1,000 records with flushes in the background | 5,079,296 to 5,079,616 | 5,078,792 to 5,078,824 |
+| The same five times | 24,942,048 to 24,942,328 | 24,941,680 to 24,942,264 |
 | Open and close a storage reader | 2,016 | 2,016 |
 | Open and close a node reader | 2,816 | 2,816 |
 | Open a node reader, empty caches | 106,744 | 106,672 |
 | 1,000 point reads | 182,712 | 182,712 |
 | Scan of all nodes | 53,904 | 53,904 |
 | 1,000 steps to the right sibling | 552 | 552 |
-| Scan of all nodes, empty caches | 1,219,120 to 1,219,504 | 1,217,024 to 1,217,504 |
-| Commit of 200 changes with a derived index whose maintainer waits | 1,251,184 to 1,252,128 | **1,286,616 to 1,286,744** |
-| The maintenance of that commit | 554,344 to 555,040 | 556,152 to 556,440 |
-| The same commit and its maintenance together | 1,334,000 to 1,334,992 | 1,333,400 to 1,333,432 |
-| Read through the aggregate | 93,528 | 93,520 |
-| Read through the aggregate, empty caches | 133,856 | 133,848 |
+| Scan of all nodes, empty caches | 1,218,928 to 1,219,088 | 1,217,056 to 1,217,472 |
+| Commit of 200 changes with a derived index whose maintainer waits | 1,251,136 to 1,251,464 | **1,291,808 to 1,294,568** |
+| The maintenance of that commit | 554,536 to 555,240 | 508,688 to 508,784 |
+| The same commit and its maintenance together | 1,334,168 to 1,334,832 | 1,338,856 to 1,338,944 |
+| Read through the aggregate | 93,528 | **96,192** |
+| Read through the aggregate, empty caches | 133,856 | 123,344 |
 
-One row takes more: a commit whose maintainer waits allocates 36 KB more on the thread of the writer. The writer loads two pages there that the reader of the notification loaded before, and that reader
-is no longer opened ([count](model-checking/cost/README.md)). With the maintenance the sum is the same within 0.2 %. In the count with the optimizing compiler a commit of 20,000
+Two rows take more. A commit whose maintainer waits allocates 40 to 43 KB more on the thread of the writer: the writer loads two pages there that the reader of the notification loaded before, and that reader
+is no longer opened ([count](model-checking/cost/README.md)); with the maintenance the sum is 0.3 % above the base. A warm read through the aggregate allocates 2.7 KB more, 2.8 %, and a cold one 10.5 KB less; that
+comes with the narrow columns of #1740 and was the same on the merge of #1740 alone. In the count with the optimizing compiler a commit of 20,000
 records differs by up to 3 % from one process to the next, because the compiler removes more or fewer objects; the simple compiler shows no difference.
 
 The first count found 488 bytes more in each commit. Every commit makes a new writer, and since TXN-709 and TXN-710 it came with a buffer for the
@@ -231,24 +237,23 @@ kinds of the values, which only a condition on a text asks for (QRY-208). They h
 
 ### Instructions
 
-Counted with callgrind on the calling thread, the least of the runs, on `b4bd36001` and the point reads after the last change; the tables of allocation and work are from `5960eb5bc`. One commit differs from the next by up to 80 %, and the same code from one process to
-the next by up to 1.5 %, because the compiler is ready at other times; so the rows of the commits are the least of three processes with 14 commits each.
-The commits of 200 records in the same place of the history differ from the base by +1.2, +1.0 and −0.3 % in the middle of the three pairs of processes. The
-[bytecodes](#work), which do not depend on the compiler, are 0.01 % more for one record and 0.2 % less for 200.
+Counted with callgrind on the calling thread, the least of the runs, base and joined code of `44af37302` side by side. One commit differs from the next by up to 80 %, because the compiler is ready at other times, so the rows of the commits, the least of three each, say only that nothing large was added. The
+[bytecodes](#work), which do not depend on the compiler, are 0.01 % more for a commit of one record and 0.35 % less for 200. The rows for opening a reader and for empty caches need a long warm-up: with a short
+one the same code gave +4 % and +8 % in one process and −4 % in another.
 
 | Operation | Compiler | Base | Joined | Difference |
 |---|---|---:|---:|---:|
-| 1,000 ordinary inserts | Simple | 31,686,093 | 31,824,766 | +0.44 % |
-| Commit of 1 record | Simple | 39,606,186 | 39,310,289 | −0.75 % |
-| Commit of 200 records | Simple | 67,300,398 | 67,430,628 | +0.19 % |
-| Open and close a storage reader | Simple | 154,147 | 150,349 | −2.46 % |
-| Open and close a node reader | Simple | 215,262 | 212,165 | −1.44 % |
-| Open a node reader, empty caches | Simple | 29,616,627 | 29,428,411 | −0.64 % |
-| 1,000 point reads | Optimizing | 1,470,598 | 1,457,948 | −0.86 % |
-| 1,000 point reads | Simple | 6,176,567 | 6,084,947 | −1.48 % |
-| Scan of all nodes | Optimizing | 10,248,410 | 10,152,428 | −0.94 % |
-| 1,000 steps to the right sibling | Optimizing | 528,753 | 526,751 | −0.38 % |
-| Scan of all nodes, empty caches | Simple | 282,992,338 | 282,884,588 | −0.04 % |
+| 1,000 ordinary inserts | Simple | 31,668,384 | 31,539,471 | −0.41 % |
+| Commit of 1 record | Simple | 45,600,307 | 44,058,350 | −3.38 % |
+| Commit of 200 records | Simple | 73,059,752 | 71,975,343 | −1.48 % |
+| Open and close a storage reader | Simple | 24,856 | 24,305 | −2.22 % |
+| Open and close a node reader | Simple | 32,211 | 31,613 | −1.86 % |
+| Open a node reader, empty caches | Simple | 24,666,984 | 23,630,571 | −4.20 % |
+| 1,000 point reads | Optimizing | 1,470,598 | 1,459,796 | −0.73 % |
+| 1,000 point reads | Simple | 6,177,925 | 6,102,567 | −1.22 % |
+| Scan of all nodes | Optimizing | 10,248,410 | 9,105,265 | −11.15 % |
+| 1,000 steps to the right sibling | Optimizing | 528,753 | 483,739 | −8.51 % |
+| Scan of all nodes, empty caches | Simple | 223,555,505 | 211,487,405 | −5.40 % |
 
 **The point read was 1.43 % above the base in code of the simple compiler** on `b4bd36001`, 0.36 % after the later merges, and is below it now. Each suspected line was
 taken out alone and counted in 40 runs of 1,000 reads:
@@ -277,29 +282,30 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 | operation | bytecodes | volatile accesses | atomic calls | monitor enters | allocations | channel forces | channel writes | channel reads | bytes written |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1000 ordinary inserts | 8,851,494 → 8,936,537 | 35,092 → 36,092 | 15,106 → 19,106 | 0 | 3,029 | 0 | 0 | 0 | 0 |
-| commit of 1 records | 6,543,728 → 6,544,252 | 20,871 → 20,923 | 3,988 → 4,100 | 27 | 1,006 → 1,007 | 4 | 12 | 38 | 21,968 |
-| commit of 200 records | 12,476,962 → 12,451,163 | 37,723 → 41,954 | 42,302 → 47,194 | 27 | 12,176 → 12,177 | 4 | 12 | 38 | 22,128 |
-| commit of 20000 records | 796,213,241 → 794,737,200 | 2,487,659 → 2,945,766 | 4,190,902 → 4,709,174 | 66 | 1,217,476 → 1,217,477 | 4 | 12 | 63 | 40,528 |
-| commit of 1000 records with background flushes, times 1 | 45,191,817 → 45,078,191 | 137,748 → 159,737 | 206,961 → 231,911 | 29 | 60,022 → 60,023 | 4 | 12 | 45 | 30,528 |
-| commit of 1000 records with background flushes, times 5 | 203,368,018 → 203,124,586 | 628,351 → 741,364 | 1,042,565 → 1,170,485 | 36 | 302,147 → 302,160 | 4 | 20 | 49 | 36,576 |
+| 1000 ordinary inserts | 8,851,646 → 8,921,654 | 35,092 → 51,082 | 15,102 → 4,112 | 0 | 3,029 | 0 | 0 | 0 | 0 |
+| commit of 1 records | 6,543,633 → 6,544,030 | 20,871 → 21,213 | 3,984 → 3,810 | 27 | 1,006 → 1,007 | 4 | 12 | 38 | 21,968 |
+| commit of 200 records | 12,476,876 → 12,433,552 | 37,723 → 59,549 | 42,298 → 29,595 | 27 | 12,176 → 12,177 | 4 | 12 | 38 | 22,128 |
+| commit of 20000 records | 796,213,727 → 792,882,110 | 2,487,659 → 4,800,395 | 4,190,926 → 2,854,584 | 66 | 1,217,476 → 1,217,477 | 4 | 12 | 63 | 40,528 |
+| commit of 1000 records with background flushes, times 1 | 45,191,850 → 44,987,162 | 137,748 → 249,810 | 206,965 → 142,139 | 29 | 60,022 → 60,023 | 4 | 12 | 45 | 30,528 |
+| commit of 1000 records with background flushes, times 5 | 203,368,321 → 202,664,441 | 628,351 → 1,200,520 | 1,042,577 → 712,095 | 36 | 302,147 → 302,160 | 4 | 20 | 49 | 36,576 |
 | open and close a storage reader | 3,258 → 3,213 | 67 → 70 | 11 | 4 | 31 → 30 | 0 | 0 | 0 | 0 |
-| open and close a node reader | 5,445 → 5,312 | 88 → 89 | 26 → 27 | 5 | 40 → 39 | 0 | 0 | 0 | 0 |
-| open a node reader, cold caches | 6,050,529 → 6,050,415 | 6,262 → 6,263 | 24,179 → 24,180 | 7 | 591 → 590 | 0 | 0 | 10 | 0 |
-| 1000 point reads | 1,989,734 → 1,981,146 | 3,979 → 5,965 | 16,888 → 18,874 | 0 | 4,965 | 0 | 0 | 0 | 0 |
-| scan of all nodes | 227,897,086 → 206,454,231 | 1,184,970 → 1,185,554 | 300,749 → 301,331 | 0 | 1,461 | 0 | 0 | 0 | 0 |
-| 1000 steps to the right sibling | 558,386 → 490,362 | 4,019 → 4,025 | 1,051 → 1,057 | 0 | 15 | 0 | 0 | 0 | 0 |
-| scan of all nodes, cold caches | 675,742,673 → 654,305,796 | 1,279,162 → 1,279,748 | 636,549 → 637,135 | 111 | 8,383 → 8,382 | 0 | 0 | 366 | 0 |
-| commit of 200 changes, maintainer paused | 19,809,966 → 19,831,243 | 32,670 → 32,792 | 26,986 → 27,799 | 16 → 15 | 8,905 → 8,880 | 4 | 12 | 69 → 70 | 44,794 |
-| maintenance of that commit | 2,110,381 → 2,119,347 | 6,619 → 6,661 | 10,058 → 10,061 | 18 | 5,593 → 5,637 | 4 | 12 | 81 → 83 | 24,614 |
-| commit of 200 changes and its maintenance | 23,190,630 → 23,213,933 | 40,683 → 40,772 | 39,673 → 40,447 | 44 → 34 | 15,271 → 15,244 | 8 | 24 | 161 → 160 | 72,256 → 72,704 |
-| read through the aggregate | 211,230 → 211,165 | 888 → 898 | 1,751 | 8 | 694 → 692 | 0 | 0 | 5 | 0 |
-| read through the aggregate, cold caches | 387,338 → 387,144 | 1,493 → 1,503 | 3,784 → 3,751 | 12 | 1,105 → 1,103 | 0 | 0 | 36 | 0 |
+| open and close a node reader | 5,445 → 5,308 | 88 → 93 | 26 → 23 | 5 | 40 → 39 | 0 | 0 | 0 | 0 |
+| open a node reader, cold caches | 6,050,529 → 6,049,408 | 6,262 → 6,295 | 24,179 → 24,148 | 7 | 591 → 590 | 0 | 0 | 10 | 0 |
+| 1000 point reads | 1,989,734 → 1,974,188 | 3,979 → 12,923 | 16,888 → 11,916 | 0 | 4,965 | 0 | 0 | 0 | 0 |
+| scan of all nodes | 227,897,430 → 206,156,669 | 1,184,970 → 1,483,331 | 300,765 → 3,564 | 0 | 1,461 | 0 | 0 | 0 | 0 |
+| 1000 steps to the right sibling | 558,386 → 489,341 | 4,019 → 5,046 | 1,051 → 36 | 0 | 15 | 0 | 0 | 0 | 0 |
+| scan of all nodes, cold caches | 675,743,629 → 653,987,347 | 1,279,162 → 1,579,152 | 636,594 → 337,764 | 111 | 8,383 → 8,382 | 0 | 0 | 366 | 0 |
+| commit of 200 changes, maintainer paused | 19,811,048 → 19,828,854 | 32,645 → 36,261 | 26,991 → 24,342 | 17 → 16 | 8,911 → 8,904 | 4 | 12 | 69 → 70 | 44,794 |
+| maintenance of that commit | 2,116,035 → 1,637,089 | 6,715 → 3,584 | 10,078 → 5,942 | 20 → 18 | 5,635 → 5,184 | 4 | 12 | 81 → 53 | 24,614 → 24,624 |
+| commit of 200 changes and its maintenance | 23,190,525 → 22,534,675 | 40,685 → 40,543 | 39,669 → 31,543 | 44 → 34 | 15,278 → 14,648 | 8 | 24 | 161 → 129 | 72,256 → 72,656 |
+| read through the aggregate | 211,230 → 211,822 | 888 → 789 | 1,751 → 1,918 | 8 | 694 → 727 | 0 | 0 | 5 | 0 |
+| read through the aggregate, cold caches | 387,338 → 384,469 | 1,493 → 1,146 | 3,784 → 3,516 | 12 → 11 | 1,105 → 989 | 0 | 0 | 36 → 25 | 0 |
 
-- An ordinary insert takes the lock of the transaction: one volatile access, four atomic calls and 85 bytecodes more (+0.96 %).
+- An ordinary insert takes the lock of the transaction and asks whether its name repeats one: 70 bytecodes more (+0.79 %).
 - A scan executes 9 % fewer bytecodes and a step to the right sibling 12 % fewer: a move looks up the slot of a record once, not twice.
-- The atomic calls of a commit of 200 records are the exchanges of the page guard and the lock for each of its changes.
-- Forces, channel calls and written bytes are the same.
+- The state of a page is read as a field. Before, each read went through a handle and counted as an atomic call. So the atomic calls fall, from 300,765 to 3,564 in a scan, and the volatile accesses rise; on x64
+  a volatile read is a plain load either way.
+- Forces, channel calls and written bytes of every commit are the same. In the row with the maintenance the base writes 72,256 or 72,704 bytes from one process to the next, and the joined code 72,656 or 72,960.
 
 ## Tests
 
@@ -307,23 +313,24 @@ After each merge the tests of both sides, the allocation and work budgets and th
 
 | What | On | Tests | Failed | Skipped |
 |---|---|---:|---:|---:|
-| All suites but those below | `5960eb5bc` | 41,275 | 1 | 309 |
-| REST server without Keycloak | `5960eb5bc` | 1,757 | 0 | 2 |
-| REST server against Keycloak | `d3023ea1a` | 1,922 | 0 | 2 |
-| Crash suites with `sirix.crash.run=true` | `d3023ea1a` | 100 | 0 | 2 |
+| All suites but those below | `44af37302` | 42,380 | 2 | 308 |
+| REST server without Keycloak | `44af37302` | 1,775 | 0 | 2 |
+| REST server against Keycloak | `44af37302` | 1,940 | 0 | 2 |
+| Crash suites with `sirix.crash.run=true` | `44af37302` | 163 | 0 | 9 |
+| The shared library as a native image, `:sirix-native:verifyNativeLibrary` with GraalVM 25.6.5.1 | `44af37302` | 11 checks | 0 | 0 |
 
-`5960eb5bc` is the last commit with code. Between the two are the size of a reader (`cc0543ea8`), the search for the node of a scan, and tests.
+After `44af37302` only documents changed.
 
-The failure is `CommittedManifestTest#frozenReleasesAreKept`: the shards ran outside Gradle, which sets a property it needs. `:sirix-api-manifest:test` passes. A run before, on `b3bbee1cb`, had a
-second one, `RevertRevisionsTest#aWalkFollowsTheRevertsCommittedWhileItRuns`. The answer was right; the test let the history grow with the second question for the newest revision, and a walk asks once
-more now. It grows when the walk opens its first revision since `5fb4721ae`.
+One failure is `CommittedManifestTest#frozenReleasesAreKept`: the shards ran outside Gradle, which sets a property it needs. `:sirix-api-manifest:test` passes. The other is
+`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratchWithoutAllocatingPerRecord` with 5,320 bytes, which depends on the tests before it in the same process and fails so on the base, too
+([open](#open)); alone it passes, and it passed in the whole run on `12a1beebe` before, which had the same code but for two tests and only the first failure.
 
-The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native image and `durabilityTest`.
+The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native images of the command line program and the server, and `durabilityTest`.
 
-Models on the joined code: the traces of the [commit](model-checking/harness/trace-coverage.md) models, 53 executions, and of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
+Models on the joined code: 53 executions of the [commit](model-checking/harness/trace-coverage.md) models, recorded again on `44af37302`, and the stored traces of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
 their models. All configurations of the flush end as [listed](model-checking/README.md), with the same number of states.
 
-Mutants of the lines written for the join, in three rounds of 152, 129 and 41. Those that survived or had no test led to tests, to less code, and to one repair, a wait that read its clock wrong. One is
+Mutants of the lines written for the join, in five rounds of 152, 129, 41, 61 and 24. Those that survived or had no test led to tests, to less code, and to one repair, a wait that read its clock wrong. One is
 equivalent and has its entry. One is left: a single row of a table that `SirixStringSerializer` prints through the general path has the same text and takes more work, and no test counts that; `main` has
 the condition since #1283. PIT cannot change `SirixVectorizedExecutor` (too many operations); its five mutants were made by hand, and behaviour tests kill each.
 
@@ -362,6 +369,8 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | An update that was overtaken is evaluated up to three times by the server; before the third attempt it takes the writers (REST-231) | One attempt and a 409: simpler, but each client has to repeat |
 | A query over REST that only calls an index function saves nothing without `sdb:commit`, as the function says, and the answer does not mention it (REST-230) | A commit at the end of each successful request: a new default |
 | A request that fails behind its own commit has the status of the error and the member `commitOutcome` (REST-232) | A 500 for each: clients and proxies that repeat after a 5xx would repeat the change |
+| A flush holds up to 16 pages that are still changing, and a held page does not count for the next flush (TXN-314) | Half of the log for open pages, which count there, as the branch for overtaken changes had it: one array pair less for each epoch, but an epoch has less room for new pages |
+| The 20 commits of the native branch came in as copies with a sign-off | The commits as they are: the DCO check of a pull request fails for each |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
 ## What changes a stored byte against main

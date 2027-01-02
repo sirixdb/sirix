@@ -188,6 +188,9 @@ final class BulkLoadCrashTest {
 
     private long next;
 
+    /** The part of a number that the last caller had no room for. */
+    private String rest = "";
+
     private int reads;
 
     private boolean told;
@@ -199,13 +202,17 @@ final class BulkLoadCrashTest {
     @Override
     public int read(final char[] buffer, final int offset, final int length) throws IOException {
       int end = offset;
-      while (end + 24 <= offset + length) {
-        final String number = (next == 0
-            ? "["
-            : ",") + next * 7_919L;
-        number.getChars(0, number.length(), buffer, end);
-        end += number.length();
-        next++;
+      while (end < offset + length) {
+        if (rest.isEmpty()) {
+          rest = (next == 0
+              ? "["
+              : ",") + next * 7_919L;
+          next++;
+        }
+        final int taken = Math.min(rest.length(), offset + length - end);
+        rest.getChars(0, taken, buffer, end);
+        rest = rest.substring(taken);
+        end += taken;
       }
       if (!told && ++reads % 16 == 0 && bytesOf(store) > ON_DISK_BYTES) {
         told = true;
