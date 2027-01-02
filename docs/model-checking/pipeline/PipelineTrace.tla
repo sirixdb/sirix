@@ -46,6 +46,9 @@ Silent ==
   /\ \/ Is("Acquire", Acquire) \/ Is("Submit", Submit /\ upc' = "next") \/ Is("Next1", Next1)
      \* A task whose part the writer has taken over: the pool drops it, and no code reports that.
      \/ Is("Take", Take /\ hard' = hard)
+     \* The writer learns the failure at its next change, before it asks for another commit: it accepts
+     \* nothing and goes to its close, as if it had written and then waited.
+     \/ Is("Write", Write /\ S.fenced)
      \/ \E w \in {User, Pool} :
           \/ Is("StartHardening", StartHardening(w))
           \/ Is("Harden", Harden(w) /\ (hard'[w].step = "publish" \/ S.fenced))
