@@ -456,56 +456,58 @@ number is a lower bound.
 
 ## The second search
 
-Run on the repaired state, on 2 January 2027, about 5 hours, with up to ten processes on four cores and
+Run on the repaired state, on 2 January 2027, about five and a half hours in three parts, with up to ten processes on four cores and
 new seeds from 20,000,000 on. Nothing that the first search left out was left out here (`-Dloss.avoid=false`): long
 compressed XML texts, compressed texts of several threads, arrays among the records of a projection index, names with the
-same hash code, and the text columns with a symbol table. It found cases 12 and 13. Both are repaired, and their
+same hash code, and the text columns with a symbol table. It found cases 12, 13 and 15. All are repaired, and their
 histories run to the end. Case 14 came from a property test that ran beside it.
 
 What was added, because the first search was short there:
 
 - **Text columns**: `TextColumnSearch`, random histories with and without FSST compression and with and without a
-  projection index, queried in every revision: groups, distinct values, filters, order. 1,395 histories and
-  131,402 queries, besides 390 histories and 14,524 queries of `ColumnSearch`.
+  projection index, queried in every revision: groups, distinct values, filters, order. 1,502 histories and
+  141,181 queries, besides 390 histories and 14,524 queries of `ColumnSearch`.
   With the fault of case 11 put back, 2 of 20 histories found it.
 - **Change log and valid time in the turned bits**: the bits are aimed at the youngest pages, which queries read.
 - **Bulk imports with kills and power losses**: two of five writers import again and again and are killed meanwhile.
-- **Two writers on two resources at the same time**: 160 histories in which every resource has a thread of
-  its own, 176 with several databases in one process, and a part of the kills and power losses.
-- **Names**: 51 histories with up to 1,500 field names (case 12).
+- **Two writers on two resources at the same time**: 192 histories in which every resource has a thread of
+  its own, 224 with several databases in one process, and a part of the kills and power losses.
+- **Names**: 67 histories with up to 1,500 field names (case 12).
 - **Released memory** is overwritten in every second history since case 13, and transactions flush in the background after a
-  few changed pages instead of several hundred. With the fault of case 13 put back, the fourth history found it.
+  few changed pages instead of several hundred. With the fault of case 13 put back, the fourth history found it. The same runs found case 15.
+- **Pages that stay in the log**: 58 histories in which a flush cannot write long values (`-Dloss.pin=true`), and 32 of every
+  other kind, since case 15. With its fault put back, 4 of 10 found it.
 
 | | |
 | --- | --- |
-| Histories | 5,236 |
-| Commits | 266,589 |
-| Edits | 989,288 |
-| Revisions compared completely | 204,610, with 88.2 million nodes |
-| Revisions read while the writer was at work | 350,781 |
-| Index checks | 207,297 |
-| Diffs between two revisions | 38,279 |
-| Change files applied | 24,549; 9,667 more were refused, after a power loss |
-| Kills | 855, in 1,876 lives of a writer |
-| Interrupted commits | 687 there completely, 1,289 not there at all |
-| Aggregate queries | 20,472; 39,940 answers by the index, 3,814 refused |
-| Column values compared with their records | 54.8 million in 455,445 columns |
-| Scripts of `xn:diff` run | 5,301 in 480 histories; 1,174 refused, none wrong |
-| Bulk imports | 421 |
+| Histories | 6,291 |
+| Commits | 329,613 |
+| Edits | 1,196,741 |
+| Revisions compared completely | 301,072, with 142.7 million nodes |
+| Revisions read while the writer was at work | 541,814 |
+| Index checks | 302,773 |
+| Diffs between two revisions | 59,678 |
+| Change files applied | 36,560; 15,618 more were refused, after a power loss |
+| Kills | 1,240, in 2,842 lives of a writer |
+| Interrupted commits | 1,058 there completely, 1,948 not there at all |
+| Aggregate queries | 22,002; 43,426 answers by the index, 4,029 refused |
+| Column values compared with their records | 83.9 million in 695,874 columns |
+| Scripts of `xn:diff` run | 5,557 in 500 histories; 1,258 refused, none wrong |
+| Bulk imports | 552 |
 
 No acknowledged commit was lost, and no commit was there in part. Histories by back end: `FILE_CHANNEL`
-2,101, `MEMORY_MAPPED` 544, `IN_MEMORY` 78.
+2,629, `MEMORY_MAPPED` 755, `IN_MEMORY` 118.
 
 Turned bits, no answer was wrong:
 
 | Place | Turned | Reported | Right |
 | --- | --- | --- | --- |
-| page `changeLog` | 724 | 668 | 56 |
-| page `projection` | 2,540 | 1,683 | 857 |
-| page `temporalAggregate` | 711 | 20 | 691 |
-| page `validTime` | 2,128 | 1,433 | 695 |
-| everything else | 7,663 | 5,079 | 2,584 |
-| all | 13,766 | 8,883 | 4,883 |
+| page `changeLog` | 790 | 734 | 56 |
+| page `projection` | 4,279 | 3,186 | 1,093 |
+| page `temporalAggregate` | 780 | 20 | 760 |
+| page `validTime` | 2,634 | 1,855 | 779 |
+| everything else | 12,159 | 8,077 | 4,082 |
+| all | 20,642 | 13,872 | 6,770 |
 
 ## What was not covered
 
