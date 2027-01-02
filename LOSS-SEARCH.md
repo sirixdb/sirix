@@ -34,6 +34,8 @@ another process compares every revision with the model. Product code is not chan
 | 19 | An XML projection index keeps the value of a field after an element was put beside the text of that field, and does not get it back when the element goes. Only programs that read such an index themselves see it: no query reads the projection index of an XML resource | yes, repaired | yes |
 | 20 | A transaction that commits in the background cannot move a record, or rename a field in XML, while the commit before is hardened, if a projection index has a sorted view: the change fails, and everything since that commit has to be rolled back | yes, repaired | no such code |
 | 21 | With a projection index, the element around the records of an XML resource cannot be renamed: the change fails and the transaction has to be rolled back. An element that becomes a field by its new name keeps its old value in the index when its text is changed later in the same transaction | yes, repaired | yes |
+| 22 | A bulk import into a resource without child counts, with a projection index that is built while the document is loaded, reads pages that the flush in the background has overwritten: the import fails. A program that reads in the importing transaction before its commit gets wrong nodes | yes, repaired | yes |
+| 23 | An XML element that is moved or renamed, when its page grows at that moment: its attributes keep the path class of the old place, which is then removed. Path and CAS indexes miss them, without an error | yes, repaired | yes |
 
 ## Which cases still fail
 
@@ -419,6 +421,31 @@ classes are records and fields. A rename in JSON makes it look them up again, on
 
 Repaired: a rename in XML makes the index look them up again, as XML projections do here since `6dbdbc2d8`. Test: `XmlRenameProjectionTest`;
 [write-up](docs/postmortems/xml-rename-with-projection.md).
+
+### 22. A cursor reads pages that the flush has overwritten
+
+Found on 2 January by the kind "forms with compressed texts" (seed 91000023, shortened from 601 steps to 2).
+
+Smallest example: a JSON resource with `storeChildCount(false)`, a projection index over `/[]` that is declared on the empty
+resource, and a bulk import of 72 KB. The import fails with an `IndexOutOfBoundsException`, or with a wrong number of records.
+
+Why: a page that a bulk import has finished is encoded in place by the flush, over its records. The record and the change of
+such a page are refused, the cursor of the transaction was not. Without child counts the end of the import counts the
+records with that cursor. Repaired by TXN-924 ([write-up](docs/postmortems/cursor-on-a-flushed-page.md)).
+
+### 23. The attributes of a moved element keep the old path when the page grows
+
+Found on 2 January by the kind "names" (seed 91000030, shortened from 80 steps to 7).
+
+Smallest example: `MoveInAFullPageTest`. `<r><a><e x="1" y="2"/></a>...<b/></r>` with 200 further names, in a page that is almost
+full. Move `e` into `b`. Its path class gets a longer number, the record does not fit, and the page moves to a larger block of
+memory. Specified is (TXN-911) that the attributes get the classes `/r/b/e/@x` and `/r/b/e/@y`. Found: they keep the classes of
+`/r/a/e/@x` and `/r/a/e/@y`, whose parent does not exist any more.
+
+Why: the cursor stands on the element, writes its class and reads from the old block how many attributes there are. That
+block is free, and another thread may have written into it. It is the fault of case 13 in another place. The walk over the
+moved subtree, and the renumbering of its DeweyIDs, read free memory in the same way; the repair is in the page and holds for
+all of them (TXN-924, [write-up](docs/postmortems/cursor-in-a-growing-page.md)).
 
 ## Seen, and not a fault by the specification
 

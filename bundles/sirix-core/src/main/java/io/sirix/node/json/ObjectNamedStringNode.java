@@ -267,6 +267,12 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
   }
 
   @Override
+  public void moveToFrame(final MemorySegment frame) {
+    assert page != null : "not bound";
+    this.page = frame;
+  }
+
+  @Override
   public int getSlotIndex() {
     return slotIndex;
   }
