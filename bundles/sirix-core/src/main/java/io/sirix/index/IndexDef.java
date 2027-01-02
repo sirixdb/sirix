@@ -348,6 +348,11 @@ public final class IndexDef implements Materializable {
     id = indexDefNo;
   }
 
+  /** The kind of database the definition belongs to, which decides how its paths are read. */
+  public DbType getDbType() {
+    return dbType;
+  }
+
   public boolean isTemporalAggregateIndex() {
     return type == IndexType.TEMPORAL_AGGREGATE;
   }

@@ -1480,7 +1480,7 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
 - **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [RowGroupDescriptor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/RowGroupDescriptor.java)
 - **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The flag `0x02` is not raised for XML texts yet.
+- **Gap/note:** No XML query reads the flags yet.
 
 An XML projection is stored in the same bytes as a JSON projection: the same definition record,
 metadata, row groups, column kinds, order labels and dictionaries. The database type in

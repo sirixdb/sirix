@@ -21,19 +21,18 @@ import io.sirix.index.IndexDefs;
 import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.File;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -41,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * run with the index created after the load and with the index armed before it, and each revision is
  * compared with {@link XmlProjectionOracle}.
  */
+@Verifies("TXN-916")
 final class ProjectionIndexXmlRowsTest {
 
   private static final String RECORDS = "<rs><r id='1'><n>a</n><s>7</s></r><r id='2'><n>b</n><s>11</s></r></rs>";
@@ -114,34 +114,16 @@ final class ProjectionIndexXmlRowsTest {
     }
   }
 
-  /** Cases the implementation does not get right yet, created after the load. */
-  private static final Set<Case> OPEN_AFTER_LOAD = EnumSet.of(Case.RENAME_ATTRIBUTE, Case.RENAME_ONLY_RECORD,
-      Case.RENAME_ANCESTOR, Case.CHILD_IN_FIELD, Case.NOT_A_NUMBER, Case.NEGATIVE_ZERO, Case.DATE_IN_ANOTHER_FORM,
-      Case.NO_RECORD_YET, Case.NESTED_RECORDS, Case.NEST_A_RECORD);
-
-  /** Cases the implementation does not get right yet, armed before the load. */
-  private static final Set<Case> OPEN_BEFORE_LOAD = EnumSet.of(Case.RENAME_ATTRIBUTE, Case.RENAME_ONLY_RECORD,
-      Case.RENAME_ANCESTOR, Case.CHILD_IN_FIELD, Case.NOT_A_NUMBER, Case.NEGATIVE_ZERO, Case.DATE_IN_ANOTHER_FORM,
-      Case.NESTED_RECORDS, Case.NEST_A_RECORD);
-
   @ParameterizedTest
   @EnumSource(Case.class)
   void indexCreatedAfterLoad(final Case each) {
-    check(each, false, OPEN_AFTER_LOAD);
+    run(each, false);
   }
 
   @ParameterizedTest
   @EnumSource(Case.class)
   void indexArmedBeforeLoad(final Case each) {
-    check(each, true, OPEN_BEFORE_LOAD);
-  }
-
-  private void check(final Case each, final boolean armed, final Set<Case> open) {
-    if (open.contains(each)) {
-      assertThrows(Throwable.class, () -> run(each, armed), "the gap is closed; remove the case from the list");
-    } else {
-      run(each, armed);
-    }
+    run(each, true);
   }
 
   private void run(final Case each, final boolean armed) {

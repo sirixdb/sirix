@@ -24,44 +24,50 @@ stores such a number, so the bit would be unused there. Without it an index coul
 and a query that prints or groups by the field would have to read the document for every number. The bit is
 already carried in row groups, open tails, chunk batches and flag summaries.
 
-## What works today
+## What works
 
 Each line is a case of
 [ProjectionIndexXmlRowsTest](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java).
 It runs once with the index created after the load and once with the index armed before the load, and
-compares every revision with the rows computed from the document alone. A case marked *wrong* or *fails* is in
-the test's list of open cases; the test demands that it is taken off the list once it is right.
+compares every revision with the rows computed from the document alone. The last column says what main did
+at 622ca44054.
 
-| What | Case | Today |
+| What | Case | Before |
 |---|---|---|
-| Create after the load, load with the index armed | all | works |
-| Change a text or an attribute | `SET_TEXT`, `SET_ATTRIBUTE` | works |
-| Insert, remove an attribute, a field, a record | `INSERT_*`, `REMOVE_*` | works |
-| Move a record, a field, a record in or out | `MOVE_*` | works |
-| Rename a field element | `RENAME_FIELD` | works |
-| Rename an attribute to a field name | `RENAME_ATTRIBUTE` | **wrong**: the cell stays absent |
-| Rename one of several records, or an element to the record name | `RENAME_FROM_RECORD`, `RENAME_TO_RECORD` | works |
-| Rename the only record, or an element above the records | `RENAME_ONLY_RECORD`, `RENAME_ANCESTOR` | **fails** the edit |
-| Replace a subtree | `REPLACE_SUBTREE` | works |
-| Texts that merge when the element between them goes | `TEXTS_THAT_MERGE` | works |
-| An element inserted in a field | `CHILD_IN_FIELD` | **wrong**: the old text stays |
-| A comment in a field | `COMMENT_IN_FIELD` | works, the cell is left without a value |
-| Repeated field, field with children, empty field | `REPEATED_FIELD`, `FIELD_WITH_CHILDREN`, `EMPTY_FIELD` | works |
-| White space around a number | `SPACE_AROUND_NUMBER` | value right, the text is not marked |
-| Not a number (`1d`, `0x1p3`) | `NOT_A_NUMBER` | **wrong**: taken as 1 and 8 |
-| `-0` in a long column | `NEGATIVE_ZERO` | **wrong**: taken as 0 |
-| More than 2^53 | `BEYOND_DOUBLE` | index keeps the exact long, but the document compares as double |
-| A date in another form | `DATE_IN_ANOTHER_FORM` | **fails** the edit |
-| Create without any record | `NO_RECORD_YET` | **fails** the creation; armed before the load it works |
-| Records inside records | `NESTED_RECORDS` | **fails** the creation or the load |
-| An edit that puts a record inside another | `NEST_A_RECORD` | **wrong**: the inner row is missing |
-| Older revisions | every case | works |
-| Revert and truncation | `revertAndTruncationKeepTheIndexOfTheRevision` | works |
-| Several indexes at once | `severalIndexesAtOnce` | works |
-| Namespaces | `namespacesAreComparedByUri` | works |
+| Create after the load, load with the index armed | all | worked |
+| Change a text or an attribute | `SET_TEXT`, `SET_ATTRIBUTE` | worked |
+| Insert, remove an attribute, a field, a record | `INSERT_*`, `REMOVE_*` | worked |
+| Move a record, a field, a record in or out | `MOVE_*` | worked |
+| Rename a field element | `RENAME_FIELD` | worked |
+| Rename an attribute to a field name | `RENAME_ATTRIBUTE` | wrong: the cell stayed absent |
+| Rename one of several records, or an element to the record name | `RENAME_FROM_RECORD`, `RENAME_TO_RECORD` | worked |
+| Rename the only record, or an element above the records | `RENAME_ONLY_RECORD`, `RENAME_ANCESTOR` | failed the edit |
+| Replace a subtree | `REPLACE_SUBTREE` | worked |
+| Texts that merge when the element between them goes | `TEXTS_THAT_MERGE` | worked |
+| An element inserted in a field | `CHILD_IN_FIELD` | wrong: the old text stayed |
+| A comment in a field | `COMMENT_IN_FIELD` | the cell was left without a value |
+| Repeated field, field with children, empty field | `REPEATED_FIELD`, `FIELD_WITH_CHILDREN`, `EMPTY_FIELD` | worked |
+| White space around a number | `SPACE_AROUND_NUMBER` | value right, the text was not marked |
+| Not a number (`1d`, `0x1p3`) | `NOT_A_NUMBER` | wrong: taken as 1 and 8 |
+| `-0` in a long column | `NEGATIVE_ZERO` | wrong: taken as 0 |
+| More than 2^53 | `BEYOND_DOUBLE` | kept the exact long, but the document compares as double |
+| A date in another form | `DATE_IN_ANOTHER_FORM` | failed the edit |
+| Create without any record | `NO_RECORD_YET` | failed the creation |
+| Records inside records | `NESTED_RECORDS` | failed the creation or the load |
+| An edit that puts a record inside another | `NEST_A_RECORD` | wrong: the inner row was missing |
+| Older revisions | every case | worked |
+| Revert and truncation | `revertAndTruncationKeepTheIndexOfTheRevision` | worked |
+| Several indexes at once | `severalIndexesAtOnce` | worked |
+| Namespaces | `namespacesAreComparedByUri` | worked |
 
-Random histories of edits found the same classes of error: 266 of 400 histories were right for `/rs/r`, 117 of 400 for
-`//r` (most of the rest could not be created), and 388 of 400 with the index armed before the load.
+[XmlProjectionHistoryTest](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlProjectionHistoryTest.java)
+runs random histories of edits under every versioning type, and compares every index after every commit with the
+document and with an index built fresh. Before the changes 266 of 400 such histories were right for `/rs/r` and 117 of
+400 for `//r`; now all are.
+
+One case stops an index: an edit, in the same transaction as an armed load, of a record whose row the load has
+already built. The commit succeeds, the index is marked unavailable, and queries read the document until it is
+dropped and created again.
 
 No function creates or finds such an index, and no XML query reads one:
 

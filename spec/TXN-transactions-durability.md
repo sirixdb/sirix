@@ -2042,9 +2042,9 @@ neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java)
-- **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java)
+- **Verified by:** [ProjectionIndexXmlRowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java); [XmlProjectionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlProjectionHistoryTest.java); [XmlNumberTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlNumberTextTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The open cases are listed in `OPEN_AFTER_LOAD` and `OPEN_BEFORE_LOAD` of the test and in [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
+- **Gap/note:** No XML query reads such an index yet; see [PROJECTION_INDEX_XML.md](../docs/PROJECTION_INDEX_XML.md).
 
 An XML projection is declared by a record path, and by field paths that each begin with the record
 path and end at an element or an attribute. Two names are equal when their namespace URI and their
@@ -2075,7 +2075,7 @@ no namespace unless the declaration was made where a default element namespace i
    |---|---|---|
    | string | every text | the text, unchanged |
    | long, integer, int | a number as below, integral, at most 2^53 in magnitude, and not negative zero | the integer |
-   | double, decimal, float | a number as below whose value is finite | the `xs:double` that the text casts to |
+   | double, decimal, float | a number as below whose value is finite and not negative zero | the `xs:double` that the text casts to |
    | boolean | `true`, `false` | the boolean |
    | date, dateTime | the canonical text of FMT for the column kind | the instant |
 

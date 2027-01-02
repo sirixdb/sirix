@@ -30,6 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class XmlProjectionOracle {
 
   private static final Pattern NUMBER = Pattern.compile("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?");
+  private static final Pattern SPACE_AT_THE_ENDS = Pattern.compile("^[ \\t\\r\\n]+|[ \\t\\r\\n]+$");
+  private static final Pattern PLAIN_INTEGER = Pattern.compile("-?[1-9]\\d*|0");
+  private static final Pattern PLAIN_DOUBLE = Pattern.compile("-?(0|[1-9]\\d*)(\\.\\d*[1-9])?");
   private static final double MAX_EXACT_LONG = 0x1p53;
 
   /**
@@ -177,19 +180,27 @@ final class XmlProjectionOracle {
 
   /** The number a cell of a numeric column must hold, or {@code null} when it must not hold one. */
   static @Nullable Double number(final Type type, final String text) {
-    final String trimmed = text.strip();
+    final String trimmed = SPACE_AT_THE_ENDS.matcher(text).replaceAll("");
     if (!NUMBER.matcher(trimmed).matches()) {
       return null;
     }
     final double value = Double.parseDouble(trimmed);
-    if (!Double.isFinite(value)) {
+    if (!Double.isFinite(value) || value == 0 && 1 / value < 0) {
       return null;
     }
-    if (type == Type.LON && (value != Math.rint(value) || Math.abs(value) > MAX_EXACT_LONG
-        || value == 0 && 1 / value < 0)) {
+    if (type == Type.LON && (value != Math.rint(value) || Math.abs(value) > MAX_EXACT_LONG)) {
       return null;
     }
     return value;
+  }
+
+  /** Whether the text can be rebuilt from the number that a cell of the column holds (FMT-312). */
+  static boolean plain(final Type type, final String text) {
+    if (type == Type.LON) {
+      return PLAIN_INTEGER.matcher(text).matches();
+    }
+    return PLAIN_DOUBLE.matcher(text).matches() && !text.equals("-0")
+        && text.replaceAll("[-.]", "").replaceFirst("^0+", "").length() <= 15;
   }
 
   static void assertIndex(final XmlResourceSession session, final int revision, final IndexDef definition,
@@ -238,6 +249,8 @@ final class XmlProjectionOracle {
               assertEquals(number, type == Type.LON
                   ? (double) stored
                   : ProjectionDoubleEncoding.decode(stored), "number of " + where);
+              assertTrue(plain(type, cell.text()) || page.columnNumericNonIntegral(column),
+                  "a text that is not the plain form is marked: " + where);
             }
           } else if (type == Type.DATI) {
             final long instant =
