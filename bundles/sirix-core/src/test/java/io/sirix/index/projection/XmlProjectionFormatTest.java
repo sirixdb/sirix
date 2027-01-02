@@ -99,6 +99,23 @@ final class XmlProjectionFormatTest {
         : actual & ~4);
   }
 
+  /** The instant of a text that ends in {@code Z} is stored, but not that it ends so. */
+  @ParameterizedTest
+  @CsvSource({"2027-01-02T03:04:05, 5, 0", "2027-01-02T03:04:05Z, 5, 5", "2027-01-02T03:04:05.5Z, 5, 1",
+      "2027-01-02T03:04:05+01:00, 5, 1", "0000-01-02T03:04:05Z, 5, 1", "2027-01-02, 5, 1", "today, 5, 1",
+      "2027-01-02, 6, 0", "2027-1-2, 6, 1", "2027-01-02Z, 6, 1"})
+  void theFlagsOfADate(final String text, final int column, final int flags) {
+    assertEquals(flags, flags(pageOf("<rs><r " + attribute(column) + "='" + text + "'/></rs>"), column));
+  }
+
+  /** One text of another form takes the assertion for all instants of a row group away. */
+  @ParameterizedTest
+  @CsvSource(quoteCharacter = '`',
+      value = {"<r/><r f='2027-01-02T03:04:06Z'/>, 5", "<r f='2027-01-02T03:04:05'/>, 1", "<r f='today'/>, 1"})
+  void everyInstantEndsInZOrTheColumnDoesNotSaySo(final String others, final int flags) {
+    assertEquals(flags, flags(pageOf("<rs><r f='2027-01-02T03:04:05Z'/>" + others + "</rs>"), 5));
+  }
+
   /** One cell marks the column of its row group, whatever the other cells hold. */
   @Test
   void oneCellMarksTheColumn() {
@@ -183,7 +200,7 @@ final class XmlProjectionFormatTest {
         | (page.columnNumericNonIntegral(column)
             ? ProjectionIndexRowGroupPage.COLUMN_FLAG_NON_INTEGRAL
             : 0)
-        | (page.columnPureDoubleSource(column)
+        | (page.columnPureDoubleSource(column) || page.columnPureUtcTimestamp(column)
             ? ProjectionIndexRowGroupPage.COLUMN_FLAG_PURE_DOUBLE_SOURCE
             : 0);
   }
@@ -243,8 +260,9 @@ final class XmlProjectionFormatTest {
 
   private static IndexDef definition() {
     return IndexDefs.createProjectionIdxDef(path("/rs/r"),
-        List.of(path("/rs/r/@a"), path("/rs/r/@b"), path("/rs/r/@c"), path("/rs/r/@d"), path("/rs/r/@e")),
-        List.of(Type.LON, Type.DBL, Type.STR, Type.DEC, Type.BOOL), 0, IndexDef.DbType.XML);
+        List.of(path("/rs/r/@a"), path("/rs/r/@b"), path("/rs/r/@c"), path("/rs/r/@d"), path("/rs/r/@e"),
+            path("/rs/r/@f"), path("/rs/r/@g")),
+        List.of(Type.LON, Type.DBL, Type.STR, Type.DEC, Type.BOOL, Type.DATI, Type.DATE), 0, IndexDef.DbType.XML);
   }
 
   private static Path<QNm> path(final String path) {

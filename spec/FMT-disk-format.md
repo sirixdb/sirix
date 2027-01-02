@@ -2926,7 +2926,11 @@ the index definition tells them apart. The flags of a column in a row group mean
 | `0x01` | every kind | some present cell has no value (TXN-916, items 3 and 4) |
 | `0x02` | long, double | some cell has a value whose text is not the plain form of the number |
 | `0x04` | double | every cell with a value was cast to `xs:double`; always set for XML when no other source contributes |
+| `0x01` | dateTime | also when some cell has an instant whose text ends in `Z`, as for JSON |
 | `0x04` | dateTime | every cell is a canonical text that ends in `Z`, as for JSON |
+
+The instant of a dateTime column does not say whether its text ended in `Z`. So such a text sets `0x01`, and
+together with `0x04` it means: the instants are right, the texts are in the document.
 
 The plain form of a number is `-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?`, with at most 15 significant digits
 in a double column, and not `-0`. The number and this flag together give back the text. For a long
