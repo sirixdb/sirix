@@ -36,8 +36,7 @@
   `ShredderBackPressureTest` now fixes the order of events. Removing a call because its removal survives the
   tests needs a proof, as an equivalent mutant does.
 - Lesson: an input that is not used is refused, and a schema that documents a 500 for a client's fault
-  documents a bug. Recorded in [LESSONS.md](../LESSONS.md) through its
-  [fragment](../lessons.d/exact-refusals.md).
+  documents a bug. The release collects this lesson into [LESSONS.md](../LESSONS.md).
 
 ## Integration review
 

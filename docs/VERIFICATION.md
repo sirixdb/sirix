@@ -112,7 +112,7 @@ shellcheck -x tests/release/*.sh && actionlint .github/workflows/release.yml
 python3 -B .github/scripts/tests/release_build_contract.py
 ```
 
-### Diff-annotated resource read
+### Diff tree
 
 The REST offline suite runs the byte-compatibility check and the available conformance cases.
 `DiffReadFeature.implemented()` is enabled, and the cases that need the independent CONF-110

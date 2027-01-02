@@ -97,7 +97,7 @@ and is removed with it.
 stores a document, changes it, shows what changed and asks what was known on an earlier day, without
 Docker or a server. [`docs/QUICKSTART.md`](docs/QUICKSTART.md) continues with queries, more
 updates, history and diffs. For grouped JSON revision comparisons and subtree navigation, see the
-[diff-annotated read guide](docs/DIFF_READ.md) (newer than the image above: build from source). The
+[diff tree guide](docs/DIFF_READ.md) (newer than the image above: build from source). The
 [OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml) defines the endpoint
 contract of the current source, which is newer than the image above; the source file carries a
 placeholder for its version, and a running server serves the document with the version of its build
