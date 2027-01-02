@@ -495,17 +495,28 @@ After each merge the tests of both sides, the allocation and work budgets and th
 
 | What | On | Tests | Failed | Skipped |
 |---|---|---:|---:|---:|
-| All suites but those below | `44af37302` | 42,380 | 2 | 308 |
-| REST server without Keycloak | `44af37302` | 1,775 | 0 | 2 |
-| REST server against Keycloak | `44af37302` | 1,940 | 0 | 2 |
-| Crash suites with `sirix.crash.run=true` | `44af37302` | 163 | 0 | 9 |
+| All suites but those below, with the REST server without Keycloak | `99629bf89` | 44,279 | 1 | 303 |
+| REST server against Keycloak | `99629bf89` | 1,941 | 1 | 2 |
+| Crash suites with `sirix.crash.run=true` | `99629bf89` | 185 | 0 | 2 |
+| Allocation budgets and the other tests that need a process of their own, by Gradle | `99629bf89` | 563 | 0 | 4 |
 | The shared library as a native image, `:sirix-native:verifyNativeLibrary` with GraalVM 25.6.5.1 | `44af37302` | 11 checks | 0 | 0 |
 
-After `44af37302` only documents changed.
+After `99629bf89` only documents changed.
 
 One failure is `CommittedManifestTest#frozenReleasesAreKept`: the shards ran outside Gradle, which sets a property it needs. `:sirix-api-manifest:test` passes. The other is
-`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratchWithoutAllocatingPerRecord` with 5,320 bytes, which depends on the tests before it in the same process and fails so on the base, too
-([open](#open)); alone it passes, and it passed in the whole run on `12a1beebe` before, which had the same code but for two tests and only the first failure.
+`ConditionalWriteRaceTest#aCommitPlacedBeforeTheRemovalIsNotDestroyedByAConditionalDelete`, unchanged since #1663. It starts a delete and takes the gate of the resource after that; beside three other suites the delete was
+done before. The resource was gone before the test had committed anything, so no commit was lost. All of six further runs of the class passed.
+
+**The proof that nothing is lost**, `io.sirix.durability` and the crash tests of [the joined format](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost), ran on `99629bf89` with new seeds and found no difference:
+
+| Run | Seeds | Histories | Checked |
+|---|---|---:|---|
+| JSON, every revision after every commit | 1070, 1080, 1090; 6500 with 300 records and 15 steps; 7500 with 500 records | 176 | 2,288 revisions |
+| XML, the same | 1798905001, 1798905101, 1798905201 | 336 | 4,368 revisions |
+| Values at the limits of their types | 1070, 1080 | 72 | 936 revisions |
+| Power loss at every write and force, JSON and XML, four versioning types, windows 1, 2, 3 and 8 | 131, 231, 331 | 384 | 57,378 stores after a crash |
+| Power loss during a flush in the background | 8 histories for each setting | | 64 tests |
+| Damaged and exchanged older pages, 12 damages for each | | | 10 tests, all refused |
 
 The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native images of the command line program and the server, and `durabilityTest`.
 
@@ -620,6 +631,11 @@ Neither adds a byte: the first stores other numbers in the same fields of four b
 
 ## Open
 
+- **Case 28 of the search: a valid insert into a full index is refused**, with `HOT structural height requires a resolved child page`, when two full nodes above each other are split at once. The transaction has to be rolled back, and
+  the same insert is refused again; nothing that was committed is lost. `main` has the same code. Repaired on `claude/sirix-format-validation-jk2htk` (`595778162`), for the next pull request.
+- **Case 27: a removed JSON node that comes back with its old key loses its history** (`copyNodeWithKey`, which only a program in Java can call). It needs a decision: refuse a key that a committed revision has used, which is
+  proposed there, or mark such a commit like a revert.
+- **`ConditionalWriteRaceTest` can fail on a busy machine** ([above](#tests)). Taking the gate before the delete starts would end that.
 - **A failed force in the background can show a read error first.** With `KEEP_OPEN_ASYNC_COMMIT`, a mutation that runs while the force of the commit before it fails can meet bytes that the force has lost. It then fails with
   "Page … cannot be read: Corrupt page reference", and only the rollback, the close or the next commit names the failed commit with `CommitOutcomeUnknownException`. TXN-705 clause 2 allows it, and
   [the known limits](KNOWN_LIMITATIONS.md) tell users to roll back before they judge the error. It is older than this round and no small repair: a failed read is reported in 22 places, optional
