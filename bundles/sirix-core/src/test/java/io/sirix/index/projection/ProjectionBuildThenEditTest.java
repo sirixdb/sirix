@@ -464,7 +464,8 @@ final class ProjectionBuildThenEditTest {
         JsonResourceSession session = database.beginResourceSession("resource");
         JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
       reader.moveToDocumentRoot();
-      if (reader.moveToFirstChild() && reader.moveToFirstChild()) {
+      reader.moveToFirstChild();
+      if (reader.moveToFirstChild()) {
         do {
           keys.add(reader.getNodeKey());
         } while (reader.moveToRightSibling());
