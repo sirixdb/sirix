@@ -147,7 +147,13 @@ final class ProjectionIndexXmlRowsTest {
                                                                                                                                                                                "<rs><r id='9007199254740993'/></rs>",
                                                                                                                                                                                "/rs/r",
                                                                                                                                                                                trx -> {
-                                                                                                                                                                               });
+                                                                                                                                                                               }), DATE_IN_ANOTHER_FORM(
+                                                                                                                                                                                   "<rs><r id='1'><t>2026-01-02T03:04:05</t></r></rs>",
+                                                                                                                                                                                   "/rs/r",
+                                                                                                                                                                                   trx -> text(
+                                                                                                                                                                                       trx,
+                                                                                                                                                                                       "2026-01-02T03:04:05").setValue(
+                                                                                                                                                                                           "2 January"));
 
     private final String document;
     private final String recordPath;

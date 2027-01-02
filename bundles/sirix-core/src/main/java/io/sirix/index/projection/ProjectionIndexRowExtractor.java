@@ -901,7 +901,8 @@ public final class ProjectionIndexRowExtractor {
       case ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP, ProjectionIndexRowGroupPage.COLUMN_KIND_DATE -> {
         final long epoch = ProjectionTemporalCodec.parse(columnKind, utf8, 0, utf8.length);
         if (epoch == ProjectionTemporalCodec.NOT_CANONICAL) {
-          throw ProjectionTemporalCodec.notCanonical(columnKind, column, new String(utf8, StandardCharsets.UTF_8));
+          poisonXmlCell(column);
+          return;
         }
         rowLongs[column] = epoch;
         rowNonDoubleSource[column] = columnKind == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP
