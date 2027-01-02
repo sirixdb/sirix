@@ -30,6 +30,7 @@ another process compares every revision with the model. Product code is not chan
 | 15 | A record gets a wrong number of descendants, hash or link: an old copy of it answers after a background flush could not write its page. Needs a projection index and a value that the flush cannot write ahead | yes, repaired | yes |
 | 16 | A transaction that commits in the background refuses everything but its close, because a commit that has just finished is taken for one whose thread has died. What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
 | 17 | A bulk load into a resource with FSST text, large enough to be flushed before its commit, loses long values: the samples for the symbol table give them new overflow pages that the flushed page does not name. The commit fails here with "invalid overflow page frame number 0" | yes, repaired | yes: **the commit succeeds and the values are gone** |
+| 18 | A transaction that commits in the background refuses everything but its close, because a commit finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes | no such code |
 
 ## Which cases still fail
 
@@ -343,6 +344,18 @@ released. When the old name goes first, the new one gets its key, and neither ha
   `SymbolTableSampleOfLongValuesTest`).
 - The search found it only after about six hours, because it needs FSST text, a large document of records, a bulk load and
   a flush at once.
+
+### 18. A background commit that finishes as its time runs out is given up all the same
+
+Found on 2 January by the model of the commit pipeline, after the end of a part, the return of its slot, the look of a
+waiting call and the giving up had become steps of their own (`docs/model-checking/pipeline`), not by a random history.
+
+Smallest example: a commit runs in the background and stands still behind its commit point for the stall time, which is
+120 seconds unless it is set. A call that waits reads that the part is not finished. The part goes on, finishes, and is
+about to give its slot back. The call now sees that the time is up and gives the part up. The revision is durable and
+published, but the transaction accepts nothing but its close: "Transaction is terminal after a durable commit cleanup
+failure". The changes behind that commit are lost, with this error. Specified is (TXN-707 clause 3): a part that is
+finished must not be given up.
 
 ## Seen, and not a fault by the specification
 
