@@ -1652,7 +1652,7 @@ tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.Ex
 
 [[association]]
 class = "io.sirix.service.json.replay.JsonReplayPaths"
-tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest", "io.sirix.index.path.summary.RepeatedNameFlagPropertyTest", "io.sirix.index.path.summary.RepeatedNameFlagTest"]
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest", "io.sirix.index.path.summary.RepeatedNameFlagPropertyTest", "io.sirix.index.path.summary.RepeatedNameFlagTest", "io.sirix.service.json.replay.JsonReplayPathsTest", "io.sirix.budget.JsonIdentityReplayWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.service.json.replay.JsonReplaySideState"
@@ -2514,7 +2514,7 @@ tests = ["io.sirix.index.path.summary.RepeatedNameFlagPropertyTest", "io.sirix.i
 
 [[association]]
 class = "io.sirix.service.json.JsonText"
-tests = ["io.sirix.access.trx.node.json.JsonImportRoutesPropertyTest", "io.sirix.access.trx.node.json.NdjsonAsArrayInputStreamTest"]
+tests = ["io.sirix.service.json.JsonTextTest", "io.sirix.access.trx.node.json.JsonImportRoutesPropertyTest", "io.sirix.access.trx.node.json.NdjsonAsArrayInputStreamTest"]
 
 [[association]]
 class = "io.sirix.service.json.shredder.JsonPartitioner"

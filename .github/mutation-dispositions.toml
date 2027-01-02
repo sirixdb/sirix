@@ -5197,3 +5197,68 @@ The original and mutant both return null after exactly one decline, or propagate
 exception from the call. The extra stack operations introduce no page operations or allocation;
 all application work, persisted state and answers are identical. The direct SPI refusal regression
 checks the counter as well as the null result."""
+
+[[mutant]]
+class = "io.sirix.index.path.summary.RepeatedNames"
+method = "isRepeated"
+descriptor = "(JJJJZ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [17]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf6b866c0fc03561ceb1f394676564b301e163"
+justification = """The boundary decides only for highest == objectKey. The line before has returned for it, so no call
+comes here with equal keys: the answer and the work are the same for every input."""
+
+[[mutant]]
+class = "io.sirix.index.path.summary.RepeatedNames"
+method = "follow"
+descriptor = "(JZILit/unimi/dsi/fastutil/longs/LongOpenHashSet;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [274]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf6b866c0fc03561ceb1f394676564b301e163"
+justification = """The boundary decides only for a record that starts exactly RECORD_REACH bytes before the end of its page.
+RECORD_REACH is more than a record needs up to its last field and the eight bytes read there, which
+RepeatedNameFlagTest.noRecordIsReadOverTheEndOfItsPage proves from the field table. The mutant leaves that one
+record to the long way, which reads the same fields at the same place: the same answer with one more step for
+one input."""
+
+[[mutant]]
+class = "io.sirix.index.path.summary.RepeatedNames"
+method = "follow"
+descriptor = "(JZILit/unimi/dsi/fastutil/longs/LongOpenHashSet;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [505]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf6b866c0fc03561ceb1f394676564b301e163"
+justification = """The boundary decides only for a record that starts exactly RECORD_REACH bytes before the end of its page.
+The mutant reads that one record by the methods of the page instead: the same kind, name, class and neighbour
+from the same bytes. The result is the same, with one more constant step for one input."""
+
+[[mutant]]
+class = "io.sirix.index.path.summary.RepeatedNames"
+method = "follow"
+descriptor = "(JZILit/unimi/dsi/fastutil/longs/LongOpenHashSet;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [533]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf6b866c0fc03561ceb1f394676564b301e163"
+justification = """The boundary decides only for a kind whose name key is its first field. The first field of every kind is the
+parent key (NodeFieldLayout), so nameKeyFieldIndexForKind gives a positive index or -1, and never 0."""
+
+[[mutant]]
+class = "io.sirix.node.DeltaVarIntCodec"
+method = "decodeNearKeyFromSegment"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [9]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2cbf6b866c0fc03561ceb1f394676564b301e163"
+justification = """The boundary decides only for a key whose eight bytes end exactly with the segment. The mutant hands that one
+key to decodeDeltaFromSegment, which decodes the same format and gives the same key (DeltaVarIntCodecTest
+reads keys of every length at the very end of a segment). The result is the same, with one more constant step for one input."""

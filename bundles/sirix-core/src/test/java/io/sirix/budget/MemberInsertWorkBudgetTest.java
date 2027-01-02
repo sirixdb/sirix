@@ -11,6 +11,7 @@ import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 import java.nio.file.Path;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -40,8 +42,8 @@ final class MemberInsertWorkBudgetTest {
   private static final int MEMBERS = 200;
 
   private static final WorkCounter READS = EngineWorkCounters.REPEATED_NAME_MEMBER_READS;
-  private static final WorkCounter LONG_READS = EngineWorkCounters.REPEATED_NAME_LONG_READS;
-  private static final WorkCapture CAPTURE = WorkCapture.of(READS, LONG_READS);
+  private static final WorkCounter LONG_STEPS = EngineWorkCounters.REPEATED_NAME_LONG_STEPS;
+  private static final WorkCapture CAPTURE = WorkCapture.of(READS, LONG_STEPS);
 
   @TempDir
   Path directory;
@@ -118,7 +120,9 @@ final class MemberInsertWorkBudgetTest {
     assertReads(0, () -> {
       moveToElement(1);
       trx.insertObjectRecordAsLastChild("unseen", new NumberValue(1));
-    }, "no other member has the class");
+      moveToElement(2);
+      trx.insertObjectRecordAsLastChild("unseen", new NumberValue(1));
+    }, "no member of an older revision has the class");
     trx.commit();
     assertReads(0, () -> {
       moveToElement(0);
@@ -171,7 +175,135 @@ final class MemberInsertWorkBudgetTest {
       trx.insertObjectRecordAsLastChild("n7", new NumberValue(1));
     })
            .assertExactly(READS, MEMBERS, "the control")
-           .assertAtMost(LONG_READS, 16, "320 bytes hold no more records than this");
+           .assertAtMost(LONG_STEPS, 16, "four changes to other 64 records, and the records in 320 bytes");
+  }
+
+  /** The transaction gave m6 another left neighbour, which its page did not have before. */
+  @Test
+  void aMemberThatCameInTheSameTransactionIsReadAsWell() throws Exception {
+    store();
+    trx.commit();
+    moveToElement(1);
+    final long object = trx.getNodeKey();
+    trx.moveToFirstChild();
+    for (int i = 0; i < 5; i++) {
+      trx.moveToRightSibling();
+    }
+    trx.insertObjectRecordAsRightSibling("fresh", new NumberValue(1));
+    assertReads(MEMBERS + 1, () -> {
+      trx.moveTo(object);
+      trx.insertObjectRecordAsLastChild("n7", new NumberValue(1));
+    }, "every member of the transaction's own state");
+  }
+
+  @Test
+  void theOnlyMemberOfAClassIsMovedWithoutARead() throws Exception {
+    store();
+    trx.commit();
+    moveToElement(2);
+    trx.moveToFirstChild();
+    final long moved = trx.getNodeKey();
+    assertReads(0, () -> {
+      moveToElement(1);
+      trx.moveSubtreeToFirstChild(moved);
+    }, "no other member has the name, as the count of the class says");
+  }
+
+  @Test
+  void aRenameToANewNameReadsNoMember() throws Exception {
+    store();
+    trx.commit();
+    assertReads(0, () -> {
+      moveToElement(1);
+      trx.moveToFirstChild();
+      trx.setObjectKeyName("fresh");
+    }, "the only member with the old name is the only one with the new name");
+  }
+
+  @Test
+  void theReadEndsAtTheNameThatIsThere() throws Exception {
+    store();
+    assertReads(MEMBERS - 7, () -> {
+      moveToElement(1);
+      trx.insertObjectRecordAsLastChild("m7", new NumberValue(1));
+    }, "from the last member back to m7");
+  }
+
+  /** Each side of the new member is read by itself. */
+  @Test
+  void theMembersOfASmallObjectTakeTwoLongStepsForEachSide() throws Exception {
+    trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[" + object("m", 10) + ",{\"n\":1}]"));
+    trx.commit();
+    CAPTURE.run(() -> {
+      moveToElement(0);
+      trx.insertObjectRecordAsFirstChild("n", new NumberValue(1));
+    })
+           .assertExactly(READS, 10, "the control")
+           .assertAtMost(LONG_STEPS, 3,
+               "the 64 records, the neighbour that got a new link, and the first member behind it");
+  }
+
+  /** The second insert keeps the classes, which takes one step for each member and no more. */
+  @Test
+  void theSecondInsertReadsEachMemberInOneStep() throws Exception {
+    store();
+    trx.commit();
+    moveToElement(1);
+    final long object = trx.getNodeKey();
+    trx.insertObjectRecordAsLastChild("n7", new NumberValue(1));
+    CAPTURE.run(() -> {
+      trx.moveTo(object);
+      trx.insertObjectRecordAsLastChild("n8", new NumberValue(1));
+    })
+           .assertExactly(READS, MEMBERS + 1, "the control: every member, n7 included")
+           .assertAtMost(LONG_STEPS, MEMBERS + 1 + 8, "one for each, and the changes to other 64 records");
+  }
+
+  /** A value of many bytes lies on a page of its own, which nobody has to read for the name. */
+  @Test
+  void aMemberWithALongValueTakesOneStep() throws Exception {
+    final String text = "\"" + "long value ".repeat(20_000) + "\"";
+    trx.insertSubtreeAsFirstChild(
+        JsonShredder.createStringReader("[{\"s\":" + text + ",\"t\":" + text + "},{\"b\":1,\"c\":1}]"));
+    trx.commit();
+    moveToElement(0);
+    final long object = trx.getNodeKey();
+    for (final String name : new String[] {"b", "c"}) {
+      CAPTURE.run(() -> {
+        trx.moveTo(object);
+        trx.insertObjectRecordAsFirstChild(name, new NumberValue(1));
+      })
+             .assertExactly(READS, "b".equals(name)
+                 ? 2
+                 : 3, "the control: " + name)
+             .assertAtMost(LONG_STEPS, "b".equals(name)
+                 ? 3
+                 : 4, name + ": one for the 64 records, and one for each member");
+    }
+  }
+
+  /**
+   * A full page keeps the members that do not fit beside it. Each of them takes two steps, not more.
+   */
+  @Test
+  void aMemberBesideAFullPageTakesTwoSteps() throws Exception {
+    final StringBuilder json = new StringBuilder("[{");
+    for (int i = 0; i < 900; i++) {
+      json.append("\"m").append(i).append("\":\"").append("0123456789".repeat(40)).append("\",");
+    }
+    trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json + "\"last\":1},{\"x\":1}]"));
+    trx.commit();
+    final WorkReport work = CAPTURE.run(() -> {
+      moveToElement(0);
+      trx.insertObjectRecordAsLastChild("x", new NumberValue(1));
+    });
+    work.assertExactly(READS, 901, "the control");
+    final KeyValueLeafPage page =
+        (KeyValueLeafPage) requireNonNull(trx.getStorageEngineWriter().getChangedDocumentPage(0)).getComplete();
+    final int beside = page.getSideSlotCount();
+    assertTrue(beside > 100, "the control: " + beside);
+    work.assertAtLeast(LONG_STEPS, 2L * beside, "a full page")
+        .assertAtMost(LONG_STEPS, 2L * beside + 15 + 3, "15 times 64 records, and the members at the end of the page");
   }
 
   @Test
