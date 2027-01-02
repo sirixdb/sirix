@@ -33,7 +33,7 @@ Observed ==
   \/ E("GivenUp", GiveUp /\ act' = "GiveUp")
   \/ E("CloseRefused", UNCHANGED vars /\ act' = "-" /\ upc = "given-up" /\ permit = 0)
   \/ E("GoesOn", GoOn /\ act' = "GoOn")
-  \/ E("Published", Is("Publish", Publish(W)) \/ At("Published", hard[W].step = "close"))
+  \/ E("Published", Is("Publish", Publish(W)) \/ At("Published", hard[W].step = "close" /\ head >= hard[W].rev))
   \/ E("WriterClosed", Is("CloseWriter", CloseWriter(W)) \/ At("WriterClosed", hard[W].step \in {"release", "idle"}))
   \/ E("WorkerDies", Is("WorkerDies", WorkerDies))
   \/ E("OtherStartsWorker", Is("OtherStartsWorker", OtherStartsWorker))
