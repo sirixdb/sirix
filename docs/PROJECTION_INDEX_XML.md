@@ -60,6 +60,11 @@ at 622ca44054.
 | Several indexes at once | `severalIndexesAtOnce` | worked |
 | Namespaces | `namespacesAreComparedByUri` | worked |
 
+[XmlProjectionHistoryTest](../bundles/sirix-core/src/test/java/io/sirix/index/projection/XmlProjectionHistoryTest.java)
+runs random histories of edits under every versioning type, and compares every index after every commit with the
+document and with an index built fresh. Before the changes 266 of 400 such histories were right for `/rs/r` and 117 of
+400 for `//r`; now all are.
+
 One case stops an index: an edit, in the same transaction as an armed load, of a record whose row the load has
 already built. The commit succeeds, the index is marked unavailable, and queries read the document until it is
 dropped and created again.
