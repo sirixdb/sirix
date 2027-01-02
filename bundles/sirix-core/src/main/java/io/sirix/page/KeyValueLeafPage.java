@@ -5054,8 +5054,15 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return mergeColdLogicalSlotBitmapWord(wordIndex, word, sidecar, pendingRecords, referencesEmpty);
   }
 
-  /** One word of the slots that have an image, in the heap of the page or beside it. */
+  /**
+   * One word of the slots that have an image, in the heap of the page or beside it.
+   *
+   * @param wordIndex bitmap word in {@code [0, 15]}
+   */
   public long storedSlotBitmapWord(final int wordIndex) {
+    if (wordIndex < 0 || wordIndex >= BITMAP_WORDS) {
+      throw new IndexOutOfBoundsException("wordIndex=" + wordIndex);
+    }
     final MemorySegment page = slottedPage;
     return (page == null
         ? rowBitmapWord(wordIndex)

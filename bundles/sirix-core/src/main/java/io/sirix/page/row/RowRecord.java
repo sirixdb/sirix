@@ -471,6 +471,11 @@ public final class RowRecord {
     return page().label(run, nodeKey);
   }
 
+  /** Whether the page has labels. */
+  boolean isOfLabelledPage() {
+    return page().hasLabels();
+  }
+
   /** Whether another reader stands on a record with the same label. */
   boolean hasSameLabel(final RowRecord other) {
     final RowPage current = page();

@@ -168,6 +168,7 @@ final class RowRecords {
    */
   boolean readUpTo(final int most) {
     final MemorySegment page = source;
+    final boolean labelled = trailers;
     int recordIndex = count;
     int at = word;
     long slots = slotsLeft;
@@ -185,8 +186,11 @@ final class RowRecords {
       slots &= slots - 1;
       final long entry = PageLayout.getDirEntry(page, found);
       final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
-      if (!parse(recordIndex, found, image, lengthWithoutLabel(recordIndex, image, PageLayout.dirEntryDataLength(entry)),
-          firstKey + found)
+      int length = PageLayout.dirEntryDataLength(entry);
+      if (labelled) {
+        length = readLabel(recordIndex, image, length);
+      }
+      if (!parse(recordIndex, found, image, length, firstKey + found)
           || directoryKind(recordIndex) != PageLayout.dirEntryNodeKindId(entry)) {
         count = 0;
         return false;
@@ -199,13 +203,7 @@ final class RowRecords {
     return true;
   }
 
-  /** Take the label behind a record image, if the page has any, and return the bytes in front of it. */
-  private int lengthWithoutLabel(final int recordIndex, final long image, final int length) {
-    return trailers
-        ? readLabel(recordIndex, image, length)
-        : length;
-  }
-
+  /** Take the label behind a record image of a page that has labels, and return the bytes in front of it. */
   private int readLabel(final int recordIndex, final long image, final int length) {
     final int end = length - PageLayout.DEWEY_ID_TRAILER_SIZE;
     final int bytes = end < 0
@@ -276,7 +274,10 @@ final class RowRecords {
     trailers = PageLayout.areDeweyIDsStored(page);
     final long entry = PageLayout.getDirEntry(page, only);
     final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
-    count = parse(0, only, image, lengthWithoutLabel(0, image, PageLayout.dirEntryDataLength(entry)), firstKey + only)
+    final int length = PageLayout.dirEntryDataLength(entry);
+    count = parse(0, only, image, trailers
+        ? readLabel(0, image, length)
+        : length, firstKey + only)
             ? 1
             : 0;
     return count == 1;

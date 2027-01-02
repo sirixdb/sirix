@@ -575,6 +575,8 @@ class KeyValueLeafPageTest {
     assertEquals(4, Long.bitCount(logicalWord), "overlapping pending and inline carriers must be deduplicated");
     assertThrows(IndexOutOfBoundsException.class, () -> keyValueLeafPage.logicalSlotBitmapWord(-1));
     assertThrows(IndexOutOfBoundsException.class, () -> keyValueLeafPage.logicalSlotBitmapWord(16));
+    assertThrows(IndexOutOfBoundsException.class, () -> keyValueLeafPage.storedSlotBitmapWord(-1));
+    assertThrows(IndexOutOfBoundsException.class, () -> keyValueLeafPage.storedSlotBitmapWord(16));
   }
 
   @Test

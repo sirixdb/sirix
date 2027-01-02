@@ -377,7 +377,7 @@ final class RowLeafConformanceTest {
       }
       if (method.getParameterCount() == 0) {
         slots.subList(1, slots.size()).clear();
-      } else if (method.getName().equals("logicalSlotBitmapWord")) {
+      } else if (method.getName().endsWith("SlotBitmapWord")) {
         slots.replaceAll(slot -> slot >>> 6);
       }
       final Set<Integer> kinds = KINDS.get(method.getName());

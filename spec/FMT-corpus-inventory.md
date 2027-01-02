@@ -374,6 +374,8 @@ records that each have their fields in another order, or a record beside the hea
 | `ValueClass.TIME_SPACE` | `json-rows` |
 | `ValueClass.TIME_T` | `json-rows` |
 | `ValueClass.TIME_Z` | `json-rows` |
+| `row-labels:beside-rows` | `json-dewey-ids`, `xml-dewey-ids` |
+| `row-labels:of-rows` | `json-dewey-ids`, `xml-dewey-ids` |
 | `row-link:absolute` | `json-rows` |
 | `row-link:none` | `json-rows` |
 | `row-link:outliers` | `json-rows` |

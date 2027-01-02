@@ -44,6 +44,9 @@ public final class RowComparison {
   }
 
   private boolean hasSameLabel(final RowRecords records) {
+    if (records.anyLabel == 0 && !left.isOfLabelledPage()) {
+      return true;
+    }
     final byte[] label = left.label();
     final int length = records.anyLabel == 0
         ? 0

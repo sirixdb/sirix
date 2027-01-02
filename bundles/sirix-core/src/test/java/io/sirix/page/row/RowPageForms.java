@@ -83,6 +83,12 @@ public final class RowPageForms {
       at += (listed & RowPageLayout.LISTED_COUNT_MASK)
           * (Short.BYTES + (1 << (listed >>> RowPageLayout.LISTED_SIZE_SHIFT)));
     }
+    if ((flags & RowPageLayout.FLAG_LABELS) != 0) {
+      labels(directory.rows);
+    }
+    if ((flags & RowPageLayout.FLAG_HASHES) != 0) {
+      at += hashes(directory) * Long.BYTES;
+    }
     if ((flags & RowPageLayout.FLAG_OWN_TEXTS) != 0) {
       at++;
     }
@@ -93,6 +99,57 @@ public final class RowPageForms {
         number();
       }
     }
+  }
+
+  /** The section of the labels, up to those beside the rows. */
+  private void labels(final int rows) {
+    at += Integer.BYTES;
+    final int prefixes = unsignedShort();
+    final int offsetWidth = body[at++] & 0xFF;
+    final int descriptor = unsignedShort();
+    at += 1 << (descriptor & RowPageLayout.NUMBER_SIZE_MASK);
+    if ((descriptor & RowPageLayout.NUMBER_DIVISOR) != 0) {
+      at += Integer.BYTES;
+    }
+    final int width = RowPageLayout.bits(prefixes - 1L)
+        + (descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK);
+    at += (int) RowPageLayout.laneBytes(rows, width);
+    final int bytesOfPrefixes = bits(at, prefixes * offsetWidth, offsetWidth);
+    at += (int) RowPageLayout.laneBytes(prefixes + 1, offsetWidth) + bytesOfPrefixes;
+    final int beside = unsignedShort();
+    for (int label = 0; label < beside; label++) {
+      at += Short.BYTES;
+      final int length = unsignedShort();
+      at += length;
+    }
+    forms.accept(beside == 0
+        ? "row-labels:of-rows"
+        : "row-labels:beside-rows");
+  }
+
+  /** The number of stored hashes: one for each record of a row whose kind has one. */
+  private static int hashes(final RowPageDirectory directory) {
+    int hashes = 0;
+    for (int row = 0; row < directory.rows; row++) {
+      final int shape = directory.shapeOfRow[row];
+      for (int recordIndex = 0; recordIndex < directory.recordsOfShape[shape]; recordIndex++) {
+        final long head = directory.entries[directory.firstLongOfShape[shape] + recordIndex * ShapeEntry.LONGS];
+        if (RowRecordFixture.WITH_HASH.contains(ShapeEntry.kind(head))) {
+          hashes++;
+        }
+      }
+    }
+    return hashes;
+  }
+
+  /** Some bits from a place on, the lowest of each byte first. */
+  private int bits(final int from, final int firstBit, final int width) {
+    int value = 0;
+    for (int bit = 0; bit < width; bit++) {
+      final int place = firstBit + bit;
+      value |= (body[from + (place >>> 3)] >>> (place & 7) & 1) << bit;
+    }
+    return value;
   }
 
   private void link() {
