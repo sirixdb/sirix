@@ -7,7 +7,7 @@
 #
 # The output directory is one below /var/tmp/sirix-bitemporal: the programs of Supply History 1 write nowhere else, in both commits.
 # Both commits are full SHAs. Run it twice, with two directories: against main (aa29328a93...) and against the joined format before
-# the row form (4284b979b5...). Stages, in the order without a stage:
+# the row form (38159d7d4f...). Stages; without one all run but `update`:
 #
 #   build    one benchmark jar for each arm, both with the benchmarks of the new commit
 #   stores   the stores of each arm, in the form its writer chooses, and their sizes
@@ -17,6 +17,7 @@
 #   open     one node of every page with empty caches of the process
 #   query    every query, with the pages of the run before and with empty caches of the process
 #   commit   one changed record, and one on every page
+#   update   every kind of change of 1, 200 and 5,000 records with its commit: median and 99th percentile, in updates.md
 #   load     10,000 records into an empty resource: of one shape, of one shape with texts that all differ, of no shared shape
 #
 # This is a latency measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet machine. A pair whose
@@ -32,6 +33,9 @@
 #   PAIRS                   a fixed number of pairs: a control run without verdicts, for trying the kit out
 #   MAX_ATTEMPTS            the most pairs of a stage (default 40)
 #   MAX_BUSY_PERCENT        default 5
+#   UPDATE_ROUNDS, UPDATE_SECONDS, UPDATE_RECORDS, UPDATE_CASES, UPDATE_VERSIONING
+#                           rounds of both arms (default 5), seconds a process runs before its later commits are timed (default 10), and
+#                           what is changed (default "1 200 5000", every case of RowUpdateCounts, SLIDING_SNAPSHOT)
 #   JMH_ARGS                more arguments of every benchmark, such as `-wi 1 -i 1`
 #   RUNNER                  passed to the ledger; GRADLE_ARGS: more arguments of the two builds
 #   GRADLE_USER_HOME        default <output directory>/gradle; naming the usual one saves the downloads
@@ -174,6 +178,46 @@ measure() { # <stage> <arm> <pair>: the arm's process of one pair, into $run/<pa
   rm -rf "$out/stores-$arm/changed"
 }
 
+stage_update() {
+  local budget=bundles/sirix-core/src/test/java/io/sirix/budget counts=io.sirix.budget.RowUpdateCounts run=$out/update arm file data
+  local pair changes case load arms
+  [[ ! -e $run ]] || die "$run exists: move the results of the earlier run away first"
+  mkdir -p "$run/src"
+  for file in RowUpdateCounts RowReadCounts; do git -C "$root" show "$new:$budget/$file.java" > "$run/src/$file.java"; done
+  for arm in baseline candidate; do
+    need_stage "$out/$arm.jar" build
+    # The program of the new commit for both arms: it uses what the older ones have as well.
+    "$java"c -nowarn --release 25 --enable-preview --add-modules jdk.incubator.vector -cp "$out/$arm.jar" -d "$run/classes-$arm" \
+      "$run"/src/*.java > "$run/javac-$arm.log" 2>&1 || die "the program does not compile, see $run/javac-$arm.log"
+    for data in CONTRACTS ORDERS; do update_process "$arm" "$counts" STORE "$run/$arm-$data" "$data" 6000 > "$run/$arm-$data.log"; done
+  done
+  sync
+  for ((pair = 1; pair <= ${UPDATE_ROUNDS:-5}; pair++)); do
+    if ((pair % 2)); then arms=(baseline candidate); else arms=(candidate baseline); fi
+    for data in CONTRACTS ORDERS; do for changes in ${UPDATE_RECORDS:-1 200 5000}; do
+      for case in ${UPDATE_CASES:-NUMBER TEXT WIDTH TYPE APPEND INSERT DELETE RENAME FIELD}; do
+        while load=$(busy); ((load > max_busy)); do
+          log "update: machine $load % busy, waiting"
+          sleep 30
+        done
+        for arm in "${arms[@]}"; do
+          update_process "$arm" "$counts" LATENCY "$run/$arm-$data" "${UPDATE_VERSIONING:-SLIDING_SNAPSHOT}" "$case" "$changes" \
+            "${UPDATE_SECONDS:-10}" | sed -n "s/^@L/$pair $arm $data @L/p" >> "$run/latency.txt"
+        done
+      done
+    done; done
+    log "update: round $pair done"
+  done
+  python3 "$root/bundles/sirix-benchmarks/scripts/row_form_updates.py" "$run/latency.txt" > "$out/updates.md" || status=$?
+  log "the table is $out/updates.md"
+}
+
+update_process() { # <arm> <arguments...>
+  local arm=$1
+  shift
+  "$java" "${flags[@]}" -Xms"$heap" -Xmx"$heap" -cp "$out/update/classes-$arm:$out/$arm.jar" "$@" 2> "$out/update/last-error.log"
+}
+
 pairs() { # <stage>
   local stage=$1 pair first second load rejected tier=gate limit=${MAX_ATTEMPTS:-40}
   : "${SIRIX_BENCH_LEDGER:?name the results ledger (bundles/sirix-query/bench/common/README.md)}"
@@ -217,7 +261,7 @@ need_cmd "$java"
 need_cmd python3
 for stage in "${stages[@]}"; do
   case $stage in
-    build | stores | answers | read | walk | open | query | commit | load) ;;
+    build | stores | answers | read | walk | open | query | commit | update | load) ;;
     *) die "there is no stage $stage" ;;
   esac
 done
@@ -229,7 +273,7 @@ for stage in "${stages[@]}"; do
       build_arm baseline "$old"
       build_arm candidate "$new"
       ;;
-    stores | answers) "stage_$stage" ;;
+    stores | answers | update) "stage_$stage" ;;
     *) pairs "$stage" ;;
   esac
   log "stage $stage took $((SECONDS - started)) s"
