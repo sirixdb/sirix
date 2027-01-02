@@ -633,8 +633,9 @@ Neither adds a byte: the first stores other numbers in the same fields of four b
 
 - **Case 28 of the search: a valid insert into a full index is refused**, with `HOT structural height requires a resolved child page`, when two full nodes above each other are split at once. The transaction has to be rolled back, and
   the same insert is refused again; nothing that was committed is lost. `main` has the same code. Repaired on `claude/sirix-format-validation-jk2htk` (`595778162`), for the next pull request.
-- **Case 27: a removed JSON node that comes back with its old key loses its history** (`copyNodeWithKey`, which only a program in Java can call). It needs a decision: refuse a key that a committed revision has used, which is
-  proposed there, or mark such a commit like a revert.
+- **Case 29: an insert beside stored index nodes is refused**, also without loss of anything committed. Repaired there (`b7536fa12`), for the next pull request.
+- **Case 27: a removed JSON node that comes back with its old key loses its history** (`copyNodeWithKey`, which only a program in Java can call). The repair there (`7968070f1`) refuses a key that a committed revision has
+  used. That takes back a promise of the interface, so a maintainer has to agree.
 - **`ConditionalWriteRaceTest` can fail on a busy machine** ([above](#tests)). Taking the gate before the delete starts would end that.
 - **A failed force in the background can show a read error first.** With `KEEP_OPEN_ASYNC_COMMIT`, a mutation that runs while the force of the commit before it fails can meet bytes that the force has lost. It then fails with
   "Page … cannot be read: Corrupt page reference", and only the rollback, the close or the next commit names the failed commit with `CommitOutcomeUnknownException`. TXN-705 clause 2 allows it, and
