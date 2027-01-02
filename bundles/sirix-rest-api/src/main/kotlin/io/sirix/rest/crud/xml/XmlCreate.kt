@@ -110,7 +110,7 @@ class XmlCreate(
             FileInputStream(file.toFile()).use { input ->
                 val eventStream = readingBody { eventStream(input, dropWhitespaceOnlyText) }
                 try {
-                    readingBody {
+                    readingBody<Unit> {
                         wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                     }
                 } finally {
@@ -155,7 +155,7 @@ class XmlCreate(
             val inputStream = FileInputStream(filePath.toFile())
             return@use inputStream.use {
                 val eventStream = readingBody { eventStream(inputStream, dropsWhitespaceOnlyText(ctx)) }
-                readingBody {
+                readingBody<Unit> {
                     wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                 }
                 eventStream.close()
