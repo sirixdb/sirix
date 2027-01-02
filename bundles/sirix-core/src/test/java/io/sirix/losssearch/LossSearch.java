@@ -44,8 +44,9 @@ import java.util.stream.Stream;
  * <dir> <seed>} checks what power losses leave, {@code beside <dir> <seed>…} runs
  * {@code -Dloss.threads} histories at a time in one process, {@code flip
  * <dir> <seed>} turns single bits of a finished store, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
- * does both in one, {@code shrink <dir> <seed>} looks for the steps a failure needs. See
- * {@code LOSS-SEARCH.md}.
+ * does both in one, {@code shrink <dir> <seed>} looks for the steps a failure needs. With
+ * {@code -Dloss.flush} plain transactions flush like imports, and with {@code -Dloss.pin} a flush leaves
+ * the pages of long values in the log. See {@code LOSS-SEARCH.md}.
  */
 public final class LossSearch {
 
@@ -113,6 +114,10 @@ public final class LossSearch {
     if (Boolean.getBoolean("loss.flush")) {
       // Plain transactions write out in the background as soon as an import does.
       StorageEpochTestSupport.setPlainTransactionBound(StorageEpochTestSupport.IMPORT_BOUND);
+    }
+    if (Boolean.getBoolean("loss.pin")) {
+      // A flush leaves the pages of long values in the log, and the transaction goes on with them.
+      StorageEpochTestSupport.setLongValuesAheadOfTheCommit(false);
     }
     if (args[0].equals("beside")) {
       final List<Long> seeds = Arrays.stream(args).skip(2).map(Long::valueOf).toList();
