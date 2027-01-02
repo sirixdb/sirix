@@ -57,9 +57,9 @@ released. When the old name goes first, the new one gets its key, and neither ha
   The wrong text is stored in the revision root page.
 - History: `aCommitWithoutAMessageHasNone`. Insert, `commit("first")`, insert, `commit()`.
 - Cause: the copy constructor of `RevisionRootPage` takes the message over
-  (`page/RevisionRootPage.java:246`), and
+  (`page/RevisionRootPage.java#commitMessage`), and
   `NodeStorageEngineWriter.setCommitMessageAndTimestampIfRequired`
-  (`access/trx/page/NodeStorageEngineWriter.java:4723`) replaces it only when a message is given.
+  (`access/trx/page/NodeStorageEngineWriter.java`) replaces it only when a message is given.
 - main: `aa29328a93` writes the message of every commit, also none. The joined format does not hold
   that commit yet, so its three newest commits still have to come in.
 - Specification: no rule names this case; the interface offers an `Optional` for a revision without a
@@ -71,7 +71,7 @@ released. When the old name goes first, the new one gets its key, and neither ha
   fit into its page (2,000 random letters are enough, 1,000 are not) makes every read of the value fail with
   `DataFormatException: incorrect header check`. Insert and import are both affected.
 - History: `aLongCompressedXmlTextIsReadable`. One element, one text, one commit.
-- Cause: `node/NodeKind.java:311` writes the flag "compressed" and then calls `getRawValue()`
+- Cause: `node/NodeKind.java#serialize` writes the flag "compressed" and then calls `getRawValue()`
   (line 314), which decompresses the value. The stored record says "compressed" and holds plain
   bytes. Lines 381 and 426 do the same for processing instructions and comments. The bytes are in the
   store, so a repaired reader could tell the two cases apart by the header of the compressed form.
@@ -86,7 +86,7 @@ released. When the old name goes first, the new one gets its key, and neither ha
   second record, commit. With a string of 300 letters the commit succeeds.
 - Cause: building the index stages the side page of the column. The insert makes
   `ProjectionIndexChangeListener.beforeCommit` write the same row group again, and
-  `index/projection/ProjectionIndexHOTStorage.java:5229` refuses to replace a side page that is staged
+  `index/projection/ProjectionIndexHOTStorage.java` refuses to replace a side page that is staged
   and not yet published. Nothing is wrong on disk; a commit between the two steps avoids it.
 - Repaired: the storage has the staged page written before it replaces it (TXN-914,
   [write-up](docs/postmortems/projection-build-then-edit.md)). The stored form does not change.
@@ -98,7 +98,7 @@ released. When the old name goes first, the new one gets its key, and neither ha
   full scan returns a node that the document no longer has. The entry stays in all later revisions.
 - History: `aTextMergedAwayLeavesTheValueIndex`. Import `<a>x<b/>y</a>`, create a value index on
   strings, remove `b`, commit: the index holds keys 2 and 4, the document only 2.
-- Cause: `access/trx/node/xml/XmlNodeTrxImpl.java:2246` removes the record of the right text without
+- Cause: `access/trx/node/xml/XmlNodeTrxImpl.java#adaptForRemove` removes the record of the right text without
   telling the indexes. Moving the element instead of removing it is right.
 - main: `aa29328a93` calls `removeValue()` in `mergeAdjacentTexts`. It is one of the commits that the
   joined format does not hold yet.
@@ -114,9 +114,9 @@ released. When the old name goes first, the new one gets its key, and neither ha
   Only resources with `storeDiffs(true)`, the default, are affected, because the commit reads the path
   summary to write the change file. Without it a reader that opens the summary before the truncation
   has the same effect.
-- Cause: `BufferManagerImpl.clearCachesForResource` (`cache/BufferManagerImpl.java:1257`) removes the
+- Cause: `BufferManagerImpl.clearCachesForResource` (`cache/BufferManagerImpl.java#clearCachesForResource`) removes the
   names of the resource (line 1266) and its pages, and leaves `pathSummaryCache` alone, which is keyed
-  by resource and revision number (`index/path/summary/PathSummaryReader.java:154`).
+  by resource and revision number (`index/path/summary/PathSummaryReader.java#PathSummaryReader`).
 - main: the same. There the document is read wrongly as well, `{"":1}` in place of `{"new":1}`, because
   the names are not removed either.
 
@@ -127,7 +127,7 @@ released. When the old name goes first, the new one gets its key, and neither ha
   in use and holds fewer rows than there are records.
 - History: `everyItemOfTheRecordArrayHasARow`. Import `[{"id":1},[1]]`, create the index, commit,
   insert `[2]` at the end, commit: 3 items, 2 rows.
-- Cause: `index/projection/ProjectionIndexChangeListener.java:1255` drops a change whose path class is
+- Cause: `index/projection/ProjectionIndexChangeListener.java#onChangeInternal` drops a change whose path class is
   not a column and not the root. The class of the new item is `/[]/[]`, which is neither, although its
   parent is the record array.
 - Effect on queries: with 3,000 more records `{"id":...}` in the array,
@@ -161,7 +161,7 @@ released. When the old name goes first, the new one gets its key, and neither ha
 - History: `aWriterGoesOnAfterItReachesATruncatedRevisionNumber`. Three revisions, close and reopen the
   resource, open the path summary of revision 2, truncate to revision 1, three commits.
 - Cause: a session opened on a stored resource has a pool of readers. `openPathSummary`
-  (`access/trx/node/AbstractResourceSession.java:2322`) takes a reader from it when its revision number
+  (`access/trx/node/AbstractResourceSession.java#openPathSummary`) takes a reader from it when its revision number
   is the one asked for. A truncation does not empty the pool, so a reader made for the removed
   revision 3 serves the new revision 3: its root page points to offsets that now hold other pages.
   Here the bytes at the old offset happen to be no page; a page of the right kind there would be taken
@@ -183,10 +183,10 @@ released. When the old name goes first, the new one gets its key, and neither ha
 - History: `aRenameToANameWithTheSameHashCodeIsADifference`; one member, one rename. Names with equal
   hash codes are not rare in real data: `Aa`/`BB` at the same place of two otherwise equal names is enough.
   The name that comes second has to come when the first has no use left in the resource.
-- Cause: the key is the hash code of the name or the next free number (`index/name/Names.java:296`), and
+- Cause: the key is the hash code of the name or the next free number (`index/name/Names.java#setName`), and
   `releaseUnusedEntries` (line 249) frees it. Every record hashes the key, not the name, for example
-  `node/json/ObjectNamedNumberNode.java:678` and `node/xml/ElementNode.java:1379`. The comparisons look
-  at the keys only: `diff/JsonDiff.java:118`, `diff/XmlFullDiff.java:278`, `diff/XmlStructuralDiff.java:113`.
+  `node/json/ObjectNamedNumberNode.java#computeHash` and `node/xml/ElementNode.java#computeHash`. The comparisons look
+  at the keys only: `diff/JsonDiff.java#checkNamesForEquality`, `diff/XmlFullDiff.java#checkNamesForEquality`, `diff/XmlStructuralDiff.java#checkNamesForEquality`.
 - Repaired: the hash of a named record covers the text of its name, and the comparisons compare names
   (TXN-909 clauses 7 to 9, [write-up](docs/postmortems/name-key-in-node-hash.md)). FMT-504 gives a name
   another key only while the first name is still there, so the key was not enough as an input. Stored
@@ -210,10 +210,10 @@ released. When the old name goes first, the new one gets its key, and neither ha
   writes compressed texts, comments or processing instructions of *any* resource at that moment.
   Compression is off unless it is asked for; JSON texts are not affected.
 - History: `compressedTextsOfTwoResourcesAreWrittenSideBySide` and `compressedTextsAreReadSideBySide`.
-- Cause: `utils/Compression.java:25` and `:28`. One static `Deflater` and one static `Inflater` serve the
-  whole process without a lock. Calls: `access/trx/node/xml/XmlNodeFactoryImpl.java:218`, 335 and 372,
-  `node/xml/TextNode.java:608`, `CommentNode.java:591`, `PINode.java:944`,
-  `node/delegates/ValueNodeDelegate.java:94` and 118.
+- Cause: `utils/Compression.java#compress` and `decompress`. One static `Deflater` and one static `Inflater` serve the
+  whole process without a lock. Calls: `access/trx/node/xml/XmlNodeFactoryImpl.java#createTextNode`, `createPINode` and `createCommentNode`,
+  `node/xml/TextNode.java#getRawValue`, `CommentNode.java#getRawValue`, `PINode.java#getRawValue`,
+  `node/delegates/ValueNodeDelegate.java#getRawValue` and `setRawValue`.
 - The page checksums do not help, because the wrong bytes are checksummed as they are.
 
 ### 10. A bulk import after the first commit is recorded as "nothing changed"
@@ -228,9 +228,9 @@ released. When the old name goes first, the new one gets its key, and neither ha
   into a new resource (`createParallel`) is the first revision, for which no file is written.
 - History: `aBulkImportIntoAnEmptyDocumentIsInTheChangesOfItsRevision`.
 - Cause: the importer writes its records past the transaction's list of operations
-  (`ParallelBulkJsonImporter.java:520` and `BulkJsonTreeAssembler.java:253`; neither touches
+  (`ParallelBulkJsonImporter.java#assembleBytes` and `BulkJsonTreeAssembler.java#assemble`; neither touches
   `updateOperationsUnordered` or `suppressUpdateDiffs`), and
-  `JsonNodeTrxImpl.serializeUpdateDiffsWithIngestPositions` (`JsonNodeTrxImpl.java:4612`) writes a file
+  `JsonNodeTrxImpl.serializeUpdateDiffsWithIngestPositions` writes a file
   for the empty list. A commit that wrote no file would be answered by the computed diff.
 - Repaired: `JsonNodeTrxImpl.runBulkLoad` enters the loaded document as one insertion (FMT-218,
   `JsonBulkLoadSidecarTest`). The bytes of the store do not change, only the change file.
@@ -242,11 +242,11 @@ released. When the old name goes first, the new one gets its key, and neither ha
 - Wrong: a resource with `stringCompressionType(FSST)` (the default is `NONE`). The record of a
   compressed text is stored right and reads right through a transaction. The reader for column scans
   returns the same text with a symbol of the table before it, here `cataloguhttps://www...`.
-- Cause: `page/KeyValueLeafPage.java:4199-4203`, `decodeFsstInto`. A compressed value begins with a
+- Cause: `page/KeyValueLeafPage.java#decodeFsstInto`. A compressed value begins with a
   header byte, `0x01` (`FSSTCompressor.HEADER_COMPRESSED`). `FSSTCompressor.decode` skips it;
   `decodeFsstInto` decodes it as the symbol with the number 1. It is used by
-  `readFusedObjectNamedStringBytes` (`:3890`), and by that for the string column a page builds when it is
-  put together from several fragments (`:7530`), and in `SirixVectorizedExecutor.java:13403` and `:25114`.
+  `readFusedObjectNamedStringBytes`, and by that for the string column a page builds when it is
+  put together from several fragments, and in `SirixVectorizedExecutor.java` at two places.
 - History: `aCompressedTextReadsTheSameForAColumnScan`. Import 200 records with one long text each,
   commit, read one of them in both ways.
 - Effect on queries: 2,000 records `{"city":<one of 40 texts>,"n":...}`, commit, set 6 of the numbers,
@@ -275,7 +275,8 @@ released. When the old name goes first, the new one gets its key, and neither ha
   which gives every name a new place. The caller goes on with the old place, where there is now another name or none;
   an empty place reads as the first name.
 - Found by seed 20000110 of the second search, as the refusal. The wrong counts were found while that was traced.
-- The bytes of the format do not change with a repair; an import stores the counts that the ordinary load stores.
+- Repaired: the caller goes on with the id of the name, which stays (FMT-502). The form of the bytes does not change;
+  an import now stores the counts that the ordinary load stores.
 
 ## Seen, and not a fault by the specification
 
@@ -286,7 +287,7 @@ released. When the old name goes first, the new one gets its key, and neither ha
   `NullPointerException` when the transaction commits by itself in the middle: a transaction with
   `KEEP_OPEN` or `KEEP_OPEN_ASYNC_COMMIT` and fewer nodes to the next auto-commit than the import has,
   or the store with `-Dsirix.import.asyncFlush=false`. The import goes on with the writer, or the pages,
-  of the epoch that was closed (`NodeStorageEngineWriter.java:5993`, `PageLayout.java:452`). The caller
+  of the epoch that was closed (`NodeStorageEngineWriter.java#prepareRecordPageViaKeyedTrie`, `PageLayout.java#getBitmapWord`). The caller
   gets the exception, and the revision of the auto-commit stays, with an empty document. The store
   removes the new database. `KEEP_OPEN_ASYNC_FLUSH`, which the store uses by default, is right. main
   fails in the same way. An import that cannot go on after an auto-commit should refuse such a

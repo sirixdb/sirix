@@ -3209,7 +3209,7 @@ exists for images written under the earlier rule, which tied the field to `hashK
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`PATH`, `HASH_NAME_COUNT_TO_NAME_ENTRY`; [DescendantCountCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DescendantCountCodec.java):`encode`, `decode`; [PathNode.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathNode.java):`incrementReferenceCount`, `addReferences`; [HashCountEntryNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/HashCountEntryNode.java):`incrementValue`, `incrementValueBy`; [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java)
-- **Verified by:** [ReferenceCountConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ReferenceCountConformanceTest.java); [ReferenceCountPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ReferenceCountPropertyTest.java) (random increments, batches and decrements against exact integers); [RenamedNameCountsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RenamedNameCountsTest.java) (a rename, in XML and JSON)
+- **Verified by:** [ReferenceCountConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ReferenceCountConformanceTest.java); [ReferenceCountPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ReferenceCountPropertyTest.java) (random increments, batches and decrements against exact integers); [RenamedNameCountsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RenamedNameCountsTest.java) (a rename, in XML and JSON); [BulkAssemblyEquivalenceOracleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/BulkAssemblyEquivalenceOracleTest.java):`parallelMatchesCursorForAnyNumberOfNames`, `aNameOfAnImportStaysAsLongAsOneFieldHasIt` (a bulk import)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Both counts were a signed 32-bit field that was incremented without a check. One value more than 2,147,483,647 on one path stored a negative count, and the path summary of the store could not be read afterwards ([audit, M2](../docs/FORMAT_FREEZE_AUDIT.md#m2-counts-that-wrap)). No test stores two billion values: a count is set to the limit through the production classes and one value is added.
 
@@ -3228,6 +3228,10 @@ that would be above 2^63 − 1 (FMT-207). An increment that would pass 2^63 − 
 `ArithmeticException` and MUST leave the count as it was. No operation may store a count that is
 smaller than the number of occurrences because a narrower number was used on the way, which includes
 counts that are gathered first and added in one step.
+
+Both counts MUST be the same whichever way the nodes were written. A bulk import MUST store, for any number of
+different names, the counts that the same document has when its nodes are inserted one by one. A count that is
+too low removes the name and the path while a node still uses them.
 
 **Acceptance criteria.** Write by hand the images of both records for 1, 127, 128, 16,383, 16,384,
 2^31 − 1, 2^31 and 2^63 − 1; require that the writer emits them and that they read back. Require the
