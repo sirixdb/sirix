@@ -7,7 +7,6 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.index.IndexType;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.service.xml.shredder.XmlShredder;
 import org.junit.jupiter.api.io.TempDir;
@@ -96,10 +95,10 @@ final class XmlSiblingRevisionTest {
       assertEquals(0, changed.getPreviousRevisionNumber());
       if (hash == HashType.ROLLING) {
         assertStoredHashesEqualFullRehash(
-            key -> original.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+            original.getStorageEngineReader(),
             "TXN-909 historical snapshot before the interior relink");
         assertStoredHashesEqualFullRehash(
-            key -> changed.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+            changed.getStorageEngineReader(),
             "TXN-909 committed interior relink");
       }
     }

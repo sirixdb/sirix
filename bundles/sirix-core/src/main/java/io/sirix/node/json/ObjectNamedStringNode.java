@@ -744,8 +744,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     bytes.writeLong(getNodeKey())
          .writeLong(getParentKey())
          .writeByte(getKind().getId())
-         .writeLong(getLeftSiblingKey())
-         .writeInt(getNameKey());
+         .writeLong(getLeftSiblingKey());
     // Hash uncompressed page-backed UTF-8 directly, without materializing a value array.
     if (page != null) {
       final int payloadOffset =

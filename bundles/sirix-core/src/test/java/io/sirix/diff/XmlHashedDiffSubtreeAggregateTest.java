@@ -38,6 +38,7 @@ import java.util.Random;
 import java.util.function.Consumer;
 
 import static io.sirix.access.trx.node.RollingHashOracle.assertStoredHashesEqualFullRehash;
+import static io.sirix.access.trx.node.RollingHashOracle.ownHash;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -181,11 +182,11 @@ final class XmlHashedDiffSubtreeAggregateTest {
         assertTrue(moveToElement(writer, "q"));
         writer.moveSubtreeToFirstChild(valueKey);
       }
-      assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
+      assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(),
           "before removing the relinked " + kind);
       assertTrue(writer.moveTo(valueKey));
       writer.remove();
-      assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
+      assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(),
           "after removing the relinked " + kind);
       writer.commit();
     }
@@ -236,7 +237,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
         writer.commit();
       }
       try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
             "committed document");
       }
     }
@@ -270,7 +271,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
         assertEquals(text, reader.getRightSiblingKey());
         assertTrue(reader.moveTo(right));
         assertEquals(text, reader.getLeftSiblingKey());
-        assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
             "committed left insertion");
       }
     }
@@ -312,14 +313,14 @@ final class XmlHashedDiffSubtreeAggregateTest {
       for (int revision = 1; revision <= latest; revision++) {
         try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
           assertStoredHashesEqualFullRehash(
-              key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1), "revision " + revision);
+              reader.getStorageEngineReader(), "revision " + revision);
         }
       }
     }
   }
 
   private static void assertExact(final XmlNodeTrx writer, final String stage) {
-    assertStoredHashesEqualFullRehash(key -> writer.getStorageEngineWriter().getRecord(key, IndexType.DOCUMENT, -1),
+    assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(),
         stage);
   }
 
@@ -379,7 +380,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
           "the reopened fixture must cover both inline and overflow namespace records");
       assertTrue(writer.moveTo(namespaceKey));
       final Node original = writer.getStorageEngineWriter().getRecord(namespaceKey, IndexType.DOCUMENT, -1);
-      final long oldOwn = original.computeHash(bytes);
+      final long oldOwn = ownHash(writer.getStorageEngineWriter(), original, bytes);
       final long[] keys = new long[depth + 2];
       final long[] hashes = new long[keys.length];
       for (int i = 0; i < keys.length; i++) {
@@ -390,7 +391,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
       assertTrue(writer.moveTo(namespaceKey));
       writer.setName(new QNm("urn:after", "ns", ""));
       final Node renamed = writer.getStorageEngineWriter().getRecord(namespaceKey, IndexType.DOCUMENT, -1);
-      final long newOwn = renamed.computeHash(bytes);
+      final long newOwn = ownHash(writer.getStorageEngineWriter(), renamed, bytes);
       assertNotEquals(oldOwn, newOwn);
       assertEquals(newOwn, writer.getHash(), "TXN-909: a namespace stores exactly its own hash");
       long factor = 77081L;

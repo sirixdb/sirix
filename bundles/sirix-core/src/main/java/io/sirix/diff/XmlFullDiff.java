@@ -275,7 +275,9 @@ final class XmlFullDiff extends AbstractDiff<XmlNodeReadOnlyTrx, XmlNodeTrx> {
   }
 
   private boolean checkNamesForEquality(final XmlNodeReadOnlyTrx newRtx, final XmlNodeReadOnlyTrx oldRtx) {
-    return newRtx.getURIKey() == oldRtx.getURIKey() && newRtx.getLocalNameKey() == oldRtx.getLocalNameKey()
-        && newRtx.getPrefixKey() == oldRtx.getPrefixKey();
+    final NodeKind kind = newRtx.getKind();
+    return isSameName(newRtx, newRtx.getLocalNameKey(), oldRtx, oldRtx.getLocalNameKey(), kind)
+        && isSameName(newRtx, newRtx.getURIKey(), oldRtx, oldRtx.getURIKey(), NodeKind.NAMESPACE)
+        && isSameName(newRtx, newRtx.getPrefixKey(), oldRtx, oldRtx.getPrefixKey(), kind);
   }
 }

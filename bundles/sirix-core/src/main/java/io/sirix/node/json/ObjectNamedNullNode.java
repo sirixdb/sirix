@@ -438,8 +438,7 @@ public final class ObjectNamedNullNode extends AbstractFlyweightNode
     bytes.writeLong(getNodeKey())
          .writeLong(getParentKey())
          .writeByte(getKind().getId())
-         .writeLong(getLeftSiblingKey())
-         .writeInt(getNameKey());
+         .writeLong(getLeftSiblingKey());
     return bytes.hashDirect(hashFunction);
   }
 

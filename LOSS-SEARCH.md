@@ -40,14 +40,14 @@ Every test of `LossSearchFindingsTest` is enabled. Run on the joined format with
 | 6 | arrays among the records of a projection index (three tests) | passes | passes |
 | 7 | writer unusable after a truncation | passes | **fails** |
 | 8 | rename between names with the same hash code, directly | passes | **fails** |
-| 8 | the same with a third name in between | **fails** | **fails** |
+| 8 | the same with a third name in between | **fails**, repaired since | **fails** |
 | 9 | compressed XML texts of two writers mixed up | passes | **fails** |
 | 10 | change file of a bulk import that is not the first commit | **fails**, repaired since | **fails** |
 | 11 | FSST texts read wrong by a column scan | passes | **fails** |
 
 Case 8 passes for the direct rename only because FMT-504 gives the new name its key before the old name is
 released. When the old name goes first, the new one gets its key, and neither hash nor diff changes. The test
-`aNameThatGetsTheKeyOfARemovedOneIsADifference` was added for it. To repair: 8, 10 and 3.
+`aNameThatGetsTheKeyOfARemovedOneIsADifference` was added for it. Cases 8 and 10 were repaired here, 3 is next; the other cases came repaired with the joined format.
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -184,8 +184,10 @@ released. When the old name goes first, the new one gets its key, and neither ha
   `releaseUnusedEntries` (line 249) frees it. Every record hashes the key, not the name, for example
   `node/json/ObjectNamedNumberNode.java:678` and `node/xml/ElementNode.java:1379`. The comparisons look
   at the keys only: `diff/JsonDiff.java:118`, `diff/XmlFullDiff.java:278`, `diff/XmlStructuralDiff.java:113`.
-- To be decided before the format is fixed: to hash the name instead of its key changes stored hashes; to
-  keep every entry forever changes FMT-503.
+- Repaired: the hash of a named record covers the text of its name, and the comparisons compare names
+  (TXN-909 clauses 7 to 9, [write-up](docs/postmortems/name-key-in-node-hash.md)). FMT-504 gives a name
+  another key only while the first name is still there, so the key was not enough as an input. Stored
+  hashes of named records change.
 
 ### 9. Compressed XML texts are mixed up when two threads use them at the same time
 

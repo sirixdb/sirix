@@ -8,7 +8,6 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Movement;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
-import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathSummaryOracle;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.spec.Verifies;
@@ -62,9 +61,7 @@ final class XmlPrefixRenameTest {
             final PathSummaryReader summary = session.openPathSummary(2)) {
           PathSummaryOracle.assertConsistent(reader, summary, session.getResourceConfig().storeChildCount(),
               "after the rename");
-          assertStoredHashesEqualFullRehash(
-              nodeKey -> reader.getStorageEngineReader().getRecord(nodeKey, IndexType.DOCUMENT, -1),
-              "after the rename");
+          assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "after the rename");
         }
       }
     }

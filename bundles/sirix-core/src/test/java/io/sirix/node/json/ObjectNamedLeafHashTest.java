@@ -173,8 +173,7 @@ final class ObjectNamedLeafHashTest {
       bytes.writeLong(node.getNodeKey())
            .writeLong(node.getParentKey())
            .writeByte(node.getKind().getId())
-           .writeLong(node.getLeftSiblingKey())
-           .writeInt(((NameNode) node).getLocalNameKey());
+           .writeLong(node.getLeftSiblingKey());
       switch (value) {
         case null -> {
         }

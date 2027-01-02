@@ -263,6 +263,17 @@ public interface StorageEngineReader extends AutoCloseable {
   byte[] getRawName(int nameKey, NodeKind recordKind);
 
   /**
+   * The hash of the text of a name, which the hash of a record with this name covers (TXN-909 clause
+   * 7). Once the dictionary is loaded this is one probe of a map, without an allocation.
+   *
+   * @param nameKey the key of the name in this revision
+   * @param recordKind the kind of the record, which selects the dictionary
+   * @return the XXH3-64 of the name's UTF-8 bytes
+   * @throws IllegalStateException if the revision has no name with this key
+   */
+  long getNameHash(int nameKey, NodeKind recordKind);
+
+  /**
    * Close transaction.
    *
    * @throws SirixIOException if something weird happened in the storage
