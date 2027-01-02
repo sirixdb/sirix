@@ -72,8 +72,8 @@ The second round of repairs, on `38159d7d4`:
 | `436e69dc2` | written here | TXN-914: an edit may replace or remove a side page that the batch of its own build still owns. Five tests that asked for the earlier refusal are written again from the requirement, and a power-loss test is new |
 | `66589e7b6`, `535bfc704` | `claude/sirix-format-validation-jk2htk`, `a8739d07d1` and the parts of `226897c54c` about cases 15 and 17 | Case 17: samples for a symbol table no longer change the page, so a flushed bulk load with FSST text keeps its long values |
 
-Of the branch of the search these stay out, because they are no repair and its session goes on with them: the search programs in the two packages `losssearch` with `recorder.c`, and the numbers of its second search
-(`a488a957f8`, the rest of `226897c54c`). All 17 cases of its list are repaired here. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
+Of the branch of the search these stay out, because they are no repair: the search programs in the two packages `losssearch` with `recorder.c`, and the numbers of its second search
+(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). The search ended at `cb6c9d2da4` without a further finding in its last hour. All 17 cases of its list are repaired here. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
 (TXN-701 there, with `TransactionIntentLogOpenPageTest` and its write-up) stays out. The empty "turn ended" commits are not in the history.
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
@@ -344,6 +344,7 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 | commit of 1 objects with two members | 10,759,827 → 10,759,954 | 0 % | 1,822 | 2,617,136 → 2,617,072 | 26,320 |
 | commit of 200 objects with two members | 33,276,386 → 33,281,083 | +0.01 % | 27,431 | 5,172,616 → 5,172,448 | 30,128 |
 | first 100 commits of a resource, one object each | 194,856,143 → 194,857,959 | 0 % | 122,336 | 31,337,504 → 31,336,640 | 2,363,252 |
+| first 1,000 commits of a resource, one object each | 8,833,046,498 → 8,833,013,356 | 0 % | 1,415,197 | 417,400,248 → 417,449,008 | 46,163,758 |
 | 1000 point reads | 1,974,188 | 0 % | 4,965 | 182,712 | 0 |
 | scan of all nodes | 206,156,927 → 206,156,755 | 0 % | 1,461 | 53,904 | 0 |
 | scan of all nodes, cold caches | 653,987,337 → 653,987,358 | 0 % | 8,382 | 1,216,928 → 1,217,216 | 0 |
@@ -373,7 +374,15 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 | XML: commit of 1 elements with attribute and text, with hashes | 5,841,129 → 5,838,918 | −0.04 % | 1,220 | 2,403,344 → 2,403,416 | 27,040 |
 | XML: commit of 200 elements with attribute and text, with hashes | 18,090,849 → 17,661,980 | **−2.37 %** | 4,643 | 2,749,240 → 2,748,928 | 34,240 → 34,224 |
 
-Every difference above 0.5 % comes from the hash that covers the text of a name (TXN-909 clauses 7 to 9):
+All operations were counted once more at the end of the round, on `535bfc704` with the case 16 and 17 repairs of the [search](../LOSS-SEARCH.md) in it, one process for each side and storage. Every row has the
+difference of this table again, to 0.01 points, and 1,000 ordinary commits cost the same: 8,833,046,498 → 8,833,013,356 bytecodes, 4,124 forces, 12,024 channel writes. The commit in the background asks nothing more where its
+part has ended by itself, and only a resource with FSST text takes samples; [what that repair costs](postmortems/sample-of-long-values-changes-the-page.md) is counted in its write-up.
+In that count the bytes of the calling thread differ by more than 0.5 % in three rows, at equal bytecodes and allocations of our code: a read through the aggregate (81,720 → 83,640 through `FILE_CHANNEL`, 81,760 → 80,992 through
+`MEMORY_MAPPED`), the same with empty caches, and the maintenance of a derived index (507,592 → 491,760). Three more processes for each side show that one side differs from itself by as much: the maintenance takes 492,880 to
+509,424 here and 508,744 to 509,528 in the base, the read 81,720 to 84,152 here and always 84,152 in the base; through `MEMORY_MAPPED` the base itself takes 82,800 to 84,208. The bytecodes and the number of allocations are the same each time.
+Reads of volatile fields grow where the hash of a name's text is used: 11.1 % in the scan that asks for each hash, 0.3 to 2.2 % in changes with hashes.
+
+Every difference above 0.5 % in the table comes from the hash that covers the text of a name (TXN-909 clauses 7 to 9):
 
 - **A change of a number, −2.1 % and −1.6 %.** The own hash of a member has the four bytes of the name key no longer. A change computes it on a resource without hashes, too.
 - **A scan that asks each node for its hash, +7.8 %.** A member without children stores no hash, so its reader computes one, and the hash of the name's text is added now: 132 bytecodes for each of the 44,043 members. The text is hashed once
