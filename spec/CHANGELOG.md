@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify [FMT-272](FMT-disk-format.md#fmt-272--row-pages-are-read-in-place), rule 8: what it says of copies holds for the records that a page of rows
+  has in slots, too. No image changes.
 - Amend [FMT-263](FMT-disk-format.md#fmt-263--value-classes): what a read of a stored time may cost, and that a comparison
   with one makes no array. No image changes.
 - Amend [FMT-260](FMT-disk-format.md#fmt-260--row-page), FMT-261, FMT-262, FMT-265 and FMT-266: pages of XML documents have the row form

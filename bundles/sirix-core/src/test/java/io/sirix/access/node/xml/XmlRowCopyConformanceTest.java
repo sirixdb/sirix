@@ -108,10 +108,14 @@ final class XmlRowCopyConformanceTest {
   }
 
   private static void write(final Path path) {
+    write(path, VersioningType.FULL);
+  }
+
+  private static void write(final Path path, final VersioningType versioning) {
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-                                                   .versioningApproach(VersioningType.FULL)
+                                                   .versioningApproach(versioning)
                                                    .hashType(HashType.ROLLING)
                                                    .useDeweyIDs(true)
                                                    .build());
@@ -233,6 +237,10 @@ final class XmlRowCopyConformanceTest {
 
   /** The reader goes to another page, the pages of the copies are given back, and their memory gets other bytes. */
   private void giveBackThePages() {
+    giveBackThePages(rows);
+  }
+
+  private static void giveBackThePages(final XmlNodeReadOnlyTrx rows) {
     final NodeStorageEngineReader reader = (NodeStorageEngineReader) rows.getStorageEngineReader();
     final Set<KeyValueLeafPage> pages = new HashSet<>();
     for (long key = 1; key < KEYS; key += 1_024) {
@@ -305,28 +313,90 @@ final class XmlRowCopyConformanceTest {
       asked.add(copy);
     }
     giveBackThePages();
+    final List<DataRecord> expected = keys.stream().map(this::expected).toList();
+    final Set<NodeKind> refused = refusedOrRight(expected, fresh);
+    refused.addAll(refusedOrRight(expected, asked));
+    assertEquals(KINDS, refused);
+  }
+
+  /** @return the kinds of the copies that said at least once that their page was given back */
+  private static Set<NodeKind> refusedOrRight(final List<DataRecord> nodes, final List<DataRecord> copies) {
     final Set<NodeKind> refused = EnumSet.noneOf(NodeKind.class);
-    for (final List<DataRecord> copies : List.of(fresh, asked)) {
-      for (int i = 0; i < copies.size(); i++) {
-        final DataRecord copy = copies.get(i);
-        final DataRecord expected = expected(keys.get(i));
-        final String node = expected.getKind() + " " + keys.get(i);
-        assertEquals(keys.get(i), copy.getNodeKey());
-        assertEquals(expected.getKind(), copy.getKind());
-        for (final Method accessor : accessors(expected)) {
-          String answer;
-          try {
-            answer = call(accessor, copy);
-          } catch (final IllegalStateException refusal) {
-            assertTrue(refusal.getMessage().contains("was given back"), node + ": " + refusal);
-            refused.add((NodeKind) expected.getKind());
-            continue;
-          }
-          assertEquals(call(accessor, expected), answer, node + ": " + accessor.getName());
+    for (int i = 0; i < copies.size(); i++) {
+      final DataRecord copy = copies.get(i);
+      final DataRecord expected = nodes.get(i);
+      final String node = expected.getKind() + " " + expected.getNodeKey();
+      assertEquals(expected.getNodeKey(), copy.getNodeKey());
+      assertEquals(expected.getKind(), copy.getKind());
+      for (final Method accessor : accessors(expected)) {
+        final String answer;
+        try {
+          answer = call(accessor, copy);
+        } catch (final IllegalStateException refusal) {
+          assertTrue(refusal.getMessage().contains("was given back"), node + ": " + refusal);
+          refused.add((NodeKind) expected.getKind());
+          continue;
         }
+        assertEquals(call(accessor, expected), answer, node + ": " + accessor.getName());
       }
     }
-    assertEquals(KINDS, refused);
+    return refused;
+  }
+
+  /** Somebody has asked the page for its slots since it was loaded. The records are still those of a page of rows. */
+  @Test
+  void aCopyGivesNoOtherAnswerWhenItsPageHadGotSlotsBefore() {
+    final List<Long> keys = keys();
+    final List<DataRecord> expected = keys.stream().map(this::expected).toList();
+    final NodeStorageEngineReader reader = (NodeStorageEngineReader) rows.getStorageEngineReader();
+    final List<DataRecord> copies = new ArrayList<>();
+    for (final long key : keys) {
+      record(rows, key);
+      final KeyValueLeafPage page = reader.getCurrentPage();
+      assertTrue(page.holdsRows());
+      page.getSlottedPage();
+      record(rows, KEYS + 5);
+      copies.add(record(rows, key));
+    }
+    giveBackThePages();
+    refusedOrRight(expected, copies);
+  }
+
+  /** Rule 6: the page has rows out of the newer fragment, and the record comes from the older one, which has slots. */
+  @Test
+  void aCopyGivesNoOtherAnswerWhenItIsFromASlottedFragmentOfAPageOfRows() {
+    final Path path = directory.resolve("fragments");
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      write(path, VersioningType.INCREMENTAL);
+    }
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path);
+        final XmlResourceSession session = database.beginResourceSession(RESOURCE)) {
+      final List<Long> keys = keys();
+      try (final ForcedForms _ = ForcedForms.rows(); final XmlNodeTrx writer = session.beginNodeTrx()) {
+        for (long page = 0; page < KEYS; page += 1_024) {
+          final long from = page;
+          writer.moveTo(keys.stream().filter(key -> key > from && record(rows, key).getKind() == NodeKind.TEXT).findFirst()
+                            .orElseThrow());
+          writer.setValue("changed");
+        }
+        writer.commit();
+      }
+      Databases.clearGlobalCaches();
+      try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        reader.moveTo(KEYS + 5);
+        final List<DataRecord> expected = new ArrayList<>();
+        final List<DataRecord> copies = new ArrayList<>();
+        for (final long key : keys) {
+          final DataRecord node = record(reader, key);
+          ((FlyweightNode) node).unbind();
+          expected.add(node);
+          assertTrue(((NodeStorageEngineReader) reader.getStorageEngineReader()).getCurrentPage().holdsRows());
+          copies.add(record(reader, key));
+        }
+        giveBackThePages(reader);
+        refusedOrRight(expected, copies);
+      }
+    }
   }
 
   /** What can be asked of a node like this. */

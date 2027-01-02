@@ -3095,7 +3095,8 @@ how many pages were encoded in both forms, and the allocated bytes.
    say that it is bound. A copy that was unbound, changed, written or taken a snapshot of while the page was there has everything,
    MUST NOT refer to the page any more, and answers every accessor after the page was given back. A record that a caller gets from a page that is released before the record is
    used MUST NOT refer to the page. This holds for every record of a page of rows, also for one that comes from a
-   fragment in the slotted form (rule 6).
+   fragment in the slotted form (rule 6) and for one of a page that was asked for its slotted form before (rule 11). Such a copy MAY have
+   everything at once.
 
 9. *Values.* A number has the type of its tag and the same bits. A text has the bytes it was written with;
    a text that is stored as a time is written from the table of months (FMT-263), and as a number it is what any
@@ -3125,7 +3126,7 @@ when somebody asks for it. A step of an axis asks for the pages that it asks for
 **Acceptance criteria.** Rules 1, 7, 8 and 9: for every record kind, value class and link form compare
 every accessor with the view of the slotted form, for pages written by hand and for arbitrary pages, through a page and
 through a cursor over a store. Rule 8 for copies: ask each accessor of each kind first, after the reader has gone to another record
-and to another page, after the page was given back and its memory was written over, unbound and not. Rule 2: a page with a slot in each state. Rule 3: the memory
+and to another page, after the page was given back and its memory was written over, unbound and not. The same for records that the page has in slots, out of a fragment or of the slotted form. Rule 2: a page with a slot in each state. Rule 3: the memory
 of a page before and after opening and closing, tables of two pages that differ only in the records of a shape, and each damaged
 page of FMT-268. Rule 4: a page with the number behind the last one. Rule 5: moves to every slot in random
 order, with 1, 5, 6, 64, 65 and 1,024 rows. Rule 6: arbitrary chains of 1 to 8 fragments of both forms against a model that

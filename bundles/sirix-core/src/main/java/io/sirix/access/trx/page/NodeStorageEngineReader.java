@@ -1073,7 +1073,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // Propagate FSST symbol table to flyweight string nodes for lazy decompression
       propagateFsstSymbolTableToRecord((DataRecord) fn, kvlPage);
       // Do NOT cache FlyweightNode in page's records[] — pages are shared between transactions.
-      return (DataRecord) fn;
+      // A node that refers to slots cannot ask whether their page is still there, as one that refers to a row does.
+      return kvlPage.holdsRows()
+          ? freeOfPage((DataRecord) fn)
+          : (DataRecord) fn;
     } else {
       // Legacy format in slotted page heap: deserialize normally
       final var data = kvlPage.getSlot(offset);
@@ -1088,7 +1091,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /**
    * A node for the record that the reader of rows has moved to (FMT-272, rule 8). A reader of a revision is asked for a
    * field or two, so the node reads those when they are wanted. A write transaction makes each of its nodes free of the
-   * page at once, and the reader of rows, which has just been there, gives everything for less.
+   * page at once, and the reader of rows, which has just been there, gives everything for less. A node for a record that a
+   * page of rows has in slots, because somebody asked for them or because it is from a slotted fragment, has everything at
+   * once in both.
    */
   private DataRecord copy(final RowRecord currentRow) {
     return (DataRecord) (trxIntentLog == null
@@ -1131,7 +1136,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         final KeyValueLeafPage rest = page.slottedRest();
         yield rest == null
             ? null
-            : getRecordFromSlottedPage(rest, nodeKey, offset);
+            : freeOfPage(getRecordFromSlottedPage(rest, nodeKey, offset));
       }
       case RowRecord.REMOVED -> new DeletedNode(
           new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
