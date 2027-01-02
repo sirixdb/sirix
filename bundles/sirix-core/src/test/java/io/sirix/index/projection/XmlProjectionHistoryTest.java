@@ -29,6 +29,9 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
 /**
  * Random histories of XML edits. After each commit the rows of every index are compared with the
  * rows that {@link XmlProjectionOracle} computes from the document, and with those of an index
@@ -40,19 +43,32 @@ final class XmlProjectionHistoryTest {
 
   private static final int HISTORIES = 60;
   private static final int COMMITS = 5;
+  private static final String SHARED_DICTIONARIES = "sirix.projection.globalDict";
 
   @TempDir
   private File directory;
+
+  private int sharedDictionaries;
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void everyRevisionHasTheRowsOfItsDocument(final VersioningType versioning) {
     for (int seed = 0; seed < HISTORIES; seed++) {
-      history(versioning, seed);
+      history(versioning, seed, false);
     }
   }
 
-  private void history(final VersioningType versioning, final int seed) {
+  /** A column with many different texts has one dictionary for all its row groups. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void everyRevisionHasTheRowsOfItsDocumentWithSharedDictionaries(final VersioningType versioning) {
+    for (int seed = HISTORIES; seed < HISTORIES + HISTORIES / 3; seed++) {
+      history(versioning, seed, true);
+    }
+    assertTrue(sharedDictionaries > HISTORIES / 6, "most indexes have a shared dictionary: " + sharedDictionaries);
+  }
+
+  private void history(final VersioningType versioning, final int seed, final boolean shared) {
     final Random random = new Random(915_000L + seed * 4L + versioning.ordinal());
     final XmlRandomEdits edits = new XmlRandomEdits(random);
     final List<IndexDef> definitions = definitions(random);
@@ -66,7 +82,12 @@ final class XmlProjectionHistoryTest {
                                                    .useDeweyIDs(seed % 2 == 0)
                                                    .build());
       try (final XmlResourceSession session = database.beginResourceSession("r")) {
-        load(session, definitions, edits.document(history), seed % 3 == 0);
+        final String document = edits.document(history);
+        if (shared) {
+          loadWithSharedDictionaries(session, definitions, document, seed % 3 == 0);
+        } else {
+          load(session, definitions, document, seed % 3 == 0);
+        }
         check(session, 1, definitions, history);
         for (int revision = 2; revision <= COMMITS + 1; revision++) {
           try (final XmlNodeTrx trx = session.beginNodeTrx()) {
@@ -82,6 +103,25 @@ final class XmlProjectionHistoryTest {
           check(session, revision, definitions, history);
         }
       }
+    }
+  }
+
+  /** The index keeps the kind of its columns, so the property counts for the load alone. */
+  private void loadWithSharedDictionaries(final XmlResourceSession session, final List<IndexDef> definitions,
+      final String document, final boolean armed) {
+    final String before = System.getProperty(SHARED_DICTIONARIES);
+    System.setProperty(SHARED_DICTIONARIES, "always");
+    try {
+      load(session, definitions, document, armed);
+    } finally {
+      if (before == null) {
+        System.clearProperty(SHARED_DICTIONARIES);
+      } else {
+        System.setProperty(SHARED_DICTIONARIES, before);
+      }
+    }
+    if (ProjectionIndexBuilder.globalDictionaryColumnsBuilt() > 0) {
+      sharedDictionaries++;
     }
   }
 
@@ -111,7 +151,7 @@ final class XmlProjectionHistoryTest {
           final var paths = session.openPathSummary(revision)) {
         new ProjectionIndexBuilder(definition, paths, fresh::add).build(trx);
         XmlProjectionOracle.assertPayloads(XmlProjectionOracle.rows(trx, definition), definition, fresh,
-            "built fresh, " + where);
+            (_, _) -> fail("an index built without a writer has its texts in each row group"), "built fresh, " + where);
       }
     }
   }

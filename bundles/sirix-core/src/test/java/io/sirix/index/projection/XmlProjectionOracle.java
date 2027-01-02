@@ -214,14 +214,23 @@ public final class XmlProjectionOracle {
     }
     final var handle = ProjectionIndexCatalog.load(session, revision, definition);
     assertNotNull(handle, () -> "index usable: " + history);
-    assertPayloads(expected, definition,
-        handle.rowGroupPayloads(
-            ProjectionIndexCatalog.rowGroupMaterializer(session, revision, definition.getID(), handle.rowGroupCount())),
-        history);
+    try (final XmlNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx(revision)) {
+      assertPayloads(expected, definition,
+          handle.rowGroupPayloads(ProjectionIndexCatalog.rowGroupMaterializer(session, revision, definition.getID(),
+              handle.rowGroupCount())),
+          (column, id) -> GlobalValueDictionary.value(handle.valueDictionaryHeaderKey(column), id,
+              trx.getStorageEngineReader()),
+          history);
+    }
+  }
+
+  /** The text that an entry of the dictionary of a column stands for, for all row groups together. */
+  interface SharedTexts {
+    String text(int column, int id);
   }
 
   static void assertPayloads(final List<Row> expected, final IndexDef definition, final List<byte[]> payloads,
-      final String history) {
+      final SharedTexts shared, final String history) {
     final List<Long> actualKeys = new ArrayList<>();
     int at = 0;
     for (final byte[] payload : payloads) {
@@ -265,8 +274,10 @@ public final class XmlProjectionOracle {
               assertEquals(instant, page.numericColumn(column)[row], "instant of " + where);
             }
           } else if (type == Type.STR && !page.columnUnrepresentable(column)) {
-            assertEquals(cell.text(),
-                new String(page.stringDictionary(column)[page.stringDictIdColumn(column)[row]], StandardCharsets.UTF_8),
+            assertEquals(cell.text(), page.columnKind(column) == ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL
+                ? shared.text(column, (int) page.numericColumn(column)[row])
+                : new String(page.stringDictionary(column)[page.stringDictIdColumn(column)[row]],
+                    StandardCharsets.UTF_8),
                 "text of " + where);
           }
         }

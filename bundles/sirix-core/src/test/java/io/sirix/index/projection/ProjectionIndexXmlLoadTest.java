@@ -170,6 +170,41 @@ final class ProjectionIndexXmlLoadTest {
     }
   }
 
+  /** With automatic commits the rows of the first records are built before the edit. */
+  @ParameterizedTest
+  @EnumSource(Edit.class)
+  void anEditAfterRowsHaveBeenBuilt(final Edit edit) {
+    checkAfterAutomaticCommits(edit, definition("/rs/r"));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Edit.class)
+  void anEditAfterRowsOfNestedRecordsHaveBeenBuilt(final Edit edit) {
+    checkAfterAutomaticCommits(edit, definition("//r"));
+  }
+
+  private void checkAfterAutomaticCommits(final Edit edit, final IndexDef definition) {
+    try (final var database = open(); final var session = database.beginResourceSession("r")) {
+      final int loaded;
+      try (final XmlNodeTrx trx = session.beginNodeTrx(3_000)) {
+        load(session, trx, definition);
+        loaded = session.getMostRecentRevisionNumber();
+        assertTrue(loaded > 1, "the load committed on its way");
+        edit.change.accept(trx);
+        trx.commit();
+      }
+      final int last = session.getMostRecentRevisionNumber();
+      for (int revision = loaded; revision <= last; revision++) {
+        ProjectionIndexCatalog.clearCache();
+        if (ProjectionIndexCatalog.load(session, revision, definition) != null) {
+          XmlProjectionOracle.assertIndex(session, revision, definition, edit.name());
+        } else {
+          assertTrue(revision < last || !edit.staysUsable, edit + " does not touch a row that had been built");
+        }
+      }
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"/rs/r", "//r"})
   void aLoadWithAutomaticCommits(final String records) {
