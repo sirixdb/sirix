@@ -85,8 +85,9 @@ public final class NameHash {
   }
 
   /**
-   * The place of a name key in a small table that remembers something of names. Keys are hash codes of
-   * strings, whose low bits are those of the last letter, so they are spread over the places first.
+   * The place of a name key in a small table that remembers something of names. Keys are hash codes
+   * of strings, whose low bits are those of the last letter, so they are spread over the places
+   * first.
    *
    * @param nameKey the key
    * @return a place from 0 to {@link #PLACES} - 1

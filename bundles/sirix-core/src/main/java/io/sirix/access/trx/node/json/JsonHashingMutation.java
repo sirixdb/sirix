@@ -107,8 +107,8 @@ final class JsonHashingMutation {
   /**
    * Captures a record that leaves its parent, and its path. What its parent holds for it includes its
    * name part, which the finish can no longer read from a removed record. The neighbours and
-   * ancestors keep their names, so their captures leave the part out on both sides (TXN-909 clause 8).
-   * Call it before any other capture can reach the record.
+   * ancestors keep their names, so their captures leave the part out on both sides (TXN-909 clause
+   * 8). Call it before any other capture can reach the record.
    *
    * @param key the record
    */

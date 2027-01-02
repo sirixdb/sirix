@@ -53,9 +53,9 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   private static final int NO_NAME_KEY = -1;
 
   /**
-   * Pairs of name keys, the new revision's in the upper half, whose texts were found to be equal, with
-   * {@link NameHash#PLACES} places for each dictionary. A document has few names and many nodes, so
-   * most nodes take one read here and none of a dictionary.
+   * Pairs of name keys, the new revision's in the upper half, whose texts were found to be equal,
+   * with {@link NameHash#PLACES} places for each dictionary. A document has few names and many nodes,
+   * so most nodes take one read here and none of a dictionary.
    */
   private final long[] sameNames = new long[NamePage.DICTIONARIES * NameHash.PLACES];
 
@@ -592,7 +592,8 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
 
   /**
    * Whether two name keys of the two revisions stand for the same text (TXN-909 clause 9). A key says
-   * nothing in another revision: it can belong to another name there, and a name can have another key.
+   * nothing in another revision: it can belong to another name there, and a name can have another
+   * key.
    *
    * @param newRtx read-only transaction on new revision
    * @param newKey the key in the new revision, -1 for no name

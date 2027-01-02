@@ -340,8 +340,7 @@ class XmlContentPropertyTest {
 
   private static void assertDerivedValues(final XmlResourceSession session) {
     try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
-      assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
-          "stored document");
+      assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "stored document");
       CountOracle.assertExact(reader, "stored document");
     }
   }

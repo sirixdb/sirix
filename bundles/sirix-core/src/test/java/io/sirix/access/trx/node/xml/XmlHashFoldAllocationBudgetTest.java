@@ -59,8 +59,8 @@ final class XmlHashFoldAllocationBudgetTest {
             MethodType.methodType(long.class, StructNode.class));
         final var relink = lookup.findVirtual(XmlNodeHashing.class, "relinkLeft",
             MethodType.methodType(long.class, StructNode.class, long.class));
-        final var removed =
-            lookup.findVirtual(XmlNodeHashing.class, "removedHash", MethodType.methodType(long.class, long.class, long.class));
+        final var removed = lookup.findVirtual(XmlNodeHashing.class, "removedHash",
+            MethodType.methodType(long.class, long.class, long.class));
         final var namePart = lookup.findVirtual(XmlNodeHashing.class, "namePartOfRemoved",
             MethodType.methodType(long.class, Node.class));
         final var insert = lookup.findVirtual(XmlNodeHashing.class, "inserted",

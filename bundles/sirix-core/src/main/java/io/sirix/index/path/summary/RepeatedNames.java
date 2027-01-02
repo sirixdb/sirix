@@ -77,9 +77,9 @@ public final class RepeatedNames {
   private final long firstNewPath;
 
   /**
-   * Path class to the {@link #mark} of the highest object that got a member of it; 0, the document, if
-   * none did. One less than the mark of an object says that it lost its member again: it and every object
-   * above it have none, and nothing is said about the one below it.
+   * Path class to the {@link #mark} of the highest object that got a member of it; 0, the document,
+   * if none did. One less than the mark of an object says that it lost its member again: it and every
+   * object above it have none, and nothing is said about the one below it.
    */
   private final Long2LongOpenHashMap highestObject = new Long2LongOpenHashMap();
 

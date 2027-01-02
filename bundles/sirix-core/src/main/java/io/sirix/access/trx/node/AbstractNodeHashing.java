@@ -203,8 +203,8 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * Adapting the structure with a hash for all ancestors only with remove. With hash kind NONE this
    * maintains the ancestors' descendant counts alone, as the insert counterpart does.
    *
-   * @param namePart the {@linkplain #namePartOfLeaf name part} of the record at the cursor, read before
-   *        its name was given back to the dictionary
+   * @param namePart the {@linkplain #namePartOfLeaf name part} of the record at the cursor, read
+   *        before its name was given back to the dictionary
    * @throws SirixIOException if an I/O error occurs
    */
   public void adaptHashesWithRemove(final long namePart) {
@@ -217,9 +217,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
   }
 
   /**
-   * Detaches the subtree at the cursor for a move. Like {@link #adaptHashesWithRemove(long)}, except that
-   * with ROLLING hashes the subtree's root keeps its stored hash, which holds its children's part
-   * (TXN-910).
+   * Detaches the subtree at the cursor for a move. Like {@link #adaptHashesWithRemove(long)}, except
+   * that with ROLLING hashes the subtree's root keeps its stored hash, which holds its children's
+   * part (TXN-910).
    *
    * @throws SirixIOException if an I/O error occurs
    */

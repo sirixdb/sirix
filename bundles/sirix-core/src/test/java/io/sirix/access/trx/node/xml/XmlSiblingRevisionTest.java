@@ -94,12 +94,9 @@ final class XmlSiblingRevisionTest {
       assertEquals(0, changed.getLastModifiedRevisionNumber());
       assertEquals(0, changed.getPreviousRevisionNumber());
       if (hash == HashType.ROLLING) {
-        assertStoredHashesEqualFullRehash(
-            original.getStorageEngineReader(),
+        assertStoredHashesEqualFullRehash(original.getStorageEngineReader(),
             "TXN-909 historical snapshot before the interior relink");
-        assertStoredHashesEqualFullRehash(
-            changed.getStorageEngineReader(),
-            "TXN-909 committed interior relink");
+        assertStoredHashesEqualFullRehash(changed.getStorageEngineReader(), "TXN-909 committed interior relink");
       }
     }
   }

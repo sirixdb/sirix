@@ -299,13 +299,11 @@ final class FullPageWriteTest {
   }
 
   private static void assertHashes(final XmlNodeTrx wtx, final String context) {
-    RollingHashOracle.assertStoredHashesEqualFullRehash(
-        wtx.getStorageEngineWriter(), context);
+    RollingHashOracle.assertStoredHashesEqualFullRehash(wtx.getStorageEngineWriter(), context);
   }
 
   private static void assertHashes(final NodeReadOnlyTrx rtx, final String context) {
-    RollingHashOracle.assertStoredHashesEqualFullRehash(
-        rtx.getStorageEngineReader(), context);
+    RollingHashOracle.assertStoredHashesEqualFullRehash(rtx.getStorageEngineReader(), context);
   }
 
   private static void assertTexts(final JsonNodeReadOnlyTrx trx, final List<Long> keys, final int length) {

@@ -155,8 +155,7 @@ final class HashedDiffEditSequenceTest {
         for (int revision = 2; revision <= REVISIONS; revision++) {
           for (int edits = 1 + random.nextInt(3); edits > 0; edits--) {
             xmlEdit(writer, random, ++step, history);
-            assertStoredHashesEqualFullRehash(
-                writer.getStorageEngineWriter(), history.toString());
+            assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), history.toString());
           }
           writer.commit();
         }
@@ -214,8 +213,7 @@ final class HashedDiffEditSequenceTest {
           final XmlNodeReadOnlyTrx reader = targetSession.beginNodeReadOnlyTrx();
           final FMSE fmse = FMSE.createInstance()) {
         fmse.diff(writer, reader);
-        assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(),
-            name);
+        assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), name);
       }
       assertEquals(serialize(targetSession, 1), serialize(session, 2), "the import must produce the given document");
 

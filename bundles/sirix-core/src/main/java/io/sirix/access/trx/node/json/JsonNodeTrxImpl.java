@@ -4289,8 +4289,7 @@ final class JsonNodeTrxImpl extends
       nameNode.setName(renamed);
       if (updateHashes) {
         // Both names have their entries here: the former one is released after the path summary.
-        hashes.replaceNamePart(nameNode.getNodeKey(), formerNamePart,
-            NameHash.partOf(storageEngineWriter, nameNode));
+        hashes.replaceNamePart(nameNode.getNodeKey(), formerNamePart, NameHash.partOf(storageEngineWriter, nameNode));
       }
       if (container) {
         nodeReadOnlyTrx.setCurrentNode(node);

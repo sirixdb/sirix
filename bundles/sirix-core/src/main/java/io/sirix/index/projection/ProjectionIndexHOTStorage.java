@@ -5174,8 +5174,8 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
    * Re-attaching the same {@code (ownerSlotKey, columnSegmentId)} replaces a resolved reference —
    * whole-segment last-writer-wins. A reference still owned by the append-only bulk batch is settled
    * first ({@link #settlePendingSidePage}), which a transaction needs that builds the index and then
-   * edits the document. An unchanged segment is shared across
-   * revisions by NOT re-attaching it (the carried-forward reference keeps its resolved key).
+   * edits the document. An unchanged segment is shared across revisions by NOT re-attaching it (the
+   * carried-forward reference keeps its resolved key).
    */
   public void putSegmentPage(final long ownerSlotKey, final int columnSegmentId, final byte[] bytes) {
     if (rootReference == null) {
@@ -5222,7 +5222,8 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
           + " attaching its segments, or the reference cannot follow it across splits.");
     }
     final PageReference previousReference = leaf.getPageReference(refKey);
-    // The append batch may still own the previous reference. It completes that object, which the leaf no
+    // The append batch may still own the previous reference. It completes that object, which the leaf
+    // no
     // longer holds then; waiting for it here would end a flush in the middle of an operation (TXN-914).
     final PageReference ref = new PageReference();
     ref.setPage(OverflowPage.forProjectionPayload(bytes));

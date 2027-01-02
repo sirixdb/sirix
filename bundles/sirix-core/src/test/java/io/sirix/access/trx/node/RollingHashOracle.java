@@ -52,9 +52,9 @@ public final class RollingHashOracle {
       return fields;
     }
     final NodeKind kind = node.getKind();
-    final long words = text(reader, named.getLocalNameKey(), kind)
-        + Long.rotateLeft(text(reader, named.getPrefixKey(), kind), 21)
-        + Long.rotateLeft(text(reader, named.getURIKey(), NodeKind.NAMESPACE), 42);
+    final long words =
+        text(reader, named.getLocalNameKey(), kind) + Long.rotateLeft(text(reader, named.getPrefixKey(), kind), 21)
+            + Long.rotateLeft(text(reader, named.getURIKey(), NodeKind.NAMESPACE), 42);
     long part = words ^ (node.getNodeKey() * 0x9E3779B97F4A7C15L);
     part = (part ^ (part >>> 30)) * 0xBF58476D1CE4E5B9L;
     part = (part ^ (part >>> 27)) * 0x94D049BB133111EBL;
@@ -75,8 +75,7 @@ public final class RollingHashOracle {
     final NodeKind kind = node.getKind();
     // A record without children stores no hash; the one its transaction answers has the name part.
     final long stored = node.getHash();
-    final boolean stores =
-        !AbstractNodeHashing.isValueNode(kind) && !(kind == NodeKind.NAMESPACE && stored == 0);
+    final boolean stores = !AbstractNodeHashing.isValueNode(kind) && !(kind == NodeKind.NAMESPACE && stored == 0);
     long rehashed = ownHash(reader, node, bytes);
     final LongArrayList children = new LongArrayList();
     if (visited instanceof ElementNode element) {

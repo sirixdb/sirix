@@ -350,8 +350,7 @@ final class XmlLoadContentTest {
   /** The hash and the descendant count of every node are those of the stored tree. */
   private static void assertDerivedValues(final XmlResourceSession session) {
     try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
-      assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
-          "after the load");
+      assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "after the load");
       CountOracle.assertExact(reader, "after the load");
     }
   }

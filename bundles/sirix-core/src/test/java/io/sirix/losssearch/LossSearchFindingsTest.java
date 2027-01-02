@@ -153,7 +153,7 @@ final class LossSearchFindingsTest {
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(store.toPath())) {
       database.createResource(settings().build());
       try (XmlResourceSession session = database.beginResourceSession("resource");
-           XmlNodeTrx trx = session.beginNodeTrx()) {
+          XmlNodeTrx trx = session.beginNodeTrx()) {
         trx.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<a>x<b/>y</a>"), XmlNodeTrx.Commit.No);
         trx.moveToDocumentRoot();
         final IndexDef values = IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 0, IndexDef.DbType.XML);
@@ -201,7 +201,7 @@ final class LossSearchFindingsTest {
     });
     // A session opened on a stored resource keeps a pool of readers.
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path.toPath());
-         JsonResourceSession session = database.beginResourceSession("resource")) {
+        JsonResourceSession session = database.beginResourceSession("resource")) {
       session.openPathSummary(2).close();
       try (JsonNodeTrx trx = session.beginNodeTrx()) {
         trx.truncateTo(1);
@@ -233,7 +233,9 @@ final class LossSearchFindingsTest {
     });
   }
 
-  /** The entry of the first name is gone before the second one comes, so the second one gets its key. */
+  /**
+   * The entry of the first name is gone before the second one comes, so the second one gets its key.
+   */
   @Test
   void aNameThatGetsTheKeyOfARemovedOneIsADifference() {
     withSession(settings(), session -> {
@@ -264,7 +266,8 @@ final class LossSearchFindingsTest {
       }
       final List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
       final List<Thread> writers = names.stream().map(name -> Thread.ofPlatform().daemon().start(() -> {
-        try (XmlResourceSession session = database.beginResourceSession(name); XmlNodeTrx trx = session.beginNodeTrx()) {
+        try (XmlResourceSession session = database.beginResourceSession(name);
+            XmlNodeTrx trx = session.beginNodeTrx()) {
           trx.insertElementAsFirstChild(new QNm("root"));
           for (int text = 0; text < texts; text++) {
             trx.moveTo(1);
@@ -284,7 +287,7 @@ final class LossSearchFindingsTest {
       final List<String> wrong = new ArrayList<>();
       for (final String name : names) {
         try (XmlResourceSession session = database.beginResourceSession(name);
-             XmlNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx()) {
+            XmlNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx()) {
           for (int text = 0; text < texts; text++) {
             final TextNode node = trx.getStorageEngineReader().getRecord(3 + 2L * text, IndexType.DOCUMENT, -1);
             final byte[] stored = node.getRawValueWithoutDecompression();
@@ -422,8 +425,10 @@ final class LossSearchFindingsTest {
           ProjectionIndexMetadata.parse(ProjectionIndexHOTStorage.readMetadataBlob(reader, 0)).rowGroupCount();
       long rows = 0;
       for (int group = 1; group <= groups; group++) {
-        rows += ProjectionIndexRowGroupPage.deserialize(
-            ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(reader, 0, group)).getRowCount();
+        rows += ProjectionIndexRowGroupPage
+                                           .deserialize(ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(
+                                               reader, 0, group))
+                                           .getRowCount();
       }
       return rows;
     }
@@ -454,7 +459,9 @@ final class LossSearchFindingsTest {
       for (int i = 0; i < 200; i++) {
         json.append(i == 0
             ? ""
-            : ",").append("{\"page\":\"https://www.example.org/catalogue/products/article-number-").append(1_000 + i)
+            : ",")
+            .append("{\"page\":\"https://www.example.org/catalogue/products/article-number-")
+            .append(1_000 + i)
             .append("/description-and-technical-data.html\"}");
       }
       try (JsonNodeTrx trx = session.beginNodeTrx()) {

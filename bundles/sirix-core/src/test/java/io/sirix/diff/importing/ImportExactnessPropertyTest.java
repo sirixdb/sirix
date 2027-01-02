@@ -180,8 +180,7 @@ final class ImportExactnessPropertyTest {
   }
 
   private static void assertHashes(final NodeReadOnlyTrx reader) {
-    assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
-        "after the import");
+    assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "after the import");
   }
 
   private static ResourceConfiguration configuration(final String resource, final VersioningType versioning,

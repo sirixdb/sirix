@@ -182,12 +182,10 @@ final class XmlHashedDiffSubtreeAggregateTest {
         assertTrue(moveToElement(writer, "q"));
         writer.moveSubtreeToFirstChild(valueKey);
       }
-      assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(),
-          "before removing the relinked " + kind);
+      assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), "before removing the relinked " + kind);
       assertTrue(writer.moveTo(valueKey));
       writer.remove();
-      assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(),
-          "after removing the relinked " + kind);
+      assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), "after removing the relinked " + kind);
       writer.commit();
     }
   }
@@ -237,8 +235,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
         writer.commit();
       }
       try (final var reader = session.beginNodeReadOnlyTrx()) {
-        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
-            "committed document");
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "committed document");
       }
     }
   }
@@ -271,8 +268,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
         assertEquals(text, reader.getRightSiblingKey());
         assertTrue(reader.moveTo(right));
         assertEquals(text, reader.getLeftSiblingKey());
-        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(),
-            "committed left insertion");
+        assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "committed left insertion");
       }
     }
   }
@@ -312,16 +308,14 @@ final class XmlHashedDiffSubtreeAggregateTest {
       assertTrue(latest > 1);
       for (int revision = 1; revision <= latest; revision++) {
         try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
-          assertStoredHashesEqualFullRehash(
-              reader.getStorageEngineReader(), "revision " + revision);
+          assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "revision " + revision);
         }
       }
     }
   }
 
   private static void assertExact(final XmlNodeTrx writer, final String stage) {
-    assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(),
-        stage);
+    assertStoredHashesEqualFullRehash(writer.getStorageEngineWriter(), stage);
   }
 
   private static String value(final int length) {

@@ -181,8 +181,8 @@ final class XmlNodeHashing extends AbstractNodeHashing<ImmutableXmlNode, XmlNode
     if (descendants != 0) {
       element.setDescendantCount(descendants);
     }
-    final long hash = element.computeHash(getBytes()) + NameHash.partOf(storageEngineWriter, element)
-        + PRIME * open[top + HASH_SUM];
+    final long hash =
+        element.computeHash(getBytes()) + NameHash.partOf(storageEngineWriter, element) + PRIME * open[top + HASH_SUM];
     element.setHash(hash);
     persistIfDetached(element);
     open[top - FRAME + COUNT] += descendants + 1;

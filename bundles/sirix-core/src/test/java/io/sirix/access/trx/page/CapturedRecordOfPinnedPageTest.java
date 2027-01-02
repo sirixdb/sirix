@@ -32,8 +32,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-314: a record page that a background flush cannot write stays in the log and is changed there. A
- * copy of a record that a projection index took at an earlier flush must not answer for it.
+ * TXN-314: a record page that a background flush cannot write stays in the log and is changed
+ * there. A copy of a record that a projection index took at an earlier flush must not answer for
+ * it.
  */
 @Verifies("TXN-314")
 final class CapturedRecordOfPinnedPageTest {
@@ -41,7 +42,9 @@ final class CapturedRecordOfPinnedPageTest {
   /** Values of these lengths lie in their page, beside it, and in several pages. */
   private static final int[] LENGTHS = {10, 2_000, 300_000};
 
-  /** So many more records that the changed one is not on the last two pages, which a flush holds back. */
+  /**
+   * So many more records that the changed one is not on the last two pages, which a flush holds back.
+   */
   private static final int FURTHER_RECORDS = 1_500;
 
   @TempDir
@@ -146,12 +149,13 @@ final class CapturedRecordOfPinnedPageTest {
           ResourceConfiguration.newBuilder("resource").buildPathSummary(true).hashType(hashes).build());
       try (JsonResourceSession session = database.beginResourceSession("resource")) {
         try (JsonNodeTrx trx = session.beginNodeTrx()) {
-          trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(records()),
-              JsonNodeTrx.Commit.NO);
+          trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(records()), JsonNodeTrx.Commit.NO);
           trx.moveToDocumentRoot();
           session.getWtxIndexController(trx.getRevisionNumber())
-                 .createIndexes(Set.of(IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
-                     List.of(parse("/[]/s", PathParser.Type.JSON)), List.of(Type.STR), 0, IndexDef.DbType.JSON)), trx);
+                 .createIndexes(
+                     Set.of(IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+                         List.of(parse("/[]/s", PathParser.Type.JSON)), List.of(Type.STR), 0, IndexDef.DbType.JSON)),
+                     trx);
           trx.commit();
           trx.moveToDocumentRoot();
           trx.moveToFirstChild();
@@ -196,10 +200,23 @@ final class CapturedRecordOfPinnedPageTest {
     try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       for (long key = 0; key <= reader.getMaxNodeKey(); key++) {
         if (reader.moveTo(key)) {
-          nodes.append(key).append(' ').append(reader.getKind()).append(' ').append(reader.getName()).append(" parent ")
-               .append(reader.getParentKey()).append(" siblings ").append(reader.getLeftSiblingKey()).append(' ')
-               .append(reader.getRightSiblingKey()).append(" children ").append(reader.getChildCount())
-               .append(" descendants ").append(reader.getDescendantCount()).append(" hash ").append(reader.getHash())
+          nodes.append(key)
+               .append(' ')
+               .append(reader.getKind())
+               .append(' ')
+               .append(reader.getName())
+               .append(" parent ")
+               .append(reader.getParentKey())
+               .append(" siblings ")
+               .append(reader.getLeftSiblingKey())
+               .append(' ')
+               .append(reader.getRightSiblingKey())
+               .append(" children ")
+               .append(reader.getChildCount())
+               .append(" descendants ")
+               .append(reader.getDescendantCount())
+               .append(" hash ")
+               .append(reader.getHash())
                .append('\n');
         }
       }
