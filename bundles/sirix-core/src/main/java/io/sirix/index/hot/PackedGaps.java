@@ -892,9 +892,6 @@ public final class PackedGaps {
    */
   private static boolean isTight(final byte[] block, final int bits, final int gaps, final int width) {
     final int inWord = WORD_BITS / width;
-    final int spare = width == 1
-        ? 0
-        : 1;
     boolean least = false;
     boolean wide = false;
     for (int index = 0; index < gaps && !(least && wide); index += inWord) {
@@ -902,7 +899,8 @@ public final class PackedGaps {
       final long word = (long) LONG.get(block, bits + (bit >>> 3)) >>> (bit & 7);
       final long lowest = FIELD_ONES[width] & (1L << Math.min(inWord, gaps - index) * width) - 1;
       final long highest = lowest << width - 1;
-      wide |= (word & (highest | highest >>> spare)) != 0;
+      // With a width of 1 the second mask has no bit that the first one lacks.
+      wide |= (word & (highest | highest >>> 1)) != 0;
       // Taking 1 from each number borrows from its highest bit only where the number, or one before it, was 0.
       least |= (word - lowest & ~word & highest) != 0;
     }
