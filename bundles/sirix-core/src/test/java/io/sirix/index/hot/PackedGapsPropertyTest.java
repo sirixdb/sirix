@@ -245,7 +245,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 1_500)
-  @Label("FMT-290: the block of a change has the least gap and the width that its gaps need, whatever it had before")
+  @Label("FMT-290: one change keeps the least gap and the width of its block where its gaps fit and need them but for one bit, and packs the block again elsewhere")
   void oneChangeOfABlock(@ForAll @IntRange(min = 65, max = 255) final int count,
       @ForAll @IntRange(min = 0, max = 15) final int widthOfNumbers, @ForAll @IntRange(min = 1, max = 200) final int least,
       @ForAll final long seed) {
@@ -290,8 +290,12 @@ final class PackedGapsPropertyTest {
     final int length = PackedGaps.change(list, 0, list.length, new char[] {(char) key}, new boolean[] {remove}, 1, target,
         new char[PackedGaps.SCRATCH_LENGTH], SHORTEST);
 
-    final int newLeast = gaps(changed).min().getAsInt();
-    final byte[] packed = list(changed, block(changed, newLeast, widthFor(changed, newLeast)));
+    final Block before = new Block(new TreeSet<>(asList(old)), storedLeast, storedWidth);
+    final TreeSet<Integer> left = new TreeSet<>(asList(changed));
+    final Block now = before.fits(left) && before.isTightFor(left)
+        ? new Block(left, storedLeast, storedWidth)
+        : Block.packed(left);
+    final byte[] packed = list(changed, now.bytes());
     final byte[] bits = after.toByteArray();
     final byte[] expected = packed.length <= 3 + bits.length
         ? packed
@@ -304,42 +308,56 @@ final class PackedGapsPropertyTest {
     assertArrayEquals(expected, Arrays.copyOf(target, length));
   }
 
-  /** An update of a value takes its key out of a list and puts it back. The list must not grow by that for good. */
+  /**
+   * An update of a value takes its key out of a list and puts it back. The list must not grow by that for good: not at
+   * all where its gaps are equal, as in the list of a field that every record has, and by one bit for a gap elsewhere.
+   */
   @Property(tries = 500)
-  @Label("FMT-290: an ordinal that is removed and added again leaves the bytes that were there")
-  void anOrdinalThatComesBackLeavesTheList(@ForAll("shapes") final Shape shape, @ForAll final long seed) {
-    final BitSet keys = shape.keys();
+  @Label("FMT-290: ordinals that are removed and added again leave each block tight, and a list of equal gaps as it was")
+  void ordinalsThatComeBackLeaveTheListShort(@ForAll("shapes") final Shape shape, @ForAll final boolean equalGaps,
+      @ForAll @IntRange(min = 1, max = 40) final int equalGap, @ForAll final long seed) {
+    final BitSet keys;
+    if (equalGaps) {
+      keys = new BitSet(ORDINALS);
+      for (int key = 0; key < Math.min(ORDINALS, 2_000 * equalGap); key += equalGap) {
+        keys.set(key);
+      }
+    } else {
+      keys = shape.keys();
+    }
     if (keys.cardinality() <= SHORTEST + 1) {
       return;
     }
     final int[] all = keys.stream().toArray();
     final Random random = new Random(seed);
     final byte[] first = stored(keys);
+    if (first[0] != PackedGaps.GAPS_FORMAT) {
+      return;
+    }
     byte[] list = first;
     final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
-    for (int round = 0; round < 20; round++) {
-      final char[] key = {(char) all[random.nextInt(all.length)]};
+    for (int round = 0; round < 40; round++) {
+      // The first ordinal of a block stays, so that the blocks keep their ends.
+      final int place = random.nextInt(all.length);
+      final char[] key = {(char) all[place % 128 == 0
+          ? place + 1 == all.length
+              ? 1
+              : place + 1
+          : place]};
       for (final boolean remove : new boolean[] {true, false}) {
         final int length = PackedGaps.change(list, 0, list.length, key, new boolean[] {remove}, 1, target,
             new char[PackedGaps.SCRATCH_LENGTH], SHORTEST);
         list = Arrays.copyOf(target, length);
+        if (list[0] != PackedGaps.GAPS_FORMAT) {
+          return;
+        }
       }
-      if (list[0] != first[0] || first[0] == PackedGaps.GAPS_FORMAT && isFirstOfABlock(first, key[0])) {
-        // A list on the edge of a bitmap stays one, and a block may get another first ordinal.
-        list = first;
+      assertEquals(keys, read(list, list.length));
+      if (equalGaps) {
+        assertArrayEquals(first, list);
       }
-      assertArrayEquals(first, list);
+      assertTrue(list.length <= first.length + (all.length + 127) / 128 * 18, "one bit for a gap, and two bytes");
     }
-  }
-
-  private static boolean isFirstOfABlock(final byte[] list, final int key) {
-    final int directory = list[7] & 0xFF | (list[8] & 0xFF) << 8;
-    for (int entry = 0; entry < directory; entry += 4) {
-      if ((list[5 + entry] & 0xFF | (list[6 + entry] & 0xFF) << 8) == key) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /** A block of the model: its ordinals, and the least gap and the width that it is stored with. */
@@ -362,9 +380,25 @@ final class PackedGapsPropertyTest {
       return new Block(keys, lower, Math.min(16, widthFor(array(keys), lower) + random.nextInt(3)));
     }
 
+    boolean fits(final TreeSet<Integer> others) {
+      return width > 0 && !others.isEmpty() && others.first().equals(keys.first()) && gaps(array(others)).allMatch(
+          gap -> gap >= least && gap - least < 1 << width);
+    }
+
+    /** The least gap is there, and the width is at most one bit too many, but not 1 where 0 is enough. */
+    boolean isTightFor(final TreeSet<Integer> others) {
+      final int[] all = array(others);
+      return all.length > 1 && gaps(all).min().getAsInt() == least
+          && widthFor(all, least) >= Math.max(1, width - 1);
+    }
+
     byte[] bytes() {
       return block(array(keys), least, width);
     }
+  }
+
+  private static List<Integer> asList(final int[] keys) {
+    return Arrays.stream(keys).boxed().toList();
   }
 
   private static int[] array(final Collection<Integer> keys) {
@@ -417,12 +451,18 @@ final class PackedGapsPropertyTest {
         continue;
       }
       final TreeSet<Integer> keys = new TreeSet<>(block.keys());
+      boolean kept = held.isEmpty();
       for (final var change : here.entrySet()) {
         if (change.getValue()) {
           keys.remove(change.getKey());
         } else {
           keys.add(change.getKey());
         }
+        kept &= block.fits(keys);
+      }
+      if (kept && keys.size() <= 256 && (keys.size() >= 64 || last) && block.isTightFor(keys)) {
+        after.add(new Block(keys, block.least(), block.width()));
+        continue;
       }
       held.addAll(keys);
       if (held.size() < 64 && !last) {
@@ -440,7 +480,7 @@ final class PackedGapsPropertyTest {
   }
 
   @Property(tries = 3_000)
-  @Label("FMT-290: changes of blocks of any size pack, join and cut them as the text says, byte for byte")
+  @Label("FMT-290: changes of blocks of any size keep, pack, join and cut them as the text says, byte for byte")
   void changesOfBlocksOfAnySize(@ForAll @IntRange(min = 1, max = 6) final int count,
       @ForAll @IntRange(min = 1, max = 300) final int greatestGap,
       @ForAll @IntRange(min = 1, max = PackedGaps.MAX_CHANGES) final int mostChanges, @ForAll final long seed) {

@@ -3401,8 +3401,9 @@ byte `o ÷ 8` is there and bit `o mod 8` of it (the lowest is bit 0) is 1. The l
 
 A writer MUST store a chunk of up to 64 ordinals as a plain posting and a longer one in one of these two forms. A value
 MUST NOT be longer than 8,195 bytes. How many ordinals go into a block is left to the writer, and so a reader MUST NOT expect a certain number.
-The writer of 1.0 fills blocks of 128. A change packs the blocks that it falls into again, or leaves them with the same bytes as if it did, and copies the bytes of all others; so a list does not
-grow by a change that is taken back. The writer cuts a block that has more than 256 ordinals after a change, and joins one that has less than 64 with the next. More than 64 changes at once come only from uniting two lists; then
+The writer of 1.0 fills blocks of 128. A change touches the blocks that it falls into and copies the bytes of all others. Such a block keeps its `g` and `w`, and
+only the numbers of the new gaps and the place of those behind them change, where three things hold: its first ordinal stays; the new gaps fit to `g` and `w` after each of its changes; and after the last one a gap is `g`, and some
+number needs `w` or `w − 1` bits, but at least one. Else it is packed again. So a list does not grow for good by ordinals that go and come back: a block has at most one bit too many for each gap, and none where its gaps are equal. The writer cuts a block that has more than 256 ordinals after a change, and joins one that has less than 64 with the next. More than 64 changes at once come only from uniting two lists; then
 all of the chunk is packed again. Where the bytes of a value decide how it is placed, on a side page or
 in which leaf of a load, and whether its changes are deltas, a long list counts two bytes for each ordinal and 59 more, but not more than 8,195, whatever it takes. So a commit writes no more
 lists again than with that many bytes. It takes the bitmap when packed gaps are longer, and leaves it
@@ -3422,7 +3423,7 @@ not read it does not check; the page checksum (FMT-202) protects it.
 **Acceptance criteria.** Store lists with gaps of 1, of 1 to 15, of 1 to 1,000 and random ones, with 65, 100, 1,000, 10,000 and 65,536
 ordinals, and the ordinals 0 and 65,535; read them back whole and one by one. Over random histories of additions and removals, with returns to an
 earlier state, compare each state with a set that knows nothing of this form, and require that a change leaves the bytes of other blocks as they are, and that
-an ordinal that is removed and added again leaves the bytes that were there.
+ordinals that are removed and added again leave the bytes of a list of equal gaps, and at most one bit for each gap more elsewhere.
 Pin the bytes of both forms. Damage every field and require the refusal. A decoder written from this text alone reads what the engine stores.
 
 ### FMT-291 — Keys of the live names

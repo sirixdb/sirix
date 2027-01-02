@@ -8,6 +8,8 @@
   back the gaps fitted into that width, so the block stayed wide, and nothing ever packed it again. A change that is taken back was not taken back in the bytes.
 - Why tests missed it: the model of the property tests followed the same sentence, so it agreed byte for byte. The bytes of a commit had been measured with lists of random gaps, whose blocks are as wide
   as they can become, and with an index that had no list of equal gaps.
-- Regression test: `PackedGapsPropertyTest.anOrdinalThatComesBackLeavesTheList` (an ordinal that is removed and added again leaves the bytes that were there), with `oneChangeOfABlock`, `changesOfBlocksOfAnySize` and
+- Repair: a changed block is packed again when its least gap is gone or its width is more than one bit too many. A first repair packed it again for a single bit as well. It took up to three times the
+  instructions of a change where gaps are irregular, because a wider gap comes and goes with most changes there, so one bit to spare stays.
+- Regression test: `PackedGapsPropertyTest.ordinalsThatComeBackLeaveTheListShort` (a list of equal gaps has its first bytes again, any other list at most one bit more for each gap), with `oneChangeOfABlock`, `changesOfBlocksOfAnySize` and
   `PackedGapsConformanceTest.aBlockHasTheWidthThatItsGapsNeed` for the new rule; all four fail before the repair. `./gradlew :sirix-core:test --tests '*PackedGaps*Test'`
 - Lesson: [a form that is changed in place](../lessons.d/packed-gaps-wider-for-good.md)

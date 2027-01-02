@@ -165,8 +165,8 @@ were written out first, two lists of 1,000 with gaps to 1,000 took 12,177.
 ## The writer
 
 A writer appends each change of a long list as a delta, as before, and packs the list again at the sixteenth.
-It then decodes only the block that a change falls into; the bytes of the others are copied. Where the new gap fits into the width of the block, and the block still has a gap that needs that width and one that is
-its least, the block is not decoded either: the numbers behind the change are shifted. Either way the block has the bytes that packing it anew would give. This is done for up to 64 changed keys at once; to unite two long lists, both are read and written anew.
+It then decodes only the block that a change falls into; the bytes of the others are copied. Where the new gap fits into the width of the block, the block is not decoded either: the numbers behind the change are shifted.
+It is packed again when its least gap is gone or its width is more than one bit too many. This is done for up to 64 changed keys at once; to unite two long lists, both are read and written anew.
 
 | One key, mean over whole cycles of 16 | Instructions | Allocated | Cache misses |
 |---|---:|---:|---:|
@@ -326,7 +326,8 @@ None was missed. Why the stores do not see 25 of them:
 | A form of our own | portable 32 bit (b2) | about 80,000 bytes more for the long lists of the corpus: 54 to 59 % more than packed gaps for gaps up to 1,000, and 1.8 to 3.6 times as many for gaps up to 15. The test of one key would take 35 to 86 % of the instructions, and other tools could read a list once they know the page around it. Each change would rewrite the chunk, as today |
 | Blocks of 128, and a directory | blocks of 64 | 4 bytes of directory for 64 keys instead of 128, for half the work in the last step of a test. Readers take any size up to 256, so it can be changed later without a new format |
 | Where bytes decide, on a side page, in which leaf, or whether changes are deltas, a long list counts two for each key and 59 more: as many as today | its own length, or twice that | the trees would have more lists in a page or more deltas than today. Measured with twice the length: up to four times the entries after many removals and a fifth more instructions per commit. Now the trees are those of today, entry for entry. It can be changed later; readers do not depend on it |
-| A changed block has the width and the least gap that its gaps need | keep both while the gaps fit | a look at each number of the block is saved, two or three instructions for each word. In return the lists of a field that every record has grew up to eight times as long by updates that do not change them, because a key that goes and comes back left a wide block ([write-up](postmortems/packed-gaps-wider-for-good.md)). This was the rule until 2 January 2027 |
+| A changed block keeps its least gap and its width where its gaps fit, and is packed again when the width is more than one bit too many | keep it in any case | that was the rule until 2 January 2027. The lists of a field that every record has grew up to eight times as long by updates that do not change them, because a key that goes and comes back left a wide block ([write-up](postmortems/packed-gaps-wider-for-good.md)) |
+| One bit to spare | none | a list of 1,000 keys with gaps of 1 to 15 whose keys go and come back has 559 bytes instead of 682, and a change of it takes up to twice the instructions, because nearly each one packs a block again |
 | A bitmap where packed gaps are longer | packed gaps only | half of the keys of a chunk at random would take about 10,000 bytes instead of 8,195 |
 | A bitmap ends with its last key | always 8,192 bytes, as today | in the last chunk of a store, a dense list of 10,000 keys at random among 20,000 would take 8,195 bytes instead of 2,503. In return the end has to be looked at |
 | No form for runs | a third form with the two ends of each run | 15 bytes instead of 558 for 10,000 keys without any gap, as an array of equal values gives them; one more form to specify, to change in place and to test |

@@ -279,9 +279,9 @@ final class PackedGapsConformanceTest {
   }
 
   /** Of ordinals with these gaps, the block that stays when one is removed: its width and its least gap. */
-  @ParameterizedTest(name = "FMT-290: a block has width {2} and least gap {3} without ordinal {1}")
+  @ParameterizedTest(name = "FMT-290: a block has width {2} and least gap {3} without ordinal {1}, one bit more than needed at most")
   @CsvSource({"'2,3', -1, 0, 2, 2", "'2,3,3', -1, 1, 2, 2", "'1,7,2,8,3', 1, 3, 2, 6", "'1,5,1,8,3', 1, 3, 1, 6", "'3,5,2,8,3', 1, 3, 2, 6",
-      "'1,9,2,3,3', 2, 4, 1, 9"})
+      "'1,9,2,3,3', 2, 4, 1, 9", "'1,9,20', -1, 5, 1, 9", "'1,9,40', -1, 4, 1, 9"})
   void aBlockHasTheWidthThatItsGapsNeed(final String gaps, final int removed, final int width, final int least,
       final int others) {
     // The first gaps are those given, or for -1 the last ones.
