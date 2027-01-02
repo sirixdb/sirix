@@ -48,8 +48,10 @@ After the first join was accepted:
 | `430776691` | `main`, `622ca44054` | The rows of a projection index and queries that leave a live writer to the document (#1746). It changes no stored byte's form; a projection over an array has one row for each element |
 | `47d04ed78` | `claude/sirixdb-1-0-faults-ssyveq`, `e5d0b4195d` | A single value is a JSON document on every import route (TXN-922) |
 | `f67ba023f` | `claude/sirixdb-rest-rollback-zl4b3p`, `741059e632` | One sentence of TXN-407, about a replacement with a large document |
-| the merge behind it | the same branch, `e9aa5f6978` | The test that counts the record pages an import writes (TXN-701), and the memory of a replacement as a known limit |
-| the merge behind that | `claude/sirixdb-1-0-faults-ssyveq`, `c6a9a75638` | Tests and budgets of the flag of a repeated name in full pages, in copied histories and out of reach |
+| `95059d14c` | the same branch, `e9aa5f6978` | The test that counts the record pages an import writes (TXN-701), and the memory of a replacement as a known limit |
+| `5be5e492f` | `claude/sirixdb-1-0-faults-ssyveq`, `c6a9a75638` | Tests and budgets of the flag of a repeated name in full pages, in copied histories and out of reach |
+| `bb935679e` | `claude/sirixdb-rest-rollback-zl4b3p`, `c105e61d04` | No file: its three tests are here in the form that TXN-314 asks for |
+| `6a5f43a07` | `claude/sirixdb-1-0-faults-ssyveq`, `5d01b968fa` | More tests of the flag of a repeated name |
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
 that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).
