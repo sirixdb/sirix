@@ -69,7 +69,7 @@ all forms are equal.
 
 Only for keys without any gap is the portable form shorter, because it stores a run as its two ends.
 
-**Whole stores.** The 71 databases of the format corpus take 10,310,457 bytes instead of 10,428,156 (−1.1 %); 69 are smaller, none is larger. Few lists there are long: 153 of 7,270.
+**Whole stores.** The 71 databases of the format corpus take 10,275,228 bytes instead of 10,389,640 (−1.1 %); 69 are smaller, none is larger. Counted are the data files up to their last byte that is not zero, both sides written by the generator of this branch. Few lists there are long: 153 of 7,270.
 As they are stored, after their changes, these take 30,409 bytes instead of 119,975. For the other forms the lists of 70 databases were written anew:
 
 | Corpus | Today | Portable 64 bit | Portable 32 bit | Packed gaps |
