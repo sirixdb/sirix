@@ -856,9 +856,9 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 - `ResourceLossSearch`: whole resources are replaced, created several at once, given up half way, removed and written to, some with the hidden
   companion that keeps the temporal aggregates. The writer runs below the recorder, and each state that a power loss may leave is
   opened, compared and written to again. What a call did has to be there once it returned; of a call in which the power failed, all or
-  nothing (TXN-405, TXN-407). The model of the power loss now moves a directory with all that is in it. One state in Between the calls the database
-  is backed up and the backup restored: both are complete once the calls returned, and what a power loss leaves of them is refused or complete (TXN-614).
-  three lies right after a call returned. With the barriers on directories taken out, each of three histories failed within 40 states.
+  nothing (TXN-405, TXN-407). The model of the power loss now moves a directory with all that is in it. One state in
+  three lies right after a call returned. Between the calls the database is backed up and the backup restored: both are complete
+  once the calls returned, and what a power loss leaves of them is refused or complete (TXN-614). With the barriers on directories taken out, each of three histories failed within 40 states.
 - In every JSON history, one step in ten tries to give a node the key that a node of a committed revision has or had. The call has to
   be refused, and cursor, keys and revision stay as they were (case 27).
 - `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is
@@ -891,6 +891,11 @@ The script of the repository ran PIT over the changed lines. Two runs were neede
 - The four not covered in the first run are copies, made by the compiler, of one release of a slot in
   `AbstractNodeTrxImpl.runBackgroundPart`. Two are reached when something fails at the very end of a part, and a test does that now
   (`BackgroundCommitTest`). The other two need a failure of the method that catches every failure. Nothing reaches them.
+
+The repairs of cases 27, 28, 30, 31 and 32 got mutants by hand, 23 in all, each run against the tests of its case. 19 were killed at once. Two
+showed gaps, which tests made from the rules close now: a companion that has to follow its source back is not copied (case 31), and a
+fraction with more zeros than the exponent that is kept (case 32). Two change nothing that can be seen, both in the removal of a
+resource: a companion has no companion of its own, and to remove one that does not exist does nothing.
 
 ## What the search does not reach
 
