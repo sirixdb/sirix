@@ -75,10 +75,13 @@ The second round of repairs, on `38159d7d4`:
 | `819e50698` | `claude/sirix-format-validation-jk2htk`, `0fd5d29b22` | Case 18: a background commit that goes on in the moment in which a waiting call gives it up is not given up (TXN-707). The model of the pipeline has finer steps |
 | `1fb981c79` | the same branch, `19af04758a` | Case 19: an XML projection index follows everything directly inside a field. Case 20: a move waits for the commit before, if a sorted view needs it (TXN-914, TXN-703) |
 | `7d2490ec3` and the commit behind it | the same branch, `b09411b551` | Case 21, an XML rename under a projection index: the tests. The repair was here already (`6dbdbc2d8`) |
-| the commit that adds TXN-924 | the same branch, `698ed6821` | Cases 22 and 23: the cursor of a writer never reads memory that its page has given back or that the flush writes over (TXN-924) |
+| `3f82d64d0` and, its counts and a test, `4004c9231` | the same branch, `698ed6821`, `dc5c419af` | Cases 22 and 23: the cursor of a writer never reads memory that its page has given back or that the flush writes over (TXN-924) |
+| `7288c4e21`, `0cf2a9c3e` | the same branch, `00cbb028d`, `46467fe5a` | Cases 24 and 26: in a resource without a path summary the scan answers a path through an array, also beside a name index (QRY-940) |
+| `eba9f3629`, `70b6204d7` | the same branch, `eadbf3bb8`, `f4154b85c` | Case 25: an index that cannot be created leaves no definition in the catalogue (TXN-912) |
+| `49254514a`, `16ea081e1` | `main` at `c4f6733d7` (#1740) | The 1.0 format. The first merge brings its last head `25f4ecdbf` with its history and changes one product file, `AbstractHOTIndexWriter`: the text of a refusal starts in a buffer of a fixed size. The second records the squash, whose tree is the same |
 
 Of the branch of the search these stay out, because they are no repair: the search programs in the two packages `losssearch` with `recorder.c`, and the numbers of its second search
-(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). The search ended at `cb6c9d2da4` without a further finding in its last hour. All 23 cases of its list are repaired here; a third search goes on there. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
+(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). All 26 cases of its list are repaired here; the search goes on there. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
 (TXN-701 there, with `TransactionIntentLogOpenPageTest` and its write-up) stays out. The empty "turn ended" commits are not in the history.
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of

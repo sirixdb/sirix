@@ -203,8 +203,8 @@ final class BackgroundCommitTest {
   }
 
   /**
-   * Whatever ends the part gives its slot back: an error at its very end, after a part that went well and
-   * after one that failed. The next commit would wait for the slot for ever.
+   * Whatever ends the part gives its slot back: an error at its very end, after a part that went well
+   * and after one that failed. The next commit would wait for the slot for ever.
    */
   @ParameterizedTest
   @CsvSource({"JSON,false", "XML,false", "JSON,true", "XML,true"})

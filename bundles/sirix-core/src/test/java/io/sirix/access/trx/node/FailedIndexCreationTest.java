@@ -32,7 +32,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** TXN-912, clause 3: an index whose creation fails leaves no definition, and the resource takes changes as before. */
+/**
+ * TXN-912, clause 3: an index whose creation fails leaves no definition, and the resource takes
+ * changes as before.
+ */
 @Verifies("TXN-912")
 final class FailedIndexCreationTest {
 
@@ -72,15 +75,17 @@ final class FailedIndexCreationTest {
   @DisplayName("TXN-912: an index that was built before the failure is not in the next commit")
   void theFailureComesLast() {
     final java.nio.file.Path path = directory.resolve("json");
-    final Set<IndexDef> indexes = Set.of(definition("path", IndexDef.DbType.JSON), definition("cas", IndexDef.DbType.JSON));
+    final Set<IndexDef> indexes =
+        Set.of(definition("path", IndexDef.DbType.JSON), definition("cas", IndexDef.DbType.JSON));
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (JsonResourceSession session = database.beginResourceSession("r");
           JsonNodeTrx writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"s\":\"x\"}]"));
-        final var controller = (AbstractIndexController<JsonNodeReadOnlyTrx, JsonNodeTrx>) session.getWtxIndexController(
-            writer.getRevisionNumber());
+        final var controller =
+            (AbstractIndexController<JsonNodeReadOnlyTrx, JsonNodeTrx>) session.getWtxIndexController(
+                writer.getRevisionNumber());
         final var failure = new IllegalStateException("after the last index");
         assertSame(failure,
             assertThrows(IllegalStateException.class, () -> controller.buildOrForget(indexes, writer, () -> {
@@ -130,7 +135,8 @@ final class FailedIndexCreationTest {
           }
           for (int i = 0; i < 2; i++) {
             try (XmlNodeTrx writer = session.beginNodeTrx()) {
-              assertTrue(session.getWtxIndexController(writer.getRevisionNumber()).getIndexes().getIndexDefs().isEmpty());
+              assertTrue(
+                  session.getWtxIndexController(writer.getRevisionNumber()).getIndexes().getIndexDefs().isEmpty());
               insert(writer);
             }
           }
@@ -146,7 +152,10 @@ final class FailedIndexCreationTest {
     writer.commit();
   }
 
-  /** Creates the indexes, goes on with the same transaction and with new ones, and once more after a new start. */
+  /**
+   * Creates the indexes, goes on with the same transaction and with new ones, and once more after a
+   * new start.
+   */
   private void json(final ResourceConfiguration configuration, final String document, final Set<IndexDef> indexes,
       final Class<? extends Throwable> refusal, final Set<IndexDef> staying) {
     final java.nio.file.Path path = directory.resolve("json");

@@ -36,6 +36,9 @@ another process compares every revision with the model. Product code is not chan
 | 21 | With a projection index, the element around the records of an XML resource cannot be renamed: the change fails and the transaction has to be rolled back. An element that becomes a field by its new name keeps its old value in the index when its text is changed later in the same transaction | yes, repaired | yes |
 | 22 | A bulk import into a resource without child counts, with a projection index that is built while the document is loaded, reads pages that the flush in the background has overwritten: the import fails. A program that reads in the importing transaction before its commit gets wrong nodes | yes, repaired | yes |
 | 23 | An XML element that is moved or renamed, when its page grows at that moment: its attributes keep the path class of the old place, which is then removed. Path and CAS indexes miss them, without an error | yes, repaired | yes |
+| 24 | A query, or an update by a query, that names a field after a position or `[]` of an array fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
+| 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes, repaired | the same code, not run there |
+| 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
 
 ## Which cases still fail
 
@@ -446,6 +449,54 @@ Why: the cursor stands on the element, writes its class and reads from the old b
 block is free, and another thread may have written into it. It is the fault of case 13 in another place. The walk over the
 moved subtree, and the renumbering of its DeweyIDs, read free memory in the same way; the repair is in the page and holds for
 all of them (TXN-924, [write-up](docs/postmortems/cursor-in-a-growing-page.md)).
+
+### 24. Without a path summary a path through an array fails
+
+Found on 2 January by the first search with updating queries (`UpdateQuerySearch`, seed 20 of 40).
+
+Smallest example: a store with `buildPathSummary(false)`, the document `{"a":[1,{"b":[2]}]}`, the query
+`jn:doc('db','r').a[1].b`. Expected: `[2]`. Found: "Node couldn't be fetched from persistent storage!". The same for
+`jn:doc('db','r')[].c`, for `append json 1 into $d.a[1].b` and for every other update of such a place.
+
+Why: the optimizer asks the path summary whether a name occurs in the document at all, also in a resource that has none.
+Nothing is lost. A resource has a path summary unless the store is made without one. Repaired by QRY-940
+([write-up](docs/postmortems/query-without-path-summary.md)).
+
+### 25. An index that could not be created closes the resource for every later change
+
+Found on 2 January by the search with updating queries (seeds 1006, 1007, 1046 and 1052).
+
+Smallest example, with the default settings: store `{"a":[{"s":"x"}]}`, run `jn:create-cas-index($d,'xs:QName','/a/[]/s')`. It fails,
+as an index of this type cannot be built. Run `append json {"s":"z"} into $d.a`: done. Run it again: a
+`NullPointerException`, now and after every new start. In a resource without a path summary the same follows each
+attempt to create a CAS or a path index.
+
+Specified is (TXN-912) that a change takes effect or is refused. Found: the creation is refused, and its definition remains in the
+list of the indexes. The next commit writes the list. Whoever opens a transaction that writes sets up the
+indexes of the list, and fails at this one.
+
+What is lost: no stored value, all of them can be read. The resource takes no change any more, and no function removes the definition,
+since that is a change as well.
+
+Repaired: TXN-912, clause 3, now speaks of the creation of indexes. What can never be built is refused before the list knows of it, and
+after any other failure the new definitions are taken out of the list again. Test: `FailedIndexCreationTest`.
+[Write-up](docs/postmortems/index-that-could-not-be-created.md).
+
+### 26. A name index without a path summary makes queries fail
+
+Found on 2 January by the same search (seeds 1098 and 1100, and ten more), once case 25 was repaired.
+
+Smallest example: with `buildPathSummary(false)`, store `{"a":[1,{"b":[2]}]}`, create the index with
+`jn:create-name-index($d,'b')` and commit. `$d.a[1].b` ends with "Node couldn't be fetched from persistent storage!". Without the
+index, or with a path summary, the answer is `[2]`.
+
+Specified is (QRY-940) that an index gives what the scan gives. Found: a name index is the only kind that can exist without a path
+summary. The query takes it, and then asks the path summary which of the nodes with the name are on the path.
+
+What is lost: nothing. A query or an update that names such a place fails as long as the index exists.
+
+Repaired: the rule is the one of case 24 (QRY-940, "No path summary"). Without a path summary the query is left to the scan. Test:
+`PathSummaryOffTest`, four more cases that failed. [Write-up](docs/postmortems/query-without-path-summary.md).
 
 ## Seen, and not a fault by the specification
 

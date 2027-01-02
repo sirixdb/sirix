@@ -128,9 +128,9 @@ final class StorageEpochFsstInlineDecisionTest {
   }
 
   /**
-   * The first table of a resource, for strings that are all too long for a page until they are encoded. A
-   * spilling epoch has put them into carriers by the time the commit looks for samples, and the
-   * table has to be the one a plain transaction builds.
+   * The first table of a resource, for strings that are all too long for a page until they are
+   * encoded. A spilling epoch has put them into carriers by the time the commit looks for samples,
+   * and the table has to be the one a plain transaction builds.
    */
   @ParameterizedTest
   @EnumSource(value = HashType.class, names = {"NONE", "ROLLING"})
