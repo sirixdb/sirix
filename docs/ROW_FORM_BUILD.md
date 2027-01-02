@@ -2006,6 +2006,16 @@ each page tries all. In theory another codec could tip a page for which both for
 With the repair, at `ea76f864a`, all classes of the indexes and of the work budgets ran once more, 559 and 23 with an allocation or a stress of their own: 6,589 tests passed, none failed. All 27 lanes with a process of their own passed in Gradle (503 tests), and
 both modules and the REST server build with Error Prone.
 
+**With FMT-504, FMT-505 and FMT-506**, on the product code of `97aaf66fd`, which no later commit changed: all classes of both modules in 96 processes, 43,749 tests. 43,264 passed and 119 were skipped. The other 366 are explained, and no cause was a fault of the product:
+
+- 69 classes need the settings of a lane of their own. All 27 lanes passed in Gradle (507 tests, 4 of them skipped), and so did the six classes named above that need the settings of the log.
+- `RowScanKernelsConformanceTest` (5) expected an answer of a kernel for a field that an object has twice. By QRY-940 a kernel declines it, in rows as in slots; the test holds that now, and that no member is lost.
+- `MaskedColumnsOfArraysWorkBudgetTest` (3) counted the one read of the path summary for the flags of repeated names as a question about arrays. It counts the two apart now; the rule about arrays is as it was.
+- `RowLeafConformanceTest` (3) asks each method of a page for the same answer in both forms. Three new ones read in the slotted page itself, for the pages of the log only. On a page of rows they refuse or find nothing (FMT-272), and a test says so.
+- `JsonDBCollectionAutomaticNamesTest` (1) fails if `DiffTest` ran before it in the same process: the order in which two classes declare `jn:load` decides which one is found. It is the same on the joined repairs without the row form. Alone it passes.
+
+The other modules in Gradle: API manifest 125 tests, MCP 180, command line 171, Kotlin API 12, benchmarks 6, and 1,774 of the REST server that need no Keycloak. None failed. Those with Keycloak need Docker, which was not there.
+
 The counts of reads, axes, commits and loads and the sizes of whole stores in this state stand in [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md).
 
 ## Mutation testing
