@@ -6941,3 +6941,46 @@ bytes free behind the last part of the page, which nobody reads or writes: every
 is the same, and so is everything that the page answers. Nothing of this layout is stored. The memory for
 a page is taken in sizes of powers of two, so the page takes the same unless it ends exactly at such a
 size."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "addKeys"
+descriptor = "(IJJZLit/unimi/dsi/fastutil/longs/LongList;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [85]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d91ef4bcf7df8f22bf46148ddf8b4840213d1197"
+justification = """The number of the last key in the list is kept, so that it is counted only once. The mutant counts again
+when this number is 0. Then exactly one key in front is in the list, the one with the number 0, so the
+count gives 1, and that is what the original makes of 0 as the next number. For -1 both count, and for
+more than 0 neither does, so each key gets the same number and the same distance is read."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "label"
+descriptor = "(JJ)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [49]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "d91ef4bcf7df8f22bf46148ddf8b4840213d1197"
+justification = """This reads the step of the labels at the place of the labels plus LABELS_STEP. That constant is 0,
+because the step is the first of the eight ints, so the place is the same with a minus sign, and both
+programs read the same int and make the same label."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "labelOfCopy"
+descriptor = "(JJ)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [4]
+description = "removed call to io/sirix/page/row/RowPage::requireOpen"
+kind = "equivalent"
+checked_at = "d91ef4bcf7df8f22bf46148ddf8b4840213d1197"
+justification = """The first of two checks whether the page is open. A page that is open stays open for both programs or is
+found closed by the second check, which stands behind the read. For a page that was given back before,
+the mutant begins to read, but label looks again before each step that leads on and before it makes an
+array, whatever it throws goes through failure, which looks too, and a label that comes back is followed
+by the second check. A page is never opened again, so each of these says the same: that the page was
+given back."""

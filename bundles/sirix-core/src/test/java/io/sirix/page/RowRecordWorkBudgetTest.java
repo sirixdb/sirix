@@ -12,6 +12,8 @@ import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -323,6 +326,58 @@ final class RowRecordWorkBudgetTest {
                .run(() -> assertEquals(2, reader.rightSiblingKey()))
                .assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "the right sibling")
                .assertExactly(EngineWorkCounters.ROW_PAGE_LONGS, 0, "the right sibling");
+  }
+
+  /**
+   * The label of a record is put together out of that of the root of its row and a step for each record on the way there. The way
+   * is gone twice, because the label is written from its end.
+   */
+  @Test
+  void aLabelTakesTwoLoadsForEachRecordOnTheWayToTheRootOfItsRow() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    final int depth = 4; // a row is no deeper
+    int[] label = {17, 33};
+    for (int slot = 0; slot < depth; slot++) {
+      records.add(element(slot, new long[] {slot == 0
+          ? FAR
+          : slot - 1, -1, -1, slot == depth - 1
+              ? -1
+              : slot + 1, slot == depth - 1
+                  ? -1
+                  : slot + 1}, new long[0]).withLabel(label));
+      label = Arrays.copyOf(label, label.length + 1);
+      label[label.length - 1] = 17;
+    }
+    final RowPage rows = open(records);
+    for (int slot = 0; slot < depth; slot++) {
+      reader.moveTo(rows, slot);
+      final byte[] expected = records.get(slot).labelBytes();
+      assertEquals(13 + 2 * slot, pageLongs(() -> assertArrayEquals(expected, reader.label())), "the label of slot " + slot);
+    }
+  }
+
+  /** The key of an attribute that is far away from its element: where the list is, the look for the element, and the value. */
+  @Test
+  void aFarAttributeIsThreeLoadsWhereTheListIsShort() {
+    final long[] near = {FAR + 1, 1, 2};
+    final long[] far = {FAR + 1, 1, FAR + 2};
+    assertEquals(3, loadsForKeys(far) - loadsForKeys(near));
+  }
+
+  private long loadsForKeys(final long[] attributes) {
+    final RowPage rows = open(List.of(element(0, new long[] {-1, -1, -1, -1, -1}, attributes)));
+    reader.moveTo(rows, 0);
+    final LongList found = new LongArrayList();
+    final long loads = pageLongs(() -> rows.addKeysOfCopy(reader.run(), 0, new LongArrayList(), found));
+    assertEquals(LongList.of(attributes), found);
+    page.close();
+    return loads;
+  }
+
+  private static RowRecordFixture element(final int slot, final long[] links, final long[] attributes) {
+    return new RowRecordFixture(slot, 1, links, links[3] < 0
+        ? 0
+        : 1, -1, 1, 1, -1, 1, null, new RowRecordFixture.Xml(-1, -1, new long[0], attributes), 0, null);
   }
 
   private static long linksCheckedToOpen(final long pageKey, final List<RowRecordFixture> records) {

@@ -35,8 +35,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import com.sun.management.ThreadMXBean;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -76,6 +78,9 @@ final class XmlRowCopyConformanceTest {
   private static final long KEYS = 2_048;
   private static final int OF_A_KIND = 8;
   private static final long OTHER_BYTES = 0xA5A5_A5A5_A5A5_A5A5L;
+  private static final long MORE_THAN_A_PAGE = 1L << 20;
+  /** No question needs so many reads of a page. */
+  private static final int MOST_READS = 100_000;
   /** The kinds whose copies read their page later. That of a namespace has everything at once. */
   private static final Set<NodeKind> KINDS = EnumSet.of(NodeKind.ELEMENT, NodeKind.ATTRIBUTE, NodeKind.TEXT,
       NodeKind.COMMENT, NodeKind.PROCESSING_INSTRUCTION);
@@ -241,6 +246,11 @@ final class XmlRowCopyConformanceTest {
 
   /** All pages but that of the last record are given back, and their memory gets other bytes. */
   private static void giveBackAllPages() {
+    giveBackAllPages(OTHER_BYTES);
+  }
+
+  /** @param longs what the memory has then, one after the other and again from the first */
+  private static void giveBackAllPages(final long... longs) {
     Databases.clearGlobalCaches();
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     final List<MemorySegment> frames = new ArrayList<>();
@@ -248,7 +258,7 @@ final class XmlRowCopyConformanceTest {
       for (int i = 0; i < 8; i++) {
         final MemorySegment frame = allocator.allocate(bytes);
         for (long at = 0; at < bytes; at += Long.BYTES) {
-          frame.set(ValueLayout.JAVA_LONG_UNALIGNED, at, OTHER_BYTES);
+          frame.set(ValueLayout.JAVA_LONG_UNALIGNED, at, longs[(int) (at >>> 3) % longs.length]);
         }
         frames.add(frame);
       }
@@ -363,6 +373,52 @@ final class XmlRowCopyConformanceTest {
     }
   }
 
+  /**
+   * A label is as long as its page says. When other memory says it, no array of that length is made before that is noticed. The
+   * memory has what a reader takes for labels of 2^30 bytes, at each of the places where the eight ints of the labels can be.
+   */
+  @Test
+  void aLabelThatIsGivenBackWhileItWasReadMakesNoArrayOfAnyLength() {
+    assertTrue(RowFormDiagnostics.ENABLED, "nobody would be told of a read");
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    int given = 0;
+    for (final long key : oneOfEachKind()) {
+      for (int place = 0; place < Long.BYTES; place++) {
+        final long[] longs = new long[Long.BYTES];
+        final int free = (place + 4) % longs.length; // behind the ints of the labels
+        longs[place] = 32L << 48; // an offset has 32 bits
+        longs[(place + 2) % longs.length] = (long) free * Long.BYTES << 32; // where the offsets are
+        longs[free] = 1L << 62; // the label is from 0 to 2^30
+        for (int read = 1; read < 100; read++) {
+          final Node copy = (Node) record(rows, key);
+          record(rows, KEYS + 5);
+          final int[] left = {read};
+          final long[] since = {0};
+          RowFormDiagnostics.atPageRead(() -> {
+            if (--left[0] == 0) {
+              giveBackAllPages(longs);
+              since[0] = threads.getCurrentThreadAllocatedBytes();
+            }
+          });
+          try {
+            copy.getDeweyIDAsBytes();
+          } catch (final IllegalStateException _) {
+            // As it has to be.
+          } finally {
+            RowFormDiagnostics.atPageRead(null);
+          }
+          if (left[0] > 0) {
+            break;
+          }
+          given++;
+          final long taken = threads.getCurrentThreadAllocatedBytes() - since[0];
+          assertTrue(taken < MORE_THAN_A_PAGE, "node " + key + ", given back at read " + read + ", place " + place + ": " + taken + " bytes");
+        }
+      }
+    }
+    assertTrue(given > 100, "given back " + given + " times");
+  }
+
   /** @return false if the question has its answer before it reads the page so often */
   private boolean isRefusedAtRead(final long key, final int read, final boolean overwritten, final boolean isAskedBefore,
       final Function<DataRecord, String> question, final String answer, final String what) {
@@ -380,6 +436,9 @@ final class XmlRowCopyConformanceTest {
         } else {
           Databases.clearGlobalCaches();
         }
+      }
+      if (left[0] < -MOST_READS) {
+        throw new AssertionError(node + ": it reads the memory of another page without an end");
       }
     });
     try {

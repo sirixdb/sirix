@@ -348,9 +348,12 @@ and not the same ones in each run. Its stored bytes are the same.
 The first two run each seed with all four versioning types and count that as four histories; the third takes one of them by its seed. In all three the seeds run through the forms of the pages (all rows, by turns, rows
 on slotted fragments, slotted fragments on rows, each page at random), labels and hashes on and off, and 1 to 4 revisions to restore (up to 5 in the third).
 
-**A fault that was found.** The planted faults showed that no test gave a page of XML back while a copy of a record read it. That test, which JSON has, found a fault in the product: the copy of an element did not look
-after its read of the number of its attributes and namespaces whether the page was still open, so with a second thread it could answer out of memory of another page. Nothing wrong was stored. It is repaired
-([write-up](postmortems/xml-row-copy-key-counts.md)).
+**Faults that were found.** Two, both in copies of records, both only if a second thread gives a page back while a copy reads it, and nothing wrong was stored by either. Both are repaired.
+
+- The label of a copy was read by a loop that ends where a step has no parent. In the memory of another page that could be never, so `getDeweyID` did not come back; or the array for the label had up to 2 GB
+  ([write-up](postmortems/xml-row-copy-label.md)).
+- The copy of an element did not look after its read of the number of its attributes and namespaces whether the page was still open, so it could answer out of memory of another page
+  ([write-up](postmortems/xml-row-copy-key-counts.md)).
 
 **Planted faults.** PIT changed one thing at a time in the classes that the rows of XML share with those of JSON, and in the nodes of XML. This is still running; each fault that no test finds gets a test, or an entry in `.github/mutation-dispositions.toml` that says why it changes no result.
 

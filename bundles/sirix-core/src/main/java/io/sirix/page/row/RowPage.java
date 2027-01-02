@@ -753,7 +753,7 @@ public final class RowPage {
    * @param rank how many of these the list has for the element in front of this one
    */
   long listedKey(final int lanes, final long body, final int slot, final int rank) {
-    RowFormDiagnostics.pageLongs(3);
+    RowFormDiagnostics.pageLongs(2);
     final MemorySegment here = frame;
     final long list = here.get(LE.LONG, lanes + (long) LANES_LISTED);
     final long keys = body + (list & PLACE_MASK);
@@ -886,6 +886,7 @@ public final class RowPage {
     if (places == 0) {
       return null;
     }
+    RowFormDiagnostics.pageLongs(1);
     final MemorySegment here = frame;
     final int labels = (int) (places >>> Integer.SIZE);
     final int step = here.get(LE.INT, labels + LABELS_STEP);
@@ -897,6 +898,7 @@ public final class RowPage {
           + ((way >>> RowLabels.STEP_SORT_SHIFT & RowLabels.STEP_SORT) == RowLabels.CHILD
               ? 0
               : 1);
+      requireOpen(); // the steps of another page may lead in a circle
       way = stepAt(here, places, (way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) - 1);
     }
     final byte[] label;
@@ -906,6 +908,7 @@ public final class RowPage {
       }
       label = new byte[length];
     } else {
+      RowFormDiagnostics.pageLongs(7);
       final int widths = here.get(LE.INT, labels + LABELS_WIDTHS);
       final int prefixBits = widths & 0xFF;
       final int width = prefixBits + (widths >>> 8 & 0xFF);
@@ -919,6 +922,7 @@ public final class RowPage {
       final int prefix = (int) (bits(here, body, offset + offsetBits, offsetBits) - start);
       final int end = prefix + RowLabels.bytesOf(division);
       length += end;
+      requireOpen(); // another page may say any length
       label = new byte[length];
       MemorySegment.copy(here, ValueLayout.JAVA_BYTE, body + here.get(LE.INT, labels + LABELS_PREFIXES) + start, label, 0, prefix);
       RowLabels.writeInFront(label, end, division);
@@ -936,6 +940,7 @@ public final class RowPage {
   }
 
   private static int stepAt(final MemorySegment here, final long places, final int place) {
+    RowFormDiagnostics.pageLongs(1);
     return here.get(LE.INT, (int) places + (long) place * Integer.BYTES);
   }
 
