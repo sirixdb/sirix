@@ -38,9 +38,24 @@ final class XmlNumberTextTest {
   @ValueSource(strings = {"0", "1", "-1", "+1", "007", "1.50", "1.", ".5", "-.5", " 3 ", "\n4\t\r", "1e2", "1E-2",
       "1e+2", "-0", "0.0", "0e5", "123456789012345", "1234567890123456", "9007199254740993", "0.000001", "1e22", "1e23",
       "1e-22", "1e-23", "4.9e-324", "1e-400", "1.7976931348623157e308", "0.1", "19.90", "000000000000000000001",
-      "0.00000000000000000000000000012"})
+      "0.00000000000000000000000000012", "9007199254740992", "-9007199254740992", "-9007199254740993", "9007199254740994",
+      "9007199254740992.5", "9007199254740992.0", "90071992547409930e-1", "900719925474099.2e1", "900719925474099.3e1",
+      "1.00000000000000000001", "1.00000000000000000000", "0.99999999999999999999", "100000000000000000000e-20",
+      "100000000000000000001e-20", "0e-400", "0e99999999", "1e-99999999", "4503599627370496.5"})
   void valueAndPlainForm(final String text) {
     check(text);
+  }
+
+  /** An exponent that no double and no {@code int} holds still does not make an integer of a fraction. */
+  @Test
+  void anExponentBeyondEveryLimit() {
+    final byte[] zero = "0e-99999999999999999999".getBytes(StandardCharsets.UTF_8);
+    assertTrue(reader.read(zero, zero.length));
+    assertTrue(reader.isExactInteger());
+    final byte[] fraction = "1e-99999999999999999999".getBytes(StandardCharsets.UTF_8);
+    assertTrue(reader.read(fraction, fraction.length));
+    assertEquals(0.0, reader.value());
+    assertFalse(reader.isExactInteger());
   }
 
   @Test

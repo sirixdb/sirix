@@ -44,6 +44,7 @@ another process compares every revision with the model. Product code is not chan
 | 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 | 30 | A process that ends, or a power loss, while a resource with temporal aggregates is removed leaves its hidden companion behind. A resource of that name can then not be stored as one step (`beginResourceCreation`) if it gets a companion of its own there. If the power fails a second time in that store, the whole database cannot be opened any more | yes, repaired | the companion stays there too; storing as one step does not exist there |
 | 31 | A backup that starts right after the database was opened fails now and then with "Revision ... was removed ... while it was copied", if a resource has a hidden companion for temporal aggregates | yes, since a backup copies without holding its resources (30 December); open | no: the companion is locked there during the copy |
+| 32 | An index stores a wrong number: a column of whole numbers over XML holds 9007199254740992 for the text `9007199254740993`, and says that this is the text. The document is right | yes, since XML projections came with the joined branch; open | no: it has no such rule |
 
 ## Which cases still fail
 
@@ -611,6 +612,23 @@ rest. There is something to remove after a crash, and always if no temporal aggr
 pass the answer is no, for nobody has looked.
 
 What is lost: nothing. The backup says that it failed and removes its target, and the next one mostly succeeds.
+
+### 32. A column of whole numbers over XML holds the wrong number
+
+Found on 2 January by the search, once its XML texts had numbers at the limit of a double.
+
+Smallest example (`XmlProjectionFormatTest`): `<rs><r a='9007199254740993'/></rs>` with a projection whose column `a` holds whole numbers.
+
+Specified is that such a column holds whole numbers up to 2^53 in magnitude, and that any other text gives a cell which is present without
+a value and never a wrong value (TXN-916, item 4). The number and the flags of the column together give back the text (FMT-312).
+
+Found: the cell holds 9007199254740992, and the column says that every text is the plain form of its number. Texts like `9007199254740992.5`, `1.00000000000000000001`
+and `1e-400` also get a whole number, but there the column says that the text has another form.
+
+Why: the text is rounded to a double first, and the limit and the question "is it whole?" are asked of the double. 2^53 + 1 rounds to 2^53.
+
+What is lost: nothing in the document. The index holds a wrong number. No XML query reads such an index yet; the first one that does would
+print the wrong number, and indexes written until then would keep it. The model of the tests (`XmlProjectionOracle`) had the same fault.
 
 ## Seen, and not a fault by the specification
 

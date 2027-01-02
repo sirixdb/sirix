@@ -14,6 +14,7 @@ import io.sirix.index.IndexDef;
 import io.sirix.node.NodeKind;
 import org.jspecify.annotations.Nullable;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +34,7 @@ final class XmlProjectionOracle {
   private static final Pattern SPACE_AT_THE_ENDS = Pattern.compile("^[ \\t\\r\\n]+|[ \\t\\r\\n]+$");
   private static final Pattern PLAIN_INTEGER = Pattern.compile("-?[1-9]\\d*|0");
   private static final Pattern PLAIN_DOUBLE = Pattern.compile("-?(0|[1-9]\\d*)(\\.\\d*[1-9])?");
-  private static final double MAX_EXACT_LONG = 0x1p53;
+  private static final BigDecimal MAX_EXACT_LONG = BigDecimal.valueOf(1L << 53);
 
   /**
    * What the rule says about one field of one record.
@@ -190,8 +191,12 @@ final class XmlProjectionOracle {
     if (!Double.isFinite(value) || value == 0 && 1 / value < 0) {
       return null;
     }
-    if (type == Type.LON && (value != Math.rint(value) || Math.abs(value) > MAX_EXACT_LONG)) {
-      return null;
+    if (type == Type.LON) {
+      // The number of the text, not the double next to it: 2^53 + 1 is above the limit.
+      final BigDecimal exact = new BigDecimal(trimmed);
+      if (exact.stripTrailingZeros().scale() > 0 || exact.abs().compareTo(MAX_EXACT_LONG) > 0) {
+        return null;
+      }
     }
     return value;
   }
