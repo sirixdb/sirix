@@ -10,7 +10,7 @@ that takes the same steps with the same states, and [coverage.py](coverage.py) c
 | Model | Written by | Traces | Actions taken | Read from the code after each event |
 |---|---|---|---|---|
 | `commit` | `CommitModelTraceTest` | 30 | 48 of 48 | both beacons, the ring in both slots, every record and every root page, once as a process sees the files and once as the device holds them; the marker; the head |
-| `pipeline` | `PipelineModelTraceTest` | 8 | 22 of 25 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
+| `pipeline` | `PipelineModelTraceTest` | 9 | 31 of 37 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
 | `truncate` | `TruncateModelTraceTest` | 5 | 16 of 17 | the root of every revision past all caches, the same root in the cache, the head, the answers of the readers |
 | `publication` | `PublicationModelTraceTest` | 3 | 17 of 17 | the newest beacon, the head, the revision a reader got; a second real process |
 | `flush` | `FlushModelTraceTest` | 8 | 18 of 20 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
@@ -18,9 +18,14 @@ that takes the same steps with the same states, and [coverage.py](coverage.py) c
 Not taken: `SecondSubmit` and `SecondWait` of the pipeline, a second writer that commits in the
 background over a pool with a lost thread. `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`
 runs that case on the real code. `WriteEarly`, a long value of an import that is written before the commit:
-`SuccessorOfHardeningCommitTest` runs it. Of `truncate`, `SessionCloses`: a session that closes under a reader. Of the flush, `GivePermitBack`: the writer learns the failure of the last flush at
+`SuccessorOfHardeningCommitTest` runs it. `LookAgain`, `LookLost` and `SlotLost`, looks of a waiting
+call that change nothing and a thread that dies inside its part: `BackgroundCommitTest` runs the first two; a thread that is lost between
+the end of the part and the return of the slot has no test. Of `truncate`, `SessionCloses`: a session that closes under a reader. Of the flush, `GivePermitBack`: the writer learns the failure of the last flush at
 one of three places, and the recorded executions took the other two. `CoordinatorReplaced`, a new thread of the pool for a lost one: nothing reports it, and the
 executions are explained without it.
+
+`pipeline` and its new executions were checked on 2 January 2027 with the version of TLC of 2 March 2026, the other models before
+that and not again.
 
 Left out of the count: `Finished`, the end of a finite program.
 

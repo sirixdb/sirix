@@ -2314,7 +2314,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final boolean grouped = GROUP_SIDE_PAGES && retainAcrossEpochs && payloadLength <= SIDE_GROUP_TARGET_BYTES;
     SidePageBatch batch = activeSidePageBatch(grouped);
     if (batch == null) {
-      if (isPredecessorHardening()) {
+      if (isPredecessorUnpublished()) {
         return false;
       }
       initializeSidePageBatches(grouped);
@@ -2354,14 +2354,15 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
-   * Whether the revision before this one is still hardened. This writer then takes its frontier from
-   * the revision before that and would write over the pages of the hardening one, so a page stays
-   * resident until the commit, which waits. Asked before the first page only: no later revision can
+   * Whether the revision before this one is not published: it is still hardened, or its hardening
+   * failed and a beacon may name it all the same. This writer then takes its frontier from the
+   * revision before that and would write over the pages of the other one, so a page stays resident
+   * until the commit, which waits or fails. Asked before the first page only: no later revision can
    * start to harden while this writer is open. {@code spec: TXN-703}
    */
-  private boolean isPredecessorHardening() {
+  private boolean isPredecessorUnpublished() {
     final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
-    return session != null && session.getPendingRevisionRoot(newRevisionRootPage.getRevision() - 1) != null;
+    return session != null && session.getMostRecentRevisionNumber() < newRevisionRootPage.getRevision() - 1;
   }
 
   private @Nullable SidePageBatch activeSidePageBatch(final boolean grouped) {

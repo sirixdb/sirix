@@ -23,7 +23,8 @@
   error of the search) and `onlyAPartWhoseThreadEndedInsideItIsAbandoned` (the five states a part can be in).
 - Mutants of `isAbandoned`: without "finished" and without the test for a part that was not started, one test fails each;
   with the thread taken the other way round, and never abandoned, the tests of lost threads run into their time limit.
-- The model [Pipeline.tla](../model-checking/pipeline/Pipeline.tla) still makes the end of the part and the return of the
-  slot one step.
+- The model [Pipeline.tla](../model-checking/pipeline/Pipeline.tla) made the end of the part and the return of the slot one
+  step. They are two now: `MC_hunt_finished_given_up` shows this fault with the old rule, and `MC_repaired_look_once` has
+  none. The finer model found [the next one](part-given-up-as-it-goes-on.md).
 - Lesson: two looks at a state that another thread changes do not add up to one
   ([lesson](../LESSONS.md), fragment `finished-part-taken-for-a-dead-thread`).

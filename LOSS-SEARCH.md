@@ -29,6 +29,11 @@ another process compares every revision with the model. Product code is not chan
 | 14 | A field that leaves its object is counted for the object directly before it: the name gets the mark of a repeated name, which no object has. Answers stay right, queries over the field read more than they must | yes, repaired | no such mark |
 | 15 | A record gets a wrong number of descendants, hash or link: an old copy of it answers after a background flush could not write its page. Needs a projection index and a value that the flush cannot write ahead | yes, repaired | yes |
 | 16 | A transaction that commits in the background refuses everything but its close, because a commit that has just finished is taken for one whose thread has died. What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
+| 17 | A bulk load into a resource with FSST text, large enough to be flushed before its commit, loses long values: the samples for the symbol table give them new overflow pages that the flushed page does not name. The commit fails here with "invalid overflow page frame number 0" | yes, repaired | yes: **the commit succeeds and the values are gone** |
+| 18 | A transaction that commits in the background refuses everything but its close, because a commit goes on or finishes in the very moment in which a waiting call gives it up for its stall time (120 s). What was committed is right; later changes are lost, with an error | yes, repaired | no such code |
+| 19 | An XML projection index keeps the value of a field after an element was put beside the text of that field, and does not get it back when the element goes. Only programs that read such an index themselves see it: no query reads the projection index of an XML resource | yes, repaired | yes |
+| 20 | A transaction that commits in the background cannot move a record, or rename a field in XML, while the commit before is hardened, if a projection index has a sorted view: the change fails, and everything since that commit has to be rolled back | yes, repaired | no such code |
+| 21 | With a projection index, the element around the records of an XML resource cannot be renamed: the change fails and the transaction has to be rolled back. An element that becomes a field by its new name keeps its old value in the index when its text is changed later in the same transaction | yes, repaired | yes |
 
 ## Which cases still fail
 
@@ -342,6 +347,78 @@ released. When the old name goes first, the new one gets its key, and neither ha
   `SymbolTableSampleOfLongValuesTest`).
 - The search found it only after about six hours, because it needs FSST text, a large document of records, a bulk load and
   a flush at once.
+
+### 18. A background commit that finishes as its time runs out is given up all the same
+
+Found on 2 January by the model of the commit pipeline, after the end of a part, the return of its slot, the look of a
+waiting call and the giving up had become steps of their own (`docs/model-checking/pipeline`), not by a random history.
+
+Smallest example: a commit runs in the background and stands still behind its commit point for the stall time, which is
+120 seconds unless it is set. A call that waits reads that the part is not finished. The part goes on, finishes, and is
+about to give its slot back. The call now sees that the time is up and gives the part up. The revision is durable and
+published, but the transaction accepts nothing but its close: "Transaction is terminal after a durable commit cleanup
+failure". The changes behind that commit are lost, with this error. Specified is (TXN-707 clause 3): a part that is
+finished must not be given up.
+
+Repaired: the call gives up the step whose time has run out, and nothing if the part has left that step. The same held for a
+part that goes on to its next step at that moment; then the resource could even be fenced although the commit succeeded. Tests:
+`BackgroundCommitTest.aPartThatGoesOnAsItsTimeRunsOutIsNotGivenUp` and
+[the write-up](docs/postmortems/part-given-up-as-it-goes-on.md).
+
+### 19. An XML projection index does not notice an element inside a field
+
+Found on 2 January by the first histories with XML projection indexes and sorted views (`-Dloss.forms=true -Dloss.json=false`,
+seed 70000106, shortened from 112 steps to 11).
+
+Smallest example: `<r><e><s>plain</s></e></r>` with a projection index over `/r/e` and its field `/r/e/s`. Insert an empty
+element `x` behind the text, so that there is `<s>plain<x/></s>`, and commit. The value of a field is the one text directly
+inside its element; a field with anything else has no value, and its column has to say so. An index that is built now
+does: the field is there, without a value. The index that was there before still has the row `plain`, in the sorted view
+as well, and does not say that it cannot hold the value. The other way round, when `x` is removed again, the row stays
+without its value.
+
+Why: the index looks up by the path class of a changed node whether it is concerned. The path class `/r/e/s/x` names none
+of its fields, and lies below one; such a change was passed over. Changes that have no path class of their own, such as a
+comment, and moves of subtrees were right.
+
+Who sees it: a program that reads the index by the classes of `io.sirix.index.projection`. No query does, because
+`create-projection-index` and the readers of the query engine exist for JSON only, where a field holds its value itself.
+
+Repaired: a node directly inside the element of a field belongs to that field. Test: `XmlFieldContentProjectionTest`;
+[write-up](docs/postmortems/xml-projection-field-content.md).
+
+### 20. A record cannot be moved while the commit before is hardened
+
+Found on 2 January by the same histories (seed 70000146, `KEEP_OPEN_ASYNC_COMMIT`).
+
+Smallest example: the array `[{"a":1},{"a":2}]` with a projection index over its records and the field `a`, sorted by `a`.
+A transaction with `KEEP_OPEN_ASYNC_COMMIT` sets the first `a` to 7. The next change makes the commit due, which is handed to
+the background; the change is a move of the first record behind the second. It fails with "Revision must not be bigger
+than 1!", because the sorted view looks for the old place of the record in the revision that is not published yet. The
+index then asks for a rollback. What was committed is right; the changes after that commit are lost, with this error. In
+XML the same happens when an element becomes a field by its new name. It depends on the time that the hardening takes, and
+no versioning type is spared. A commit waits for the one before, so ordinary changes do not show it.
+
+Repaired: the sorted view waits for the commit before, if it needs the old place of a record. Test:
+`SortedViewBehindPipelinedCommitTest`; [write-up](docs/postmortems/sorted-view-behind-background-commit.md).
+
+### 21. An XML rename does not tell the projection index that the paths are others
+
+Found on 2 January by a history of the third search (seed 81000113, shortened from 363 steps to 5).
+
+Smallest example: `<r><e><s>a</s></e></r>` with a projection index over `/r/e` and its field `/r/e/s`. Rename `r` to `v`. The
+change fails: "XML projection record 2 at path class 2 is not at a record-set root path". Specified is (TXN-914) that the
+index has no rows then, and gets them back when `v` is named `r` again. The changes since the last commit are lost, with
+this error.
+
+The same cause without an error: a transaction changes the text of `<q>`, which is no field, names the element `s`, which
+is one, and changes the text again. The row keeps the value of before the last change.
+
+Why: a path class whose only node is renamed keeps its number and gets a new name. The index remembers by number which
+classes are records and fields. A rename in JSON makes it look them up again, one in XML did not.
+
+Repaired: a rename in XML makes the index look them up again, as XML projections do here since `6dbdbc2d8`. Test: `XmlRenameProjectionTest`;
+[write-up](docs/postmortems/xml-rename-with-projection.md).
 
 ## Seen, and not a fault by the specification
 

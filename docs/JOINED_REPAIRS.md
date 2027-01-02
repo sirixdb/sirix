@@ -71,9 +71,13 @@ The second round of repairs, on `38159d7d4`:
 | `df9e9f2ae` | `claude/sirix-format-validation-jk2htk`, `95c9a62027`, picked alone | Case 16 of the search: a background commit that has just finished is not taken for one whose thread has died (TXN-707 clause 3) |
 | `436e69dc2` | written here | TXN-914: an edit may replace or remove a side page that the batch of its own build still owns. Five tests that asked for the earlier refusal are written again from the requirement, and a power-loss test is new |
 | `66589e7b6`, `535bfc704` | `claude/sirix-format-validation-jk2htk`, `a8739d07d1` and the parts of `226897c54c` about cases 15 and 17 | Case 17: samples for a symbol table no longer change the page, so a flushed bulk load with FSST text keeps its long values |
+| `dc6e9a672` | found by the test suites here | `jn:load` with three arguments is Sirix's function also in a program that used Brackit alone before its first Sirix query (QRY-817) |
+| `819e50698` | `claude/sirix-format-validation-jk2htk`, `0fd5d29b22` | Case 18: a background commit that goes on in the moment in which a waiting call gives it up is not given up (TXN-707). The model of the pipeline has finer steps |
+| `1fb981c79` | the same branch, `19af04758a` | Case 19: an XML projection index follows everything directly inside a field. Case 20: a move waits for the commit before, if a sorted view needs it (TXN-914, TXN-703) |
+| `7d2490ec3` and the commit behind it | the same branch, `b09411b551` | Case 21, an XML rename under a projection index: the tests. The repair was here already (`6dbdbc2d8`) |
 
 Of the branch of the search these stay out, because they are no repair: the search programs in the two packages `losssearch` with `recorder.c`, and the numbers of its second search
-(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). The search ended at `cb6c9d2da4` without a further finding in its last hour. All 17 cases of its list are repaired here. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
+(`a488a957f8`, the rest of `226897c54c`, `c79cc3b1bb`). The search ended at `cb6c9d2da4` without a further finding in its last hour. All 21 cases of its list are repaired here; a third search goes on there. Its repair of `BulkLoadCrashTest` was here already. Of the branch for overtaken changes its own form of the rule for an import
 (TXN-701 there, with `TransactionIntentLogOpenPageTest` and its write-up) stays out. The empty "turn ended" commits are not in the history.
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
@@ -434,8 +438,10 @@ One failure is `CommittedManifestTest#frozenReleasesAreKept`: the shards ran out
 
 The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native images of the command line program and the server, and `durabilityTest`.
 
-Models on the joined code: 53 executions of the [commit](model-checking/harness/trace-coverage.md) models, recorded again on `44af37302`, and the stored traces of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
-their models. All configurations of the flush end as [listed](model-checking/README.md), with the same number of states.
+Models on the code of the last head: the 54 stored executions of the [commit](model-checking/harness/trace-coverage.md) models and the 16 files of [reader page safety](model-checking/reader-page-safety/README.md), 100 executions each, are
+behaviours of their models. All were recorded again, the 1,600 of reader page safety with another seed, and explained but for one of the 53 of the commit models. That is a thread whose death in the recording came after the
+writer had written the window itself, while the test suites used every core; the other five recordings of this case are explained ([which machine it needs](model-checking/harness/trace-coverage.md)).
+All configurations of the flush ended as [listed](model-checking/README.md), with the same number of states, on `44af37302`; no model of the flush changed since.
 
 Mutants of the lines written for the join, in five rounds of 152, 129, 41, 61 and 24. Those that survived or had no test led to tests, to less code, and to one repair, a wait that read its clock wrong. One is
 equivalent and has its entry. One is left: a single row of a table that `SirixStringSerializer` prints through the general path has the same text and takes more work, and no test counts that; `main` has

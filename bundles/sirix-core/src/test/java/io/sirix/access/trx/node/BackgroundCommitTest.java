@@ -19,8 +19,10 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedStatic;
 
 import java.util.List;
@@ -29,6 +31,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import static io.sirix.access.trx.node.BackgroundCommitFixture.awaitUninterruptibly;
 import static java.util.Objects.requireNonNull;
@@ -47,6 +50,8 @@ import static org.mockito.Mockito.mockStatic;
 @Timeout(value = 120, threadMode = ThreadMode.SEPARATE_THREAD)
 @Verifies("TXN-707")
 final class BackgroundCommitTest {
+
+  private static final String STALL_PROPERTY = "sirix.commit.stallTimeoutMillis";
 
   @AfterEach
   void restore() {
@@ -79,16 +84,30 @@ final class BackgroundCommitTest {
   @Test
   void aPartThatWasGivenUpGoesOnToNoFurtherStep() {
     final BackgroundCommit early = commit(new AtomicInteger());
-    assertEquals(Step.BEFORE_HARDENING, early.giveUp());
+    assertTrue(early.giveUp(Step.BEFORE_HARDENING));
+    assertTrue(early.isGivenUp());
     assertFalse(early.startHardening());
     assertEquals(Step.BEFORE_HARDENING, early.step());
 
     final BackgroundCommit late = commit(new AtomicInteger());
     assertTrue(late.startHardening());
-    assertEquals(Step.HARDENING, late.giveUp());
+    assertTrue(late.giveUp(Step.HARDENING));
     assertFalse(late.reachCommitPoint());
     assertEquals(Step.HARDENING, late.step());
     assertTrue(late.isGivenUp());
+  }
+
+  @Test
+  void onlyTheStepThatWasWaitedForIsGivenUp() {
+    final BackgroundCommit commit = commit(new AtomicInteger());
+    assertTrue(commit.startHardening());
+    assertFalse(commit.giveUp(Step.BEFORE_HARDENING), "it has gone on to the hardening");
+    assertFalse(commit.isGivenUp());
+    assertTrue(commit.reachCommitPoint(), "what was not given up goes on");
+    assertFalse(commit.giveUp(Step.HARDENING), "it has crossed the commit point");
+    commit.finish();
+    assertFalse(commit.giveUp(Step.DURABLE), "it has finished");
+    assertFalse(commit.isGivenUp());
   }
 
   @Test
@@ -179,6 +198,68 @@ final class BackgroundCommitTest {
       store.insertUntilPipelined(2);
       store.wtx.commit();
       assertEquals(1, store.slot().availablePermits());
+    }
+  }
+
+  /** Where the part stands still, and the next stop on its way when it goes on. */
+  static Stream<Arguments> stepsThatEnd() {
+    return Stream.of(Flavor.values())
+                 .flatMap(flavor -> Stream.of(Arguments.of(flavor, "before-harden", "hardening-started"),
+                     Arguments.of(flavor, "hardened", "after-publication"),
+                     Arguments.of(flavor, "before-pending-root-cleanup", "part-finished")));
+  }
+
+  /**
+   * The part leaves its step at the moment at which a call stops waiting for it, because the step has
+   * taken the stall time. The next step has its own time, and a finished part needs none, so that the
+   * part is not given up: the revision is published, and the transaction goes on.
+   */
+  @ParameterizedTest
+  @MethodSource("stepsThatEnd")
+  void aPartThatGoesOnAsItsTimeRunsOutIsNotGivenUp(final Flavor flavor, final String standsAt, final String goesOnTo)
+      throws Exception {
+    final long stallMillis = 100L;
+    final CountDownLatch standing = new CountDownLatch(1);
+    final CountDownLatch timeIsUp = new CountDownLatch(1);
+    final CountDownLatch wentOn = new CountDownLatch(1);
+    final CountDownLatch lookedAgain = new CountDownLatch(1);
+    final AtomicInteger looks = new AtomicInteger();
+    System.setProperty(STALL_PROPERTY, Long.toString(stallMillis));
+    try (BackgroundCommitFixture store = new BackgroundCommitFixture(flavor, VersioningType.INCREMENTAL, 3)) {
+      store.onCommit(1, stage -> {
+        if (stage.equals(standsAt)) {
+          standing.countDown();
+          awaitUninterruptibly(timeIsUp);
+        } else if (stage.equals(goesOnTo)) {
+          wentOn.countDown();
+          awaitUninterruptibly(lookedAgain);
+        } else if ("slot-look".equals(stage)) {
+          // The first look starts the clock of the step. The second one comes after its time, and the
+          // part goes on behind what the call has read by then.
+          final int look = looks.incrementAndGet();
+          if (look > 2) {
+            lookedAgain.countDown();
+          }
+        } else if ("slot-give-up".equals(stage)) {
+          timeIsUp.countDown();
+          awaitUninterruptibly(wentOn);
+        }
+      });
+      store.insertUntilPipelined(1);
+      awaitUninterruptibly(standing);
+      try {
+        store.wtx.awaitPendingAsyncCommit();
+      } finally {
+        timeIsUp.countDown();
+        lookedAgain.countDown();
+      }
+      assertEquals(0L, wentOn.getCount(), "the time of the step has run out");
+      store.assertPublished(2);
+      store.insertUntilPipelined(2);
+      store.wtx.commit();
+      assertEquals(1, store.slot().availablePermits());
+    } finally {
+      System.clearProperty(STALL_PROPERTY);
     }
   }
 
