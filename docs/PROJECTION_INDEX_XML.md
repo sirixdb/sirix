@@ -24,13 +24,52 @@ stores such a number, so the bit would be unused there. Without it an index coul
 and a query that prints or groups by the field would have to read the document for every number. The bit is
 already carried in row groups, open tails, chunk batches and flag summaries.
 
-## What main gets wrong
+## What works
 
-[ProjectionIndexXmlRowsTest](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java)
-compares every revision with the rows computed from the document alone. These cases are wrong at
-622ca44054 and at 38159d7d4f, and need a repair of their own; none of them touches a stored byte:
+Each line is a case of
+[ProjectionIndexXmlRowsTest](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIndexXmlRowsTest.java).
+It runs once with the index created after the load and once with the index armed before the load, and
+compares every revision with the rows computed from the document alone. The last column says what main did
+at 622ca44054, and it is the same at 38159d7d4f without these repairs.
 
-- an edit behind rows that an armed load has built fails the commit.
+| What | Case | Before |
+|---|---|---|
+| Create after the load, load with the index armed | all | worked |
+| Change a text or an attribute | `SET_TEXT`, `SET_ATTRIBUTE` | worked |
+| Insert, remove an attribute, a field, a record | `INSERT_*`, `REMOVE_*` | worked |
+| Move a record, a field, a record in or out | `MOVE_*` | worked |
+| Rename a field element | `RENAME_FIELD` | worked |
+| Rename an attribute to a field name | `RENAME_ATTRIBUTE` | wrong: the cell stayed absent |
+| Rename one of several records, or an element to the record name | `RENAME_FROM_RECORD`, `RENAME_TO_RECORD` | worked |
+| Rename the only record, or an element above the records | `RENAME_ONLY_RECORD`, `RENAME_ANCESTOR` | failed the edit |
+| Replace a subtree | `REPLACE_SUBTREE` | worked |
+| Texts that merge when the element between them goes | `TEXTS_THAT_MERGE` | worked |
+| An element inserted in a field | `CHILD_IN_FIELD` | wrong: the old text stayed |
+| A comment in a field | `COMMENT_IN_FIELD` | the cell was left without a value |
+| Repeated field, field with children, empty field | `REPEATED_FIELD`, `FIELD_WITH_CHILDREN`, `EMPTY_FIELD` | worked |
+| White space around a number | `SPACE_AROUND_NUMBER` | value right, the text was not marked |
+| Not a number (`1d`, `0x1p3`) | `NOT_A_NUMBER` | wrong: taken as 1 and 8 |
+| `-0` in a long column | `NEGATIVE_ZERO` | wrong: taken as 0 |
+| More than 2^53 | `BEYOND_DOUBLE` | kept the exact long, but the document compares as double |
+| A date in another form | `DATE_IN_ANOTHER_FORM` | failed the edit |
+| Create without any record | `NO_RECORD_YET` | failed the creation |
+| Records inside records | `NESTED_RECORDS` | failed the creation or the load |
+| An edit that puts a record inside another | `NEST_A_RECORD` | wrong: the inner row was missing |
+| Older revisions | every case | worked |
+| Revert and truncation | `revertAndTruncationKeepTheIndexOfTheRevision` | worked |
+| Several indexes at once | `severalIndexesAtOnce` | worked |
+| Namespaces | `namespacesAreComparedByUri` | worked |
+
+One case stops an index: an edit, in the same transaction as an armed load, of a record whose row the load has
+already built. The commit succeeds, the index is marked unavailable, and queries read the document until it is
+dropped and created again.
+
+No function creates or finds such an index, and no XML query reads one:
+
+- `jn:create-projection-index` needs a JSON resource. XML functions have the prefix `xn:`, because XML reserves the
+  prefix `xml`. The new ones will therefore be called `xn:create-projection-index` and
+  `xn:find-projection-index`, next to `xn:create-path-index` and `xn:find-path-index`.
+- the executor that serves projections is bound to a JSON resource session.
 
 ## Which rows exist, and what a cell holds
 
