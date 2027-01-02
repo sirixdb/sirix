@@ -47,7 +47,9 @@ After the first join was accepted:
 | `1b350f548` | `claude/sirixdb-1-0-faults-ssyveq`, `c8a29d7f26` | A shorter look at the members of an object, a slot copied into a page without two volatile writes, and tests |
 | `430776691` | `main`, `622ca44054` | The rows of a projection index and queries that leave a live writer to the document (#1746). It changes no stored byte's form; a projection over an array has one row for each element |
 | `47d04ed78` | `claude/sirixdb-1-0-faults-ssyveq`, `e5d0b4195d` | A single value is a JSON document on every import route (TXN-922) |
-| the merge behind it | `claude/sirixdb-rest-rollback-zl4b3p`, `741059e632` | One sentence of TXN-407, about a replacement with a large document |
+| `f67ba023f` | `claude/sirixdb-rest-rollback-zl4b3p`, `741059e632` | One sentence of TXN-407, about a replacement with a large document |
+| the merge behind it | the same branch, `e9aa5f6978` | The test that counts the record pages an import writes (TXN-701), and the memory of a replacement as a known limit |
+| the merge behind that | `claude/sirixdb-1-0-faults-ssyveq`, `c6a9a75638` | Tests and budgets of the flag of a repeated name in full pages, in copied histories and out of reach |
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
 that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).
@@ -116,6 +118,7 @@ With them the branch is in up to its end, `5e0e2af072`, but for the [two changes
 | Identity of a resource (`ResourceId`, QRY-815) | Database number, resource number, then the incarnation: the first two are the order in which writers are taken, the third tells a restored backup from its original | The incarnation alone, which has another order, and the two numbers alone, which a backup shares with its original |
 | A resource that needs recovery while a store still makes it (TXN-705, TXN-407) | The refusal says where the resource is | Its internal name, which the caller never gave |
 | Export and the flag of a repeated name (FMT-701, FMT-506) | A `path` line has `nameRepeated` where the class has the flag | A copy without the flag: the vectorized routes would have read one member of two, without an error. Nothing in the content of a revision says that a removed member once repeated a name |
+| Pages that an import wrote before it was done with them, repaired on both sides (TXN-314, TXN-701) | TXN-314 of the page format: up to 16 pages are held, a page that rests is written, and a held page does not count for the next flush. The test of the other side passes on it: at most 8 record pages more than the content makes, for 10,000 and 40,000 objects | The rule of the branch for overtaken changes: half of the log for open pages, which count there. Its reuse of the two arrays of an epoch went with it; the states of the entries (TXN-314) would have to follow the change of arrays |
 | What a query asks before its first answer (TXN-914, TXN-915, QRY-940) | The one read of `main` for the scopes of all fields and the kind of the root. It reads the repeated names, too, and takes the key of a field from the name dictionary | The older scopes of this line, and a second read for the repeated names. The key from the hash, as `main` has it: of two names with one hash the later one has another key (FMT-503), and a count over it was wrong |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs

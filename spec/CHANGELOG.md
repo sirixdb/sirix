@@ -107,6 +107,8 @@
   1.0 demands of a processor that does not validate; nothing outside the document is read; what is not
   supported is refused by name; expansion is bounded. The option `ignoreExternalDefinitions` loads a
   document without the definitions it names outside itself. No stored byte changes its form.
+- Extend [TXN-701](TXN-transactions-durability.md#txn-701--async-flush-semantics): an import writes at most a fixed
+  number of record pages more than it makes, by the rule of TXN-314. No stored byte changes its form.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.

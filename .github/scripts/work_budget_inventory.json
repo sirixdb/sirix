@@ -1,5 +1,6 @@
 {
   "sirix-core": [
+    "io.sirix.budget.ImportPageRewriteWorkBudgetTest",
     "io.sirix.budget.MemberInsertWorkBudgetTest",
     "io.sirix.index.projection.ProjectionIndexChangeListenerWorkBudgetTest",
     "io.sirix.access.trx.node.ReaderAdmissionAllocationBudgetTest",
