@@ -435,6 +435,22 @@ final class RowFormChoiceConformanceTest {
     assertEquals(5, pages.pages);
   }
 
+  /** An encoder keeps the fields of the records it has read, and a record without a byte has no fields. */
+  @Test
+  void aRecordWithoutAByteDoesNotComeBackAsTheOneOfThePageBefore() {
+    for (final RowRecordFixture fixture : List.of(text(RowRecordFixture.text("before")), RowRecordFixture.removed(5),
+        element(new Xml(3, 4, new long[] {6, 7}, new long[] {8, 300})))) {
+      try (final KeyValueLeafPage page = raw(fixture.image(0), 5, fixture.kind() == 5
+          ? 0
+          : fixture.kind())) {
+        final MemorySegment slotted = page.getSlottedPage();
+        assertNull(RowPageEncoder.current().encode(slotted, 0), fixture::toString);
+        PageLayout.setDirEntry(slotted, 5, 0, 0, PageLayout.getDirNodeKindId(slotted, 5));
+        assertEquals(NOT_EXACT, RowPageEncoder.current().encode(slotted, 0), fixture::toString);
+      }
+    }
+  }
+
   /** The page ends in its record, so that a read behind it is an access outside the page or its copy. */
   private static void assertNoByteBehindTheRecordIsRead(final byte[] image, final int kind) {
     final KeyValueLeafPage page = raw(new byte[] {(byte) kind}, 5, kind);
