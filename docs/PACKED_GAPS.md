@@ -336,9 +336,24 @@ One command, on the quiet laptop:
 bundles/sirix-benchmarks/scripts/packed-gaps-timing.sh <directory outside the checkout, on the disk of interest>
 ```
 
-[The script](../bundles/sirix-benchmarks/scripts/packed-gaps-timing.sh) builds both sides, runs the same cases on both, compares their answers and ends with one table. "Before" is commit
-`38159d7d4f`, the joined format without packed gaps; "after" is the checked-out commit. Both take the cases
-([PackedGapsKitMain](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/PackedGapsKitMain.java)) from the checkout. It goes through three stages; each can be named to run it alone, and what is
+[The script](../bundles/sirix-benchmarks/scripts/packed-gaps-timing.sh) builds both sides, runs the same cases on both, compares their answers and ends with one table. "Before" is the last state
+of the joined branch, without packed gaps; "after" is the same state with them. Both take the cases
+([PackedGapsKitMain](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/PackedGapsKitMain.java)) from the checkout.
+
+| Side | Commit |
+|---|---|
+| base, `BASELINE` | `4e8aabf6d71306007fc7a69b9ca868364247ef44`, `claude/sirixdb-joined-repairs-2-clnva8` |
+| candidate, `CANDIDATE` | `62063b076ce1d90ac537a5b7b576385db67500c9`, the merge of that commit into this branch |
+
+The base is the default of the script; without `CANDIDATE` the other side is the checked-out commit. Name both, so that a later commit of this branch does not become the candidate:
+
+```
+CPUS=0-11 BASELINE=4e8aabf6d7 CANDIDATE=62063b076c bundles/sirix-benchmarks/scripts/packed-gaps-timing.sh <directory>
+```
+
+The difference of the two also holds what this branch brought beside packed gaps, above all the comparison of record lengths of FMT-246.
+
+It goes through three stages; each can be named to run it alone, and what is
 there is kept:
 
 | Stage | What it does |
