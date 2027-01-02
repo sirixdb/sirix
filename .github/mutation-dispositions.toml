@@ -3928,19 +3928,6 @@ to an index and subtracting it give the same index for every entry, so the same 
 with one integer operation in both programs."""
 
 [[mutant]]
-class = "io.sirix.page.row.ShapeCodec"
-method = "write"
-descriptor = "([JII[BI)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [26]
-description = "Replaced integer addition with subtraction"
-kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
-justification = """ShapeEntry.HEAD is 0: the four longs of an entry are named, and the first of them is the head. Adding 0
-to an index and subtracting it give the same index for every entry, so the same long is read or written
-with one integer operation in both programs."""
-
-[[mutant]]
 class = "io.sirix.page.row.RowColumns"
 method = "addShape"
 descriptor = "([JIII)V"
@@ -6769,3 +6756,15 @@ checked_at = "578b5f3d9175891300084f171908860322a63bd4"
 justification = """The two differ only for kind 0, which no record has and for which the table of kinds has no field at all.
 So has(0, ONLY_XML) is false, as the condition in front of it was, and hasMore gives the same answer for
 every kind."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeCodec"
+method = "write"
+descriptor = "([JII[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [31]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "16c67f247bfaae72c8867ef332e153bd82e5cedc"
+justification = """The number added is ShapeEntry.HEAD, the place of the first of the four longs of a record, and it is 0.
+Adding it and taking it away name the same long of the shape for every record."""
