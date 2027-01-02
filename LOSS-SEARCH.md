@@ -40,6 +40,7 @@ another process compares every revision with the model. Product code is not chan
 | 25 | An index whose creation fails stays in the catalogue. The next commit stores its definition, and from then on no transaction that writes can be opened on the resource, also after a new start | yes, repaired | the same code, not run there |
 | 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
 | 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes | the same code, not run there |
+| 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January) | no |
 
 ## Which cases still fail
 
@@ -518,6 +519,21 @@ conditional write all rely on VER-104 and VER-208, by which a key is made once a
   interface ("a deleted key may be restored") and one test of it, `explicitCopyRecreatesDeletedSlots`.
 - **Such a commit is marked like a revert.** All readers then look for the node where they look after a revert. The call stays as it
   is, but the revision root and the feature bit of such a resource change, and an export says "revert" for a commit that was none.
+
+### 28. An insert into a full index is refused
+
+Found on 2 January by the long run with all index forms (seed 95000048, step 668, after 27 commits).
+
+Smallest example: an index whose root is full and holds 31 leaves with the key bit 0 set, and one full node of 32 leaves. That node
+is split at the key bit 3, which the root has too, into 31 leaves and one. Every page is in the file. One more key into a full
+leaf of the 31 ends with `HOT structural height requires a resolved child page`.
+
+Specified is (FMT-311, clause 3) that children of a node of height 1 are leaves and are not read for their height.
+
+Found: the leaf left alone goes up to the node above without its page, as it should. If that node is full as well and has the same
+key bit, it is split in the same step and asks for the height of each child. There the leaf is no longer known as one.
+
+What is lost: nothing that was committed. The transaction fails and must be rolled back, and the same insert is refused every time.
 
 ## Seen, and not a fault by the specification
 
