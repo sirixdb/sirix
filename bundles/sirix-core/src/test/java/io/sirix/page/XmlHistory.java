@@ -121,7 +121,12 @@ public final class XmlHistory {
         writer.insertAttribute(new QNm(attribute), value());
       }
       case 3 -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(subtree()), XmlNodeTrx.Commit.No);
-      case 4 -> writer.setName(name());
+      case 4 -> {
+        if (writer.getNamespaceCount() > 0) {
+          return false; // it may bind the prefix of the new name to another URI
+        }
+        writer.setName(name());
+      }
       case 5 -> writer.insertCommentAsRightSibling("new " + random.nextInt(100));
       case 6 -> writer.insertElementAsRightSibling(name());
       case 7 -> writer.insertSubtreeAsRightSibling(XmlShredder.createStringReader(subtree()), XmlNodeTrx.Commit.No);

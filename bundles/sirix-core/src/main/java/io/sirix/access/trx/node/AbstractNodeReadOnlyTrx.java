@@ -544,8 +544,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (isOnRow()) {
       return switch (currentNodeKind) {
         case ARRAY, OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NUMBER, OBJECT_NAMED_STRING, OBJECT_NAMED_NULL,
-            OBJECT_NAMED_OBJECT, OBJECT_NAMED_ARRAY -> rowRecord.pathNodeKey();
-        case JSON_DOCUMENT -> 0;
+            OBJECT_NAMED_OBJECT, OBJECT_NAMED_ARRAY, ELEMENT, ATTRIBUTE, NAMESPACE, PROCESSING_INSTRUCTION ->
+          rowRecord.pathNodeKey();
+        case JSON_DOCUMENT, XML_DOCUMENT -> 0;
         default -> -1;
       };
     }

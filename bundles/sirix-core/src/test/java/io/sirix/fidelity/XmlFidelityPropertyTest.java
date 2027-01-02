@@ -6,6 +6,8 @@ package io.sirix.fidelity;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 import io.sirix.access.Databases;
+import io.sirix.page.ForcedForms;
+import io.sirix.page.FragmentForms;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.SirixFiles;
 import java.nio.file.Files;
@@ -33,6 +35,21 @@ final class XmlFidelityPropertyTest {
   @Property(tries = 40, shrinking = ShrinkingMode.OFF)
   @Verifies("TXN-921")
   void whatIsReadIsWhatWasGiven(@ForAll final long seed) throws Exception {
+    requireWhatWasGiven(seed);
+  }
+
+  /** The same from fragments in the row form and in the slotted form (FMT-260, FMT-272). */
+  @Property(tries = 60, shrinking = ShrinkingMode.OFF)
+  @Verifies("TXN-921")
+  @Verifies("FMT-272")
+  void whatIsReadFromRowsIsWhatWasGiven(@ForAll final long seed) throws Exception {
+    final FragmentForms[] forms = FragmentForms.values();
+    try (ForcedForms _ = forms[1 + Math.floorMod(seed, forms.length - 1)].force()) {
+      requireWhatWasGiven(seed);
+    }
+  }
+
+  private static void requireWhatWasGiven(final long seed) throws Exception {
     final Path store = Files.createTempDirectory("fidelity");
     try (final XmlHistory history = new XmlHistory(store.resolve("store"), seed, ONE_BAD_IN)) {
       assertDoesNotThrow(() -> history.run(CALLS), () -> "seed " + seed + ": " + String.join("\n", history.log));

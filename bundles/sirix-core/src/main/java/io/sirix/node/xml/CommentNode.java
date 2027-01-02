@@ -29,6 +29,7 @@
 package io.sirix.node.xml;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -199,6 +200,28 @@ public final class CommentNode extends AbstractFlyweightNode
   public void clearBinding() {
     this.ownerPage = null;
     this.page = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
+    final long revisions = rowRecord.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+    isCompressed = false;
+    valueParsed = false;
+    lazyValueSource = rowRecord;
+  }
+
+  @Override
+  public void copyRow(final RowRecord rowRecord) {
+    bindRow(rowRecord);
+    parseLazyValue();
   }
 
   @Override
@@ -799,6 +822,13 @@ public final class CommentNode extends AbstractFlyweightNode
 
     if (lazyValueSource == null) {
       valueParsed = true;
+      return;
+    }
+
+    if (lazyValueSource instanceof RowRecord rowRecord) {
+      value = rowRecord.at(nodeKey).text();
+      valueParsed = true;
+      lazyValueSource = null;
       return;
     }
 

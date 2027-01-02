@@ -638,6 +638,22 @@ public final class RowPage {
     return listedValue(here, list, keys, count, place);
   }
 
+  /**
+   * The key of a namespace or an attribute of an element, as the distance from it.
+   *
+   * @param rank how many of these the list has for the element in front of this one
+   */
+  long listedKey(final int lanes, final long body, final int slot, final int rank) {
+    RowFormDiagnostics.pageLongs(3);
+    final MemorySegment here = frame;
+    final long list = here.get(LE.LONG, lanes + (long) LANES_LISTED);
+    final long keys = body + (list & PLACE_MASK);
+    final int count = (int) (list >>> LISTED_COUNT_SHIFT) & RowPageLayout.LISTED_COUNT_MASK;
+    // The search gives the first one of several with the same key.
+    final int first = placeOfListed(here, keys, count, slot << RowPageLayout.LISTED_SLOT_SHIFT | RowPageLayout.LISTED_KEY);
+    return listedValue(here, list, keys, count, first + rank);
+  }
+
   private static long listedValue(final MemorySegment here, final long list, final long keys, final int count, final int place) {
     final int bytes = 1 << ((int) (list >>> LISTED_SIZE_SHIFT) & 3);
     final int free = Long.SIZE - bytes * Byte.SIZE;

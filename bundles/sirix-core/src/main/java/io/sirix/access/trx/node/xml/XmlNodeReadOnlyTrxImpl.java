@@ -45,6 +45,7 @@ import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.ValueNode;
 import io.sirix.node.interfaces.immutable.ImmutableNameNode;
+import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.node.interfaces.immutable.ImmutableValueNode;
 import io.sirix.node.interfaces.immutable.ImmutableXmlNode;
 import io.sirix.node.xml.AttributeNode;
@@ -54,6 +55,7 @@ import io.sirix.node.xml.NamespaceNode;
 import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
+import io.sirix.page.row.RowRecord;
 import io.sirix.service.xml.xpath.AtomicValue;
 import io.sirix.settings.Constants;
 import io.brackit.query.atomic.QNm;
@@ -121,45 +123,32 @@ public final class XmlNodeReadOnlyTrxImpl extends
   @Override
   public boolean moveToAttribute(final int index) {
     assertNotClosed();
-    if (getKind() == NodeKind.ELEMENT) {
-      final ElementNode element = (ElementNode) getStructuralNodeView();
-      if (element.getAttributeCount() > index) {
-        return moveTo(element.getAttributeKey(index));
-      } else {
-        return false;
-      }
-    }
-
-    return false;
+    return getAttributeCount() > index && moveTo(getAttributeKey(index));
   }
 
   @Override
   public boolean moveToNamespace(final int index) {
     assertNotClosed();
-    if (getKind() == NodeKind.ELEMENT) {
-      final ElementNode element = (ElementNode) getStructuralNodeView();
-      if (element.getNamespaceCount() > index) {
-        return moveTo(element.getNamespaceKey(index));
-      } else {
-        return false;
-      }
+    if (getNamespaceCount() <= index) {
+      return false;
     }
-
-    return false;
+    final ImmutableNode view = viewUnlessOnRow();
+    return moveTo(view == null
+        ? currentRow().namespaceKey(index)
+        : ((ElementNode) view).getNamespaceKey(index));
   }
 
   @Override
   public QNm getName() {
     assertNotClosed();
-    final NameNode nameNode = currentNameNodeViewOrNull();
-    if (nameNode != null) {
+    if (hasName()) {
       final NodeKind kind = getKind();
-      final String uri = storageEngineReader.getName(nameNode.getURIKey(), NodeKind.NAMESPACE);
-      final int prefixKey = nameNode.getPrefixKey();
+      final String uri = storageEngineReader.getName(getURIKey(), NodeKind.NAMESPACE);
+      final int prefixKey = getPrefixKey();
       final String prefix = prefixKey == -1
           ? ""
           : storageEngineReader.getName(prefixKey, kind);
-      final int localNameKey = nameNode.getLocalNameKey();
+      final int localNameKey = getLocalNameKey();
       final String localName = localNameKey == -1
           ? ""
           : storageEngineReader.getName(localNameKey, kind);
@@ -255,45 +244,55 @@ public final class XmlNodeReadOnlyTrxImpl extends
   @Override
   public int getAttributeCount() {
     assertNotClosed();
-    if (getKind() == NodeKind.ELEMENT) {
-      return ((ElementNode) getStructuralNodeView()).getAttributeCount();
+    if (getKind() != NodeKind.ELEMENT) {
+      return 0;
     }
-    return 0;
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().attributeCount()
+        : ((ElementNode) view).getAttributeCount();
   }
 
   @Override
   public int getNamespaceCount() {
     assertNotClosed();
-    if (getKind() == NodeKind.ELEMENT) {
-      return ((ElementNode) getStructuralNodeView()).getNamespaceCount();
+    if (getKind() != NodeKind.ELEMENT) {
+      return 0;
     }
-    return 0;
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().namespaceCount()
+        : ((ElementNode) view).getNamespaceCount();
   }
 
   @Override
   public boolean isNameNode() {
     assertNotClosed();
-    return currentNameNodeViewOrNull() != null;
+    return hasName();
   }
 
   @Override
   public int getPrefixKey() {
     assertNotClosed();
-    final NameNode nameNode = currentNameNodeViewOrNull();
-    if (nameNode != null) {
-      return nameNode.getPrefixKey();
+    if (!hasName()) {
+      return -1;
     }
-    return -1;
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().prefixKey()
+        : ((NameNode) view).getPrefixKey();
   }
 
   @Override
   public int getLocalNameKey() {
     assertNotClosed();
-    final NameNode nameNode = currentNameNodeViewOrNull();
-    if (nameNode != null) {
-      return nameNode.getLocalNameKey();
+    if (!hasName()) {
+      return -1;
     }
-    return -1;
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().nameKey()
+        : ((NameNode) view).getLocalNameKey();
   }
 
   @Override
@@ -311,10 +310,13 @@ public final class XmlNodeReadOnlyTrxImpl extends
   @Override
   public long getAttributeKey(final int index) {
     assertNotClosed();
-    if (getKind() == NodeKind.ELEMENT) {
-      return ((ElementNode) getStructuralNodeView()).getAttributeKey(index);
+    if (getKind() != NodeKind.ELEMENT) {
+      return -1;
     }
-    return -1;
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().attributeKey(index)
+        : ((ElementNode) view).getAttributeKey(index);
   }
 
   @Override
@@ -328,11 +330,13 @@ public final class XmlNodeReadOnlyTrxImpl extends
   @Override
   public int getURIKey() {
     assertNotClosed();
-    final NameNode nameNode = currentNameNodeViewOrNull();
-    if (nameNode != null) {
-      return nameNode.getURIKey();
+    if (!hasName()) {
+      return -1;
     }
-    return -1;
+    final ImmutableNode view = viewUnlessOnRow();
+    return view == null
+        ? currentRow().uriKey()
+        : ((NameNode) view).getURIKey();
   }
 
   @Override
@@ -356,11 +360,9 @@ public final class XmlNodeReadOnlyTrxImpl extends
   @Override
   public String getNamespaceURI() {
     assertNotClosed();
-    final NameNode nameNode = currentNameNodeViewOrNull();
-    if (nameNode != null) {
-      return storageEngineReader.getName(nameNode.getURIKey(), NodeKind.NAMESPACE);
-    }
-    return null;
+    return hasName()
+        ? storageEngineReader.getName(getURIKey(), NodeKind.NAMESPACE)
+        : null;
   }
 
   @Override
@@ -408,13 +410,13 @@ public final class XmlNodeReadOnlyTrxImpl extends
   @Override
   public boolean hasAttributes() {
     assertNotClosed();
-    return getKind() == NodeKind.ELEMENT && ((ElementNode) getStructuralNodeView()).getAttributeCount() > 0;
+    return getAttributeCount() > 0;
   }
 
   @Override
   public boolean hasNamespaces() {
     assertNotClosed();
-    return getKind() == NodeKind.ELEMENT && ((ElementNode) getStructuralNodeView()).getNamespaceCount() > 0;
+    return getNamespaceCount() > 0;
   }
 
   @Override
@@ -496,48 +498,44 @@ public final class XmlNodeReadOnlyTrxImpl extends
         : null;
   }
 
-  /**
-   * Live-view variant of {@link #currentNameNodeOrNull()} — no snapshot allocation. The returned node
-   * must be consumed before the next cursor move and never retained.
-   */
-  private NameNode currentNameNodeViewOrNull() {
-    return getCurrentNodeView() instanceof NameNode nameNode
-        ? nameNode
-        : null;
+  /** Whether the current node has a name. Its kind tells, so that no node has to be made for that. */
+  private boolean hasName() {
+    final NodeKind kind = getKind();
+    return kind == NodeKind.ELEMENT || kind == NodeKind.ATTRIBUTE || kind == NodeKind.NAMESPACE
+        || kind == NodeKind.PROCESSING_INSTRUCTION;
   }
 
-  /**
-   * The current node as a node with a value, without a snapshot. The returned node must be consumed
-   * before the next cursor move and never retained.
-   */
-  private ValueNode currentValueNodeViewOrNull() {
-    return getCurrentNodeView() instanceof ValueNode valueNode
-        ? valueNode
-        : null;
+  /** Whether the current node has a value of its own. */
+  private boolean hasValue() {
+    final NodeKind kind = getKind();
+    return kind == NodeKind.TEXT || kind == NodeKind.ATTRIBUTE || kind == NodeKind.COMMENT
+        || kind == NodeKind.PROCESSING_INSTRUCTION;
   }
 
   @Override
   public String getValue() {
     assertNotClosed();
 
-    final String returnVal;
-
-    final ValueNode valueNode = currentValueNodeViewOrNull();
-    if (valueNode != null) {
-      returnVal = new String(valueNode.getRawValue(), Constants.DEFAULT_ENCODING);
-    } else if (getKind() == NodeKind.NAMESPACE) {
-      returnVal = storageEngineReader.getName(((NamespaceNode) getCurrentNodeView()).getURIKey(), NodeKind.NAMESPACE);
-    } else {
-      returnVal = "";
+    if (!hasValue()) {
+      return getKind() == NodeKind.NAMESPACE
+          ? storageEngineReader.getName(getURIKey(), NodeKind.NAMESPACE)
+          : "";
     }
-
-    return returnVal;
+    ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      final RowRecord row = rowForValue();
+      if (row != null) {
+        return row.textAsString();
+      }
+      view = getCurrentNodeView();
+    }
+    return new String(((ValueNode) view).getRawValue(), Constants.DEFAULT_ENCODING);
   }
 
   @Override
   public long getNameCount(String name, NodeKind kind) {
     assertNotClosed();
-    if (currentNameNodeViewOrNull() != null) {
+    if (hasName()) {
       return storageEngineReader.getNameCount(storageEngineReader.keyForName(name, kind), kind);
     }
     return 0;
@@ -546,17 +544,24 @@ public final class XmlNodeReadOnlyTrxImpl extends
   @Override
   public boolean isValueNode() {
     assertNotClosed();
-    return currentValueNodeViewOrNull() != null;
+    return hasValue();
   }
 
   @Override
   public byte[] getRawValue() {
     assertNotClosed();
-    final ValueNode valueNode = currentValueNodeViewOrNull();
-    if (valueNode != null) {
-      return valueNode.getRawValue();
+    if (!hasValue()) {
+      return null;
     }
-    return null;
+    ImmutableNode view = viewUnlessOnRow();
+    if (view == null) {
+      final RowRecord row = rowForValue();
+      if (row != null) {
+        return row.text();
+      }
+      view = getCurrentNodeView();
+    }
+    return ((ValueNode) view).getRawValue();
   }
 
   @Override

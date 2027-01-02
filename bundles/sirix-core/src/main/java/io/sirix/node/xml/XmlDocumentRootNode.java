@@ -30,6 +30,7 @@ package io.sirix.node.xml;
 
 import io.sirix.node.AbstractDocumentRootNode;
 import io.sirix.node.DescendantCountCodec;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -207,6 +208,18 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    firstChildKey = rowRecord.firstChildKey();
+    lastChildKey = rowRecord.lastChildKey();
+    childCount = rowRecord.childCount();
+    descendantCount = rowRecord.descendantCount();
+    hash = 0;
   }
 
   /** Check if this node is bound to a page MemorySegment. */

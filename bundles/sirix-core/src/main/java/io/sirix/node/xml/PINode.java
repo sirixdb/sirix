@@ -29,6 +29,7 @@
 package io.sirix.node.xml;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.brackit.query.atomic.QNm;
@@ -263,6 +264,35 @@ public final class PINode extends AbstractFlyweightNode
   public void clearBinding() {
     this.page = null;
     this.ownerPage = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
+    firstChildKey = Fixed.NULL_NODE_KEY.getStandardProperty();
+    lastChildKey = Fixed.NULL_NODE_KEY.getStandardProperty();
+    childCount = 0;
+    pathNodeKey = rowRecord.pathNodeKey();
+    prefixKey = rowRecord.prefixKey();
+    localNameKey = rowRecord.nameKey();
+    uriKey = rowRecord.uriKey();
+    final long revisions = rowRecord.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+    isCompressed = false;
+    valueParsed = false;
+    lazyValueSource = rowRecord;
+  }
+
+  @Override
+  public void copyRow(final RowRecord rowRecord) {
+    bindRow(rowRecord);
+    parseLazyValue();
   }
 
   /** Check if this node is bound to a page MemorySegment. */
@@ -1122,6 +1152,13 @@ public final class PINode extends AbstractFlyweightNode
 
     if (lazyValueSource == null) {
       valueParsed = true;
+      return;
+    }
+
+    if (lazyValueSource instanceof RowRecord rowRecord) {
+      value = rowRecord.at(nodeKey).text();
+      valueParsed = true;
+      lazyValueSource = null;
       return;
     }
 

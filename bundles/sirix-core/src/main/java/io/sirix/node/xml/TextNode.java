@@ -29,6 +29,7 @@
 package io.sirix.node.xml;
 
 import io.sirix.node.AbstractFlyweightNode;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
@@ -209,6 +210,45 @@ public final class TextNode extends AbstractFlyweightNode
   public void clearBinding() {
     this.ownerPage = null;
     this.page = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    metadataParsed = false;
+    valueParsed = false;
+    lazySource = rowRecord;
+  }
+
+  @Override
+  public void copyRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    readRowRevisions(rowRecord);
+    readRowValue(rowRecord);
+    lazySource = null;
+  }
+
+  private void readRowLinks(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
+    isCompressed = false;
+    fixedValueEncoding = false;
+  }
+
+  private void readRowRevisions(final RowRecord rowRecord) {
+    final long revisions = rowRecord.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+    metadataParsed = true;
+  }
+
+  private void readRowValue(final RowRecord rowRecord) {
+    value = rowRecord.text();
+    valueParsed = true;
   }
 
   @Override
@@ -877,6 +917,11 @@ public final class TextNode extends AbstractFlyweightNode
       return;
     }
 
+    if (lazySource instanceof RowRecord rowRecord) {
+      readRowRevisions(rowRecord.at(nodeKey));
+      return;
+    }
+
     BytesIn<?> bytesIn = createBytesIn(lazyOffset);
 
     this.previousRevision = DeltaVarIntCodec.decodeSigned(bytesIn);
@@ -892,6 +937,11 @@ public final class TextNode extends AbstractFlyweightNode
 
     if (page != null) {
       readPayloadFromPage();
+      return;
+    }
+
+    if (lazySource instanceof RowRecord rowRecord) {
+      readRowValue(rowRecord.at(nodeKey));
       return;
     }
 

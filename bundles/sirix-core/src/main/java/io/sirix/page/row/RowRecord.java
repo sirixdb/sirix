@@ -296,6 +296,51 @@ public final class RowRecord {
     return ShapeEntry.nameKey(inShape(ShapeEntry.NAME));
   }
 
+  /** The key of the prefix of a name of XML, -1 if it has none. */
+  public int prefixKey() {
+    return ShapeExtension.prefixKey(entries, entry);
+  }
+
+  /** The key of the URI of a name of XML, -1 if it has none. */
+  public int uriKey() {
+    return ShapeExtension.uriKey(entries, entry);
+  }
+
+  /** The number of namespaces of an element. */
+  public int namespaceCount() {
+    return ShapeExtension.namespaces(entries, entry);
+  }
+
+  /** The number of attributes of an element. */
+  public int attributeCount() {
+    return ShapeExtension.attributes(entries, entry);
+  }
+
+  /** The node key of a namespace of an element, by its place. */
+  public long namespaceKey(final int index) {
+    return keyOf(index);
+  }
+
+  /** The node key of an attribute of an element, by its place. */
+  public long attributeKey(final int index) {
+    return keyOf(namespaceCount() + index);
+  }
+
+  private long keyOf(final int index) {
+    final int stored = ShapeExtension.key(entries, entry, index);
+    if (stored != ShapeEntry.LISTED) {
+      return nodeKey + stored;
+    }
+    // An attribute stands behind its element, so its key is listed only after an element has changed for some time.
+    int listedInFront = 0;
+    for (int front = 0; front < index; front++) {
+      listedInFront += ShapeExtension.key(entries, entry, front) == ShapeEntry.LISTED
+          ? 1
+          : 0;
+    }
+    return nodeKey + pageWithPlaces().listedKey(lanes, body, (int) nodeKey & RowRecords.SLOTS - 1, listedInFront);
+  }
+
   /** The previous revision. */
   public int previousRevision() {
     return (int) revisions();

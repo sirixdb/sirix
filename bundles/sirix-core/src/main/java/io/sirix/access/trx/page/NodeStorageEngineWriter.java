@@ -300,7 +300,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private volatile @Nullable ShapeAppender shapeAppender;
 
   /** Gives document pages their form when their images are made; {@code null} for a resource without a row form. */
-  private final @Nullable DocumentPageForms documentPageForms;
+  private final DocumentPageForms documentPageForms;
 
   /** The same for the pages that storage epochs spill, once there is one; made by the thread of the transaction. */
   // Sonar S3077: volatile publishes the object, which one thread makes. Its own fields are safe for all.
@@ -1201,9 +1201,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     this.isBoundToNodeTrx = isBoundToNodeTrx;
     pinnedTrieSpillShadowReference.setDatabaseId(storageEngineReader.getDatabaseId())
                                   .setResourceId(storageEngineReader.getResourceId());
-    this.documentPageForms = databaseTypeOfSession() == DatabaseType.JSON
-        ? new DocumentPageForms(this::shapeAppender, storageEngineReader.guessOfForms())
-        : null;
+    this.documentPageForms = new DocumentPageForms(this::shapeAppender, storageEngineReader.guessOfForms());
     // Immutable per-resource configuration, resolved once — the insert hot path only branches
     // on a final field.
     this.insertFsstEnabled =
@@ -2636,12 +2634,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           recordPinnedTrieFullEpochState();
         }
         spillEligiblePinnedTriePages();
-        if (documentPageForms != null) {
-          // The workers add shapes. Only this thread may read, so the table is read now.
-          final ShapeAppender appender = shapeAppender();
-          if (spillingStorageEpochs && spilledPageForms == null) {
-            spilledPageForms = documentPageForms.ofSpilledPages(appender.table());
-          }
+        // The workers add shapes. Only this thread may read, so the table is read now.
+        final ShapeAppender appender = shapeAppender();
+        if (spillingStorageEpochs && spilledPageForms == null) {
+          spilledPageForms = documentPageForms.ofSpilledPages(appender.table());
         }
         if (isIndexLeafBoundaryReached()) {
           log.parkHOTLeaves();

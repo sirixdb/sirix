@@ -30,6 +30,7 @@ package io.sirix.node.xml;
 
 import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.node.DescendantCountCodec;
+import io.sirix.page.row.RowRecord;
 import io.sirix.utils.ToStringHelper;
 import java.util.Objects;
 import io.brackit.query.atomic.QNm;
@@ -284,6 +285,64 @@ public final class ElementNode extends AbstractFlyweightNode
   public void clearBinding() {
     this.ownerPage = null;
     this.page = null;
+  }
+
+  @Override
+  public void bindRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    lazyFieldsParsed = false;
+    lazySource = rowRecord;
+  }
+
+  @Override
+  public void copyRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    readRowFields(rowRecord);
+    lazySource = null;
+  }
+
+  private void readRowLinks(final RowRecord rowRecord) {
+    page = null;
+    ownerPage = null;
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
+    firstChildKey = rowRecord.firstChildKey();
+    lastChildKey = rowRecord.lastChildKey();
+    pathNodeKey = rowRecord.pathNodeKey();
+    prefixKey = rowRecord.prefixKey();
+    localNameKey = rowRecord.nameKey();
+    uriKey = rowRecord.uriKey();
+    hash = 0;
+  }
+
+  /** Everything of a record of a row page that is read later. */
+  private void readRowFields(final RowRecord rowRecord) {
+    final long revisions = rowRecord.revisions();
+    previousRevision = (int) revisions;
+    lastModifiedRevision = (int) (revisions >>> Integer.SIZE);
+    childCount = rowRecord.childCount();
+    descendantCount = rowRecord.descendantCount();
+    final int attributes = rowRecord.attributeCount();
+    attributeKeys = emptied(attributeKeys, attributes);
+    for (int i = 0; i < attributes; i++) {
+      attributeKeys.add(rowRecord.attributeKey(i));
+    }
+    final int namespaces = rowRecord.namespaceCount();
+    namespaceKeys = emptied(namespaceKeys, namespaces);
+    for (int i = 0; i < namespaces; i++) {
+      namespaceKeys.add(rowRecord.namespaceKey(i));
+    }
+    lazyFieldsParsed = true;
+  }
+
+  private static LongList emptied(final @Nullable LongList keys, final int room) {
+    if (keys == null) {
+      return new LongArrayList(room);
+    }
+    keys.clear();
+    return keys;
   }
 
   /** Check if this node is bound to a page MemorySegment. */
@@ -1435,6 +1494,11 @@ public final class ElementNode extends AbstractFlyweightNode
 
     if (lazySource == null) {
       lazyFieldsParsed = true;
+      return;
+    }
+
+    if (lazySource instanceof RowRecord rowRecord) {
+      readRowFields(rowRecord.at(nodeKey));
       return;
     }
 
