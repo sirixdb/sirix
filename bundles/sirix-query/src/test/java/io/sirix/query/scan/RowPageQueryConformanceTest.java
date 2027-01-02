@@ -21,11 +21,19 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.TreeMap;
+import java.util.StringJoiner;
+import java.util.SplittableRandom;
+import java.util.Random;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -181,5 +189,131 @@ final class RowPageQueryConformanceTest {
       assertEquals(expected.get(i), answers.get(i));
     }
     assertEquals(expanded, ForcedForms.expandedPages(), "a query made the slots of a row page");
+  }
+
+  // ----- Chains of fragments in both forms
+
+  /** What the model has of a record. */
+  private static final class Record {
+    final int id;
+    String name;
+    double price;
+
+    Record(final int id, final String name, final double price) {
+      this.id = id;
+      this.name = name;
+      this.price = price;
+    }
+
+    Record copy() {
+      return new Record(id, name, price);
+    }
+
+    @Override
+    public String toString() {
+      return "{\"id\":" + id + ",\"name\":\"" + name + "\",\"price\":" + price + "}";
+    }
+  }
+
+  private static final int MIXED_RECORDS = 2_500;
+  private static final int MIXED_COMMITS = 9;
+
+  /** Records change, go and come, each commit on other pages, and each page gets its form by chance. */
+  private static List<List<Record>> writeMixed(final Path location, final VersioningType versioning, final long seed) {
+    final Random random = new Random(seed);
+    final List<Record> records = new ArrayList<>();
+    for (int i = 0; i < MIXED_RECORDS; i++) {
+      records.add(new Record(i, "name " + i % 9, i % 97 + 0.5));
+    }
+    final List<List<Record>> revisions = new ArrayList<>();
+    run(location, versioning, List.of("jn:store('db','r','" + records + "')"));
+    revisions.add(records.stream().map(Record::copy).toList());
+    int next = MIXED_RECORDS;
+    for (int commit = 0; commit < MIXED_COMMITS; commit++) {
+      final int position = random.nextInt(records.size());
+      final Record record = records.get(position);
+      final String update = switch (commit % 4) {
+        case 0 -> {
+          record.price = random.nextInt(1_000) + 0.25;
+          yield "replace json value of $d[" + position + "].price with " + record.price;
+        }
+        case 1 -> {
+          record.name = "name " + random.nextInt(12);
+          yield "replace json value of $d[" + position + "].name with \"" + record.name + "\"";
+        }
+        case 2 -> {
+          records.remove(position);
+          yield "delete json $d[" + position + "]";
+        }
+        default -> {
+          final Record added = new Record(next++, "name 3", 1.5);
+          records.add(added);
+          yield "append json " + added + " into $d";
+        }
+      };
+      run(location, versioning, List.of("let $d := " + DOCUMENT + " return " + update));
+      revisions.add(records.stream().map(Record::copy).toList());
+    }
+    return revisions;
+  }
+
+  private static String answer(final Path location, final String query) {
+    Databases.clearGlobalCaches();
+    ProjectionIndexCatalog.clearCache();
+    try (var store = BasicJsonDBStore.newBuilder().location(location).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store);
+        StringWriter answer = new StringWriter();
+        PrintWriter out = new PrintWriter(answer)) {
+      new StringSerializer(out).serialize(new Query(chain, query).execute(context));
+      return answer.toString();
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** The scans of a revision, and what the model says to them. */
+  private static Map<String, String> scans(final int revision, final List<Record> records) {
+    final String each = "for $u in jn:doc('db','r'," + revision + ")[] ";
+    final Map<String, String> scans = new LinkedHashMap<>();
+    scans.put("count(" + each + "return $u)", Integer.toString(records.size()));
+    scans.put("sum(" + each + "return $u.id)", Long.toString(records.stream().mapToLong(r -> r.id).sum()));
+    scans.put("max(" + each + "return $u.id)", Integer.toString(records.stream().mapToInt(r -> r.id).max().orElseThrow()));
+    scans.put("count(" + each + "where $u.price gt 50 return $u)", Long.toString(records.stream().filter(r -> r.price > 50).count()));
+    scans.put("count(" + each + "where $u.id lt 1000 and $u.name eq \"name 3\" return $u)",
+        Long.toString(records.stream().filter(r -> r.id < 1000 && r.name.equals("name 3")).count()));
+    scans.put("sum(" + each + "where $u.name eq \"name 3\" return $u.id)",
+        Long.toString(records.stream().filter(r -> r.name.equals("name 3")).mapToLong(r -> r.id).sum()));
+    final Map<String, Long> groups = new TreeMap<>();
+    records.forEach(r -> groups.merge(r.name, 1L, Long::sum));
+    final StringJoiner lines = new StringJoiner(" ");
+    groups.forEach((name, count) -> lines.add("{\"n\":\"" + name + "\",\"c\":" + count + "}"));
+    scans.put(each + "let $n := $u.name group by $n order by $n return {\"n\":$n,\"c\":count($u)}", lines.toString());
+    return scans;
+  }
+
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void scansOfChainsInBothFormsAnswerAsTheModel(final VersioningType versioning) {
+    for (long seed = 1; seed <= 3; seed++) {
+      final Path location = directory.resolve("mixed-" + seed);
+      final long seedOfForms = seed;
+      final long rows = ForcedForms.rowPages();
+      final long slotted = ForcedForms.slottedPages();
+      final List<List<Record>> revisions;
+      try (final ForcedForms _ = ForcedForms.on((page, revision) -> new SplittableRandom(31 * (31 * seedOfForms + page) + revision).nextBoolean())) {
+        revisions = writeMixed(location, versioning, seed);
+      }
+      assertTrue(ForcedForms.rowPages() > rows + 5 && ForcedForms.slottedPages() > slotted + 5, "pages of one form only");
+      for (int revision = 1; revision <= revisions.size(); revision++) {
+        final String where = versioning + ", seed " + seed + ", revision " + revision + ": ";
+        scans(revision, revisions.get(revision - 1)).forEach((query, answer) -> assertEquals(answer, answer(location, query), where + query));
+      }
+      // The same of the newest revision with a projection that is built from these pages.
+      run(location, versioning, List.of("let $d := " + DOCUMENT + " let $made := jn:create-projection-index($d, '/[]', "
+          + "('/[]/id','/[]/name','/[]/price'), ('long','string','double')) return {\"revision\": sdb:commit($d)}"));
+      scans(revisions.size() + 1, revisions.getLast()).forEach((query, answer) -> assertEquals(answer, answer(location, query),
+          versioning + ", seed " + seedOfForms + ", with a projection: " + query));
+    }
   }
 }

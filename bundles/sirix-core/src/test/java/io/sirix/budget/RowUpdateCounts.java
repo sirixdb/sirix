@@ -624,27 +624,20 @@ public final class RowUpdateCounts {
     }
   }
 
-  /** The dumps of valgrind, for native code of the first compiler. */
+  /** The dumps of valgrind, for native code of the first compiler. What its threads do is left out when the dumps are added up. */
   private static void count(final Path directory, final VersioningType versioning, final Case[] cases, final int[] sizes)
       throws Exception {
     for (final Case change : cases) {
       for (final int changes : sizes) {
-        try (Store store = new Store(directory, versioning)) {
-          final int rounds = commits(change, changes, store.records.length, changes == 1
-              ? 30
-              : 1);
-          for (int round = 0; round < rounds; round++) {
-            final int[] next = store.next(changes);
-            for (final int record : next) {
-              store.change(change, record);
-            }
-            store.writer.commit();
-            store.read(next[0]);
-          }
+        final int runs = changes < 1_000
+            ? 3
+            : 1;
+        for (int run = 0; run < runs; run++) {
+          warm(directory, versioning, change, changes);
         }
         try (Store store = new Store(directory, versioning)) {
           final int rounds = commits(change, changes, store.records.length, changes == 1
-              ? 8
+              ? 5
               : changes < 1_000
                   ? 2
                   : 1);
@@ -666,6 +659,25 @@ public final class RowUpdateCounts {
           }
           control("--instr=off");
         }
+      }
+    }
+  }
+
+  private static void warm(final Path directory, final VersioningType versioning, final Case change, final int changes)
+      throws IOException {
+    try (Store store = new Store(directory, versioning)) {
+      final int rounds = commits(change, changes, store.records.length, changes == 1
+          ? 20
+          : changes < 1_000
+              ? 3
+              : 1);
+      for (int round = 0; round < rounds; round++) {
+        final int[] next = store.next(changes);
+        for (final int record : next) {
+          store.change(change, record);
+        }
+        store.writer.commit();
+        store.read(next[0]);
       }
     }
   }

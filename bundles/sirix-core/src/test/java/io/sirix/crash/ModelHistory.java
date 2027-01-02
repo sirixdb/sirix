@@ -157,10 +157,7 @@ final class ModelHistory {
     writer.insertArrayAsFirstChild();
     document.root.key = writer.getNodeKey();
     final JsonIndexController controller = session.getWtxIndexController(writer.getRevisionNumber());
-    controller.createIndexes(Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON),
-        IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON),
-        IndexDefs.createCASIdxDef(false, Type.STR, Set.of(path("//" + TEXT)), 0, IndexDef.DbType.JSON),
-        IndexDefs.createCASIdxDef(false, Type.INR, Set.of(path("//" + NUMBER)), 1, IndexDef.DbType.JSON)), writer);
+    controller.createIndexes(indexes(0), writer);
     for (int i = 0; i < 30; i++) {
       insertSubtree(writer, document.root);
     }
@@ -209,18 +206,7 @@ final class ModelHistory {
         log.add("empty commit");
         commit(writer);
       }
-      case 1 -> {
-        final int target = 1 + random.nextInt(newest());
-        log.add("revert to " + target);
-        writer.revertTo(target);
-        final Revision revision = Objects.requireNonNull(revisions.get(target));
-        // The table stays that of the newest revision, whose pages name its numbers (FMT-267).
-        document = revision.document.copy();
-        for (int i = random.nextInt(4); i > 0; i--) {
-          change(writer);
-        }
-        commit(writer);
-      }
+      case 1 -> revert(writer);
       case 2 -> {
         log.add("rollback");
         final ModelDocument before = document.copy();
@@ -233,15 +219,67 @@ final class ModelHistory {
         document = before;
         shapes = shapesBefore;
       }
-      default -> {
-        for (int i = random.nextInt(4) == 0
-            ? 60
-            : 1 + random.nextInt(12); i > 0; i--) {
-          change(writer);
-        }
-        addShapes(writer);
-        commit(writer);
-      }
+      default -> changeSome(writer);
+    }
+  }
+
+  /** Change a few records or many, and commit. */
+  void changeSome(final JsonNodeTrx writer) {
+    for (int i = random.nextInt(4) == 0
+        ? 60
+        : 1 + random.nextInt(12); i > 0; i--) {
+      change(writer);
+    }
+    addShapes(writer);
+    commit(writer);
+  }
+
+  /** Go back to an older revision, change something and commit. */
+  void revert(final JsonNodeTrx writer) {
+    final int target = 1 + random.nextInt(newest());
+    log.add("revert to " + target);
+    writer.revertTo(target);
+    final Revision revision = Objects.requireNonNull(revisions.get(target));
+    // The table stays that of the newest revision, whose pages name its numbers (FMT-267).
+    document = revision.document.copy();
+    for (int i = random.nextInt(4); i > 0; i--) {
+      change(writer);
+    }
+    commit(writer);
+  }
+
+  /** Change the value of every field of an object that has more than one, and commit. */
+  void changeWholeRow(final JsonNodeTrx writer) {
+    final List<Node> rows = document.nodes().stream().filter(node -> node.kind == Kind.OBJECT && values(node).size() > 1).toList();
+    if (!rows.isEmpty()) {
+      final Node row = rows.get(random.nextInt(rows.size()));
+      log.add("whole row " + row);
+      values(row).forEach(field -> update(writer, field));
+    }
+    commit(writer);
+  }
+
+  private static List<Node> values(final Node row) {
+    return row.children.stream().filter(field -> !field.kind.isContainer() && field.kind != Kind.NULL).toList();
+  }
+
+  /** Build the indexes of {@link #begin} once more, from the pages that the store has now, and commit. A revert may drop them again. */
+  void buildIndexes(final JsonResourceSession session, final JsonNodeTrx writer) {
+    session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(indexes(1), writer);
+    commit(writer);
+  }
+
+  private static Set<IndexDef> indexes(final int round) {
+    return Set.of(IndexDefs.createNameIdxDef(round, IndexDef.DbType.JSON),
+        IndexDefs.createPathIdxDef(Set.of(), round, IndexDef.DbType.JSON),
+        IndexDefs.createCASIdxDef(false, Type.STR, Set.of(path("//" + TEXT)), 2 * round, IndexDef.DbType.JSON),
+        IndexDefs.createCASIdxDef(false, Type.INR, Set.of(path("//" + NUMBER)), 2 * round + 1, IndexDef.DbType.JSON));
+  }
+
+  /** The newest revision as the indexes of {@link #buildIndexes} tell it. */
+  void requireBuiltIndexes(final JsonResourceSession session) {
+    try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(newest())) {
+      requireIndexes(session, reader, Objects.requireNonNull(revisions.get(newest())).document, 1);
     }
   }
 
@@ -624,7 +662,7 @@ final class ModelHistory {
         assertEquals(revision.notes, notes, "revision numbers or paths of the nodes changed later");
       }
       requireShapes(revision, ShapeFixture.shapes(reader.getStorageEngineReader().shapes()));
-      requireIndexes(session, reader, revision.document);
+      requireIndexes(session, reader, revision.document, 0);
     } catch (final AssertionError | RuntimeException e) {
       throw new AssertionError("revision " + number + ": " + e.getMessage(), e);
     }
@@ -645,21 +683,21 @@ final class ModelHistory {
   }
 
   private static void requireIndexes(final JsonResourceSession session, final JsonNodeReadOnlyTrx reader,
-      final ModelDocument document) {
+      final ModelDocument document, final int round) {
     final JsonIndexController controller = session.getRtxIndexController(reader.getRevisionNumber());
     final Map<String, LongSet> names = document.byName();
-    final IndexDef nameIndex = index(controller, IndexType.NAME, 0);
+    final IndexDef nameIndex = index(controller, IndexType.NAME, IndexDefs.createNameIdxDef(round, IndexDef.DbType.JSON).getID());
     for (final String name : new String[] {"a", "b", "c", "d", "e", "f", TEXT, NUMBER, "none"}) {
       assertEquals(names.getOrDefault(name, LongSet.of()), collect(controller.openNameIndex(
           reader.getStorageEngineReader(), nameIndex, controller.createNameFilter(Set.of(name)))), "index of name " + name);
     }
-    final IndexDef pathIndex = index(controller, IndexType.PATH, 0);
+    final IndexDef pathIndex = index(controller, IndexType.PATH, round);
     for (final Map.Entry<String, LongSet> path : document.byPath().entrySet()) {
       assertEquals(path.getValue(), collect(controller.openPathIndex(reader.getStorageEngineReader(), pathIndex,
           controller.createPathFilter(Set.of(path.getKey()), reader))), "index of path " + path.getKey());
     }
     final Map<Object, LongSet> texts = document.byValue(TEXT);
-    final IndexDef textIndex = index(controller, IndexType.CAS, 0);
+    final IndexDef textIndex = index(controller, IndexType.CAS, 2 * round);
     for (int i = 0; i < 26; i++) {
       final String text = "key " + i;
       assertEquals(texts.getOrDefault(text, LongSet.of()), collect(controller.openCASIndex(
@@ -667,7 +705,7 @@ final class ModelHistory {
               SearchMode.EQUAL, new JsonPCRCollector(reader)))), "index of text " + text);
     }
     final Map<Object, LongSet> numbers = document.byValue(NUMBER);
-    final IndexDef numberIndex = index(controller, IndexType.CAS, 1);
+    final IndexDef numberIndex = index(controller, IndexType.CAS, 2 * round + 1);
     for (int number = 0; number < 21; number++) {
       assertEquals(numbers.getOrDefault(number, LongSet.of()), collect(controller.openCASIndex(
           reader.getStorageEngineReader(), numberIndex, controller.createCASFilter(Set.of("//" + NUMBER),
@@ -678,7 +716,7 @@ final class ModelHistory {
   private static IndexDef index(final JsonIndexController controller, final IndexType type, final int number) {
     IndexDef found = null;
     for (final IndexDef definition : controller.getIndexes().getIndexDefs()) {
-      if (definition.getType() == type && (type != IndexType.CAS || definition.getID() == number)) {
+      if (definition.getType() == type && definition.getID() == number) {
         found = definition;
       }
     }

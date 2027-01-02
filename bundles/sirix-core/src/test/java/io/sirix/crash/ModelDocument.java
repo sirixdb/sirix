@@ -121,6 +121,35 @@ final class ModelDocument {
     return nodes;
   }
 
+  /** The nodes by their keys. */
+  Map<Long, Node> byKey() {
+    final Map<Long, Node> keys = new TreeMap<>();
+    nodes().forEach(node -> keys.put(node.key, node));
+    return keys;
+  }
+
+  /** What a cursor on a node says of its name and value, against the model. */
+  static void requireNode(final JsonNodeReadOnlyTrx reader, final Node node) {
+    requireEqual(node.key, reader.getNodeKey(), node, "key");
+    requireEqual(node.name == null
+        ? node.kind.plain
+        : node.kind.named, reader.getKind(), node, "kind");
+    if (node.name != null) {
+      requireEqual(node.name, Objects.requireNonNull(reader.getName()).getLocalName(), node, "name");
+    }
+    requireValue(reader, node);
+  }
+
+  private static void requireValue(final JsonNodeReadOnlyTrx reader, final Node node) {
+    switch (node.kind) {
+      case STRING -> requireEqual(node.value, reader.getValue(), node, "text");
+      case NUMBER -> requireEqual(node.value, reader.getNumberValue(), node, "number");
+      case BOOLEAN -> requireEqual(node.value, reader.getBooleanValue(), node, "boolean");
+      default -> { // nothing to do for the others
+      }
+    }
+  }
+
   private static void collect(final Node node, final List<Node> nodes) {
     nodes.add(node);
     for (final Node child : node.children) {
@@ -170,13 +199,7 @@ final class ModelDocument {
     if (node.name != null) {
       requireEqual(node.name, Objects.requireNonNull(reader.getName()).getLocalName(), node, "name");
     }
-    switch (node.kind) {
-      case STRING -> requireEqual(node.value, reader.getValue(), node, "text");
-      case NUMBER -> requireEqual(node.value, reader.getNumberValue(), node, "number");
-      case BOOLEAN -> requireEqual(node.value, reader.getBooleanValue(), node, "boolean");
-      default -> { // nothing to do for the others
-      }
-    }
+    requireValue(reader, node);
     notes.add(node.key + " " + reader.getPathNodeKey() + " " + reader.getPreviousRevisionNumber() + " "
         + reader.getLastModifiedRevisionNumber());
     if (!node.kind.isContainer()) {
