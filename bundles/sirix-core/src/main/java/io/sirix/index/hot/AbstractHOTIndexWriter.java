@@ -4403,8 +4403,7 @@ public abstract class AbstractHOTIndexWriter<K> {
 
   /** I11: the bits of a child must be strictly less significant than the top bit of its parent. */
   private static boolean contradictsTopBitOfParent(final HOTIndirectPage child, final int parentMostSignificantBit) {
-    final int childMostSignificantBit = child.getMostSignificantBitIndex();
-    return childMostSignificantBit >= 0 && childMostSignificantBit <= parentMostSignificantBit;
+    return child.getMostSignificantBitIndex() <= parentMostSignificantBit;
   }
 
   private static boolean isStoredChild(final HOTIndirectPage node, final int slot) {

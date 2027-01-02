@@ -4264,10 +4264,10 @@ class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
 method = "acquireAsyncCommitSlot"
 descriptor = "()V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [157]
+indexes = [156]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "dbf1dab07da9530b08aed35dad359ea595aba111"
+checked_at = "a94975c101f34f0a76651c2db6b7808a355ad67b"
 justification = """The comparison gives a background part up once the time since its last step has reached
 the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time apart, and
 there by one extra constant-time step: one more bounded look, after which it gives up with the same error. The stall
@@ -4295,7 +4295,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [136]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "6504635abb140023ee884f105478c004e3496883"
+checked_at = "a94975c101f34f0a76651c2db6b7808a355ad67b"
 justification = """TXN-921: a named object or array copied to a place for values is judged as a value without a name. The
 kind that the choice yields goes to validateCopyPosition alone. That method refuses the document and the
 unknown kind, asks whether the kind has a name, and nothing else of it, so OBJECT and ARRAY get the same
@@ -5142,12 +5142,12 @@ class = "io.sirix.index.path.summary.RepeatedNames"
 method = "isRepeated"
 descriptor = "(JJJJZ)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [17]
+indexes = [22]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "2cbf6b866c0fc03561ceb1f394676564b301e163"
-justification = """The boundary decides only for highest == objectKey. The line before has returned for it, so no call
-comes here with equal keys: the answer and the work are the same for every input."""
+checked_at = "a94975c101f34f0a76651c2db6b7808a355ad67b"
+justification = """The boundary decides only for highest == mark. The line before has returned for it, so no call
+comes here with equal numbers: the answer and the work are the same for every input."""
 
 [[mutant]]
 class = "io.sirix.index.path.summary.RepeatedNames"
