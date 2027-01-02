@@ -151,7 +151,7 @@ final class ProjectionIndexXmlIntegrationTest {
   }
 
   @Test
-  void xmlNumericSourceTypesNeverClaimFalsePureDoubleEvidence() {
+  void everyNumericTypeHoldsTheDoubleThatTheTextCastsTo() {
     final IndexDef definition = IndexDefs.createProjectionIdxDef(Path.parse("/records/record", PathParser.Type.XML),
         List.of(Path.parse("/records/record/decimal", PathParser.Type.XML),
             Path.parse("/records/record/float", PathParser.Type.XML),
@@ -162,10 +162,15 @@ final class ProjectionIndexXmlIntegrationTest {
         buildSingleLeaf("<records><record><decimal>9007199254740993</decimal><float>16777217</float>"
             + "<double>1.5</double></record></records>", definition);
 
-    assertTrue(page.columnUnrepresentable(0), "a lossy decimal-to-double conversion must decline value serving");
-    assertFalse(page.columnPureDoubleSource(0));
-    assertFalse(page.columnPureDoubleSource(1));
-    assertTrue(page.columnPureDoubleSource(2));
+    final double[] expected = {0x1p53, 16777217, 1.5};
+    for (int column = 0; column < expected.length; column++) {
+      assertFalse(page.columnUnrepresentable(column));
+      assertTrue(page.columnPureDoubleSource(column));
+      assertEquals(expected[column], ProjectionDoubleEncoding.decode(page.numericColumn(column)[0]));
+    }
+    assertTrue(page.columnNumericNonIntegral(0), "the number does not give back a text with 16 digits");
+    assertFalse(page.columnNumericNonIntegral(1));
+    assertFalse(page.columnNumericNonIntegral(2));
   }
 
   @Test

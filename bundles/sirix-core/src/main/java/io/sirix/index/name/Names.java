@@ -559,6 +559,21 @@ public final class Names {
   }
 
   /**
+   * The hash of a name's text, which the hashes of the records with this name cover (TXN-909).
+   *
+   * @param key the key of the name
+   * @return the XXH3-64 of its UTF-8 bytes
+   * @throws IllegalStateException if the dictionary has no such key
+   */
+  public long getNameHash(final int key) {
+    final NameEntry entry = nameMap.get(key);
+    if (entry == null) {
+      throw new IllegalStateException("Name dictionary " + indexNumber + " has no name with the key " + key);
+    }
+    return NameHash.ofText(entry.bytes());
+  }
+
+  /**
    * Get a new instance.
    *
    * @return new instance of {@link Names}

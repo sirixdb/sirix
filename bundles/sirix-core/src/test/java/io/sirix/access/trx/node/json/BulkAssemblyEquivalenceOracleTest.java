@@ -15,6 +15,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -28,11 +29,15 @@ import io.sirix.spec.Verifies;
 import java.io.StringReader;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * The differential oracle for the bulk page-assembly loader — built and inversion-proven BEFORE the
@@ -253,6 +258,58 @@ final class BulkAssemblyEquivalenceOracleTest {
         dumpAfterLoad("p-par-pages", parallelLoader(corpus, 1024)));
   }
 
+  /**
+   * The names of an import have no upper number. With the name of the inner fields, 511 and 1,023
+   * names make the scanner's table of names grow for the first and the second time.
+   */
+  @ParameterizedTest
+  @CsvSource({"510, 1", "511, 1", "512, 1", "510, 3", "511, 3", "512, 3", "1022, 2", "1023, 2", "1024, 2", "2500, 2"})
+  @DisplayName("PARALLEL DIFFERENTIAL: any number of names, each used once or more often")
+  void parallelMatchesCursorForAnyNumberOfNames(final int names, final int uses) {
+    final String corpus = recordsWithNames(names, uses);
+    final String expected = dumpAfterLoad("names-cursor", cursorLoader(corpus));
+    assertEquals(expected, dumpAfterLoad("names-chunks", parallelLoader(corpus, 48)));
+    assertEquals(expected, dumpAfterLoad("names-one-chunk", parallelLoader(corpus, 1 << 20)));
+  }
+
+  @Test
+  @DisplayName("a name of an import stays as long as one field has it")
+  void aNameOfAnImportStaysAsLongAsOneFieldHasIt() {
+    final int names = 1_100;
+    final String corpus = recordsWithNames(names, 2);
+    final String remaining = dumpAfterLoad("names-stay", parallelLoader(corpus, 1 << 20).andThen(wtx -> {
+      wtx.commit();
+      wtx.moveToDocumentRoot();
+      wtx.moveToFirstChild();
+      wtx.moveToFirstChild();
+      for (int i = 0; i < names; i++) {
+        final long second = wtx.getRightSiblingKey();
+        wtx.remove();
+        wtx.moveTo(second);
+        wtx.moveToRightSibling();
+      }
+    }));
+    for (int i = 0; i < names; i++) {
+      assertTrue(remaining.contains("|OBJECT_NAMED_OBJECT|" + i + "th|"), "a field lost its name " + i + "th");
+    }
+  }
+
+  /**
+   * An array with {@code uses} records for each of the names {@code 0th}, {@code 1th} and so on. No
+   * two of them have hash codes next to each other, so that a name which is no longer counted goes.
+   */
+  private static String recordsWithNames(final int names, final int uses) {
+    final StringBuilder json = new StringBuilder(1 << 16).append('[');
+    for (int i = 0; i < names; i++) {
+      for (int use = 0; use < uses; use++) {
+        json.append(json.length() == 1
+            ? "{\""
+            : ",{\"").append(i).append("th\":{\"first\":").append(use).append("}}");
+      }
+    }
+    return json.append(']').toString();
+  }
+
   @Test
   @DisplayName("PARALLEL DIFFERENTIAL: single-chunk import (budget larger than input) still matches")
   void parallelMatchesBulkSingleChunk() {
@@ -320,7 +377,9 @@ final class BulkAssemblyEquivalenceOracleTest {
           wtx.commit();
         }
         try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
-          return canonicalDump(rtx) + summaryDump(session);
+          final String nodes = canonicalDump(rtx);
+          rtx.moveToDocumentRoot();
+          return nodes + summaryDump(session) + nameCounts(rtx);
         }
       }
     }
@@ -342,7 +401,9 @@ final class BulkAssemblyEquivalenceOracleTest {
           wtx.commit();
         }
         try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
-          return canonicalDump(rtx) + summaryDump(session);
+          final String nodes = canonicalDump(rtx);
+          rtx.moveToDocumentRoot();
+          return nodes + summaryDump(session) + nameCounts(rtx);
         }
       }
     }
@@ -376,6 +437,21 @@ final class BulkAssemblyEquivalenceOracleTest {
       }
     }
     return dump.toString();
+  }
+
+  /** How often each name of a field is used, as the dictionary of names counts it. */
+  private static String nameCounts(final JsonNodeReadOnlyTrx rtx) {
+    final Map<String, Long> counts = new TreeMap<>();
+    final StorageEngineReader reader = rtx.getStorageEngineReader();
+    final DescendantAxis axis = new DescendantAxis(rtx);
+    while (axis.hasNext()) {
+      axis.nextLong();
+      if (rtx.getName() != null) {
+        counts.computeIfAbsent(rtx.getName().getLocalName(),
+            name -> reader.getNameCount(rtx.getNameKey(), NodeKind.OBJECT_NAMED_OBJECT));
+      }
+    }
+    return "--- names ---\n" + counts + '\n';
   }
 
   /**

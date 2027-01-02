@@ -34,10 +34,18 @@ for exact row lookup and positional updates, and the storage-design notes in thi
 
 ## Array record membership
 
-JSON array-element roots such as `/[]` project arrays of records. The row membership,
-field presence for other element kinds, and revision maintenance contract is
+The root path of a JSON projection ends in an array, such as `/[]`, `/records/[]` or
+`/a/[]/b/[]`: the rows are the elements of the arrays that it selects. Any other path, such as
+`/records` or `/records/[]/address`, is refused before anything is written, by the query function,
+REST (400), the command line and the Java API alike. To project the fields of a single object, store
+it in an array, or read it without an index. The elements that an XML root path selects are the rows
+there, so XML paths do not end in an array.
+
+The refusal, the row membership, the field presence for other element kinds and the maintenance over
+revisions are specified in
 [TXN-914](../spec/TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
-An array-element root with no matching array can be created as an empty projection.
+A root path that selects no array gives an empty projection, and a revision that holds something
+else at that place has no rows there.
 
 For an unavailable projection, follow the explicit rebuild procedure under
 [Building during the load](#building-during-the-load-one-pass).

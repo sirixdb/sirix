@@ -30,6 +30,36 @@
   extension block, the empty token at the end of a Sirix LZ77 frame, the codec of a region that is stepped over, the
   name of a header flag, the order of dictionary ids of a sorted load, the hash forms a reader knows, and the count in the root of a path
   summary, which is 0.
+- Add [QRY-817](QRY-query-execution.md#qry-817--a-function-of-sirix-goes-before-one-of-brackit-with-the-same-name). A query calls Sirix's
+  function of a name that Brackit has too, whatever the process did before.
+- Amend [TXN-703](TXN-transactions-durability.md#txn-703--depth-one-async-commit-pipeline). An operation that reads the state
+  of a commit that is still being hardened waits for it, and does not fail.
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). The value of a
+  field of an XML projection, that a change directly inside its element reaches its row, and that the index follows the new
+  paths after a rename. The stored form is unchanged.
+- Amend [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time), clause 3.
+  Only the step whose time has run out is given up. A part that goes on at that moment is not.
+- Amend [TXN-703](TXN-transactions-durability.md#txn-703--depth-one-async-commit-pipeline). A page is written before its
+  commit only if the revision before it is published; a hardening that has failed does not let it pass.
+- Amend [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit). Samples for the symbol
+  table leave a page and its references as they are. The stored form is unchanged.
+- Amend [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time), clause 3.
+  The background part of a commit that has just finished is not given up.
+- Amend [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit). A page that a flush
+  cannot write is read from the log until the commit, and no earlier copy of its records answers for it.
+- Amend [FMT-502](FMT-disk-format.md#fmt-502--reference-counts-of-paths-and-names). The counts of names and paths are
+  the same whichever way the nodes were written, also after a bulk import with any number of names.
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). One
+  transaction may build a projection and edit the document; the size of a value does not decide whether it can commit.
+  An edit may replace a side page that the batch of the build still owns; what that leaves unused is stated.
+  Index maintenance in the middle of an operation does not wait for the background flush.
+- Amend [TXN-915](TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name). Clause 5 names the only
+  case in which a write sets a flag without a repetition.
+- Amend [TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) with clauses 7 to 9, and TXN-910. The
+  hash of a named record covers the text of its name and no longer the key of the name, which another name can get
+  later. Comparisons of two revisions compare names and not keys. Stored hashes of named records change.
+- Amend [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity). A change file holds every change of its
+  commit, also what a bulk import has built, or the commit writes none.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
   kept in memory under a revision number.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction
@@ -142,6 +172,15 @@
   The native x64 binaries and the shared library require CLMUL beside x86-64-v3, run CRC32C on the
   processor's instruction, and are checked for it on the built file. arm64 is unchanged.
 
+- Add [TXN-916](TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection): which rows
+  an XML projection has, and what a field that is missing, empty, repeated, mixed, namespaced or not
+  of the declared type gives. Add
+  [FMT-312](FMT-disk-format.md#fmt-312--column-flags-row-keys-and-labels-of-an-xml-projection): what the column flags,
+  row keys and order labels mean on an XML projection. No stored byte changes its form.
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
+  The record path of a JSON projection must end in an array. Every way to define a projection refuses
+  another path before anything is written. XML projections are not affected. No stored byte changes
+  its form.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.

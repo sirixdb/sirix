@@ -671,11 +671,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
   @Override
   public long computeHash(BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey())
-         .writeLong(getParentKey())
-         .writeByte(getKind().getId())
-         .writeLong(getLeftSiblingKey())
-         .writeInt(getNameKey());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
     // The inline number payload MUST participate in the hash — otherwise hash-based diff
     // cannot distinguish a value change (e.g. 10 → 99) on the same fused record, leading
     // to an empty diff. Sibling node kinds (String/Boolean) already include the payload.

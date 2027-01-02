@@ -6,6 +6,7 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.index.IndexType;
+import io.sirix.index.name.NameHash;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
@@ -94,9 +95,27 @@ final class XmlNodeHashing extends AbstractNodeHashing<ImmutableXmlNode, XmlNode
     } while (key >= 0);
   }
 
-  long removedHash(final long key) {
+  /**
+   * The name part a removal takes off the ancestors, read while the record has its name.
+   *
+   * @param node the record to remove
+   * @return the part, or 0 without hashes and for a record that stores its whole hash
+   */
+  long namePartOfRemoved(final Node node) {
+    return hashType == HashType.ROLLING
+        ? namePartOfLeaf(node)
+        : 0L;
+  }
+
+  /**
+   * The hash the ancestors of a record hold for it.
+   *
+   * @param key the record
+   * @param namePart its {@linkplain #namePartOfLeaf name part}, read before its name was released
+   */
+  long removedHash(final long key, final long namePart) {
     final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-    return node.getHash();
+    return node.getHash() + namePart;
   }
 
   void inserted(final long key, final NodeKind kind, final long parentKey, final long parentBefore,
@@ -127,7 +146,7 @@ final class XmlNodeHashing extends AbstractNodeHashing<ImmutableXmlNode, XmlNode
 
   private long initialHash(final long key) {
     final Node node = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-    final long hash = node.computeHash(getBytes());
+    final long hash = node.computeHash(getBytes()) + NameHash.partOf(storageEngineWriter, node);
     if (!isValueNode(node.getKind())) {
       node.setHash(hash);
     }
@@ -162,7 +181,8 @@ final class XmlNodeHashing extends AbstractNodeHashing<ImmutableXmlNode, XmlNode
     if (descendants != 0) {
       element.setDescendantCount(descendants);
     }
-    final long hash = element.computeHash(getBytes()) + PRIME * open[top + HASH_SUM];
+    final long hash =
+        element.computeHash(getBytes()) + NameHash.partOf(storageEngineWriter, element) + PRIME * open[top + HASH_SUM];
     element.setHash(hash);
     persistIfDetached(element);
     open[top - FRAME + COUNT] += descendants + 1;

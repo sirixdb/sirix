@@ -435,11 +435,7 @@ public final class ObjectNamedNullNode extends AbstractFlyweightNode
   @Override
   public long computeHash(BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey())
-         .writeLong(getParentKey())
-         .writeByte(getKind().getId())
-         .writeLong(getLeftSiblingKey())
-         .writeInt(getNameKey());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
     return bytes.hashDirect(hashFunction);
   }
 

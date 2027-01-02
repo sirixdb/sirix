@@ -12,7 +12,6 @@ import io.sirix.counts.CountOracle;
 import io.sirix.diff.service.FMSEImport;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
-import io.sirix.index.IndexType;
 import io.sirix.service.xml.content.RandomXml.Document;
 import io.sirix.service.xml.serialize.StAXSerializer;
 import io.sirix.service.xml.serialize.XmlSerializer;
@@ -341,8 +340,7 @@ class XmlContentPropertyTest {
 
   private static void assertDerivedValues(final XmlResourceSession session) {
     try (final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
-      assertStoredHashesEqualFullRehash(key -> reader.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1),
-          "stored document");
+      assertStoredHashesEqualFullRehash(reader.getStorageEngineReader(), "stored document");
       CountOracle.assertExact(reader, "stored document");
     }
   }

@@ -168,33 +168,41 @@ final class ProjectionIndexParentKeyNotificationTest {
   }
 
   @Test
-  void exactPathFieldNotificationAttributesTheStoredParent() {
+  void recordOfANamedArrayIsAttributedByTheStoredParent() {
     final var database = JsonTestHelper.getDatabaseWithDeweyIdsEnabled(JsonTestHelper.PATHS.PATH1.getFile());
     try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
         final var writer = session.beginNodeTrx()) {
-      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":{\"b\":{\"value\":1}}}"),
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":{\"b\":[{\"value\":1}]}}"),
           JsonNodeTrx.Commit.NO);
       writer.commit();
       writer.moveToDocumentRoot();
       assertTrue(writer.moveToFirstChild());
       assertTrue(writer.moveToFirstChild());
       assertTrue(writer.moveToFirstChild());
-      final long record = writer.getNodeKey();
+      final long array = writer.getNodeKey();
       final long rootPcr = writer.getPathNodeKey();
       assertTrue(writer.moveToFirstChild());
+      final long record = writer.getNodeKey();
+      assertTrue(writer.moveToFirstChild());
       final long field = writer.getNodeKey();
-      final IndexDef definition = IndexDefs.createProjectionIdxDef(parse("/a/b", PathParser.Type.JSON),
-          List.of(parse("/a/b/value", PathParser.Type.JSON)), List.of(Type.LON), INDEX_NUMBER, IndexDef.DbType.JSON);
+      final IndexDef definition = IndexDefs.createProjectionIdxDef(parse("/a/b/[]", PathParser.Type.JSON),
+          List.of(parse("/a/b/[]/value", PathParser.Type.JSON)), List.of(Type.LON), INDEX_NUMBER, IndexDef.DbType.JSON);
       final var load = ProjectionBulkLoad.begin(definition, session.getResourceConfig().getResource().toString(),
           writer.getPathSummary(), writer.getStorageEngineWriter());
       try {
         final var listener = new ProjectionIndexChangeListener(writer.getStorageEngineWriter(), writer.getPathSummary(),
             definition, writer, load);
-        // A field's provisional insert PCR can be its enclosing object's PCR. The parent-aware
-        // notification must identify that object even when the load has not seen its root event.
+        // A field's provisional insert PCR can be that of the array around its object. A field is no
+        // element, so its notification starts no row and the load still does not know the array.
         listener.listen(IndexController.ChangeType.INSERT, field, NodeKind.OBJECT_NAMED_NUMBER, record, rootPcr, null,
             null);
+        assertEquals(-1L, load.currentRecordKey());
+        assertFalse(load.isArrayRootInstance(array));
+        // The parent-aware notification must identify the object even when the load has not seen its
+        // root event.
+        listener.listen(IndexController.ChangeType.INSERT, record, NodeKind.OBJECT, array, rootPcr, null, null);
         assertEquals(record, load.currentRecordKey());
+        assertTrue(load.isArrayRootInstance(array));
         listener.listen(IndexController.ChangeType.INSERT, field, NodeKind.OBJECT_NAMED_NUMBER, record,
             writer.getPathNodeKey(), null, null);
         assertEquals(record, load.currentRecordKey());

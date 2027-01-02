@@ -6,6 +6,7 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
+import io.sirix.index.name.NameHash;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
@@ -96,6 +97,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
 
   /** The hash the former ancestors of the moved record hold for it. */
   private long movedContribution;
+
+  /** The name part in it, if the moved record stores no hash and gets another parent. */
+  private long movedNamePart;
 
   /** The own hash of the moved record before the move, if it stores a hash. */
   private long movedOwnHash;
@@ -199,28 +203,34 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * Adapting the structure with a hash for all ancestors only with remove. With hash kind NONE this
    * maintains the ancestors' descendant counts alone, as the insert counterpart does.
    *
+   * @param namePart the {@linkplain #namePartOfLeaf name part} of the record at the cursor, read
+   *        before its name was given back to the dictionary
    * @throws SirixIOException if an I/O error occurs
    */
-  public void adaptHashesWithRemove() {
+  public void adaptHashesWithRemove(final long namePart) {
     if (maintainsPerOperation()) {
       switch (hashType) {
-        case ROLLING -> rollingRemove(false);
+        case ROLLING -> rollingRemove(false, namePart);
         case NONE -> countsRemove();
       }
     }
   }
 
   /**
-   * Detaches the subtree at the cursor for a move. Like {@link #adaptHashesWithRemove()}, except that
-   * with ROLLING hashes the subtree's root keeps its stored hash, which holds its children's part
-   * (TXN-910).
+   * Detaches the subtree at the cursor for a move. Like {@link #adaptHashesWithRemove(long)}, except
+   * that with ROLLING hashes the subtree's root keeps its stored hash, which holds its children's
+   * part (TXN-910).
    *
    * @throws SirixIOException if an I/O error occurs
    */
   public void adaptHashesWithMoveFrom() {
     if (maintainsPerOperation()) {
       switch (hashType) {
-        case ROLLING -> rollingRemove(true);
+        case ROLLING -> {
+          final Node moved =
+              storageEngineWriter.prepareRecordForModification(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
+          rollingRemove(true, namePartOfLeaf(moved));
+        }
         case NONE -> countsRemove();
       }
     }
@@ -249,6 +259,34 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         case NONE -> countsAdd(startNodeKey);
       }
     }
+  }
+
+  /**
+   * What the ancestors hold for a record's name and the record itself does not store (TXN-909 clause
+   * 7): a record with children stores its whole hash, name part included, and so does a namespace
+   * inside its page.
+   *
+   * @param record a record that still has its name
+   * @return the name part of a named record that stores no hash, otherwise 0
+   */
+  protected final long namePartOfLeaf(final Node record) {
+    final NodeKind kind = record.getKind();
+    return isNamedValueNode(kind) || kind == NodeKind.NAMESPACE && record.getHash() == 0L
+        ? NameHash.partOf(storageEngineWriter, record)
+        : 0L;
+  }
+
+  /**
+   * Replaces the name part in the own hash of a renamed record, inside the open refresh that captured
+   * the record.
+   *
+   * @param nodeKey the renamed record
+   * @param formerPart its name part before the rename
+   * @param presentPart its name part now
+   */
+  public final void replaceNamePart(final long nodeKey, final long formerPart, final long presentPart) {
+    // The finish adds what the own hash is now minus this baseline.
+    ownHashBaselines.addTo(nodeKey, formerPart - presentPart);
   }
 
   /**
@@ -363,7 +401,11 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     final StructNode moved = storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
     movedIsValue = isValueNode(moved.getKind());
     movedDescendantCount = moved.getDescendantCount();
-    movedContribution = moved.getHash();
+    // Below the same parent the part leaves and joins one sum, so the name is not read.
+    movedNamePart = formerParentKey == newParentKey
+        ? 0L
+        : namePartOfLeaf(moved);
+    movedContribution = moved.getHash() + movedNamePart;
     if (!movedIsValue) {
       movedOwnHash = moved.computeHash(bytes);
     }
@@ -508,7 +550,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         ? 0L
         : replaceNeighbourOwnHash(moveNewRightKey);
     final Node moved = storageEngineWriter.prepareRecordForModification(movedKey, IndexType.DOCUMENT, -1);
-    long contribution = moved.computeHash(bytes);
+    long contribution = moved.computeHash(bytes) + movedNamePart;
     if (!movedIsValue) {
       // Its stored hash keeps its children's part; only its own part is replaced.
       contribution += moved.getHash() - movedOwnHash;
@@ -689,8 +731,9 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     final Node node = prepared
         ? current
         : storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+    // A namespace outside its page has no stored hash that the change could be added to.
     node.setHash(kind == NodeKind.NAMESPACE
-        ? node.computeHash(bytes)
+        ? node.computeHash(bytes) + NameHash.partOf(storageEngineWriter, node)
         : node.getHash() + delta);
   }
 
@@ -827,24 +870,26 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
    * @param startNode the removed record
    * @param startNodeKey its key
    * @param removedLeaf whether a leaf leaves the document, as opposed to a record that moves
+   * @param namePart its name part if it stores no hash, otherwise 0
    * @return the hash its ancestors hold for it
    */
-  private long hashOfRemovedRecord(final Node startNode, final long startNodeKey, final boolean removedLeaf) {
+  private long hashOfRemovedRecord(final Node startNode, final long startNodeKey, final boolean removedLeaf,
+      final long namePart) {
     if (removedLeaf && ownHashRefreshActive && ownHashBaselines.containsKey(startNodeKey)) {
       // A leaf's hash follows its fields. The open refresh already relinked this one (a text merged
       // away by a move); its ancestors still hold the hash it had when the refresh opened.
-      return ownHashBaselines.remove(startNodeKey);
+      return ownHashBaselines.remove(startNodeKey) + namePart;
     }
     final long stored = startNode.getHash();
-    return stored == 0L
+    return (stored == 0L
         ? startNode.computeHash(bytes)
-        : stored;
+        : stored) + namePart;
   }
 
   /**
    * Adapting the structure with a rolling hash for all ancestors only with remove.
    */
-  private void rollingRemove(final boolean keepStartHash) {
+  private void rollingRemove(final boolean keepStartHash, final long namePart) {
     final Node startNode =
         storageEngineWriter.prepareRecordForModification(nodeReadOnlyTrx.getNodeKey(), IndexType.DOCUMENT, -1);
     final long startNodeKey = startNode.getNodeKey();
@@ -856,7 +901,7 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
     final long startDescendantCount = startNodeIsStruct
         ? ((StructNode) startNode).getDescendantCount()
         : 0;
-    long hashToRemove = hashOfRemovedRecord(startNode, startNodeKey, !keepStartHash && startNodeIsValue);
+    long hashToRemove = hashOfRemovedRecord(startNode, startNodeKey, !keepStartHash && startNodeIsValue, namePart);
     long hashToAdd = 0;
     long newHash;
     // go the path to the root — track position via local key to avoid moveTo allocations. A moved
@@ -956,11 +1001,11 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
 
     long currentKey;
     if (isValueNode(startNodeKind)) {
-      hashToAdd = startNode.computeHash(bytes);
+      hashToAdd = startNode.computeHash(bytes) + namePartOfLeaf(startNode);
       currentKey = startParentKey;
     } else {
       if (startNode.getHash() == 0L) {
-        hashToAdd = startNode.computeHash(bytes);
+        hashToAdd = startNode.computeHash(bytes) + NameHash.partOf(storageEngineWriter, startNode);
         startNode.setHash(hashToAdd);
         persistNode(startNode);
       } else {
@@ -1017,6 +1062,17 @@ public abstract class AbstractNodeHashing<N extends ImmutableNode, T extends Nod
         || kind == NodeKind.COMMENT || kind == NodeKind.PROCESSING_INSTRUCTION || kind == NodeKind.OBJECT_NAMED_STRING
         || kind == NodeKind.OBJECT_NAMED_NUMBER || kind == NodeKind.OBJECT_NAMED_BOOLEAN
         || kind == NodeKind.OBJECT_NAMED_NULL;
+  }
+
+  /**
+   * Whether a record of this kind has a name and stores no hash, so that its hash takes the name part
+   * besides its fields (TXN-909 clauses 3 and 7).
+   *
+   * @param kind the record kind
+   * @return {@code true} for an attribute, a processing instruction and a JSON member with a scalar
+   */
+  public static boolean isNamedValueNode(final NodeKind kind) {
+    return kind.isFusedObjectNamed() || kind == NodeKind.ATTRIBUTE || kind == NodeKind.PROCESSING_INSTRUCTION;
   }
 
   /**

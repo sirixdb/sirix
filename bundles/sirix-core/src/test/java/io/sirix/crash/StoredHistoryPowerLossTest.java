@@ -1,6 +1,7 @@
 package io.sirix.crash;
 
 import io.sirix.access.Databases;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.OpKind;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
@@ -14,6 +15,7 @@ import io.sirix.durability.XmlTypeNameHistory;
 import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.index.hot.LongListStore;
 import io.sirix.index.name.CollidingNamesStore;
+import io.sirix.index.projection.BuildThenEditHistory;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -265,6 +267,26 @@ final class StoredHistoryPowerLossTest {
       }
     }
     return stores.stream();
+  }
+
+  /**
+   * A projection whose build and first edits are one transaction is there as a whole, or not at all.
+   */
+  @ParameterizedTest
+  @MethodSource("buildThenEditHistories")
+  @Verifies("TXN-914")
+  void aProjectionEditedByItsBuildIsWholeAfterACrashAtAnyWrite(final VersioningType versioning,
+      final AfterCommitState afterCommit) throws IOException {
+    final Path recorded = directory.resolve("recorded-build-then-edit");
+    record(recorded);
+    crash(versioning + ", " + afterCommit + ", build then edit",
+        new BuildThenEditHistory(versioning, afterCommit, recorded), recorded, BuildThenEditHistory.STEPS, true);
+  }
+
+  private static Stream<Arguments> buildThenEditHistories() {
+    return Stream.of(VersioningType.values())
+                 .flatMap(versioning -> Stream.of(AfterCommitState.KEEP_OPEN, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)
+                                              .map(afterCommit -> Arguments.of(versioning, afterCommit)));
   }
 
   private void histories(final VersioningType versioning, final int window, final boolean valuePage, final boolean xml)

@@ -1377,8 +1377,6 @@ public final class ElementNode extends AbstractFlyweightNode
       bytes.writeLong(getLastChildKey());
     }
 
-    bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
-
     return bytes.hashDirect(hashFunction);
   }
 

@@ -102,6 +102,11 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
   public static final int JSON_OBJECT_KEY_REFERENCE_OFFSET = 0;
 
   /**
+   * How many dictionaries a resource can have; each {@link #dictionaryOffset} is below it.
+   */
+  public static final int DICTIONARIES = 4;
+
+  /**
    * Determine whether a physical slot belongs to the keyed-trie dictionary prefix of this page.
    *
    * <p>
@@ -376,6 +381,18 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    */
   public byte[] getRawName(final int key, final NodeKind nodeKind, final StorageEngineReader storageEngineReader) {
     return namesForRead(nodeKind, storageEngineReader).getRawName(key);
+  }
+
+  /**
+   * The hash of a name's text (TXN-909 clause 7).
+   *
+   * @param key the key of the name
+   * @param nodeKind the kind whose dictionary holds it
+   * @param storageEngineReader the reader that loads the dictionary if it is not there yet
+   * @return the XXH3-64 of the name's UTF-8 bytes
+   */
+  public long getNameHash(final int key, final NodeKind nodeKind, final StorageEngineReader storageEngineReader) {
+    return namesForRead(nodeKind, storageEngineReader).getNameHash(key);
   }
 
   /**

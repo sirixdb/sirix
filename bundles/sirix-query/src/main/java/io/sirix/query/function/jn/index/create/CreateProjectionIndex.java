@@ -57,16 +57,17 @@ import java.util.function.Consumer;
  * </ul>
  *
  * <p>
- * {@code $rootPath} selects the record set (e.g. {@code /[]} for a top-level array,
- * {@code /wrapper/records/[]} for a nested one); {@code $fields} are the projected column paths
- * relative to the document root; {@code $types} declare the per-column primitive shape —
- * {@code "long"} ({@code integer}/{@code int}), {@code "double"} ({@code float}), {@code "decimal"}
- * ({@code dec}), {@code "boolean"} ({@code bool}), {@code "string"} ({@code str}),
- * {@code "timestamp"} ({@code datetime}) or {@code "date"}, exactly as {@code mapType} accepts them
- * and its rejection message lists them. Double/decimal columns store exact doubles in an
- * order-preserving encoding; a decimal not exactly representable as a double marks the column
- * not-value-exact and value-exact consumers decline it (fail-closed). Temporal input shapes, text
- * reconstruction and the string-column kill switch are defined by {@link ProjectionTemporalCodec}.
+ * {@code $rootPath} ends in an array, whose elements are the records (e.g. {@code /[]} for a
+ * top-level array, {@code /wrapper/records/[]} for a nested one); any other path is refused before
+ * anything is written. {@code $fields} are the projected column paths relative to the document
+ * root; {@code $types} declare the per-column primitive shape — {@code "long"}
+ * ({@code integer}/{@code int}), {@code "double"} ({@code float}), {@code "decimal"} ({@code dec}),
+ * {@code "boolean"} ({@code bool}), {@code "string"} ({@code str}), {@code "timestamp"}
+ * ({@code datetime}) or {@code "date"}, exactly as {@code mapType} accepts them and its rejection
+ * message lists them. Double/decimal columns store exact doubles in an order-preserving encoding; a
+ * decimal not exactly representable as a double marks the column not-value-exact and value-exact
+ * consumers decline it (fail-closed). Temporal input shapes, text reconstruction and the
+ * string-column kill switch are defined by {@link ProjectionTemporalCodec}.
  *
  * <p>
  * {@code $sortColumns}, when non-empty, additionally declares a sorted view of every record ordered
@@ -134,7 +135,12 @@ public final class CreateProjectionIndex extends AbstractFunction {
     }
 
     final String rootPathString = ((Str) args[1]).stringValue();
-    final Path<QNm> rootPath = JsonPathText.parse(rootPathString);
+    final Path<QNm> rootPath;
+    try {
+      rootPath = IndexDefs.parseArrayRecordPath(rootPathString);
+    } catch (final IllegalArgumentException refused) {
+      throw new QueryException(new QNm(refused.getMessage()));
+    }
     final List<Path<QNm>> fieldPaths = new ArrayList<>();
     final List<String> fieldNames = new ArrayList<>();
     final Set<String> seenNames = new HashSet<>();

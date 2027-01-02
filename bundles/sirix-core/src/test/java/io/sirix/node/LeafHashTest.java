@@ -74,8 +74,12 @@ final class LeafHashTest {
         structural.setLeftSiblingKey(14);
         assertEquals(14, structural.getLeftSiblingKey());
       } else {
+        // The key of a name is no input: another name can get it (TXN-909 clause 7).
         ((NameNode) node).setLocalNameKey(30);
         assertEquals(30, ((NameNode) node).getLocalNameKey());
+        assertEquals(beforeBinding, node.computeHash(bytes));
+        node.setParentKey(10);
+        assertEquals(10, node.getParentKey());
       }
       final long rebound = node.computeHash(bytes);
       assertNotEquals(beforeBinding, rebound);

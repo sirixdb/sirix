@@ -215,6 +215,67 @@
     "repair": "truncate/MC_repaired.cfg"
   },
   {
+    "id": "MC-11",
+    "title": "A background part that has just finished is taken for one whose thread has died",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-707"
+    ],
+    "harm": "medium",
+    "dataLoss": false,
+    "wrongAnswer": false,
+    "onMain": false,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/BackgroundCommitTest.java#aPartThatFinishesDuringALookIsNotGivenUp"
+    ],
+    "model": [
+      "pipeline/MC_hunt_finished_given_up.cfg"
+    ],
+    "repair": "pipeline/MC_repaired_look_once.cfg"
+  },
+  {
+    "id": "MC-12",
+    "title": "A background part that finishes or goes on as its stall time runs out is given up",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-707"
+    ],
+    "harm": "medium",
+    "dataLoss": false,
+    "wrongAnswer": false,
+    "onMain": false,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/BackgroundCommitTest.java#aPartThatGoesOnAsItsTimeRunsOutIsNotGivenUp"
+    ],
+    "model": [
+      "pipeline/MC_hunt_late_given_up.cfg",
+      "pipeline/MC_hunt_next_step_given_up.cfg"
+    ],
+    "repair": "pipeline/MC_repaired_lost_inside.cfg"
+  },
+  {
+    "id": "MC-13",
+    "title": "A page handed over before the commit is taken although the hardening of the revision before it has failed; no caller does so today",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-703"
+    ],
+    "harm": "none",
+    "dataLoss": false,
+    "wrongAnswer": false,
+    "onMain": false,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SuccessorOfHardeningCommitTest.java#aPageHandedOverAfterAFailedHardeningStaysInMemory"
+    ],
+    "model": [
+      "pipeline/MC_hunt_early_after_failure.cfg"
+    ],
+    "repair": "pipeline/MC_repaired_lost_inside.cfg"
+  },
+  {
     "id": "KNOWN-1",
     "title": "A background commit waits for ever for a lost pool thread; a failed submission before it does the same",
     "status": "REPAIRED",

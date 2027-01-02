@@ -2,13 +2,18 @@ package io.sirix.cli.commands
 
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import io.sirix.cli.MetaDataEnum
+import io.brackit.query.QueryException
 import io.sirix.cli.CliOptions
+import io.sirix.spec.Verifies
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.OutputStream
 import java.io.PrintStream
 
@@ -180,6 +185,29 @@ internal class QueryTest : CliCommandTest() {
             "Execute Query. Result is:\n<result attributes=\"0\" language=\"en\"/>\nQuery executed (123)",
             prepareQueryResult(output)
         )
+    }
+
+    /** TXN-914: the refusal of the query function reaches the command line, and the store stays as it was. */
+    @Test
+    @Verifies("TXN-914")
+    fun aProjectionRecordPathWithoutAnArrayIsRefused() {
+        fun stored() = File(sirixQueryTestFileJson).walk().filter { it.isFile && it.name != ".lock" }
+            .associate { it.path to it.readBytes().toList() }
+
+        val before = stored()
+        val query = giveAJSONiqQueryOption().copy(
+            queryStr = "let \$index := jn:create-projection-index(\$\$, '/bar', ('/bar/hello'), ('string')) return sdb:commit(\$\$)"
+        )
+        val refused = assertThrows(QueryException::class.java) {
+            Query(CliOptions(sirixQueryTestFileJson, true), query).execute()
+        }
+        assertTrue(
+            refused.message!!.contains(
+                "The record path '/bar' of a JSON projection index must end in an array, because the rows are the " +
+                    "elements of an array, for example '/[]' or '/records/[]'."
+            ), refused.message
+        )
+        assertEquals(before, stored())
     }
 
     private fun giveASimpleQueryOption() =

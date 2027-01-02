@@ -190,14 +190,6 @@ final class RefusedMutationTest {
     writer.moveToFirstChild();
   }
 
-  private static long textOfTheChild(final XmlNodeReadOnlyTrx reader) {
-    reader.moveToDocumentRoot();
-    reader.moveToFirstChild();
-    reader.moveToFirstChild();
-    assertTrue(reader.moveToFirstChild());
-    return reader.getNodeKey();
-  }
-
   private static void jsonObject(JsonNodeTrx writer) {
     writer.moveToFirstChild();
     writer.moveToFirstChild();
@@ -498,18 +490,7 @@ final class RefusedMutationTest {
           r.moveToFirstChild();
           r.moveToAttribute(0);
           w.copySubtreeAsFirstChild(r);
-        }), xml("rename during append-only projection load", w -> {
-          armProjection(w);
-          w.moveToFirstChild();
-        }, (w, r) -> w.setName(new QNm("changed"))), xml("move during append-only projection load", w -> {
-          armProjection(w);
-          w.moveToFirstChild();
-        }, (w, r) -> w.moveSubtreeToFirstChild(textOfTheChild(r))),
-        xml("move right during append-only projection load", w -> {
-          armProjection(w);
-          w.moveToFirstChild();
-          w.moveToFirstChild();
-        }, (w, r) -> w.moveSubtreeToRightSibling(textOfTheChild(r))), xml("move left refused by delegate", w -> {
+        }), xml("move left refused by delegate", w -> {
           w.moveToFirstChild();
           w.moveToFirstChild();
         }, (w, r) -> w.moveSubtreeToLeftSibling(w.getParentKey())), xml("move ancestor", w -> {
@@ -641,19 +622,20 @@ final class RefusedMutationTest {
   }
 
   /**
-   * The load appends records in document order, so a changed structure would leave them wrong. Its
-   * listener refuses the change itself, also when the caller did not ask before.
+   * The load appends records in document order, so a changed structure would leave them wrong. The
+   * listener of a JSON load refuses the change itself, also when the caller did not ask before. An
+   * XML load gives its index up instead (TXN-916, {@code ProjectionIndexXmlLoadTest}).
    */
   @Test
   @Verifies("TXN-921")
   void theRunningLoadItselfRefusesAStructuralChange() {
     final Path path = directory.resolve("load");
-    Databases.createXmlDatabase(new DatabaseConfiguration(path));
-    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("data").build());
-      try (final XmlResourceSession session = database.beginResourceSession("data");
-          final XmlNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r><a/></r>"), XmlNodeTrx.Commit.No);
+      try (final JsonResourceSession session = database.beginResourceSession("data");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1,{\"a\":2}]"), JsonNodeTrx.Commit.NO);
         writer.commit();
         writer.moveToDocumentRoot();
         final long root = writer.getFirstChildKey();
