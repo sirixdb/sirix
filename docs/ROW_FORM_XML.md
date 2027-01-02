@@ -348,6 +348,15 @@ and not the same ones in each run. Its stored bytes are the same.
 The first two run each seed with all four versioning types and count that as four histories; the third takes one of them by its seed. In all three the seeds run through the forms of the pages (all rows, by turns, rows
 on slotted fragments, slotted fragments on rows, and in the last two each page at random), labels and hashes on and off, and 1 to 4 revisions to restore (up to 5 in the third).
 
+After that run the two faults below were repaired and the JSON branch was merged, which changed how a slotted page is read into rows. So all three ran again with other seeds on the merged state: three quarters with the product code of `77855577`,
+the rest with the merge before it, which differs in the size of a reader and in one assertion only. Again no record was wrong and none was lost:
+
+| Run | Seeds | Histories | Row pages |
+|---|---:|---:|---:|
+| `XmlRowPowerLossTest` | 192 | 768 | 48,883 |
+| `XmlRowHistoryPropertyTest` | 360 | 1,440 | 41,028 |
+| `HistoryMain` with `-Dxml=true -Drows=true` | 16,000 | 16,000 | 116,442 |
+
 **Faults that were found.** Two, both in copies of records, both only if a second thread gives a page back while a copy reads it, and nothing wrong was stored by either. Both are repaired.
 
 - The label of a copy was read by a loop that ends where a step has no parent. In the memory of another page that could be never, so `getDeweyID` did not come back; or the array for the label had up to 2 GB
@@ -360,7 +369,7 @@ on slotted fragments, slotted fragments on rows, and in the last two each page a
 | Classes | Planted | Found by a test | Change no result |
 |---|---:|---:|---:|
 | `RowPageDirectory` | 1,077 | 1,067 | 10 |
-| `RowRecords` | 497 | 490 | 7 |
+| `RowRecords` | 514 | 506 | 8 |
 | `ShapeReader`, `ShapeStore`, `ShapeCodec`, `ShapeExtension` | 519 | 511 | 8 |
 | `RowSplitter` | 185 | 179 | 6 |
 | `RowPageDecoder`, `RowComparison` | 226 | 221 | 5 |
@@ -368,6 +377,7 @@ on slotted fragments, slotted fragments on rows, and in the last two each page a
 | `RowPage`, `RowPageOpener`, the methods that this branch changed | 303 | 299 | 4 |
 | The six node classes of XML, the lines that this branch changed | 274 | 274 | 0 |
 
+- `RowRecords` has the numbers of the merged state, the other classes those before the merge, which changed none of the other classes of the rows. What the repairs changed in `RowPage` was planted anew.
 - Each fault that changes no result has an entry in `.github/mutation-dispositions.toml` that says why.
 - Found by a test means that a test fails, or, for faults that make a loop endless, that it does not end. Faults that only make more work are found by `RowRecordWorkBudgetTest`, which counts loads and checks.
 - In the first runs the tests missed 109 faults in six of the classes of the rows, which includes those that change no result, and 23 in the nodes. The tests that were missing are written from the specification: every changed byte of a record of XML is declined
