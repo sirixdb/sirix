@@ -2080,13 +2080,23 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     return storageEngineReader.getCommitCredentials();
   }
 
+  /** The label of a row needs no view. What has none, such as the document root, is the view's to answer. */
+  private SirixDeweyID deweyIDOfRow() {
+    final byte[] label = storesDeweyIds
+        ? rowRecord.label()
+        : null;
+    return label == null
+        ? bindViewOfRow().getDeweyID()
+        : new SirixDeweyID(label);
+  }
+
   @Override
   public SirixDeweyID getDeweyID() {
     assertNotClosed();
     if (SINGLETON_ENABLED && singletonMode) {
       return currentSingleton != null
           ? currentSingleton.getDeweyID()
-          : bindViewOfRow().getDeweyID();
+          : deweyIDOfRow();
     }
     return currentNode != null
         ? currentNode.getDeweyID()

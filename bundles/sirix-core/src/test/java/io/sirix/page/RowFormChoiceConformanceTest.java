@@ -38,6 +38,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
 import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -866,6 +867,37 @@ final class RowFormChoiceConformanceTest {
     thread.start();
     thread.join();
     assertEquals(List.of("row form"), chosen);
+  }
+
+  /** FMT-265, the limit of a body: 1,000 labels beside the rows count for it with all their bytes. */
+  @ParameterizedTest
+  @CsvSource({"200, row form", "300, the row form is larger than a page may be"})
+  void theLabelsBesideTheRowsCountForTheLimitOfTheBody(final int divisions, final String form) {
+    final KeyValueLeafPage page =
+        RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a")).withLabel(17, 33)));
+    final int[] label = new int[divisions];
+    Arrays.fill(label, 17);
+    for (int slot = 10; slot < 1_010; slot++) {
+      RowPageFixture.addRecordInOverflowPage(page, slot, 4_096, label);
+    }
+    assertEquals(form, choose(page));
+  }
+
+  /** FMT-265: the elements of a page with rows have at most 8,000 namespaces and attributes together. */
+  @ParameterizedTest
+  @CsvSource({"80, row form", "81, 'a record is not in the form that the row form gives back'"})
+  void moreThan8000NamespacesAndAttributesKeepTheSlottedForm(final int keysOfTheLast, final String form) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 100; slot++) {
+      final long first = slot + 1L;
+      final int keys = slot == 99
+          ? keysOfTheLast
+          : 80;
+      records.add(new RowRecordFixture(slot, 1, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null,
+          new RowRecordFixture.Xml(-1, -1, LongStream.range(first, first + 30).toArray(),
+              LongStream.range(first + 30, first + keys).toArray()), 0, null));
+    }
+    assertEquals(form, choose(RowPageFixture.page(0, 1, records)));
   }
 
   @Test

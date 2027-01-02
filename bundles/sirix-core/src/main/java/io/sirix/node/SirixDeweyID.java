@@ -300,10 +300,36 @@ public final class SirixDeweyID implements Comparable<SirixDeweyID>, SimpleDewey
     int suffix = 0;
     final int end = 8 * length;
 
+    // Nearly every division is below 270,549,119 and takes 1 to 4 whole bytes. What is left from the first one that
+    // does not, or that the slice cuts, is for the walk over the bits.
+    final int last = offset + length;
+    int at = offset;
+    while (at < last) {
+      final int first = deweyIDbytes[at] & 0xFF;
+      final int bytes = first < 0x80
+          ? 1
+          : first < 0xC0
+              ? 2
+              : first < 0xE0
+                  ? 3
+                  : 4;
+      if (first == 0 || first >= 0xF0 || at + bytes > last) {
+        break;
+      }
+      destination[count++] = switch (bytes) {
+        case 1 -> first - 1;
+        case 2 -> ((first & 0x3F) << 8 | deweyIDbytes[at + 1] & 0xFF) + 127;
+        case 3 -> ((first & 0x1F) << 16 | (deweyIDbytes[at + 1] & 0xFF) << 8 | deweyIDbytes[at + 2] & 0xFF) + 16_511;
+        default -> ((first & 0x0F) << 24 | (deweyIDbytes[at + 1] & 0xFF) << 16 | (deweyIDbytes[at + 2] & 0xFF) << 8
+            | deweyIDbytes[at + 3] & 0xFF) + 2_113_663;
+      };
+      at += bytes;
+    }
+
     // Walk the encoded bytes bit-by-bit: descend the prefix decode-tree to a division's tier, then
     // read that tier's fixed-width suffix. The bit mask for bit i within its byte is 0x80 >>> (i mod
     // 8).
-    for (int bitIndex = 0; bitIndex < end; bitIndex++) {
+    for (int bitIndex = 8 * (at - offset); bitIndex < end; bitIndex++) {
       final int helpFindingBit = 0x80 >>> (bitIndex & 7);
 
       if (prefixBit) { // still parsing the prefix

@@ -17,6 +17,7 @@ import io.sirix.cache.Allocators;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
+import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.ValueNode;
@@ -186,7 +187,7 @@ final class XmlRowCopyConformanceTest {
                  .filter(method -> {
                    final Class<?> type = method.getReturnType();
                    return type.isPrimitive() && type != void.class || type == String.class || type == byte[].class
-                       || type == List.class || type.isEnum();
+                       || type == List.class || type.isEnum() || type == SirixDeweyID.class;
                  })
                  .sorted(Comparator.comparing(Method::getName))
                  .toList();

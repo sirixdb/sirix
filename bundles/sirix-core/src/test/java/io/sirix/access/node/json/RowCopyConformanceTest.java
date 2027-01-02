@@ -315,7 +315,8 @@ final class RowCopyConformanceTest {
     final List<DataRecord> copies = new ArrayList<>();
     keys.forEach(key -> copies.add(record(rows, key)));
     final List<Consumer<DataRecord>> late = List.of(copy -> ((Node) copy).getPreviousRevisionNumber(),
-        copy -> ((Node) copy).getLastModifiedRevisionNumber(), copy -> ((FlyweightNode) copy).unbind(),
+        copy -> ((Node) copy).getLastModifiedRevisionNumber(), copy -> ((Node) copy).getDeweyID(),
+        copy -> ((FlyweightNode) copy).unbind(),
         copy -> ((FlyweightNode) copy).toSnapshot(), copy -> image((FlyweightNode) copy),
         copy -> ((Node) copy).setPreviousRevision(1), copy -> ((Node) copy).setLastModifiedRevision(1));
     giveBackThePages();

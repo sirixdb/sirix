@@ -471,6 +471,47 @@ final class RowPageDamageConformanceTest {
     }
   }
 
+  /** FMT-268, 10: a step with which the label of a later sibling would have a division that no row page has. */
+  @ParameterizedTest
+  @CsvSource({"10, true", "12, true", "14, false", "20, false"})
+  void aStepLeadsNoSiblingBehindTheLargestDivision(final String step, final boolean isRight) {
+    final List<RowRecordFixture> records = List.of(
+        new RowRecordFixture(5, 51, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null).withLabel(17, 270_549_100),
+        new RowRecordFixture(6, 51, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null).withLabel(17, 270_549_116));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final String image = HexFormat.of().formatHex(image(0, records, shapes));
+    final int at = image.indexOf("10000000", 2 * 13);
+    final byte[] changed = HexFormat.of().parseHex(image.substring(0, at) + step + image.substring(at + 2));
+    if (isRight) {
+      RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, changed, shapes.table()).close();
+    } else {
+      assertEquals("Damaged row page 0: no label follows for a record of a row", assertThrows(SirixIOException.class,
+          () -> RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, changed, shapes.table())).getMessage());
+    }
+  }
+
+  /** FMT-268, 10: a sibling of the root of a row that is of another sort has no label that follows. Without labels such a row is right. */
+  @Test
+  void aRowWithLabelsHasNoSiblingOfAnotherSortThanItsRoot() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    image(0, elementAndNamespace(9_000, false), shapes);
+    final byte[] image = image(0, elementAndNamespace(5, true), shapes);
+    RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, shapes.table()).close();
+    assertEquals(1, image[13], "the number of the shape");
+    image[13] = 0;
+    assertEquals("Damaged row page 0: no label follows for a record of a row", assertThrows(SirixIOException.class,
+        () -> RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, shapes.table())).getMessage());
+  }
+
+  private static List<RowRecordFixture> elementAndNamespace(final long parentOfTheNamespace, final boolean labels) {
+    final List<RowRecordFixture> records = List.of(
+        new RowRecordFixture(5, 1, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null).withLabel(17),
+        new RowRecordFixture(6, 13, new long[] {parentOfTheNamespace, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, null).withLabel(17, 0, 17));
+    return labels
+        ? records
+        : records.stream().map(RowRecordFixture::withoutLabel).toList();
+  }
+
   /** The same for the keys of the namespaces and attributes of an element, which lead to nodes as a link does (FMT-262). */
   @ParameterizedTest
   @CsvSource({"5, -5", "5, -6", "5, -7", "62, -62", "62, -63", "62, -64", "63, -64", "64, -64", "64, -65", "200, -201",

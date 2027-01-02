@@ -68,6 +68,10 @@ public final class RowPage {
   /** Every stored hash of the page is 0. */
   static final int NO_HASHES = 0;
 
+  /** What a copy of a record has for its label until it is asked for it; it then asks {@link #labelOfCopy}. */
+  @SuppressWarnings("java:S2386") // it has no element that could change
+  public static final byte[] LABEL_OF_COPY = new byte[0];
+
   /** No record of the page has a label. */
   static final int NO_LABELS = 0;
 
@@ -858,104 +862,69 @@ public final class RowPage {
   }
 
   /**
-   * The label of a record, as the slotted form has it.
+   * The label of a record, as the slotted form has it. The reads of its parts stand together here, so that each
+   * part is read once.
    *
    * @return its bytes, or {@code null} if it has no division: a document root, or any record of a resource without labels
    */
   public byte @Nullable [] label(final long run, final long key) {
-    final int length = labelLength(run, key);
-    if (length == 0) {
-      return null;
-    }
-    final byte[] label = new byte[length];
-    writeLabel(run, key, label, length);
-    return label;
-  }
-
-  /** The bytes of the label of a record, 0 if it has none. */
-  int labelLength(final long run, final long key) {
     final long places = labelsAt == NO_LABELS
         ? 0
         : placeOfLabels(shape(run));
     if (places == 0) {
-      return 0;
+      return null;
     }
+    final MemorySegment here = frame;
     final int labels = (int) (places >>> Integer.SIZE);
-    final int step = intAt(labels + LABELS_STEP);
+    final int step = here.get(LE.INT, labels + LABELS_STEP);
+    final int ownWay = stepAt(here, places, (int) (key - firstKey) - rowSlot(run));
     int length = 0;
-    int way = stepAt(places, (int) (key - firstKey) - rowSlot(run));
+    int way = ownWay;
     while ((way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) != 0) {
       length += RowLabels.bytesOf((int) RowLabels.division(way & RowLabels.STEP_COUNT, step))
           + ((way >>> RowLabels.STEP_SORT_SHIFT & RowLabels.STEP_SORT) == RowLabels.CHILD
               ? 0
               : 1);
-      way = stepAt(places, (way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) - 1);
+      way = stepAt(here, places, (way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) - 1);
     }
-    return (way & RowLabels.STEP_NO_LABEL) != 0
-        ? length
-        : length + RowLabels.bytesOf(lastDivision(labels, row(run)) + (way & RowLabels.STEP_COUNT) * step)
-            + prefixLength(labels, row(run));
-  }
-
-  /**
-   * Write the label of a record.
-   *
-   * @param length its bytes, {@link #labelLength}
-   */
-  void writeLabel(final long run, final long key, final byte[] target, final int length) {
-    final long places = placeOfLabels(shape(run));
-    final int labels = (int) (places >>> Integer.SIZE);
-    final int step = intAt(labels + LABELS_STEP);
+    final byte[] label;
+    if ((way & RowLabels.STEP_NO_LABEL) != 0) { // below a document root, which adds nothing
+      if (length == 0) {
+        return null;
+      }
+      label = new byte[length];
+    } else {
+      final int widths = here.get(LE.INT, labels + LABELS_WIDTHS);
+      final int prefixBits = widths & 0xFF;
+      final int width = prefixBits + (widths >>> 8 & 0xFF);
+      final long body = here.get(LE.INT, labels + LABELS_BODY);
+      final long word = bits(here, body, ((long) here.get(LE.INT, labels + LABELS_WORDS) << 3) + (long) row(run) * width, width);
+      final int division = here.get(LE.INT, labels + LABELS_BASE) + (int) (word >>> prefixBits) * here.get(LE.INT, labels
+          + LABELS_DIVISOR) + (way & RowLabels.STEP_COUNT) * step;
+      final int offsetBits = widths >>> 16;
+      final long offset = ((long) here.get(LE.INT, labels + LABELS_OFFSETS) << 3) + (word & (1L << prefixBits) - 1) * offsetBits;
+      final long start = bits(here, body, offset, offsetBits);
+      final int prefix = (int) (bits(here, body, offset + offsetBits, offsetBits) - start);
+      final int end = prefix + RowLabels.bytesOf(division);
+      length += end;
+      label = new byte[length];
+      MemorySegment.copy(here, ValueLayout.JAVA_BYTE, body + here.get(LE.INT, labels + LABELS_PREFIXES) + start, label, 0, prefix);
+      RowLabels.writeInFront(label, end, division);
+    }
     int at = length;
-    int way = stepAt(places, (int) (key - firstKey) - rowSlot(run));
-    while ((way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) != 0) {
-      at = RowLabels.writeInFront(target, at, (int) RowLabels.division(way & RowLabels.STEP_COUNT, step));
+    for (way = ownWay; (way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) != 0; way =
+        stepAt(here, places, (way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) - 1)) {
+      at = RowLabels.writeInFront(label, at, (int) RowLabels.division(way & RowLabels.STEP_COUNT, step));
       final int sort = way >>> RowLabels.STEP_SORT_SHIFT & RowLabels.STEP_SORT;
       if (sort != RowLabels.CHILD) {
-        target[--at] = (byte) RowLabels.byteOf(sort);
+        label[--at] = (byte) RowLabels.byteOf(sort);
       }
-      way = stepAt(places, (way >>> RowLabels.STEP_PARENT_SHIFT & RowLabels.STEP_PARENT) - 1);
     }
-    if ((way & RowLabels.STEP_NO_LABEL) == 0) {
-      at = RowLabels.writeInFront(target, at, lastDivision(labels, row(run)) + (way & RowLabels.STEP_COUNT) * step);
-      final long start = prefixOffset(labels, prefixOfRow(labels, row(run)));
-      MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, intAt(labels + LABELS_BODY) + intAt(labels + LABELS_PREFIXES) + start,
-          target, 0, at);
-    }
+    return label;
   }
 
-  private int intAt(final int at) {
-    return frame.get(LE.INT, at);
-  }
-
-  private int stepAt(final long places, final int place) {
-    return intAt((int) places + place * Integer.BYTES);
-  }
-
-  /** What the labels of a fragment have for a row: its prefix and the code of its last division. */
-  private long labelWord(final int labels, final int row) {
-    final int widths = intAt(labels + LABELS_WIDTHS);
-    final int width = (widths & 0xFF) + (widths >>> 8 & 0xFF);
-    return bits(frame, intAt(labels + LABELS_BODY), ((long) intAt(labels + LABELS_WORDS) << 3) + (long) row * width, width);
-  }
-
-  private int lastDivision(final int labels, final int row) {
-    return intAt(labels + LABELS_BASE) + (int) (labelWord(labels, row) >>> (intAt(labels + LABELS_WIDTHS) & 0xFF))
-        * intAt(labels + LABELS_DIVISOR);
-  }
-
-  private int prefixOfRow(final int labels, final int row) {
-    return (int) (labelWord(labels, row) & (1L << (intAt(labels + LABELS_WIDTHS) & 0xFF)) - 1);
-  }
-
-  private long prefixOffset(final int labels, final int prefix) {
-    final int width = intAt(labels + LABELS_WIDTHS) >>> 16;
-    return bits(frame, intAt(labels + LABELS_BODY), ((long) intAt(labels + LABELS_OFFSETS) << 3) + (long) prefix * width, width);
-  }
-
-  private int prefixLength(final int labels, final int row) {
-    final int prefix = prefixOfRow(labels, row);
-    return (int) (prefixOffset(labels, prefix + 1) - prefixOffset(labels, prefix));
+  private static int stepAt(final MemorySegment here, final long places, final int place) {
+    return here.get(LE.INT, (int) places + (long) place * Integer.BYTES);
   }
 
   /** The long of a shape entry with the counts. */
@@ -1176,6 +1145,18 @@ public final class RowPage {
       final long stored = hash(linksAt(entryAt(run, key)), run);
       requireOpen();
       return stored;
+    } catch (final RuntimeException thrown) {
+      throw failure(thrown);
+    }
+  }
+
+  /** The label of the record of a copy. */
+  public byte @Nullable [] labelOfCopy(final long run, final long key) {
+    requireOpen();
+    try {
+      final byte[] label = label(run, key);
+      requireOpen();
+      return label;
     } catch (final RuntimeException thrown) {
       throw failure(thrown);
     }

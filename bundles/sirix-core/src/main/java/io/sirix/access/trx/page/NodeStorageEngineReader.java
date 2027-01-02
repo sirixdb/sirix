@@ -1088,7 +1088,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /** As {@link #copy}, of a page with labels; apart from it, so that the copy of a record without one stays a part of its caller. */
   private DataRecord copyWithLabel(final RowRecord currentRow) {
     final DataRecord node = copy(currentRow);
-    ((Node) node).setDeweyIDBytes(currentRow.label());
+    ((Node) node).setDeweyIDBytes(trxIntentLog == null && ((FlyweightNode) node).isBound()
+        ? RowPage.LABEL_OF_COPY
+        : currentRow.label());
     return node;
   }
 

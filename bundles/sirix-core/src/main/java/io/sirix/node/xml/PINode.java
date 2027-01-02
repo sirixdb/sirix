@@ -317,6 +317,7 @@ public final class PINode extends AbstractFlyweightNode
   }
 
   private void readRestOfRow(final RowPage rows) {
+    getDeweyIDAsBytes();
     final long run = lazyValueOffset;
     final long key = nodeKey;
     try {
@@ -1184,13 +1185,18 @@ public final class PINode extends AbstractFlyweightNode
   @Override
   public SirixDeweyID getDeweyID() {
     if (deweyIDBytes != null && sirixDeweyID == null) {
-      sirixDeweyID = new SirixDeweyID(deweyIDBytes);
+      sirixDeweyID = new SirixDeweyID(getDeweyIDAsBytes());
     }
     return sirixDeweyID;
   }
 
   @Override
   public byte[] getDeweyIDAsBytes() {
+    if (deweyIDBytes == RowPage.LABEL_OF_COPY) {
+      deweyIDBytes = lazyValueSource instanceof RowPage rows
+          ? rows.labelOfCopy(lazyValueOffset, nodeKey)
+          : null;
+    }
     if (deweyIDBytes == null && sirixDeweyID != null) {
       deweyIDBytes = sirixDeweyID.toBytes();
     }

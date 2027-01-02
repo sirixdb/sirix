@@ -184,7 +184,7 @@ final class RowLabels {
     final int sortOfRoot = sort(kindOfRoot);
     steps[at] = isWithoutDivision(kindOfRoot)
         ? STEP_NO_LABEL
-        : sortOfRoot << STEP_SORT_SHIFT;
+        : 0;
     counts[0] = 0;
     int siblings = 0;
     for (int place = 1, entry = firstLong + ShapeEntry.LONGS; place < records; place++, entry += ShapeEntry.LONGS) {
@@ -201,7 +201,7 @@ final class RowLabels {
         counts[parent] = oneMore(counts[parent], sort);
         steps[at + place] = inFront | sort << STEP_SORT_SHIFT | parent + 1 << STEP_PARENT_SHIFT;
       } else if (sort == sortOfRoot) {
-        steps[at + place] = ++siblings | sort << STEP_SORT_SHIFT;
+        steps[at + place] = ++siblings; // its last division stands where that of the root does, whatever it is
       } else {
         return -1;
       }

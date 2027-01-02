@@ -8,6 +8,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Random;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -173,6 +174,30 @@ class DeweyIDEncoderTest {
       }
 
       verifyEncodingMatch(sb.toString());
+    }
+  }
+
+  @Test
+  @DisplayName("Decoding gives back the divisions, and of a label that is cut those that are whole")
+  void testDecodesWhatIsWhole() {
+    final int[] limits = {0, 1, 126, 127, 128, 16_510, 16_511, 16_512, 2_113_662, 2_113_663, 2_113_664, 270_549_118, 270_549_119,
+        270_549_120, Integer.MAX_VALUE};
+    final Random random = new Random(7);
+    for (int trial = 0; trial < 2_000; trial++) {
+      final int[] divisions = IntStream.concat(IntStream.of(1), random.ints(1 + random.nextInt(8), 0, limits.length).map(
+          which -> limits[which])).toArray();
+      final byte[] encoded = DeweyIDEncoder.encode(divisions);
+      final byte[] among = new byte[encoded.length + 5];
+      Arrays.fill(among, (byte) 0x85);
+      System.arraycopy(encoded, 0, among, 3, encoded.length);
+      for (int length = 0; length <= encoded.length; length++) {
+        int whole = 1;
+        while (whole < divisions.length && DeweyIDEncoder.calculateTotalBits(Arrays.copyOf(divisions, whole + 1)) <= 8 * length) {
+          whole++;
+        }
+        assertArrayEquals(Arrays.copyOf(divisions, whole), new SirixDeweyID(among, 3, length).getDivisionValues(),
+            length + " bytes of " + Arrays.toString(divisions));
+      }
     }
   }
 

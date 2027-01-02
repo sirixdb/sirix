@@ -259,6 +259,7 @@ public final class BooleanNode extends AbstractFlyweightNode
   }
 
   private void readRestOfRow(final RowPage rows) {
+    getDeweyIDAsBytes();
     final long run = lazyOffset;
     final long key = nodeKey;
     try {
@@ -877,13 +878,18 @@ public final class BooleanNode extends AbstractFlyweightNode
   @Override
   public SirixDeweyID getDeweyID() {
     if (deweyIDBytes != null && sirixDeweyID == null) {
-      sirixDeweyID = new SirixDeweyID(deweyIDBytes);
+      sirixDeweyID = new SirixDeweyID(getDeweyIDAsBytes());
     }
     return sirixDeweyID;
   }
 
   @Override
   public byte[] getDeweyIDAsBytes() {
+    if (deweyIDBytes == RowPage.LABEL_OF_COPY) {
+      deweyIDBytes = lazySource instanceof RowPage rows
+          ? rows.labelOfCopy(lazyOffset, nodeKey)
+          : null;
+    }
     if (deweyIDBytes == null && sirixDeweyID != null) {
       deweyIDBytes = sirixDeweyID.toBytes();
     }
