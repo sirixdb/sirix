@@ -4,6 +4,11 @@
 
 - Add [QRY-817](QRY-query-execution.md#qry-817--a-function-of-sirix-goes-before-one-of-brackit-with-the-same-name). A query calls Sirix's
   function of a name that Brackit has too, whatever the process did before.
+- Amend [TXN-703](TXN-transactions-durability.md#txn-703--depth-one-async-commit-pipeline). An operation that reads the state
+  of a commit that is still being hardened waits for it, and does not fail.
+- Amend [TXN-914](TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance). The value of a
+  field of an XML projection, that a change directly inside its element reaches its row, and that the index follows the new
+  paths after a rename. The stored form is unchanged.
 - Amend [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time), clause 3.
   Only the step whose time has run out is given up. A part that goes on at that moment is not.
 - Amend [TXN-703](TXN-transactions-durability.md#txn-703--depth-one-async-commit-pipeline). A page is written before its
