@@ -58,14 +58,14 @@ import java.util.stream.Stream;
  *
  * <pre>
  *   PackedGapsKitMain store &lt;directory&gt; &lt;records&gt;
- *   PackedGapsKitMain run &lt;directory&gt; &lt;records&gt; &lt;scale&gt; [case...]
+ *   PackedGapsKitMain run &lt;directory&gt; &lt;records&gt; &lt;scale&gt; &lt;loaded records&gt; [case...]
  * </pre>
  *
  * A run prints one line for each case, separated by tabs: {@code CASE}, name, operations of a round,
  * nanoseconds, allocated bytes and page reads of one operation, bytes that the data file grew by, and
  * a number that depends on the answers. A line {@code ANSWER} holds the same number for the store that the
  * commits before it left. Times are the middle of the measured rounds. {@code scale} is
- * the percentage of the usual number of rounds.
+ * the percentage of the usual number of rounds, and the loads take {@code loaded records}.
  */
 public final class PackedGapsKitMain {
 
@@ -84,29 +84,31 @@ public final class PackedGapsKitMain {
   private final java.nio.file.Path directory;
   private final int records;
   private final int scale;
+  private final int loaded;
   private final Set<String> only;
 
   private PackedGapsKitMain(final java.nio.file.Path directory, final int records, final int scale,
-      final Set<String> only) {
+      final int loaded, final Set<String> only) {
     this.directory = directory;
     this.records = records;
     this.scale = scale;
+    this.loaded = loaded;
     this.only = only;
   }
 
   public static void main(final String[] args) throws IOException {
     if (args.length < 3) {
-      throw new IllegalArgumentException("store|run <directory> <records> [<scale> [case...]]");
+      throw new IllegalArgumentException("store|run <directory> <records> [<scale> <loaded records> [case...]]");
     }
     BenchLogging.silenceRootLogger();
     final java.nio.file.Path directory = java.nio.file.Path.of(args[1]);
     final int records = Integer.parseInt(args[2]);
     if (args[0].equals("store")) {
-      load(directory.resolve("store"), json(records, 0), true, true);
+      load(directory.resolve("store"), json(records, 0), true);
       return;
     }
-    final Set<String> only = Set.copyOf(Arrays.asList(args).subList(4, args.length));
-    final PackedGapsKitMain kit = new PackedGapsKitMain(directory, records, Integer.parseInt(args[3]), only);
+    final Set<String> only = Set.copyOf(Arrays.asList(args).subList(5, args.length));
+    final PackedGapsKitMain kit = new PackedGapsKitMain(directory, records, Integer.parseInt(args[3]), Integer.parseInt(args[4]), only);
     kit.reads();
     kit.cold();
     kit.commits();
@@ -166,17 +168,14 @@ public final class PackedGapsKitMain {
   }
 
   /** Makes a store of one commit, with the indexes before the records or without any. */
-  private static void load(final java.nio.file.Path store, final String json, final boolean indexes,
-      final boolean validTime) {
+  private static void load(final java.nio.file.Path store, final String json, final boolean indexes) {
     Databases.createJsonDatabase(new DatabaseConfiguration(store));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
       final ResourceConfiguration.Builder resource = ResourceConfiguration.newBuilder(RESOURCE)
                                                                           .storageType(StorageType.FILE_CHANNEL)
                                                                           .buildPathSummary(true)
-                                                                          .storeDiffs(false);
-      if (validTime) {
-        resource.validTimePaths("lo", "hi");
-      }
+                                                                          .storeDiffs(false)
+                                                                          .validTimePaths("lo", "hi");
       database.createResource(resource.build());
       try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
           JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -218,13 +217,13 @@ public final class PackedGapsKitMain {
       measure("whole CAS index", 60, 20, 4, _ -> cas(controller, reader, null));
       final StorageEngineReader storage = reader.getStorageEngineReader();
       final IndexDef paths = controller.getIndexes().getIndexDef(0, IndexType.PATH);
-      measure("whole PATH index", 60, 20, 4, _ -> sum(controller.openPathIndex(storage, paths, null)));
+      measure("whole PATH index", 150, 20, 4, _ -> sum(controller.openPathIndex(storage, paths, null)));
       final IndexDef names = controller.getIndexes().getIndexDef(PageConstants.JSON_NAME_INDEX_OFFSET, IndexType.NAME);
-      measure("one name of the NAME index", 60, 20, 4,
+      measure("one name of the NAME index", 150, 20, 4,
           _ -> sum(controller.openNameIndex(storage, names, controller.createNameFilter(Set.of("v")))));
       final IntervalDomain domain = new IntervalDomain();
       final var tree = ValidTimeIntervalIndexFactory.createReaderTree(storage, 0, domain);
-      measure("valid at an instant", 60, 20, 10, number -> {
+      measure("valid at an instant", 30, 20, 2 * DAYS, number -> {
         final long[] sum = new long[1];
         tree.stab(domain.point(Instant.ofEpochSecond(START + number % (2 * DAYS) * DAY + DAY / 2)),
             key -> sum[0] += key * key);
@@ -271,8 +270,8 @@ public final class PackedGapsKitMain {
 
   /** Opens the store with empty caches for each read; the pages come from the file. */
   private void cold() throws IOException {
-    measure("open, then a list of 1,000", 30, 20, 2, number -> cold("some" + number % 3, SearchMode.EQUAL));
-    measure("open, then a range", 20, 15, 1, _ -> cold("some", SearchMode.GREATER));
+    measure("open, then a list of 1,000", 150, 40, 2, number -> cold("some" + number % 3, SearchMode.EQUAL));
+    measure("open, then a range", 150, 40, 1, _ -> cold("some", SearchMode.GREATER));
   }
 
   private long cold(final String value, final SearchMode mode) {
@@ -296,7 +295,7 @@ public final class PackedGapsKitMain {
       }
       final java.nio.file.Path store = directory.resolve("commits");
       removed(store);
-      load(store, json(records, 0), true, true);
+      copy(directory.resolve("store"), store);
       Databases.clearGlobalCaches();
       try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
           JsonResourceSession session = database.beginResourceSession(RESOURCE);
@@ -312,7 +311,10 @@ public final class PackedGapsKitMain {
           writer.moveTo(key);
         } while (writer.moveToRightSibling());
         final Random random = new Random(1);
-        measure(name, 150, 100, 1, _ -> {
+        // The small commit takes longest to be compiled: its code runs least often.
+        measure(name, changes == 1
+            ? 500
+            : 150, 100, 1, _ -> {
           for (int change = 0; change < changes; change++) {
             writer.moveTo(keys.get(random.nextInt(keys.size())));
             writer.setStringValue(value(records, random));
@@ -328,13 +330,12 @@ public final class PackedGapsKitMain {
   }
 
   private void loads() throws IOException {
-    final int fewer = Math.max(1_000, records / 4);
-    final String json = json(fewer, 2);
+    final String json = json(loaded, 2);
     final java.nio.file.Path store = directory.resolve("load");
     removed(store);
     measureWithRemoval("load with four indexes", 8, 9, store, () -> {
-    }, () -> load(store, json, true, true));
-    measureWithRemoval("indexes built afterwards", 8, 9, store, () -> load(store, json, false, true), () -> {
+    }, () -> load(store, json, true));
+    measureWithRemoval("indexes built afterwards", 8, 9, store, () -> load(store, json, false), () -> {
       try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
           JsonResourceSession session = database.beginResourceSession(RESOURCE);
           JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -477,6 +478,14 @@ public final class PackedGapsKitMain {
         end = start;
       }
       return 0;
+    }
+  }
+
+  private static void copy(final java.nio.file.Path from, final java.nio.file.Path to) throws IOException {
+    try (Stream<java.nio.file.Path> files = Files.walk(from)) {
+      for (final java.nio.file.Path file : files.toList()) {
+        Files.copy(file, to.resolve(from.relativize(file).toString()));
+      }
     }
   }
 

@@ -8,8 +8,9 @@
 # Without a stage all three run, in this order; what an earlier run left is kept:
 #
 #   build   a benchmark jar of each side, both with the cases of this checkout
-#   count   one process a side with fixed work: allocated bytes, page reads, bytes written and the
-#           answers, which have to be the same. Needs no quiet machine
+#   count   two processes a side: one with fixed work whose garbage is never collected, for the
+#           allocated bytes, and one for page reads, bytes written and the answers, which have to be
+#           the same. Needs no quiet machine
 #   time    pairs of processes, before and after in turn, until CONV-302 allows a verdict: 10 to 20
 #           pairs. Run it alone on a quiet machine, with an entry in docs/bench/CONDITIONS.md (CONV-303)
 #
@@ -24,10 +25,11 @@
 # Environment:
 #   BASELINE, CANDIDATE  the two commits; default: the last one of the joined format without packed gaps,
 #                        and HEAD. Fixed by the first run in <directory>
-#   RECORDS              records of the timed store, default 200000; COUNT_RECORDS: of the counted one,
-#                        default 20000
+#   RECORDS              records of the store, default 200000; LOADED: of the two load cases, a quarter
+#                        of that
 #   SCALE                percent of the usual rounds of a timed process, default 100
-#   HEAP                 of a timed process, default 4g; COUNT_HEAP, default 6g: nothing is collected there
+#   HEAP                 of a timed process, default 4g; COUNT_HEAP: of the process that collects nothing,
+#                        default 6g
 #   CPUS                 a list for taskset; default: no pinning
 #   MAX_BUSY_PERCENT     a pair that finds the machine busier is rejected and replaced, default 5
 #   MAX_ATTEMPTS         pairs at most, rejected ones included, default 40
@@ -58,10 +60,10 @@ for stage in "${stages[@]}"; do
 done
 
 if [[ -n ${SMALL:-} ]]; then
-  : "${RECORDS:=5000}" "${COUNT_RECORDS:=5000}" "${SCALE:=10}" "${PAIRS:=2}" "${HEAP:=2g}" "${COUNT_HEAP:=3g}"
+  : "${RECORDS:=5000}" "${SCALE:=10}" "${PAIRS:=2}" "${HEAP:=2g}" "${COUNT_HEAP:=3g}"
 fi
 records=${RECORDS:-200000}
-count_records=${COUNT_RECORDS:-20000}
+loaded=${LOADED:-$((records / 4))}
 scale=${SCALE:-100}
 heap=${HEAP:-4g}
 max_busy=${MAX_BUSY_PERCENT:-5}
@@ -71,7 +73,7 @@ if [[ -n ${CPUS:-} ]]; then
   need_cmd taskset
   pinned=(taskset -c "$CPUS")
 fi
-for number in "$records" "$count_records" "$scale" "$limit" "$max_busy"; do
+for number in "$records" "$loaded" "$scale" "$limit" "$max_busy"; do
   [[ $number =~ ^[0-9]+$ ]] || die "'$number' is no number"
 done
 
@@ -90,7 +92,7 @@ flags=(--enable-preview --add-modules=jdk.incubator.vector --enable-native-acces
   --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED)
 
 if [[ ! -f $out/commits ]]; then
-  for name in "${BASELINE:-325c63f8db4ab84481181d060b976ed6306f769e}" "${CANDIDATE:-HEAD}"; do
+  for name in "${BASELINE:-18cd2f2eaca4dea8b5efd5f624239086bdb00bd4}" "${CANDIDATE:-HEAD}"; do
     git -C "$root" rev-parse --verify --quiet "$name^{commit}" || die "there is no commit $name here"
   done | paste -sd' ' > "$out/commits.part"
   mv "$out/commits.part" "$out/commits"
@@ -123,27 +125,27 @@ build_arm() { # <arm> <commit>
   mv "$out/$arm.jar.part" "$out/$arm.jar"
 }
 
-kit() { # <arm> <result> <store|run> <records> <JVM options...> -- [scale]
-  local arm=$1 result=$2 action=$3 number=$4 options=()
-  shift 4
+kit() { # <arm> <result> <store|run> <JVM options...> -- [scale, records to load]
+  local arm=$1 result=$2 action=$3 options=()
+  shift 3
   while [[ $1 != -- ]]; do
     options+=("$1")
     shift
   done
   shift
   "${pinned[@]}" "$java" "${flags[@]}" "${options[@]}" -cp "$out/$arm.jar" io.sirix.benchmark.PackedGapsKitMain \
-    "$action" "$out/stores/$number-$arm" "$number" "$@" > "$result.log" 2>&1 || die "a process failed, see $result.log"
+    "$action" "$out/stores/$records-$arm" "$records" "$@" > "$result.log" 2>&1 || die "a process failed, see $result.log"
   grep -P '^(CASE|ANSWER)\t' "$result.log" > "$result.tsv" || [[ $action == store ]] || die "no results in $result.log"
 }
 
-stores() { # <records>
+stores() {
   local arm place
   for arm in baseline candidate; do
-    place=$out/stores/$1-$arm
+    place=$out/stores/$records-$arm
     [[ ! -f $place/complete ]] || continue
     rm -rf "$place"
     mkdir -p "$place"
-    kit "$arm" "$place/store" store "$1" "-Xmx$heap" --
+    kit "$arm" "$place/store" store "-Xmx$heap" --
     touch "$place/complete"
   done
 }
@@ -151,12 +153,14 @@ stores() { # <records>
 count() {
   local arm
   build
-  stores "$count_records"
+  stores
   mkdir -p "$out/count"
   for arm in baseline candidate; do
     # The allocation leg of CONV-302: as the code writes it, with fixed work and nothing collected.
-    kit "$arm" "$out/count/$arm" run "$count_records" -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC \
-      "-Xmx${COUNT_HEAP:-6g}" -XX:-DoEscapeAnalysis -XX:-UseJVMCICompiler -- 10
+    # A load allocates gigabytes, so that it is a tenth of the size here.
+    kit "$arm" "$out/count/$arm-allocation" run -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC \
+      "-Xmx${COUNT_HEAP:-6g}" -XX:-DoEscapeAnalysis -XX:-UseJVMCICompiler -- 5 "$((loaded / 10))"
+    kit "$arm" "$out/count/$arm-work" run "-Xmx$heap" -- 30 "$loaded"
   done
   log "counted"
 }
@@ -188,7 +192,7 @@ record() { # <arm> <pair> <position> [--rejected <reason>]
 pairs() {
   local pair first second load rejected tier=gate
   build
-  stores "$records"
+  stores
   [[ -z ${PAIRS:-} ]] || tier=control
   run=$out/time
   # Results are never mixed: those of an earlier run move aside.
@@ -202,10 +206,10 @@ pairs() {
     rejected=()
     load=$(busy)
     ((load <= max_busy)) || rejected=(--rejected "machine $load % busy before the first process")
-    kit "$first" "$run/$pair-$first" run "$records" "-Xms$heap" "-Xmx$heap" -- "$scale"
+    kit "$first" "$run/$pair-$first" run "-Xms$heap" "-Xmx$heap" -- "$scale" "$loaded"
     load=$(busy)
     ((load <= max_busy)) || rejected=(--rejected "machine $load % busy before the second process")
-    kit "$second" "$run/$pair-$second" run "$records" "-Xms$heap" "-Xmx$heap" -- "$scale"
+    kit "$second" "$run/$pair-$second" run "-Xms$heap" "-Xmx$heap" -- "$scale" "$loaded"
     record "$first" "$pair" 1 "${rejected[@]}"
     record "$second" "$pair" 2 "${rejected[@]}"
     ((${#rejected[@]})) || echo "$pair" >> "$run/accepted"

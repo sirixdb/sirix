@@ -76,6 +76,18 @@ public final class LongListStore implements ModelledHistory {
   /** What a history did, so that a test can say that it met the cases it is for. */
   public record Seen(int grownLong, int shrunkShort, int insertedAgain, int splits, int reverts,
       int truncations, int rollbacks, int overlapping) {
+    static final Seen NOTHING = new Seen(0, 0, 0, 0, 0, 0, 0, 0);
+
+    Seen plus(final Seen other) {
+      return new Seen(grownLong + other.grownLong, shrunkShort + other.shrunkShort, insertedAgain + other.insertedAgain,
+          splits + other.splits, reverts + other.reverts, truncations + other.truncations, rollbacks + other.rollbacks,
+          overlapping + other.overlapping);
+    }
+
+    boolean hasEveryCase() {
+      return grownLong > 0 && shrunkShort > 0 && insertedAgain > 0 && splits > 0 && reverts > 0 && truncations > 0
+          && rollbacks > 0 && overlapping > 0;
+    }
   }
 
   private enum Turn {

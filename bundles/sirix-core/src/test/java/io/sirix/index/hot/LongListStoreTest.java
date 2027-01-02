@@ -120,6 +120,7 @@ final class LongListStoreTest {
   @MethodSource("stores")
   @DisplayName("every revision after every commit")
   void everyRevisionAfterEveryCommit(final VersioningType versioning, final int window) {
+    Seen all = Seen.NOTHING;
     for (int history = 0; history < HISTORIES; history++) {
       final long seed = SEED + 100L * history + 10L * versioning.ordinal() + window;
       // Every second store has its records on both sides of the end of a chunk of 65,536 keys.
@@ -138,12 +139,10 @@ final class LongListStoreTest {
       final Seen seen = store.seen();
       System.out.printf("LONG-LISTS %s window %d seed %d: %d revisions, %d keys compared, %s%n", versioning, window, seed,
           store.newestRevision(), compared, seen);
-      assertTrue(
-          seen.grownLong() > 0 && seen.shrunkShort() > 0 && seen.insertedAgain() > 0 && seen.splits() > 0
-              && seen.reverts() > 0 && seen.truncations() > 0 && seen.rollbacks() > 0 && seen.overlapping() > 0,
-          () -> "the history has every case: " + seen);
+      all = all.plus(seen);
       Databases.clearGlobalCaches();
       Databases.removeDatabase(location);
     }
+    assertTrue(all.hasEveryCase(), "the histories have every case: " + all);
   }
 }

@@ -36,8 +36,10 @@ class TableTest(unittest.TestCase):
             (self.out / "time" / "judged").touch()
 
     def counted(self, before, after):
-        self.write("count/baseline.tsv", ("lookup", 1.0, *before))
-        self.write("count/candidate.tsv", ("lookup", 1.0, *after))
+        for arm, (allocated, reads, written) in (("baseline", before), ("candidate", after)):
+            # What a leg does not stand for must not get into the table.
+            self.write(f"count/{arm}-allocation.tsv", ("lookup", 1.0, allocated, 77, 77))
+            self.write(f"count/{arm}-work.tsv", ("lookup", 1.0, 77 if arm == "baseline" else 78, reads, written))
 
     def test_equal_sides_hold(self):
         self.timed(1.0)
@@ -89,23 +91,23 @@ class TableTest(unittest.TestCase):
         self.assertTrue(kit.table(self.out)[1])
 
     def test_different_answers_are_refused(self):
-        self.write("count/baseline.tsv", ("lookup", 1, 1, 1, 1))
-        self.write("count/candidate.tsv", ("lookup", 1, 1, 1, 1), answer="6")
+        self.counted((1, 1, 1), (1, 1, 1))
+        self.write("count/candidate-work.tsv", ("lookup", 1, 1, 1, 1), answer="6")
         with self.assertRaisesRegex(kit.KitError, "lookup: the two sides give different answers"):
             kit.table(self.out)
         self.assertEqual(1, kit.main([str(self.out)]))
 
     def test_a_different_store_is_refused(self):
+        self.counted((1, 1, 1), (1, 1, 1))
         for arm, answer in (("baseline", 1), ("candidate", 2)):
-            self.write(f"count/{arm}.tsv", ("commit", 1, 1, 1, 1))
-            with (self.out / "count" / f"{arm}.tsv").open("a", encoding="utf-8") as file:
+            with (self.out / "count" / f"{arm}-work.tsv").open("a", encoding="utf-8") as file:
                 file.write(f"ANSWER\tcommit\t{answer}\n")
         with self.assertRaisesRegex(kit.KitError, "store after: commit"):
             kit.table(self.out)
 
     def test_different_cases_are_refused(self):
-        self.write("count/baseline.tsv", ("lookup", 1, 1, 1, 1))
-        self.write("count/candidate.tsv", ("range", 1, 1, 1, 1))
+        self.counted((1, 1, 1), (1, 1, 1))
+        self.write("count/candidate-work.tsv", ("range", 1, 1, 1, 1))
         with self.assertRaisesRegex(kit.KitError, "different cases"):
             kit.table(self.out)
 

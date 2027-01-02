@@ -3,7 +3,8 @@
 
   packed_gaps_table.py <directory of the kit>
 
-It reads count/<arm>.tsv, time/<pair>-<arm>.tsv of the pairs that time/accepted names, and time/judged, which is
+It reads the allocated bytes from count/<arm>-allocation.tsv, page reads and written bytes from
+count/<arm>-work.tsv, the times from time/<pair>-<arm>.tsv of the pairs that time/accepted names, and time/judged, which is
 there when the run ended where CONV-302 allows a verdict. The exit status is 1 when a case takes more than 4 % longer
 by the verdict of CONV-302, allocates or reads more, or when the two sides give different answers.
 """
@@ -67,7 +68,10 @@ def table(directory: Path) -> tuple[str, bool]:
     """The table, and whether every condition that could be judged holds."""
     counts = None
     if (directory / "count").is_dir():
-        counts = read_pair(*(directory / "count" / f"{arm}.tsv" for arm in ARMS))
+        allocations, work = (read_pair(*(directory / "count" / f"{arm}-{leg}.tsv" for arm in ARMS))
+                             for leg in ("allocation", "work"))
+        counts = [{name: {**figures, "allocated": allocation[name]["allocated"]} for name, figures in side.items()}
+                  for side, allocation in zip(work, allocations)]
     pairs = []
     if (directory / "time" / "accepted").is_file():
         for pair in (directory / "time" / "accepted").read_text(encoding="utf-8").split():
