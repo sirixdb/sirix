@@ -6299,3 +6299,51 @@ checked_at = "7dcb59c0c7563dd044802f3b27e4d316c94bbfa6"
 justification = """The two differ for a buffer of exactly TimestampText.MAX_LENGTH bytes. A cursor begins with an empty buffer and
 replaces it by one of SHORT_TEXT bytes or more, here and in textAsString, and SHORT_TEXT is larger than MAX_LENGTH. So no
 buffer has that length, and both programs run the same instructions."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecord"
+method = "bytesAsString"
+descriptor = "()Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "6e75d1500847621a141c357ebec6fe48f63c6764"
+test = "io.sirix.page.RowReadAllocationBudgetTest#anEmptyTextBetweenLongOnesTakesNoBuffer"
+justification = """The two differ for an empty text. The mutant takes another buffer for it and gives the same text, so reading an empty
+text allocates a buffer that the reader of today does not (counted: 248 bytes). The allocation budget test runs outside the PIT lane, because
+coverage instrumentation distorts allocation counts; it fails on the mutant (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+diff --git a/bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java b/bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java
+index 5d299ad53..623854e70 100644
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java
+@@ -497,7 +497,7 @@ public final class RowRecord {
+     final RowPage current = pageWithPlaces();
+     final long found = findText(current);
+     int length = current.copyTextOfPlace(found, textBytes);
+-    if (length < 0) {
++    if (length <= 0) {
+       // The next power of two, so that texts that become longer one by one do not need an array each.
+       textBytes = new byte[Math.max(SHORT_TEXT, Integer.highestOneBit(-2 - length) << 1)];
+       length = current.copyTextOfPlace(found, textBytes);
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.RowReadAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+RowReadAllocationBudgetTest > anEmptyTextBetweenLongOnesTakesNoBuffer() FAILED
+    org.opentest4j.AssertionFailedError: 1000 empty texts took 248000 bytes ==> expected: <true> but was: <false>
+        at io.sirix.page.RowReadAllocationBudgetTest.anEmptyTextBetweenLongOnesTakesNoBuffer(RowReadAllocationBudgetTest.java:169)
+
+10 tests completed, 1 failed
+
+BUILD FAILED'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java"
+sha256 = "36cb3fa7b1245ea0544b57f15b177e4dfff7053ffdbd9a447c41f15a80bb03b4"

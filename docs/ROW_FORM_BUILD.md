@@ -377,7 +377,7 @@ The chains are the same as on main in all 40 series: the same commits write the 
 
 **How the page grows.** A change of one number stores a fragment of 56 to 88 bytes, 304 to 312 on main. A record whose field was changed in another revision than its neighbours has two rows, so a page of rows gets larger until every record was changed once, and then
 stays. With a different record each time the whole page of contracts goes from 4,632 to 5,768 bytes (main 5,040 to 5,768), and that of JSONBench from 9,400 to 10,168 (main 15,320 to 15,600). It cannot go on without end: a page that would be larger than its slotted form is stored in that one
-([FMT-265](../spec/FMT-disk-format.md#fmt-265--when-the-writer-uses-the-row-form)). A single commit stored at most 24 bytes more for the page itself than main (contracts, `INCREMENTAL`), and about 1,000 fewer for the pages above it.
+([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits)). A single commit stored at most 24 bytes more for the page itself than main (contracts, `INCREMENTAL`), and about 1,000 fewer for the pages above it.
 
 ### Order and equal bytes
 
