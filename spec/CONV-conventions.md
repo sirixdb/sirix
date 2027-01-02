@@ -394,7 +394,7 @@ Only `KILLED` and `SURVIVED` confirm. When the second result is missing, because
 
 The artifact MUST hold both results: the first in PIT's report, which is not changed, and the second in a file of its own. `results.json` and the summary MUST list, for every mutant that was to run alone, its first and its second result, each with the test that killed it. The job that judges the parts of a divided analysis MUST read both again and come to the same result as the part.
 
-**What the lane cannot see.** A mutant that is `KILLED` only by what an earlier mutant left behind, and that has no `equivalent` entry, is not a deciding result and still counts as killed. The lane does not look for it, and a clean run does not prove that there is none.
+**What the lane cannot see.** A mutant that is `KILLED` only by what an earlier mutant left behind, and that has no `equivalent` entry, is not a deciding result and still counts as killed. The same holds for one whose first result is `TIMED_OUT` only because the machine was busy. The lane looks for neither, and a clean run does not prove that there is none. Measured on 2027-01-02 on four classes, 1,717 mutants, each once in an ordinary run and once alone (numbers and method in [VERIFICATION.md](../docs/VERIFICATION.md#what-the-lane-cannot-see)): of 1,538 first results `KILLED` one was wrong, and its mutant has an entry; of 32 first results `TIMED_OUT` one was wrong, and its mutant has an entry too.
 
 The scheduled full-scope report (CONV-206) and a focused local rerun run no mutant twice; their results are first results.
 

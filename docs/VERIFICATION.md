@@ -691,6 +691,33 @@ unchanged line is also outside this lane's reach: the census proves the mutant s
 whether it still survives is answered by a focused rerun omitting
 `-PprMutationChangedLinesFile` or by the scheduled full-scope report.
 
+### What the lane cannot see
+
+A mutant that only the traces of an earlier mutant killed, or that timed out only because the machine was busy,
+counts as detected when it has no `equivalent` entry (CONV-208). On 2027-01-02 every mutant below ran once in an
+ordinary analysis and once in a test JVM of its own (4 cores, PIT 1.30.2, the lane's settings and test classes):
+
+| Class | Mutants compared | First result killed, alive alone | First result timed out, alive alone | Alive alone in all |
+|---|---:|---:|---:|---:|
+| `NodeHistoryEncoder`, whole class | 416 | 1 of 403 | 0 of 6 | 8 |
+| `AbstractHOTIndexWriter`, the 873 lines #1740 changed | 383 | 0 of 370 | 1 of 4 | 10 |
+| `FrameSlotAllocator`, whole class | 671 | 0 of 525 | 0 of 22 | 122 |
+| `CompactImagePool`, whole class | 247 | 0 of 240 | 0 of 0 | 7 |
+| Together | 1,717 | 1 of 1,538 | 1 of 32 | 147 |
+
+The two are `NodeHistoryEncoder.addRuns` [47] and `AbstractHOTIndexWriter.tryBranchIncremental` [1560]. Both have
+an entry; no mutant without one was wrongly reported as detected. No `SURVIVED` mutant was killed alone. One
+mutant of `CompactImagePool` was killed first and timed out alone.
+
+Limits of the measurement: one ordinary run for each mutant, while the wrong results differ from run to run. All
+but `CompactImagePool` were analysed in slices of their lines, so fewer mutants ran before each one than in a run
+of the whole class. The other lines of `AbstractHOTIndexWriter` were not measured. A killed mutant of those three
+classes ran alone with the class of the test that had killed it, and with all its tests only when that did not
+kill it. 67 mutants of `FrameSlotAllocator` that no test reaches are not counted.
+
+To run every mutant alone costs far more than it finds: each JVM runs all covering test classes once before its
+mutant. For `CompactImagePool` the ordinary analysis took 32 seconds and the one in separate JVMs 14 minutes.
+
 ### Scheduled full-scope mutation report
 
 The debt the PR lane stopped analysing is measured once a week instead, by
