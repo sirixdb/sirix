@@ -10,13 +10,17 @@ import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
+import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.FutureTask;
+import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,6 +42,29 @@ final class RowPagePropertyTest {
   @Property(tries = 1_500)
   void everyPageOfXmlComesBackAndIsWhatTheSpecificationSays(@ForAll final long seed) {
     requireAsSpecified(seed, true);
+  }
+
+  /**
+   * 500 elements of different names, four in a row, with 16 attributes each: the shapes take more than a page has room for at first, on a
+   * thread that wrote no page before.
+   */
+  @Example
+  void aPageWithShapesOfManyAttributesComesBack() throws Exception {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 500; slot++) {
+      records.add(new RowRecordFixture(slot, 1, new long[] {5_000, -1, -1, -1, -1}, 0, 0, slot, 1, -1, 1, null,
+          new RowRecordFixture.Xml(-1, -1, new long[0], LongStream.range(slot + 1, slot + 17).toArray()), 0, null));
+    }
+    final KeyValueLeafPage page = RowPageFixture.page(0, 1, records);
+    try {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final FutureTask<byte[]> image = new FutureTask<>(() -> RowPageRoundTrip.encode(page, shapes));
+      Thread.ofPlatform().start(image);
+      assertEquals(125, requireAsSpecified(image.get(), shapes.table(), 0, records).rows.size());
+      new RowPageRoundTrip().requireSame(page, image.get(), shapes.table());
+    } finally {
+      page.close();
+    }
   }
 
   private static void requireAsSpecified(final long seed, final boolean xml) {

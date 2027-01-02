@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -107,6 +108,34 @@ final class LabelsBesideRowsPropertyTest {
     labels.add(1_023, MemorySegment.ofArray(new byte[65_535]), 0, 65_535);
     labels.add(0, MemorySegment.ofArray(new byte[] {2}), 0, 1);
     assertEquals(65_535, labels.labelLength(1));
+  }
+
+  /** Each label that is no encoding of divisions keeps a page from the row form, also one that ends inside a division where the memory ends. */
+  @Test
+  void aLabelThatEndsInsideADivisionIsNotEncodable() {
+    final byte[] label = new byte[300];
+    Arrays.fill(label, (byte) 18);
+    final LabelsBesideRows labels = new LabelsBesideRows(1);
+    labels.add(5, MemorySegment.ofArray(label), 0, label.length);
+    assertTrue(labels.isEncodable());
+    label[label.length - 1] = (byte) 0xE1; // the first of four bytes
+    labels.clear();
+    labels.add(5, MemorySegment.ofArray(label), 0, label.length);
+    assertFalse(labels.isEncodable());
+    assertEquals(-1, RowLabels.lastDivision(MemorySegment.ofArray(label), 0, label.length));
+  }
+
+  /** So many labels of 22 bytes as it was made for take no more memory, and the next one doubles it. */
+  @Test
+  void theRoomForLabelsDoubles() {
+    final LabelsBesideRows labels = new LabelsBesideRows(3);
+    final long made = labels.retainedBytes();
+    for (int slot = 0; slot < 3; slot++) {
+      labels.add(slot, MemorySegment.ofArray(new byte[22]), 0, 22);
+      assertEquals(made, labels.retainedBytes());
+    }
+    labels.add(3, MemorySegment.ofArray(new byte[22]), 0, 22);
+    assertEquals(2 * made, labels.retainedBytes());
   }
 
   /** What a page says that it holds in memory has the bytes of its labels and three ints for each. */
