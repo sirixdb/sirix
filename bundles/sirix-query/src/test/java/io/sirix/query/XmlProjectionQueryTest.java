@@ -448,6 +448,21 @@ final class XmlProjectionQueryTest {
           ? DOC//r[?@id > 0]//s/string()
           ? count(DOC/rs/r/n/string())
           ? sum(DOC/rs/r/n/string-length($$))
+          ? count(DOC/rs/r[?s > 1][?contains(string(), "a")])
+          ? count(DOC/rs/r[?s > 1 and string() != "x"])
+          ? count(DOC/rs/r[?s > 1 and string-length() > 3])
+          ? count(DOC/rs/r[?s > 1][?$$ != "a"])
+          ? count(DOC/rs/r[?s > 1 and string($$) != "x"])
+          ? count(DOC/rs/r[?s > 1 and $$/n = "a"])
+          ? count(DOC/rs/r[?s * 2 > 2 and string-length($$/n) = 1])
+          ? count(DOC/rs/r[?s > 1 and local-name() = "r"])
+          ? for $r in DOC/rs/r[?s > 1 and string() != "x"] return string($r/n)
+          ? for $r in DOC/rs/r where $r/s > 1 and string($r) != "x" return string($r/n)
+          ? for $r in DOC/rs/r where $r/s > 1 group by $r return count($r)
+          ? for $r in DOC/rs/r let $k := $r/n group by $r, $k return <g k="{$k}">{count($r)}</g>
+          ? for $r in DOC/rs/r let $x := 1 let $k := $r/n group by $x, $k return <g k="{$k}">{$x, count($r)}</g>
+          ? for $r in DOC/rs/r let $s := $r/s let $n := $r/n where $s > 1 return <x>{count($s), count($n), string($n)}</x>
+          ? for $r in DOC/rs/r let $x := 5 where $r/s > 1 return <x>{count($x), exists($x), string($r/n)}</x>
           ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
           ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
           ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
