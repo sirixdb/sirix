@@ -705,6 +705,8 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 - `-Dloss.reverting=N`: one of N steps reverts to an older revision, also between commits in the background.
 - `moved`: a finished store goes through a backup that is restored, and in JSON through an export that is imported. Both are
   compared with the model, a writer goes on in them, and they are compared again.
+- `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is
+  compared, and scans of the value, path and name index are compared with a count in the tree.
 - A second power loss: `lose` leaves one state of a power loss behind, a new writer goes on with it, and `power` with `-Dloss.base`
   builds the states of the second loss on top of it.
 
