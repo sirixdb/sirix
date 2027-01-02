@@ -101,6 +101,8 @@ final class RowRecords {
   int anyLabel;
   /** The distance of siblings in the labels of the page. */
   int labelStep;
+  /** The labels of the records without a row, {@code null} if there are none. Whoever reads a page sets it. */
+  @Nullable LabelsBesideRows beside;
   /** Whether the record images of the page that is being read end with a label and its length. */
   private boolean trailers;
   final long[] previousRevision = new long[SLOTS];
@@ -236,6 +238,7 @@ final class RowRecords {
   void startPage() {
     anyHash = 0;
     anyLabel = 0;
+    beside = null;
     if (qualified != null) {
       qualified.clear();
     }
@@ -312,6 +315,7 @@ final class RowRecords {
 
   private void takeLabels(final RowRecords others) {
     anyLabel = others.anyLabel;
+    beside = others.beside;
     if (anyLabel != 0) {
       labelStep = others.labelStep;
       labels = others.labels;

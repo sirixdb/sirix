@@ -6,9 +6,12 @@ package io.sirix.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
+import io.sirix.page.row.LabelsBesideRows;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
+
+import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -117,7 +120,23 @@ final class RowPageRoundTrip {
       recordIndex++;
     }
     assertEquals(recordIndex, decoder.records(), "more records than were stored");
+    requireSameLabelsBeside(page, decoder.labelsBeside());
     records += recordIndex;
+  }
+
+  private static void requireSameLabelsBeside(final KeyValueLeafPage page, final @Nullable LabelsBesideRows labels) {
+    int index = 0;
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+      if (page.hasSideSlot(slot)) {
+        assertNotNull(labels, "the label of slot " + slot);
+        assertEquals(slot, labels.slot(index));
+        assertArrayEquals(page.getDeweyIdAsByteArray(slot), labels.label(index), "the label of slot " + slot);
+        index++;
+      }
+    }
+    assertEquals(index, labels == null
+        ? 0
+        : labels.count(), "more labels than were stored");
   }
 
   private static void requireSameReferences(final Map<Long, PageReference> stored,

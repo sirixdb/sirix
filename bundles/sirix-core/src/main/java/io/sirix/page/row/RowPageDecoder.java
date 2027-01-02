@@ -125,6 +125,7 @@ public final class RowPageDecoder {
       }
     }
     records.labelStep = directory.labelStep();
+    records.beside = directory.labelsBeside();
     if (labelMemory.byteSize() != labels.bytes.length) {
       labelMemory = MemorySegment.ofArray(labels.bytes);
     }
@@ -284,6 +285,11 @@ public final class RowPageDecoder {
         && !RowRecords.isNumberOfBytes(source, directory.textAt, directory.textLength)) {
       throw directory.damage(RowRecords.NOT_ONE_NUMBER);
     }
+  }
+
+  /** The labels of the records without a row, {@code null} if there are none. */
+  public @Nullable LabelsBesideRows labelsBeside() {
+    return directory.labelsBeside();
   }
 
   /** The number of records, removed markers included. */

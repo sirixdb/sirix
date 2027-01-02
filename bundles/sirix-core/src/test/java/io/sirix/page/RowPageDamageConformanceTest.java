@@ -103,14 +103,45 @@ final class RowPageDamageConformanceTest {
         RowRecordFixture.removed(9));
   }
 
+  /** A page with these records, and with two that are in overflow pages as a whole. */
+  private static byte[] labelledImage(final ShapeAppender shapes) {
+    final KeyValueLeafPage page = RowPageFixture.page(0, 9, labelled());
+    try {
+      RowPageFixture.addRecordInOverflowPage(page, 12, 520, new int[] {5_000});
+      RowPageFixture.addRecordInOverflowPage(page, 3, 512, new int[] {17, 49});
+      RowPageFixture.addRecordInOverflowPage(page, 14, 528, null);
+      return RowPageRoundTrip.encode(page, shapes);
+    } finally {
+      page.close();
+    }
+  }
+
+  /** FMT-268, rule 11: whoever checks a page and whoever reads it finds a label that is not that of a record in an overflow page. */
+  @ParameterizedTest
+  @CsvSource({
+      // a slot with a row, one without anything
+      "030002001232, 020002001232, 2", "0c0002009309, 0d0002009309, 13"})
+  void aLabelBesideTheRowsIsThatOfARecordInAnOverflowPage(final String from, final String to, final int slot) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final String whole = HexFormat.of().formatHex(labelledImage(shapes));
+    assertEquals(whole.indexOf(from), whole.lastIndexOf(from));
+    final byte[] damaged = HexFormat.of().parseHex(whole.replace(from, to));
+    final String reason = "Damaged row page 0: slot " + slot + " and its overflow pages do not agree";
+    assertEquals(reason,
+        assertThrows(SirixIOException.class, () -> RowPageCheck.check(damaged, shapes.table())).getMessage());
+    assertEquals(reason, assertThrows(SirixIOException.class,
+        () -> RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, damaged, shapes.table())).getMessage());
+  }
+
   /**
    * FMT-262, by hand: the step 16, two prefixes, offsets of 3 bits; last divisions from 33 on in 8 bits. The five rows have 0, prefix 0 and
    * 33, prefix 0 and 200, prefix 1 and 49, and 0, in 9 bits each. The prefixes start at 0 and 1 and end at 4. They are 17, and 5,000 with 126.
+   * Two records have no row and a label: that of slot 3 is 17 with 49, and that of slot 12 is 5,000.
    */
   @Test
   void theLabelsOfAPageAreStoredAsTheSpecificationSays() {
-    final byte[] image = image(0, labelled(), new ShapeAppender(ShapeTable.EMPTY));
-    final String labels = "10000000 0200 03 0008 21 0000380d0100 0801 12 9309 7f".replace(" ", "");
+    final byte[] image = labelledImage(new ShapeAppender(ShapeTable.EMPTY));
+    final String labels = "10000000 0200 03 0008 21 0000380d0100 0801 12 9309 7f 0200 0300 0200 1232 0c00 0200 9309".replace(" ", "");
     assertTrue(HexFormat.of().formatHex(image).contains(labels), () -> HexFormat.of().formatHex(image));
   }
 
@@ -119,7 +150,7 @@ final class RowPageDamageConformanceTest {
   @CsvSource({"0008210000, 0208d73f20100000", "10000000020003, 7c402010020003"})
   void aLabelWithTheLargestDivisionIsRead(final String from, final String to) {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final byte[] image = HexFormat.of().parseHex(HexFormat.of().formatHex(image(0, labelled(), shapes)).replace(from, to));
+    final byte[] image = HexFormat.of().parseHex(HexFormat.of().formatHex(labelledImage(shapes)).replace(from, to));
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(RowPageFixture.LABELLED, image, shapes.table());
     try (page) {
       final int[] ofRoot = {17, 270_549_118};
@@ -302,7 +333,8 @@ final class RowPageDamageConformanceTest {
       labels       | 10000000020003>10000000000003    | its labels have an impossible number of prefixes
       labels       | 10000000020003>10000000060003    | its labels have an impossible number of prefixes
       labels       | 10000000020003>10000000020004    | the prefixes of its labels do not fit their offsets
-      labels       | 10000000020003>10000000020013    | its labels have an impossible width
+      labels       | 10000000020003>10000000020013    | the prefixes of its labels do not fit their offsets
+      labels       | 10000000020003>10000000020020    | its labels have an impossible width
       labels       | 0200030008210000>0200030021210000 | its labels have an impossible width
       labels       | 08011293097f>09011293097f        | the prefixes of its labels do not fit their offsets
       labels       | 08011293097f>28011293097f        | the prefixes of its labels do not fit their offsets
@@ -318,13 +350,24 @@ final class RowPageDamageConformanceTest {
       labels       | 0000380d0100>0000380d0120        | a bit behind the last value of its labels is set
       labels       | 0008210000>0008ff0000            | no label follows for a record of a row
       labels       | 0008210000>0208d83f20100000      | no label follows for a record of a row
+      labels       | 7f02000300>7f00040300            | it has more labels beside its rows than slots
+      labels       | 7f02000300>7fff030300            | it ends in the labels beside its rows
+      labels       | 030002001232>0c0002001232        | the slots of the labels beside its rows do not ascend
+      labels       | 030002001232>0e0002001232        | the slots of the labels beside its rows do not ascend
+      labels       | 0c0002009309>000402009309        | the slots of the labels beside its rows do not ascend
+      labels       | 030002001232>030000001232        | a label has a division that no row page has
+      labels       | 030002001232>0300020012f0        | a label has a division that no row page has
+      labels       | 0c0002009309>0c0001009309        | a label has a division that no row page has
+      labels       | 0c0002009309>0c00ffff9309        | its labels
       """)
   void openingAPageFindsWhatNoReaderMayFollow(final String page, final String changes, final String reason) {
     final List<RowRecordFixture> records = records(page);
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    // Behind the envelope, the page key and the revision, a byte each.
-    final byte[] whole = image(0, records, shapes);
-    final byte[] body = Arrays.copyOfRange(whole, 5, whole.length);
+    final byte[] whole = "labels".equals(page)
+        ? labelledImage(shapes)
+        : image(0, records, shapes);
+    final RowPageImage read = RowPageImage.read(Bytes.wrapForRead(Arrays.copyOfRange(whole, 1, whole.length)));
+    final byte[] body = Arrays.copyOf(read.body(), read.bodyBytes());
     RowPageDecoder.current().decode(body, body.length, 0, shapes.table());
     String damaged = HexFormat.of().formatHex(body);
     for (final String change : changes.replace(" ", "").split(",", -1)) {
@@ -640,7 +683,7 @@ final class RowPageDamageConformanceTest {
   /** One of these two pages, or one with labels. */
   private static byte[] page(final int which, final ShapeAppender shapes) {
     if (which == 2) {
-      return image(0, labelled(), shapes);
+      return labelledImage(shapes);
     }
     image(1, RowPageConformanceTest.everySection(), shapes);
     return withAndWithoutOlderFragments().get(which);

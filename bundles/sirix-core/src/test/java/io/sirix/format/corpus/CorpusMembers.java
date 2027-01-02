@@ -57,6 +57,8 @@ final class CorpusMembers {
 
   /** A text with so many bytes fits into a record only without its field table, as the element of an array. */
   private static final int UNUSUAL_LENGTH = 1_012;
+  /** The same with a label of 3 to 8 bytes behind the record, and its length. */
+  private static final int UNUSUAL_LENGTH_WITH_LABEL = 1_004;
 
   private CorpusMembers() {}
 
@@ -134,8 +136,12 @@ final class CorpusMembers {
 
   /** A text that fits into a record only without its field table, as the element of an array. */
   private static JsonArray unusual() {
+    return arrayOfText(UNUSUAL_LENGTH);
+  }
+
+  private static JsonArray arrayOfText(final int length) {
     final JsonArray texts = new JsonArray(1);
-    texts.add("s".repeat(UNUSUAL_LENGTH));
+    texts.add("s".repeat(length));
     return texts;
   }
 
@@ -595,9 +601,14 @@ final class CorpusMembers {
     members.add(json("json-dewey-ids", settings -> settings.useDeweyIDs(true).deweyIdSiblingDistance(32), history -> {
       history.load(records(300)).commit();
       change(history, 300);
+      // A text in an overflow page, whose label goes beside the rows of its page. Then another with a text that keeps
+      // the page in the slotted form, where the labels of both stand beside its heap.
       final JsonArray large = new JsonArray();
       large.add("w".repeat(5_000));
       history.append(large).commit();
+      final JsonArray slotted = arrayOfText(UNUSUAL_LENGTH_WITH_LABEL);
+      slotted.add("v".repeat(5_000));
+      history.append(slotted).commit();
     }));
     members.add(slottedSetting("json-without-extras",
         settings -> settings.buildPathSummary(false)
@@ -937,8 +948,10 @@ final class CorpusMembers {
     members.add(xml("xml-dewey-ids", settings -> settings.useDeweyIDs(true), history -> {
       history.load(XML_ROOT, xmlRecords(100)).commit();
       changeXml(history);
-      // A text in an overflow page, whose label stands beside the heap of a slotted page.
+      // A text in an overflow page, whose label goes beside the rows of its page.
       history.setText(1, "z".repeat(20_000)).remove(2).commit();
+      // And one that keeps the page in the slotted form, where that label stands beside the heap.
+      history.setText(1, "x".repeat(20_000)).setText(3, "y".repeat(UNUSUAL_LENGTH_WITH_LABEL)).remove(4).commit();
       changeXml(history);
     }));
     members.add(xml("xml-without-hashes",

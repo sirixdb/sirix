@@ -65,7 +65,7 @@ final class RowBodyEncoder {
       return false;
     }
     out.reserve(MOST_BESIDE_TEXTS + values.bytesOfTexts + (labelled
-        ? rows.labels.mostBytes(rows.rows)
+        ? rows.labels.mostBytes(rows.rows, records.beside)
         : 0));
     final int shapes = rows.shapes.size;
     out.size = RowPageLayout.HEADER_BYTES + shapes * RowPageLayout.SHAPE_NUMBER_BYTES;

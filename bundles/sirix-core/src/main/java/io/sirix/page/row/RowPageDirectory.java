@@ -10,6 +10,7 @@ import io.sirix.page.FormatReservations;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
+import org.jspecify.annotations.Nullable;
 
 import static io.sirix.page.row.RowPageLayout.GAP_LANE_BITS;
 import static io.sirix.page.row.RowPageLayout.GAP_LIST_BITS;
@@ -37,6 +38,9 @@ final class RowPageDirectory {
   private static final String LETTERS = "letters";
   private static final String LABELS = "labels";
   private static final String PREFIXES_DO_NOT_FIT = "the prefixes of its labels do not fit their offsets";
+  private static final String BAD_LABEL = "a label has a division that no row page has";
+  /** The slot, the length and the label of a record without a row. */
+  private static final int LEAST_BYTES_BESIDE = 2 * Short.BYTES + 1;
   private static final String NO_LABEL_FOLLOWS = "no label follows for a record of a row";
 
   /** No code of a lane has a meaning of its own. */
@@ -72,6 +76,8 @@ final class RowPageDirectory {
   private final long[] hashesOfShape = new long[MAX_SHAPES];
   // The labels, if the page has any.
   private int labelStep;
+  /** The labels of records without a row; {@code null} for a page that has none. The page keeps the object. */
+  private @Nullable LabelsBesideRows labelsBeside;
   private int prefixBits;
   private int labelBits;
   private long baseOfLabels;
@@ -982,6 +988,7 @@ final class RowPageDirectory {
   }
 
   private void readLabels() {
+    labelsBeside = null;
     if (!hasLabels()) {
       return;
     }
@@ -1006,8 +1013,35 @@ final class RowPageDirectory {
       checkPrefix(prefix);
     }
     requireDifferent(prefixes);
+    readLabelsBeside();
     placeSteps();
     checkLabels(prefixes);
+  }
+
+  /** The labels of records without a row, of which most pages have none. That the page names their overflow pages is checked with its references. */
+  private void readLabelsBeside() {
+    final int count = readUnsigned(Short.BYTES, LABELS);
+    if (count == 0) {
+      return;
+    }
+    require(count < RowRecords.SLOTS, "it has more labels beside its rows than slots");
+    require(count * LEAST_BYTES_BESIDE <= end - at, "it ends in the labels beside its rows");
+    final LabelsBesideRows beside = new LabelsBesideRows(count);
+    int before = -1;
+    for (int index = 0; index < count; index++) {
+      final int slot = readUnsigned(Short.BYTES, LABELS);
+      require(slot > before && slot < RowRecords.SLOTS, "the slots of the labels beside its rows do not ascend");
+      final int length = readUnsigned(Short.BYTES, LABELS);
+      final int from = take(length, LABELS);
+      require(length > 0 && RowLabels.lastDivision(memory, bodyAt + from, length) >= 0, BAD_LABEL);
+      beside.add(slot, memory, bodyAt + from, length);
+      before = slot;
+    }
+    labelsBeside = beside;
+  }
+
+  @Nullable LabelsBesideRows labelsBeside() {
+    return labelsBeside;
   }
 
   private int prefixOffset(final int prefix) {
@@ -1021,7 +1055,7 @@ final class RowPageDirectory {
     require(behind >= start && prefixesAt + (long) behind <= at, PREFIXES_DO_NOT_FIT);
     require(behind == start
         || RowLabels.lastDivision(memory, bodyAt + prefixesAt + start, behind - start) >= 0,
-        "a label has a division that no row page has");
+        BAD_LABEL);
   }
 
   /** No two prefixes are equal. */

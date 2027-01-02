@@ -83,22 +83,16 @@ final class RowFragmentMergePropertyTest {
       final int slot = random.nextInt(1_024);
       if (!says.containsKey(slot)) {
         final long place = 8L * random.nextInt(1 << 20) + 8;
-        slotted.setPageReference((pageKey << 10) + slot, new PageReference().setKey(place));
         final int[] label = labelled
             ? RowPageFixture.any(random)
             : null;
-        if (label != null) {
-          // The label of a record that is in its overflow page as a whole stands beside the heap of the page.
-          final byte[] bytes = RowRecordFixture.removed(slot).withLabel(label).labelBytes();
-          final byte[] image = Arrays.copyOf(bytes, bytes.length + 2);
-          image[bytes.length] = (byte) bytes.length;
-          slotted.publishSideSlot(slot, slotted.prepareSideSlot(0, image, image.length));
-          beside = true;
-        }
+        RowPageFixture.addRecordInOverflowPage(slotted, slot, place, label);
+        beside |= label != null;
         says.put(slot, new Said(null, place, label));
       }
     }
-    if (!rows || beside) { // a label without a record has no row form
+    // Labels of such records alone are no reason for a section of labels.
+    if (!rows || beside && records.stream().allMatch(fixture -> fixture.label() == null)) {
       return new Fragment(slotted, says);
     }
     final byte[] image = RowPageRoundTrip.encode(slotted, shapes);

@@ -202,7 +202,13 @@ final class RowCursorConformanceTest {
       final long wide = writer.getNodeKey();
       for (int i = 0; i < 2_200; i++) {
         writer.moveTo(wide);
-        writer.insertObjectRecordAsFirstChild("f" + i % 50 + "_" + i, value(random));
+        final String name = "f" + i % 50 + "_" + i;
+        if (labels) {
+          // A label in front of all others is longer than they are, and thousands of them fill the pages.
+          writer.insertObjectRecordAsLastChild(name, value(random));
+        } else {
+          writer.insertObjectRecordAsFirstChild(name, value(random));
+        }
       }
       writer.commit();
       for (int revision = 2; revision <= revisions; revision++) {

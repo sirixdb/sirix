@@ -763,7 +763,58 @@ final class RowFormChoiceConformanceTest {
     page.setPageReference(7, new PageReference().setKey(4_096));
     final byte[] image = field(7, 4, 48, new byte[] {1}).image(0);
     page.publishSideSlot(7, page.prepareSideSlot(48, MemorySegment.ofArray(image), image.length));
-    assertEquals("the page has records beside its heap, or its key is too large", choose(page));
+    assertEquals("the page has records beside its heap", choose(page));
+  }
+
+  @Test
+  void aPageKeyBehindTheLastOneKeepsTheSlottedForm() {
+    for (final long behind : new long[] {0, 1}) {
+      final long pageKey = RowPageImage.MAX_PAGE_KEY + behind;
+      final KeyValueLeafPage page = RowPageFixture.page(pageKey, 1, List.of(
+          new RowRecordFixture(5, 24, new long[] {-1, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1, null)));
+      assertEquals(behind == 0
+          ? "row form"
+          : "the key of the page is too large", choose(page));
+    }
+  }
+
+  /** FMT-265: the label of a record in an overflow page goes beside the rows, if a row has a label too and a row page has its divisions. */
+  @Test
+  void aLabelBesideTheHeapGoesBesideTheRows() {
+    final RowRecordFixture labelled = text(RowRecordFixture.text("a")).withLabel(17, 33);
+    final RowRecordFixture without = RowRecordFixture.removed(5);
+    final String refused = "the page has labels that no row page has";
+    for (final RowRecordFixture fixture : List.of(labelled, without)) {
+      final boolean hasLabel = fixture == labelled;
+      for (final int division : new int[] {270_549_118, 270_549_119}) {
+        final KeyValueLeafPage page = RowPageFixture.page(RowPageFixture.LABELLED, 0, 1, List.of(fixture));
+        RowPageFixture.addRecordInOverflowPage(page, 7, 4_096, new int[] {17, division});
+        assertEquals(hasLabel && division == 270_549_118
+            ? "row form"
+            : refused, choose(page));
+      }
+    }
+  }
+
+  @Test
+  void aLabelBesideTheHeapWithoutAnOverflowPageRefusesTheCommit() {
+    final KeyValueLeafPage page =
+        RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a")).withLabel(17, 33)));
+    RowPageFixture.addRecordInOverflowPage(page, 7, 4_096, new int[] {17, 49});
+    page.getReferencesMap().clear();
+    assertTrue(assertThrows(IllegalStateException.class, () -> choose(page)).getMessage().contains("Slot 7 of page 0"));
+  }
+
+  /** What stands beside the heap is a label only if its last two bytes are the number of those in front. */
+  @Test
+  void anImageBesideTheHeapThatIsMoreThanALabelKeepsTheSlottedForm() {
+    for (final byte[] image : new byte[][] {{18, 34, 1, 0}, {18, 34, 3, 0}, {0, 0}, {18, 34, 2, 1}, {0}}) {
+      final KeyValueLeafPage page =
+          RowPageFixture.page(0, 1, List.of(text(RowRecordFixture.text("a")).withLabel(17, 33)));
+      page.setPageReference(7, new PageReference().setKey(4_096));
+      page.publishSideSlot(7, page.prepareSideSlot(0, MemorySegment.ofArray(image), image.length));
+      assertEquals("the page has records beside its heap", choose(page));
+    }
   }
 
   /** A page of a store can have records that no reader has asked for, and that are not expanded yet. */

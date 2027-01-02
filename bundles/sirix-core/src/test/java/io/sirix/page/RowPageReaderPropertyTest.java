@@ -25,6 +25,8 @@ import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import org.jspecify.annotations.Nullable;
 
@@ -60,6 +62,7 @@ final class RowPageReaderPropertyTest {
     final List<RowRecordFixture> records = RowPageFixture.randomWithLabels(random, pageKey);
     final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, random.nextInt() >>> 1, records);
     try {
+      RowPageFixture.addRecordsInOverflowPages(random, slotted, records);
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
       final KeyValueLeafPage page = open(RowPageFixture.config(records), image, shapes.table());
@@ -67,8 +70,10 @@ final class RowPageReaderPropertyTest {
         assertEquals(slotted.size(), page.size());
         requireRecords(page, records, random);
         assertNotNull(page.rows(), "reading made slots of the rows");
+        requireSideSlots(slotted, page);
         requireSlots(slotted, page);
         assertNull(page.rows());
+        requireSideSlots(slotted, page);
       } finally {
         page.close();
       }
@@ -355,6 +360,29 @@ final class RowPageReaderPropertyTest {
   }
 
   /** Who needs slots gets the slots that were stored, byte for byte. */
+  /** What a page has beside its records, as the page in the slotted form that it was made of says it. */
+  static void requireSideSlots(final KeyValueLeafPage slotted, final KeyValueLeafPage page) {
+    assertEquals(slotted.getSideSlotCount(), page.getSideSlotCount());
+    final long[] expected = new long[PageLayout.BITMAP_WORDS];
+    final long[] found = new long[PageLayout.BITMAP_WORDS];
+    Arrays.fill(found, -1);
+    slotted.copySideSlotBitmapTo(expected);
+    page.copySideSlotBitmapTo(found);
+    assertArrayEquals(expected, found);
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
+      assertEquals(slotted.hasSideSlot(slot), page.hasSideSlot(slot));
+      assertEquals(slotted.getSideSlotNodeKindId(slot), page.getSideSlotNodeKindId(slot));
+      assertArrayEquals(bytes(slotted.getSideSlotImage(slot)), bytes(page.getSideSlotImage(slot)));
+      assertArrayEquals(slotted.getDeweyIdAsByteArray(slot), page.getDeweyIdAsByteArray(slot));
+    }
+  }
+
+  private static byte @Nullable [] bytes(final @Nullable MemorySegment image) {
+    return image == null
+        ? null
+        : image.toArray(ValueLayout.JAVA_BYTE);
+  }
+
   static void requireSlots(final KeyValueLeafPage slotted, final KeyValueLeafPage page) {
     assertArrayEquals(slotted.populatedSlots(), page.populatedSlots());
     assertEquals(slotted.populatedSlotCount(), page.populatedSlotCount());

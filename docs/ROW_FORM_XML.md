@@ -5,8 +5,7 @@ The row form of document pages ([ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), 
 node hashes and for stored DeweyIDs (*labels* below). It decides nothing by itself: what is accepted here goes into the specification before code.
 
 **State on 2 January 2027:** rows of XML are written, read, changed and kept over revisions on this branch, and the rows of both, XML and JSON, hold node hashes and labels.
-One kind of page with labels keeps the slotted form that could be a page of rows: one with a text, comment, attribute or processing instruction of more than 1,023 bytes. Such a record is in an overflow page
-as a whole, and its label stands beside the heap of a slotted page. This branch is a new function, so it is merged after the freeze of 10 January 2027 and after a full week of searching that finds no new lost or
+This branch is a new function, so it is merged after the freeze of 10 January 2027 and after a full week of searching that finds no new lost or
 wrong data. What the freeze needs of it is [a part of its own](#the-format-part). Sizes are counts of stored bytes; nothing here was timed.
 
 In short:
@@ -91,6 +90,8 @@ A record with the parent of the root has the label of the last such record in fr
 or that of a root, and no shape has to know a label.
 
 The section stands behind the listed values: the step, the different labels of the roots without their last division, and for each row the number of its prefix and the code of its last division.
+A text, comment, attribute or processing instruction of more than 1,023 bytes is in an overflow page as a whole and has no row. Its label is listed at the end of the section as it is: slot, length, bytes.
+Without that list one long text would keep its page in the slotted form, and pages of articles have one nearly everywhere.
 Its fields are in [FMT-262](../spec/FMT-disk-format.md#fmt-262--body-of-a-row-page), *Labels*. A label with a division of 270,549,119 or more, which ends within a byte, keeps the page in the slotted form.
 
 ### Hashes: flag `0x20`
@@ -269,6 +270,5 @@ Open for the project owner:
 - **In 1.0 or not:** decided on 2 January 2027. The ten values are reserved, the function comes later. Without this branch labels and hashes also keep JSON resources slotted.
 - **Labels on by default in queries.** They cost 3.7 to 7.1 bytes a node in slotted pages. Rows take that down to a few tenths; switching them off where no query needs them would do it at once.
 - **Coded texts.** For documents of text they are worth more than the rest of this design without labels. They would serve JSON as well, and no byte has to be decided for them now.
-- **A record that is in an overflow page as a whole, with a label.** Its page is slotted. A kind of listed value, or a kind of record that is only a label and a reference, would give it rows; both need a value of their own, and
-  nothing of today has to change for it.
+- **The label of a record that is in an overflow page as a whole** is stored as it is. It could name a prefix as the labels of rows do and save some 10 bytes of it, beside an overflow page of more than 1,000.
 - **The limit 4** of elements with one path: 2 gives fewer shapes, 8 longer rows; between them lie 3 % of the bytes.

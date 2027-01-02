@@ -20,6 +20,8 @@ public final class RowPageEncoder {
   /** The page has more bytes than the caller asked for. */
   public static final String TOO_LARGE = "the row form is too large";
 
+  private static final String NO_LABELS_OF_ROWS = "the page has labels that no row page has";
+
   /** Nearly every row of the page has a shape of its own, which nobody has seen before. */
   public static final String NO_SHAPE_SHARED = "the rows of the page share no shape";
 
@@ -41,6 +43,7 @@ public final class RowPageEncoder {
   final RowBodyEncoder encoder = new RowBodyEncoder();
   private final RowBytes scratch = new RowBytes(4 * RowRecords.MAX_FIXED_BYTES);
   private final int[] starts = new int[RowRecords.SLOTS + 1];
+  private final LabelsBesideRows labelsBeside = new LabelsBesideRows();
   private final RowBytes image = new RowBytes(4 * RowRecords.MAX_FIXED_BYTES);
   /** Whether the body names every shape by its number. */
   private boolean finished;
@@ -74,17 +77,25 @@ public final class RowPageEncoder {
    */
   public @Nullable String encode(final MemorySegment page, final long pageKey, final byte @Nullable [][] symbols,
       final long mostBytes, final long valueBytes) {
-    return encode(page, pageKey, symbols, mostBytes, valueBytes, null);
+    return encode(page, pageKey, symbols, mostBytes, valueBytes, null, null);
+  }
+
+  /** An empty place for the labels that the caller gives {@link #encode}. It is this encoder's own. */
+  public LabelsBesideRows labelsBeside() {
+    labelsBeside.clear();
+    return labelsBeside;
   }
 
   /**
    * As {@link #encode(MemorySegment, long, byte[][], long, long)}, for a page whose shapes would have to be paid.
    *
    * @param shapes looks at the first rows; {@code null} if the page is encoded whatever shapes it has
+   * @param beside the labels of the records of the page that are not in its heap, {@code null} if there are none
    * @return also {@link #NO_SHAPE_SHARED}
    */
   public @Nullable String encode(final MemorySegment page, final long pageKey, final byte @Nullable [][] symbols,
-      final long mostBytes, final long valueBytes, final @Nullable ShapeAppender shapes) {
+      final long mostBytes, final long valueBytes, final @Nullable ShapeAppender shapes,
+      final @Nullable LabelsBesideRows beside) {
     finished = false;
     final String reason = read(page, pageKey, symbols, shapes);
     if (reason != null) {
@@ -93,6 +104,12 @@ public final class RowPageEncoder {
     if (records.count == 0) {
       return "the page has no record";
     }
+    if (beside != null) {
+      if (records.anyLabel == 0 || !beside.isEncodable()) {
+        return NO_LABELS_OF_ROWS;
+      }
+      records.beside = beside;
+    }
     final boolean limited = mostBytes < RowPageOpener.MAX_BODY_BYTES;
     if (encoder.encode(records, limited
         ? mostBytes
@@ -100,7 +117,7 @@ public final class RowPageEncoder {
       return null;
     }
     if (records.anyLabel != 0 && encoder.rows.labels.isRefused()) {
-      return "the page has labels that no row page has";
+      return NO_LABELS_OF_ROWS;
     }
     return limited
         ? TOO_LARGE

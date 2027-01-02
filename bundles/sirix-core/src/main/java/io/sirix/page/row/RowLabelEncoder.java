@@ -12,6 +12,7 @@ import static io.sirix.page.row.RowRecords.PARENT;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Finds the records whose label follows from the root of their row, which is rule 9 of FMT-261, and writes the labels of the
@@ -142,9 +143,11 @@ final class RowLabelEncoder {
     return true;
   }
 
-  /** The labels of so many rows have at most so many bytes on the page. */
-  long mostBytes(final int rows) {
-    long bytes = HEAD_BYTES + (rows + 1L) * (Long.BYTES + Integer.BYTES) + 2;
+  /** The labels of so many rows, and those beside them, have at most so many bytes on the page. */
+  long mostBytes(final int rows, final @Nullable LabelsBesideRows beside) {
+    long bytes = HEAD_BYTES + (rows + 1L) * (Long.BYTES + Integer.BYTES) + 2 + Short.BYTES + (beside == null
+        ? 0
+        : beside.storedBytes());
     for (int row = 0; row < rows; row++) {
       bytes += Math.max(0, front[row]);
     }
@@ -187,6 +190,13 @@ final class RowLabelEncoder {
     for (int prefix = 0; prefix < prefixes; prefix++) {
       final int row = rowOfPrefix[prefix];
       out.appendText(records.labels, records.labelAt[rows.firstRecord[row]], front[row]);
+    }
+    final LabelsBesideRows beside = records.beside;
+    out.append(beside == null
+        ? 0
+        : beside.count(), Short.BYTES);
+    if (beside != null) {
+      beside.write(out);
     }
   }
 

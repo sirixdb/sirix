@@ -2444,9 +2444,15 @@ nor when a division would be 270,549,119 or more, from which on a division of th
 | rows | lane, R values | the number of the prefix of the label of the row, width bits(D - 1), and above it the code of its last division |
 | offsets | lane, D + 1 values | as in a dictionary of texts, *Dictionaries* below |
 | prefixes | bytes | the different labels of the roots without their last division, in the order in which the rows first use them |
+| labels beside the rows | 2 | M, the records in an overflow page as a whole that have a label, 0 to 1,023 |
+| each of them | 4 + n | its slot, the n bytes of its label, n from 1 on, each as a u16, and then the label as the slotted form has it. The slots ascend |
 
 A row whose root has no division, which is a document root or a removed marker, takes no part in the descriptor and the prefixes, and its value in the lane is 0. The writer MUST set the flag
-if a record of the page has a division and MUST NOT otherwise.
+if a record of a row has a division and MUST NOT otherwise.
+
+A record that is in an overflow page as a whole has no row, and the page has only its overflow reference (FMT-264). Its label is *beside the rows*: a reader that looks for the label of a slot
+without a row finds it here and need not read the overflow page. Each slot of this list MUST be one without a row and with an overflow reference. What a page says of a slot it says of its label too: of two
+fragments (FMT-272, rule 6) the newer one that has a row, a removed marker or a reference for the slot says its label.
 
 *Hashes.* These kinds store a hash (TXN-909): `24`, `25`, `31`, `52` and `53` in JSON, `1`, `9` and `13` in XML. Every other
 kind derives its hash from its fields when it is asked for, and has none here. The section has the hashes as u64, for each of the T shapes in turn, for
@@ -2624,7 +2630,7 @@ the smallest one that was measured had 0.42 bytes for each.
 | a name key or path node key outside the range of a signed 32-bit integer | slotted form |
 | a link to a node key below 0, or a page key above 2^53 - 1 | slotted form |
 | a body of more than 262,080 bytes, which with its table would not fit the largest frame of page memory | slotted form |
-| a record in the overflow-slot sidecar of FMT-201's record page. In a resource with DeweyIDs that is each record that is in an overflow page as a whole, for its label: in XML a text, a comment, an attribute or a processing instruction of more than 1,023 bytes | slotted form |
+| a record in the overflow-slot sidecar of FMT-201's record page that has more there than its label, or one with its label there on a page none of whose rows has a label. In a resource with DeweyIDs a record that is in an overflow page as a whole has its label there and nothing else, and that label goes beside the rows (FMT-262) | slotted form for the first two |
 | rows that share no shape, as told below | slotted form |
 | a text compressed with FSST (string payload flag 1) | the row form has the text as it was before; with more than 1,023 bytes then, or without its symbol table: slotted form |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |
@@ -2882,8 +2888,9 @@ page when one does not hold:
 8. the target of every link is a node key, that is not negative: of each link of a root, whether it is a code of
    its lane or an outlier, of each listed link, and of each link inside a shape at the place where the row has it;
 9. a page with flag `0x20` has a hash other than 0;
-10. of the labels: the step is even and within its limits, each prefix is the encoding of divisions below 270,549,119 and no two are equal, the prefixes are numbered in the order of first use,
-   a last division is from 0 to 270,549,118, rows without a label have the value 0, and for each record of each row a label follows.
+10. of the labels of rows: the step is even and within its limits, each prefix is the encoding of divisions below 270,549,119 and no two are equal, the prefixes are numbered in the order of first use,
+   a last division is from 0 to 270,549,118, rows without a label have the value 0, and for each record of each row a label follows;
+11. the slots of the labels beside the rows ascend, none of them has a row, each has an overflow reference, and each label is the encoding of at least one division, all of them below 270,549,119.
 
 *When a value is read.* A reader MUST check at the latest then that a code is within its dictionary,
 that a text lies within *own texts* and does not end before it starts,

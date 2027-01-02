@@ -6,6 +6,7 @@ import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.page.interfaces.KeyValuePage;
+import io.sirix.page.row.LabelsBesideRows;
 import io.sirix.page.row.RowFrames;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
@@ -46,6 +47,8 @@ final class RowLeaf {
   private @Nullable MemorySegment image;
   private @Nullable RowPage rows;
   private final @Nullable KeyValueLeafPage rest;
+  /** The labels of the records that only an overflow page has; {@code null} if there are none. */
+  private @Nullable LabelsBesideRows labels;
 
   /**
    * A page as it was read.
@@ -58,10 +61,11 @@ final class RowLeaf {
     this.rest = null;
   }
 
-  private RowLeaf(final RowPage rows, final @Nullable KeyValueLeafPage rest) {
+  private RowLeaf(final RowPage rows, final @Nullable KeyValueLeafPage rest, final @Nullable LabelsBesideRows labels) {
     this.bodyBytes = 0;
     this.rows = rows;
     this.rest = rest;
+    this.labels = labels;
   }
 
   /** How many pages of rows this process gave the slotted form, for tests of who needs it. */
@@ -87,8 +91,14 @@ final class RowLeaf {
     return open;
   }
 
+  /** The slots from fragments in the slotted form. None of them is only a label: those are {@link #labels}. */
   @Nullable KeyValueLeafPage rest() {
     return rest;
+  }
+
+  /** The labels of the records that only an overflow page has; {@code null} if there are none. */
+  @Nullable LabelsBesideRows labels() {
+    return labels;
   }
 
   /**
@@ -108,6 +118,7 @@ final class RowLeaf {
         : opener.open(body, bodyBytes, pageKey, shapes);
     image = null;
     rows = opened;
+    labels = opener.labelsBeside();
     // Each reference is that of an overflow value or of a slot without a row, and no value lacks one.
     int values = 0;
     if (!references.isEmpty()) {
@@ -127,6 +138,18 @@ final class RowLeaf {
         slot++;
       }
       throw RowPageImage.disagree(pageKey, slot);
+    }
+    checkLabels(pageKey, opened, references);
+  }
+
+  /** Each label beside the rows is that of a record that only an overflow page has. */
+  private void checkLabels(final long pageKey, final RowPage opened, final Map<Long, PageReference> references) {
+    final LabelsBesideRows beside = labels;
+    for (int index = 0; beside != null && index < beside.count(); index++) {
+      final int slot = beside.slot(index);
+      if (!references.containsKey((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot) || opened.covers(slot)) {
+        throw RowPageImage.disagree(pageKey, slot);
+      }
     }
   }
 
@@ -162,6 +185,9 @@ final class RowLeaf {
             : 0)
         + (rest != null
             ? rest.getActualMemorySize()
+            : 0)
+        + (labels != null
+            ? labels.retainedBytes()
             : 0);
   }
 
@@ -200,6 +226,7 @@ final class RowLeaf {
     final long[] says = new long[WORDS]; // by any fragment so far, the one at hand included
     final boolean fits = bodyBytes(fragments) <= RowPageOpener.MAX_MERGED_BYTES;
     KeyValueLeafPage rest = null;
+    LabelsBesideRows labels = null;
     try {
       for (int i = 0; i < fragments.size(); i++) {
         final KeyValueLeafPage fragment = (KeyValueLeafPage) fragments.get(i);
@@ -223,6 +250,12 @@ final class RowLeaf {
           }
           VersioningType.copySlotsNotTaken(fragment, rest, taken, says);
         }
+        if (rows != null && fragment.getSideSlotCount() != 0) {
+          if (labels == null) {
+            labels = new LabelsBesideRows();
+          }
+          fragment.addLabelsBesideTo(labels, taken);
+        }
         for (final Map.Entry<Long, PageReference> entry : fragment.getReferencesMap().entrySet()) {
           final int slot = StorageEngineReader.recordPageOffset(entry.getKey());
           if ((taken[slot >>> 6] >>> slot & 1) == 0) {
@@ -242,13 +275,19 @@ final class RowLeaf {
           ? null
           : RowPageOpener.current().merge(pages, shapes, live);
       if (rows == null) {
-        return slotted(newest, revision, references, rest);
+        return slotted(newest, revision, references, rest, labels);
       }
       if (rest != null) {
+        if (rest.getSideSlotCount() != 0) {
+          if (labels == null) {
+            labels = new LabelsBesideRows();
+          }
+          rest.moveLabelsTo(labels);
+        }
         rest.shrinkFrame();
       }
       return KeyValueLeafPage.ofRows(pageKey, revision, newest.resourceConfig(), references,
-          new RowLeaf(rows, rest));
+          new RowLeaf(rows, rest, labels));
     } catch (final RuntimeException | Error failure) {
       if (rest != null) {
         rest.close();
@@ -270,12 +309,16 @@ final class RowLeaf {
 
   /** What is left when newer fragments hide every row. */
   private static KeyValueLeafPage slotted(final KeyValueLeafPage newest, final int revision,
-      final Map<Long, PageReference> references, final @Nullable KeyValueLeafPage rest) {
+      final Map<Long, PageReference> references, final @Nullable KeyValueLeafPage rest,
+      final @Nullable LabelsBesideRows labels) {
     final KeyValueLeafPage page = rest != null
         ? rest
         : new KeyValueLeafPage(newest.getPageKey(), newest.getIndexType(), newest.resourceConfig(), revision, null,
             null, false);
     page.getReferencesMap().putAll(references);
+    for (int index = 0; labels != null && index < labels.count(); index++) {
+      page.publishSideSlot(labels.slot(index), page.prepareSideSlot(0, labels.image(index), labels.imageLength(index)));
+    }
     return page;
   }
 

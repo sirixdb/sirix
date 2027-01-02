@@ -55,6 +55,7 @@ import io.sirix.node.BytesOut;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
+import io.sirix.page.row.LabelsBesideRows;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -907,12 +908,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   private void copySideSlotsInto(final KeyValueLeafPage copy) {
-    final OverflowSlotSidecar sidecar = overflowSlotSidecar;
-    if (sidecar == null || sidecar.isEmpty()) {
+    if (getSideSlotCount() == 0) {
       return;
     }
     for (int wordIndex = 0; wordIndex < BITMAP_WORDS; wordIndex++) {
-      long word = sidecar.bitmapWord(wordIndex);
+      long word = sideSlotBitmapWord(wordIndex);
       final int baseSlot = wordIndex << 6;
       while (word != 0L) {
         final int slot = baseSlot + Long.numberOfTrailingZeros(word);
@@ -1891,13 +1891,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         throw new IllegalStateException(
             "Side-slot carrier for record " + recordKey + " has no companion page reference");
       }
-      final OverflowSlotSidecar sourceSidecar = sourcePage.overflowSlotSidecar;
-      final MemorySegment sourceImage = sourceSidecar.image(slotIndex);
-      final int sourceLength = sourceSidecar.imageLength(slotIndex);
-      final long token = prepareSideSlot(sourceSidecar.kind(slotIndex), sourceImage, sourceLength);
       setPageReference(recordKey, companion);
-      publishSideSlot(slotIndex, token);
-      clearInlineSlotForOverflow(slotIndex);
+      copySideSlotFrom(sourcePage, slotIndex);
       return;
     }
     if (srcPage == null || !PageLayout.isSlotPopulated(srcPage, slotIndex)) {
@@ -3275,15 +3270,84 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   public boolean hasSideSlot(final int slotNumber) {
     checkSideSlotNumber(slotNumber);
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
-    return sidecar != null && sidecar.has(slotNumber);
+    if (sidecar != null) {
+      return sidecar.has(slotNumber);
+    }
+    final LabelsBesideRows labels = labelsBesideRows();
+    return labels != null && labels.find(slotNumber) >= 0;
+  }
+
+  /**
+   * The labels that a page of rows has beside them. They are its side slots, of kind 0, also when it has got the slotted
+   * form meanwhile; such a page has no {@link #overflowSlotSidecar}, as nobody changes it.
+   */
+  private @Nullable LabelsBesideRows labelsBesideRows() {
+    final RowLeaf leaf = rowLeaf;
+    return leaf == null
+        ? null
+        : leaf.labels();
   }
 
   /** Number of logical slot images in the cold overflow sidecar. */
   public int getSideSlotCount() {
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
-    return sidecar == null
+    if (sidecar != null) {
+      return sidecar.count();
+    }
+    final LabelsBesideRows labels = labelsBesideRows();
+    return labels == null
         ? 0
-        : sidecar.count();
+        : labels.count();
+  }
+
+  /**
+   * Add the labels of the side slots for a page of rows.
+   *
+   * @return {@code false} if a side slot has more than a label
+   */
+  boolean addLabelsBesideTo(final LabelsBesideRows target) {
+    return addLabelsBesideTo(target, null);
+  }
+
+  /**
+   * As {@link #addLabelsBesideTo(LabelsBesideRows)}, without those of some slots.
+   *
+   * @param taken a bitmap of the slots that are left out, 16 words; {@code null} if none is
+   */
+  boolean addLabelsBesideTo(final LabelsBesideRows target, final long @Nullable [] taken) {
+    boolean all = true;
+    for (int word = 0; word < BITMAP_WORDS; word++) {
+      for (long there = sideSlotBitmapWord(word) & ~(taken == null
+          ? 0
+          : taken[word]); there != 0; there &= there - 1) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(there);
+        all &= target.addImage(slot, getSideSlotNodeKindId(slot), getSideSlotImage(slot));
+      }
+    }
+    return all;
+  }
+
+  /** Give away the side slots that are only labels, for a page of rows that has this one as its {@link #slottedRest}. */
+  void moveLabelsTo(final LabelsBesideRows target) {
+    for (int word = 0; word < BITMAP_WORDS; word++) {
+      for (long there = sideSlotBitmapWord(word); there != 0; there &= there - 1) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(there);
+        if (target.addImage(slot, getSideSlotNodeKindId(slot), getSideSlotImage(slot))) {
+          removeSideSlot(slot);
+        }
+      }
+    }
+  }
+
+  private long sideSlotBitmapWord(final int word) {
+    final OverflowSlotSidecar sidecar = overflowSlotSidecar;
+    if (sidecar != null) {
+      return sidecar.bitmapWord(word);
+    }
+    final LabelsBesideRows labels = labelsBesideRows();
+    return labels == null
+        ? 0
+        : labels.bitmapWord(word);
   }
 
   /** Copy the 1024-bit side-slot presence bitmap into caller-owned storage. */
@@ -3294,11 +3358,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (destination.length < BITMAP_WORDS) {
       throw new IllegalArgumentException("Side-slot bitmap needs " + BITMAP_WORDS + " words");
     }
-    final OverflowSlotSidecar sidecar = overflowSlotSidecar;
-    if (sidecar == null) {
-      Arrays.fill(destination, 0, BITMAP_WORDS, 0L);
-    } else {
-      sidecar.copyBitmapTo(destination);
+    for (int word = 0; word < BITMAP_WORDS; word++) {
+      destination[word] = sideSlotBitmapWord(word);
     }
   }
 
@@ -3318,9 +3379,16 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   public MemorySegment getSideSlotImage(final int slotNumber) {
     checkSideSlotNumber(slotNumber);
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
-    final MemorySegment image = sidecar == null
-        ? null
-        : sidecar.image(slotNumber);
+    if (sidecar == null) {
+      final LabelsBesideRows labels = labelsBesideRows();
+      final int index = labels == null
+          ? -1
+          : labels.find(slotNumber);
+      return index < 0
+          ? null
+          : labels.image(index);
+    }
+    final MemorySegment image = sidecar.image(slotNumber);
     return image == null
         ? null
         : image.asReadOnly();
@@ -3428,14 +3496,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (sourcePage == this) {
       return;
     }
-    final OverflowSlotSidecar sourceSidecar = sourcePage.overflowSlotSidecar;
-    if (sourceSidecar == null || !sourceSidecar.has(slotNumber)) {
+    final MemorySegment image = sourcePage.getSideSlotImage(slotNumber);
+    if (image == null) {
       removeSideSlot(slotNumber);
       return;
     }
-    final MemorySegment image = sourceSidecar.image(slotNumber);
-    final int length = sourceSidecar.imageLength(slotNumber);
-    final long token = prepareSideSlot(sourceSidecar.kind(slotNumber), image, length);
+    final long token = prepareSideSlot(sourcePage.getSideSlotNodeKindId(slotNumber), image, (int) image.byteSize());
     publishSideSlot(slotNumber, token);
     clearInlineSlotForOverflow(slotNumber);
   }
@@ -4991,12 +5057,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   /** One word of the slots that have an image, in the heap of the page or beside it. */
   public long storedSlotBitmapWord(final int wordIndex) {
     final MemorySegment page = slottedPage;
-    final OverflowSlotSidecar sidecar = overflowSlotSidecar;
     return (page == null
         ? rowBitmapWord(wordIndex)
-        : PageLayout.getBitmapWord(page, wordIndex)) | (sidecar == null
-            ? 0
-            : sidecar.bitmapWord(wordIndex));
+        : PageLayout.getBitmapWord(page, wordIndex)) | sideSlotBitmapWord(wordIndex);
   }
 
   /** One word of the slots that a page without a slotted frame has in rows. */
@@ -6338,7 +6401,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       return completePageRef.getDeweyId(offset);
     }
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
-    if (sidecar == null || !sidecar.has(offset)) {
+    if (sidecar == null) {
+      return labelBesideRows(offset);
+    }
+    if (!sidecar.has(offset)) {
       return null;
     }
     final int totalLength = sidecar.imageLength(offset);
@@ -6367,9 +6433,22 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           : MemorySegment.ofArray(label);
     }
     final KeyValueLeafPage rest = slottedRest();
-    return rest == null
+    final MemorySegment label = rest == null
         ? null
         : rest.getDeweyId(offset);
+    return label == null
+        ? labelBesideRows(offset)
+        : label;
+  }
+
+  private @Nullable MemorySegment labelBesideRows(final int offset) {
+    final LabelsBesideRows labels = labelsBesideRows();
+    final int index = labels == null
+        ? -1
+        : labels.find(offset);
+    return index < 0
+        ? null
+        : labels.image(index).asSlice(0, labels.labelLength(index));
   }
 
   @Override

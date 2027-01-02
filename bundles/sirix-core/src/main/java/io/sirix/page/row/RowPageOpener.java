@@ -301,6 +301,11 @@ public final class RowPageOpener {
     page.scanned();
   }
 
+  /** The labels of the records without a row of the page that was opened last, {@code null} if there are none. */
+  public @Nullable LabelsBesideRows labelsBeside() {
+    return directory.labelsBeside();
+  }
+
   /** How many records of the page that was opened last have their value in an overflow page. */
   public int overflowValues() {
     return overflowValues;

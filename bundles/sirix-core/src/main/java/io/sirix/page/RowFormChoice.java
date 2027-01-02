@@ -8,6 +8,7 @@ import io.sirix.index.IndexType;
 import io.sirix.io.IOStorage;
 import io.sirix.node.BytesOut;
 import io.sirix.page.pax.VarInt;
+import io.sirix.page.row.LabelsBesideRows;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowSizeBound;
 import io.sirix.page.row.ShapeAppender;
@@ -329,18 +330,26 @@ final class RowFormChoice {
 
   private static @Nullable String encode(final RowPageEncoder encoder, final KeyValueLeafPage page,
       final long mostBytes, final long valueBytes, final @Nullable ShapeAppender probed) {
-    if (page.getSideSlotCount() != 0 || page.getPageKey() > RowPageImage.MAX_PAGE_KEY) {
-      return "the page has records beside its heap, or its key is too large";
+    if (page.getPageKey() > RowPageImage.MAX_PAGE_KEY) {
+      return "the key of the page is too large";
+    }
+    LabelsBesideRows beside = null;
+    if (page.getSideSlotCount() != 0) {
+      beside = encoder.labelsBeside();
+      if (!page.addLabelsBesideTo(beside)) {
+        return "the page has records beside its heap";
+      }
     }
     final String reason = encoder.encode(page.getSlottedPage(), page.getPageKey(), page.getFsstSymbolTable() == null
         ? null
-        : page.parsedFsstSymbols(), mostBytes, valueBytes, probed);
+        : page.parsedFsstSymbols(), mostBytes, valueBytes, probed, beside);
     return reason != null
         ? reason
-        : compareReferences(page, encoder);
+        : compareReferences(page, encoder, beside);
   }
 
-  private static @Nullable String compareReferences(final KeyValueLeafPage page, final RowPageEncoder encoder) {
+  private static @Nullable String compareReferences(final KeyValueLeafPage page, final RowPageEncoder encoder,
+      final @Nullable LabelsBesideRows beside) {
     final long pageKey = page.getPageKey();
     final long[] references = OverflowReferences.slots(pageKey, page.getReferencesMap());
     boolean twice = false;
@@ -352,6 +361,12 @@ final class RowFormChoice {
             + " is in an overflow page, and the page names none");
       }
       twice |= hasReference && !encoder.hasOverflowValue(recordIndex);
+    }
+    for (int index = 0; beside != null && index < beside.count(); index++) {
+      if (!OverflowReferences.has(references, beside.slot(index))) {
+        throw new IllegalStateException("Slot " + beside.slot(index) + " of page " + pageKey
+            + " has its label beside the heap, and the page names no overflow page for it");
+      }
     }
     return twice
         ? "a record is complete and has an overflow page"

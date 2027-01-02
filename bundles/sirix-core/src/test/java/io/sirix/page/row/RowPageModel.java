@@ -47,6 +47,9 @@ public final class RowPageModel {
   /** The divisions of the label of each record, without the one that is implied; only of records with a label. */
   public final Map<Integer, List<Integer>> labels = new TreeMap<>();
 
+  /** The divisions of the labels of records that have no row, by slot. */
+  public final Map<Integer, List<Integer>> labelsBeside = new TreeMap<>();
+
   private record Labels(int step, Form last, long[] words, List<List<Integer>> prefixes) {
   }
 
@@ -342,6 +345,20 @@ public final class RowPageModel {
       prefixes.add(prefix);
     }
     at += (int) offsets[count];
+    final int besides = unsigned(2);
+    for (int i = 0, before = -1; i < besides; i++) {
+      sections.add("labels beside the rows");
+      final int slot = unsigned(2);
+      assertTrue(slot > before && slot < 1_024, "slots that do not ascend");
+      before = slot;
+      final int length = unsigned(2);
+      assertTrue(length > 0, "a label without bytes");
+      labelsBeside.put(slot, Arrays.stream(new SirixDeweyID(Arrays.copyOfRange(body, at, at + length)).getDivisionValues())
+                                   .skip(1)
+                                   .boxed()
+                                   .toList());
+      at += length;
+    }
     return new Labels(step, last, words, prefixes);
   }
 

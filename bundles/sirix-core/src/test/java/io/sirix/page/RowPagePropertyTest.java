@@ -37,10 +37,11 @@ final class RowPagePropertyTest {
     final List<RowRecordFixture> records = RowPageFixture.randomWithLabels(random, pageKey);
     final KeyValueLeafPage page = RowPageFixture.page(pageKey, random.nextInt() >>> 1, records);
     try {
+      final Map<Integer, List<Integer>> beside = RowPageFixture.addRecordsInOverflowPages(random, page, records);
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       final byte[] image = RowPageRoundTrip.encode(page, shapes);
       new RowPageRoundTrip().requireSame(page, image, shapes.table());
-      requireAsSpecified(image, shapes.table(), pageKey, records);
+      assertEquals(beside, requireAsSpecified(image, shapes.table(), pageKey, records).labelsBeside);
     } finally {
       page.close();
     }

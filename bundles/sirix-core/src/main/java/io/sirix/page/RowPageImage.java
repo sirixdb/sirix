@@ -11,6 +11,7 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.Utils;
 import io.sirix.page.pax.VarInt;
+import io.sirix.page.row.LabelsBesideRows;
 import io.sirix.page.row.RowFrames;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
@@ -334,10 +335,19 @@ final class RowPageImage {
     final RowPageDecoder decoder = RowPageDecoder.current();
     decoder.decode(body, bodyBytes(), pageKey, table);
     final long[] slots = OverflowReferences.slots(pageKey, references);
+    final LabelsBesideRows labels = decoder.labelsBeside();
     for (int recordIndex = 0; recordIndex < decoder.records(); recordIndex++) {
       final int slot = decoder.slot(recordIndex);
       if (OverflowReferences.has(slots, slot) != decoder.hasOverflowValue(recordIndex)) {
         throw disagree(pageKey, slot);
+      }
+      if (labels != null && labels.find(slot) >= 0) {
+        throw disagree(pageKey, slot);
+      }
+    }
+    for (int index = 0; labels != null && index < labels.count(); index++) {
+      if (!OverflowReferences.has(slots, labels.slot(index))) {
+        throw disagree(pageKey, labels.slot(index));
       }
     }
     return decoder;

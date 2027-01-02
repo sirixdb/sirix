@@ -13,6 +13,8 @@ import io.sirix.page.pax.RegionTable;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.settings.RegionCompressionType;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -28,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 
 /** Pages of records that a test knows, and random ones. */
 final class RowPageFixture {
@@ -98,6 +101,53 @@ final class RowPageFixture {
       }
     }
     return page;
+  }
+
+  /**
+   * Let a page say of a slot without a record that the record is in an overflow page as a whole, and give it its label where
+   * the slotted form has that.
+   */
+  static void addRecordInOverflowPage(final KeyValueLeafPage page, final int slot, final long place,
+      final int @Nullable [] label) {
+    page.setPageReference((page.getPageKey() << 10) + slot, new PageReference().setKey(place));
+    if (label != null) {
+      final byte[] bytes = RowRecordFixture.removed(slot).withLabel(label).labelBytes();
+      final byte[] image = Arrays.copyOf(bytes, bytes.length + 2);
+      image[bytes.length] = (byte) bytes.length;
+      image[bytes.length + 1] = (byte) (bytes.length >>> 8);
+      page.publishSideSlot(slot, page.prepareSideSlot(0, image, image.length));
+    }
+  }
+
+  /**
+   * Put some records of a page with labels into overflow pages as a whole, in slots that are free, most of them with a
+   * label. A page that has no row with a label gets none.
+   *
+   * @return their labels by slot
+   */
+  static Map<Integer, List<Integer>> addRecordsInOverflowPages(final Random random, final KeyValueLeafPage page,
+      final List<RowRecordFixture> records) {
+    final Map<Integer, List<Integer>> labels = new TreeMap<>();
+    if (records.stream().noneMatch(fixture -> fixture.label() != null)) {
+      return labels;
+    }
+    final Set<Integer> used = new HashSet<>();
+    records.forEach(fixture -> used.add(fixture.slot()));
+    for (int i = random.nextBoolean()
+        ? 0
+        : random.nextInt(1 + random.nextInt(40)); i > 0; i--) {
+      final int slot = random.nextInt(1_024);
+      if (used.add(slot)) {
+        final int[] label = random.nextInt(8) == 0
+            ? null
+            : any(random);
+        addRecordInOverflowPage(page, slot, 8L * random.nextInt(1 << 20) + 8, label);
+        if (label != null) {
+          labels.put(slot, Arrays.stream(label).boxed().toList());
+        }
+      }
+    }
+    return labels;
   }
 
   static boolean isOverflow(final RowRecordFixture fixture) {
