@@ -785,9 +785,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final int found = sameRow
           ? row.moveToKey(rows, recordKey)
           : row.moveToRow(rows, recordKey);
-      return found > 0
-          ? copy(row)
-          : null;
+      if (found <= 0) {
+        return null;
+      }
+      return resourceConfig.areDeweyIDsStored
+          ? copyWithLabel(row)
+          : copy(row);
     } catch (final RuntimeException undecodable) {
       throw UnreadablePage.named(resourceConfig, requireNonNull(mostRecentDocumentPage).pageReference.getKey(),
           undecodable);
@@ -1077,13 +1080,16 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * page at once, and the reader of rows, which has just been there, gives everything for less.
    */
   private DataRecord copy(final RowRecord currentRow) {
-    final FlyweightNode node = trxIntentLog == null
+    return (DataRecord) (trxIntentLog == null
         ? FlyweightNodeFactory.createForRow(currentRow, resourceConfig.nodeHashFunction)
-        : FlyweightNodeFactory.createFromRow(currentRow, resourceConfig.nodeHashFunction);
-    if (resourceConfig.areDeweyIDsStored) {
-      ((Node) node).setDeweyIDBytes(currentRow.label());
-    }
-    return (DataRecord) node;
+        : FlyweightNodeFactory.createFromRow(currentRow, resourceConfig.nodeHashFunction));
+  }
+
+  /** As {@link #copy}, of a page with labels; apart from it, so that the copy of a record without one stays a part of its caller. */
+  private DataRecord copyWithLabel(final RowRecord currentRow) {
+    final DataRecord node = copy(currentRow);
+    ((Node) node).setDeweyIDBytes(currentRow.label());
+    return node;
   }
 
   /** The same record, which needs its page no longer. */
@@ -1117,7 +1123,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case RowRecord.REMOVED -> new DeletedNode(
           new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
       case RowRecord.OVERFLOW -> null;
-      default -> copy(currentRow);
+      default -> resourceConfig.areDeweyIDsStored
+          ? copyWithLabel(currentRow)
+          : copy(currentRow);
     };
   }
 

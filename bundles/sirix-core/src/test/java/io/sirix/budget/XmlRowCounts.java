@@ -7,6 +7,7 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
@@ -36,7 +37,7 @@ import java.util.SplittableRandom;
  * Counts what documents of XML cost in the slotted form and in rows: the tables <em>What it costs</em> of docs/ROW_FORM_XML.md.
  *
  * <pre>
- *   XmlRowCounts callgrind|allocation SLOTTED|ROWS RECORDS|PLAYS|MIXED RECORDS READ|WRITE WARMUP ROUNDS
+ *   XmlRowCounts callgrind|allocation SLOTTED|ROWS RECORDS|PLAYS|MIXED[-LABELS|-HASHES] RECORDS READ|WRITE WARMUP ROUNDS
  * </pre>
  *
  * <p>
@@ -89,7 +90,7 @@ public final class XmlRowCounts {
     final StringBuilder document = new StringBuilder(records * 320);
     document.append("<all>");
     for (int i = 0; i < records; i++) {
-      switch (data) {
+      switch (data.split("-")[0]) {
         case "RECORDS" -> record(document, random, i);
         case "PLAYS" -> speech(document, random);
         case "MIXED" -> paragraph(document, random);
@@ -143,11 +144,15 @@ public final class XmlRowCounts {
     return words.toString();
   }
 
-  private static void load(final Database<XmlResourceSession> database, final String resource, final String document) {
+  private void load(final Database<XmlResourceSession> database, final String resource, final String document) {
     database.createResource(ResourceConfiguration.newBuilder(resource)
                                                  .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                                  .maxNumberOfRevisionsToRestore(3)
                                                  .storageType(StorageType.FILE_CHANNEL)
+                                                 .useDeweyIDs(data.endsWith("-LABELS"))
+                                                 .hashType(data.endsWith("-HASHES")
+                                                     ? HashType.ROLLING
+                                                     : HashType.NONE)
                                                  .build());
     try (XmlResourceSession session = database.beginResourceSession(resource); XmlNodeTrx writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
@@ -224,6 +229,12 @@ public final class XmlRowCounts {
         }
         return sum;
       }, anyOf(withAttributes)));
+    }
+    if (cursor.getDeweyID() != null) {
+      works.put("label", new Work((on, key) -> {
+        require(on.moveTo(key), key);
+        return on.getDeweyID().getLevel();
+      }, anyOf(all)));
     }
     works.put("record", new Work((on, key) -> {
       final Node node = on.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
@@ -434,7 +445,7 @@ public final class XmlRowCounts {
 
   public static void main(final String[] arguments) throws Exception {
     if (arguments.length != 7) {
-      throw new IllegalArgumentException("callgrind|allocation SLOTTED|ROWS RECORDS|PLAYS|MIXED RECORDS READ|WRITE WARMUP ROUNDS");
+      throw new IllegalArgumentException("callgrind|allocation SLOTTED|ROWS RECORDS|PLAYS|MIXED[-LABELS|-HASHES] RECORDS READ|WRITE WARMUP ROUNDS");
     }
     final XmlRowCounts counts = new XmlRowCounts(arguments);
     final String document = document(counts.data, Integer.parseInt(arguments[3]));
@@ -445,7 +456,7 @@ public final class XmlRowCounts {
     try (AutoCloseable _ = RowReadCounts.form(counts.form);
         RowUpdateCounts.Pages pages = RowUpdateCounts.install();
         Database<XmlResourceSession> database = Databases.openXmlDatabase(file)) {
-      load(database, RESOURCE, document);
+      counts.load(database, RESOURCE, document);
       if (arguments[4].equals("READ")) {
         try (XmlResourceSession session = database.beginResourceSession(RESOURCE)) {
           sum = counts.read(session, pages);
