@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log), clause 1.1. The top
+  bit of a made node is held against the stored child nodes in memory too, so that the insert takes another way in time. No page
+  more is read, and the stored form is unchanged.
 - Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once). A call that names the key of a new node
   refuses a key that a committed revision has used. The stored form is unchanged.
 - Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log), clause 3. A

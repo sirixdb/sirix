@@ -4357,6 +4357,8 @@ public abstract class AbstractHOTIndexWriter<K> {
    * below the node's most significant bit, and the node routes the keys read for that to the children
    * which hold them. Of a stored neighbour exactly the leaf at that edge is read; two stored children
    * beside each other are not read at all, since the insert that put them there judged them.
+   * Only the top bit of a stored child that is in memory is asked as well: it was in order below the
+   * node the child came from, which says nothing of a node made from a part of that one.
    */
   // Sonar S3776, S135: a check of every structural insert kept as one compiled unit.
   // Splitting it changes what the compiler inlines on the write path.
@@ -4369,6 +4371,12 @@ public abstract class AbstractHOTIndexWriter<K> {
         return true;
       }
       if (isStored(childRef)) {
+        // A node made from a part of another may have a less significant top bit than that one. Its
+        // maker holds every child of the other in memory, for the heights: nothing is read for this.
+        if (childRef.getPage() instanceof HOTIndirectPage storedIndirect
+            && contradictsTopBitOfParent(storedIndirect, parentMostSignificantBit)) {
+          return true;
+        }
         continue;
       }
       final Page childPage = resolveHOTPageForTraversal(childRef);
@@ -4378,11 +4386,9 @@ public abstract class AbstractHOTIndexWriter<K> {
         }
         return true;
       }
-      if (parentMostSignificantBit >= 0 && childPage instanceof HOTIndirectPage childIndirect) {
-        final int childMostSignificantBit = childIndirect.getMostSignificantBitIndex();
-        if (childMostSignificantBit >= 0 && childMostSignificantBit <= parentMostSignificantBit) {
-          return true; // I11: child bits must be strictly less significant than the parent's
-        }
+      if (childPage instanceof HOTIndirectPage childIndirect
+          && contradictsTopBitOfParent(childIndirect, parentMostSignificantBit)) {
+        return true;
       }
       if (i > 0 && edgeOutOfPlace(candidate, i - 1)) {
         return true;
@@ -4393,6 +4399,12 @@ public abstract class AbstractHOTIndexWriter<K> {
       }
     }
     return false;
+  }
+
+  /** I11: the bits of a child must be strictly less significant than the top bit of its parent. */
+  private static boolean contradictsTopBitOfParent(final HOTIndirectPage child, final int parentMostSignificantBit) {
+    final int childMostSignificantBit = child.getMostSignificantBitIndex();
+    return childMostSignificantBit >= 0 && childMostSignificantBit <= parentMostSignificantBit;
   }
 
   private static boolean isStoredChild(final HOTIndirectPage node, final int slot) {

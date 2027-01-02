@@ -41,7 +41,7 @@ another process compares every revision with the model. Product code is not chan
 | 26 | A query, or an update by a query, that a name index answers fails in a resource without a path summary, with an error | yes, repaired | the same code, not run there |
 | 27 | A removed JSON node that comes back with its old key (`copyNodeWithKey`) loses its history: the store says that it was made in the revision in which it came back. `jn:first-existing` and the axis over all times miss every older revision | yes, repaired | the same code, not run there |
 | 28 | A valid insert into an index is refused, and the transaction with it, when two full nodes above each other are split at once and the lower split leaves one leaf alone that nobody has read | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
-| 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January) | the same code since 2 January |
+| 29 | A valid insert into an index is refused, and the transaction with it, when a part of a node is taken out or split off and a stored child of it branches at a key bit above the top bit of the new node | yes, since the checks of an insert read fewer pages (1 January); repaired | the same code since 2 January |
 
 ## Which cases still fail
 
@@ -554,6 +554,9 @@ for such an insert and takes it if it sees the contradiction. Since 1 January it
 before the log does look at the stored ones, and it ends the transaction.
 
 What is lost: nothing that was committed. The transaction must be rolled back, and the same insert is refused every time.
+
+Repaired: the check by which the writer chooses its way asks the stored children too. They are in memory there, so no page more is read
+([write-up](docs/postmortems/stored-child-above-its-new-node.md)).
 
 ## Seen, and not a fault by the specification
 
