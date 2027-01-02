@@ -2570,7 +2570,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   @Override
   public boolean isStorageEpochLogBoundaryReached() {
-    return isStorageEpochBoundReached(log.liveEntryCount()) || isIndexLeafBoundaryReached();
+    // HFT: each change asks this. Both numbers have the same bound, so the larger one answers for both.
+    return isStorageEpochBoundReached(Math.max(log.liveEntryCount(), log.parkableHOTLeafCount()));
   }
 
   static boolean isAsyncFlushLogBoundaryReached(final int liveEntryCount) {
