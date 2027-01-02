@@ -708,17 +708,51 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 
 The first 50 XML histories with forms found cases 19 and 20.
 
-## What was not covered
+## What the search does not reach
 
-- **Back ends**: `IO_URING` and `S3`, which need modules that are not in this repository. `FILE` no longer
-  exists.
-- **Not verified**: seed 6300075, a history of 4,111 commits. The writer ended without a failure, the
-  comparison ran out of memory and time.
-- **Groups of a projection index after a split**: the comparison of the first search took the groups for numbered from 1
-  without a gap and skipped the others. The second search asks the index for their numbers. `CorpusReader` of the
-  frozen corpus takes them in the same way, but fails when a row is missing.
-- **Not touched**: vector index, encryption, history copy, backup, pruning of old revisions, the REST
-  server, `LevelOrderAxis`, and `xn:diff` with names that hold a dot.
-- **Power loss** was simulated from the recorded writes, not with a real disk.
+As of 2 January 2027, sorted by how likely a loss is there. The order follows what the search has shown so far: nearly every case came within
+the first hundred histories of a kind that had never been drawn before, and hardly one from more seeds of an old kind. The XML
+projection indexes of every form gave cases 19 and 20 in the first 50 histories, the updating queries gave cases 24, 25 and 26 in the
+first 300. So an area that no random history has entered ranks above a rare combination in a known area. "Random tests" counts
+the test classes of the project that work with seeds or properties there.
+
+| No. | Not reached | Why a loss is likely there | Random tests | Proposal for the week from 10 January |
+| --- | --- | --- | --- | --- |
+| 1 | **A resource made from another one**: export and import of a history, copy of a resource, replacement and creation of a resource as one step, backup and restore | Every page or node is written anew by code that only these calls use, and a fault in it is found after the original is gone | 1 to 5 each, none for the creation | Must. A step of the histories: make the second resource, compare all revisions with the model, and go on writing in it. Power loss during the replacement |
+| 2 | **Pruning of old revisions**, and writing afterwards | It gives space and revisions back, which every other part takes for permanent. Cases 5 and 7 came from truncation, its nearest relative | 7 | Must. A step that prunes, with readers held open, background commits and a power loss in it |
+| 3 | **XML changed by updating queries** | The same route gave three cases in JSON | 4 | Must. The counterpart of `UpdateQuerySearch` |
+| 4 | **Other ways in**: LDJSON, items, the second parser, the import in partitions, the parallel shredder; changes between a bulk import and its commit | Cases 10, 11, 12 and 17 all came from a bulk import | 0 to 3 each | Must. The same document by every way, the results compared with each other and with the model |
+| 5 | **Valid time**: writes that split a period, its index, and temporal aggregates over a bulk load | Three records are written for one change, by code of its own. The histories declare the index but never split a period | 28, most of them for one layer | Must. A model of periods beside the one of nodes |
+| 6 | **Calls that no history makes**: `copyNodeWithKey`, `replaceNode` in XML, `insertObjectRecordWithPrimitive`, atomic operations, hooks before and after a commit, commits by time, `AfterCommitState.CLOSE`, preconditions, `resolveCommitOutcome`, `repairBulkInsertHashes`, `scanRecordHistory`, `scanValueRuns` | Each is one more way to the same pages. Most share their code with calls that are searched | 0 to 4 each | Should. Each call becomes a step; a few hours of writing for all of them |
+| 7 | **Queries that use an index** in XML, in old revisions, and through each function that scans one | The search compares the indexes themselves, and counts only through JSON queries. An XML projection index is read by no query at all | many, with fixed documents | Should. Random queries with and without the index, the answers compared |
+| 8 | **Many writers in one process for hours**: several databases, small caches and a small memory limit, each thread checked by its own model | Case 9 came from two threads. The longest run with several threads lasted minutes | 8 | Should. One of the four processes of the week does nothing else |
+| 9 | **Sizes**: more than 2^31 nodes, documents of some GB, over 5,000 revisions, one record page with thousands of versions | The counters have 64 bits in the file, and 32 bits in some arrays in memory. Seed 6300075 with 4,111 commits could not be compared | none | Should, two runs: one document of 20 GB, one resource with 100,000 commits. They need a machine with 64 GB of memory |
+| 10 | **A disk that fails or loses power** | Power losses are made from the recorded writes. The recorder takes the order of the system calls, and a real disk may keep less than it says | the simulator | Should. A virtual machine that is switched off, some hundred times. Not possible in this environment |
+| 11 | **Errors of the disk in the middle of a history**: no space, a failed barrier, a short read | The project tests each place once. In a history they meet caches and background commits | some | Should. The preloaded recorder can return errors, too |
+| 12 | **Switches of the process** (`sirix.*`), about 20 of which change how pages are written | The defaults are searched, and seven others. The project promises the same answers for all of them | few | May. Draw one switch for each history |
+| 13 | **Value kinds**: an empty name, names and texts with control characters, numbers beyond the range of a double, 1,000 digits, the same name twice in an object | 44 such documents were stored and read once, with and without FSST and five indexes: all came back or were refused with the reason. No history has changed them | some | May. Added to the values of the histories in an hour |
+| 14 | **Vector index, encryption with a change of the key, `LevelOrderAxis`, `xn:diff` with names that hold a dot** | Small areas with few users. Encrypted pages themselves are in the histories with rare settings | 12 for vectors | May |
+| 15 | **What lies on top**: REST server, Kotlin API, MCP server, command line, SAX and Jackson adapters | They write through the same calls. A loss there would be a wrong call | few | May. One run of the end-to-end tests per day |
+| 16 | **Back ends `IO_URING` and `S3`** | Their modules are not in this repository | 1 each | No, unless 1.0 ships them |
+
+### Proposal for the week
+
+Nos. 1 to 5 have to be in the search before the week starts. A week of more seeds for what is searched today would mostly repeat what is known.
+Nos. 6 to 9 should be in it from the third day at the latest, and a fault found in them starts the week again only if it loses or falsifies data.
+No. 10 needs another machine. Nos. 11 to 15 can follow after the release.
+
+- **Share of the time**, for four processes: one for Nos. 1 to 5, one for all kinds that found cases so far with new seeds, one for power loss and
+  killed processes, one for No. 8 with small caches. This machine writes and compares 90 to 400 histories an hour in one process, by kind.
+- **What counts as a clean week**: no new case, at least 2,000 histories for each of Nos. 1 to 5 and at least 500 for each of the four versioning types
+  in each of them. Hours alone say little: a kind that fails at once and is skipped also runs for a week.
+- **A check of the search itself**: once in the week, five repairs are taken out, one at a time, and the search has to find each of them
+  within a day.
+
+### Smaller gaps
+
+- **Not compared**: seed 6300075, a history of 4,111 commits. The writer ended without a failure, the comparison ran out of memory and time.
+- **Encryption with LZ4** is accepted when a resource is created and refused by the first commit. Nothing is lost, but the refusal
+  belongs to the creation.
+- **Texts of a column region in string segments** are not resolved by the comparison.
 - **Format check**: the formatter of the project could not be loaded, so the style of the new test code was
   not checked with it. Some lines are longer than 120 characters.
