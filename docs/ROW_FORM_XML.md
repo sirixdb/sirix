@@ -346,7 +346,7 @@ and not the same ones in each run. Its stored bytes are the same.
 | `HistoryMain` with `-Dxml=true -Drows=true` | 150 steps with commits, rollbacks, older revisions and new sessions | the store with a model in memory that shares no code with it | 40,000 | 40,000 | 290,653 |
 
 The first two run each seed with all four versioning types and count that as four histories; the third takes one of them by its seed. In all three the seeds run through the forms of the pages (all rows, by turns, rows
-on slotted fragments, slotted fragments on rows, each page at random), labels and hashes on and off, and 1 to 4 revisions to restore (up to 5 in the third).
+on slotted fragments, slotted fragments on rows, and in the last two each page at random), labels and hashes on and off, and 1 to 4 revisions to restore (up to 5 in the third).
 
 **Faults that were found.** Two, both in copies of records, both only if a second thread gives a page back while a copy reads it, and nothing wrong was stored by either. Both are repaired.
 
@@ -355,7 +355,24 @@ on slotted fragments, slotted fragments on rows, each page at random), labels an
 - The copy of an element did not look after its read of the number of its attributes and namespaces whether the page was still open, so it could answer out of memory of another page
   ([write-up](postmortems/xml-row-copy-key-counts.md)).
 
-**Planted faults.** PIT changed one thing at a time in the classes that the rows of XML share with those of JSON, and in the nodes of XML. This is still running; each fault that no test finds gets a test, or an entry in `.github/mutation-dispositions.toml` that says why it changes no result.
+**Planted faults.** PIT changed one thing at a time in the classes that the rows of XML share with those of JSON, and in the nodes of XML.
+
+| Classes | Planted | Found by a test | Change no result |
+|---|---:|---:|---:|
+| `RowPageDirectory` | 1,077 | 1,067 | 10 |
+| `RowRecords` | 497 | 490 | 7 |
+| `ShapeReader`, `ShapeStore`, `ShapeCodec`, `ShapeExtension` | 519 | 511 | 8 |
+| `RowSplitter` | 185 | 179 | 6 |
+| `RowPageDecoder`, `RowComparison` | 226 | 221 | 5 |
+| `RowLabels`, `RowLabelEncoder`, `LabelsBesideRows`, `QualifiedRecords` | 336 | 323 | 13 |
+| `RowPage`, `RowPageOpener`, the methods that this branch changed | 303 | 299 | 4 |
+| The six node classes of XML, the lines that this branch changed | 274 | 274 | 0 |
+
+- Each fault that changes no result has an entry in `.github/mutation-dispositions.toml` that says why.
+- Found by a test means that a test fails, or, for faults that make a loop endless, that it does not end. Faults that only make more work are found by `RowRecordWorkBudgetTest`, which counts loads and checks.
+- In the first runs the tests missed 109 faults in six of the classes of the rows, which includes those that change no result, and 23 in the nodes. The tests that were missing are written from the specification: every changed byte of a record of XML is declined
+  or comes back; names and paths at the ends of an `int`; labels up to their limits and damaged ones; a page full of rows, shapes and hashes; copies whose page goes while they read.
+- The lines of the node classes that are older than this branch were not part of it. Many of their planted faults are found by no test of this list; the tests of the slotted form were not run against them.
 
 ## 8. What can be chosen differently
 

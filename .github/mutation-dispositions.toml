@@ -6859,7 +6859,7 @@ class = "io.sirix.page.row.RowRecords"
 method = "parse"
 descriptor = "(Lio/sirix/page/row/RowRecords;Ljava/lang/foreign/MemorySegment;[I)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [91]
+indexes = [96]
 description = "replaced boolean return with true for io/sirix/page/row/RowRecords::parse"
 kind = "equivalent"
 checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
@@ -6874,7 +6874,7 @@ class = "io.sirix.page.row.RowRecords"
 method = "readKeys"
 descriptor = "(ILio/sirix/page/row/QualifiedRecords;J)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [20]
+indexes = [21]
 description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
@@ -6890,7 +6890,7 @@ method = "readKeys"
 descriptor = "(ILio/sirix/page/row/QualifiedRecords;J)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [18]
-description = "Replaced long subtraction with addition"
+description = "Replaced integer subtraction with addition"
 kind = "equivalent"
 checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
 justification = """This condition only spares the loop over a number of attributes that the image cannot have. Without it
@@ -6904,8 +6904,8 @@ class = "io.sirix.page.row.RowRecords"
 method = "readKeys"
 descriptor = "(ILio/sirix/page/row/QualifiedRecords;J)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [69]
-description = "Replaced long subtraction with addition"
+indexes = [70]
+description = "Replaced integer subtraction with addition"
 kind = "equivalent"
 checked_at = "ef589c2425774cec37e525d0343e47c9054d308a"
 justification = """With end + at a number of namespaces passes that is larger than the bytes that are left. The last part of
@@ -7000,3 +7000,17 @@ of which the row form writes at most the 4 of the last offset, so the 8 bytes th
 difference, and the buffer keeps 272,574 bytes for everything beside the texts and 8 more on top. The
 body is written inside the buffer with either sum, and its bytes are the same, also where labels beside
 the rows take a megabyte."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecords"
+method = "copyImages"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3bbfde63abd431fb53be8d0cd009a9d0e0dd7566"
+justification = """The array is kept from page to page and made anew when it is too short. The mutant makes it anew also
+when it has exactly the length that is needed. The bytes are copied into it behind this condition in both
+programs, and only the first bytes up to that length are read, so the records that come out are the same;
+only one array more is made."""

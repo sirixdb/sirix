@@ -23,7 +23,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.TreeMap;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -100,6 +102,35 @@ final class RowComparisonConformanceTest {
     final byte[] image = RowPageRoundTrip.encode(slotted, shapes);
     slotted.close();
     return RowPageReaderPropertyTest.read(image);
+  }
+
+  /** The length of a label has two bytes: a label deep in a document can have more than 255. */
+  @Test
+  void aLabelOfMoreThan255BytesIsTheSameInBothForms() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final Map<Integer, RowRecordFixture> records = new HashMap<>();
+    final Map<Integer, RowRecordFixture> others = new HashMap<>();
+    for (int slot = 0; slot < 8; slot++) {
+      final int[] label = new int[253 + slot]; // each division has one byte
+      Arrays.fill(label, 1);
+      final RowRecordFixture record = new RowRecordFixture(slot, 24, new long[] {5_000 + slot, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1, null);
+      records.put(slot, record.withLabel(label));
+      assertEquals(253 + slot, records.get(slot).labelBytes().length);
+      final int[] other = label.clone();
+      other[252 + slot] = 2;
+      others.put(slot, record.withLabel(other));
+    }
+    final KeyValueLeafPage rows = page(List.copyOf(new TreeMap<>(records).values()), shapes);
+    final KeyValueLeafPage slotted = RowPageFixture.page(0, 1, List.copyOf(new TreeMap<>(records).values()));
+    final KeyValueLeafPage slottedOthers = RowPageFixture.page(0, 1, List.copyOf(new TreeMap<>(others).values()));
+    try (rows; slotted; slottedOthers) {
+      rows.openRows(shapes.table());
+      for (final RowRecordFixture record : records.values()) {
+        assertArrayEquals(record.labelBytes(), rows.rows().labelOfSlot(record.slot()));
+      }
+      requireSameWithSlots(slotted, rows.rows(), records, records);
+      requireSameWithSlots(slottedOthers, rows.rows(), others, records);
+    }
   }
 
   /** One decimal of scale 64 keeps a whole column from being packed (FMT-278), and the others stay what they were. */
