@@ -34,6 +34,8 @@ final class Scenario {
   static final int READERS = Integer.getInteger("loss.readers", 0);
   /** How many histories are written and read in one process at the same time. */
   static final int THREADS = Integer.getInteger("loss.threads", 1);
+  /** Whether each resource has a writer thread of its own, all in one database. */
+  static final boolean APART = Boolean.getBoolean("loss.apart");
   static final boolean AVOID = Boolean.parseBoolean(System.getProperty("loss.avoid", "true"));
 
   final long seed;
@@ -86,7 +88,7 @@ final class Scenario {
                     ? Scale.TEXT
                     : Scale.HUGE).name()));
     records = flag("records", random.nextInt(5) < 2) && json;
-    resources = Integer.parseInt(text("resources", random.nextInt(4) == 0
+    resources = Integer.parseInt(text("resources", random.nextInt(4) == 0 || APART
         ? "3"
         : "1"));
     final int chosen = switch (scale) {

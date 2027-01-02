@@ -184,11 +184,21 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
       truncate(random);
     } else if (plan.summary && random.nextInt(plan.indexRate) == 0) {
       indexes(random);
+    } else if (EMPTYING > 0 && !model.document.children.isEmpty() && random.nextInt(EMPTYING) == 0) {
+      changed(this::empty);
     } else if (model.document.children.isEmpty()) {
       changed(() -> begin(random));
     } else {
       changed(() -> edit(random));
     }
+  }
+
+  /** One of so many steps removes the whole document, so that it is loaded again. */
+  private static final int EMPTYING = Integer.getInteger("loss.emptying", 0);
+
+  /** Removes the whole document. */
+  void empty() {
+    throw new UnsupportedOperationException("only for a document with one root");
   }
 
   /** Runs a change that may commit what was there before it. */
@@ -670,6 +680,36 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
         publish("autoCommit");
       }
     }
+  }
+
+  /**
+   * Fills an empty document in one revision of its own. The keys follow the order of the document, so
+   * the revision is announced before the store begins with it, and a writer may be killed at any moment.
+   */
+  final void announced(final Node root, final Runnable load) {
+    final int writing = pending();
+    final List<Node> fresh = new ArrayList<>();
+    root.collect(fresh, false);
+    long key = w.getMaxNodeKey();
+    for (final Node one : fresh) {
+      one.key = ++key;
+    }
+    attach(root, model.document, 0, writing, true);
+    final Revision revision = model.commit(null, reverted);
+    try {
+      out.announce(revision);
+      load.run();
+      w.commit();
+      out.acknowledge(writing);
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    reverted = false;
+    dirty = false;
+    commits++;
+    w.awaitPendingAsyncCommit();
+    Checker.same(writing, session.getMostRecentRevisionNumber(), "newest revision after the bulk import");
+    w.moveToDocumentRoot();
   }
 
   /**

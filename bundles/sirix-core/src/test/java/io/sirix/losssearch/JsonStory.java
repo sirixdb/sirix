@@ -202,13 +202,8 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
           : 20_000);
       final int builders = 1 + random.nextInt(4);
       trace("bulk import of " + text.length() + " characters in chunks of " + chunk + " by " + builders);
-      ParallelBulkJsonImporter.assemble(w, new StringReader(text), chunk, builders);
-      // Its pages may only be read once they are committed.
-      w.commit("autoCommit");
-      w.awaitPendingAsyncCommit();
-      w.moveToDocumentRoot();
-      w.moveToFirstChild();
-      arrived(root, model.document, 0, true);
+      // Its pages may only be read once they are committed, so the model says before what there will be.
+      announced(root, () -> ParallelBulkJsonImporter.assemble(w, new StringReader(text), chunk, builders));
       bulks++;
       return;
     }
@@ -548,6 +543,15 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     final int revision = pending();
     node.name = name;
     node.wrote(revision);
+  }
+
+  @Override
+  void empty() {
+    final Node root = model.document.children.getFirst();
+    trace("remove all " + root.key);
+    w.moveTo(root.key);
+    w.remove();
+    detach(root, pending());
   }
 
   private void remove(final Random random) {

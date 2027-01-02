@@ -113,6 +113,9 @@ public final class BitFlips {
     final List<String> kinds =
         places.keySet().stream().filter(kind -> only == null || kind.matches(only)).toList();
     final List<String> pages = kinds.stream().filter(kind -> kind.startsWith("page")).toList();
+    if (pages.isEmpty()) {
+      return "flips=0";
+    }
     for (int flip = 0; flip < flips; flip++) {
       final String kind = random.nextInt(4) > 0
           ? pages.get(random.nextInt(pages.size()))

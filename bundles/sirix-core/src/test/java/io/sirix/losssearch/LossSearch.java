@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 /**
@@ -95,9 +96,6 @@ public final class LossSearch {
 
   /** Runs a command line as the class comment says. */
   public static void main(final String[] args) throws IOException {
-    if (args[0].equals("live") || args[0].equals("power")) {
-      System.setProperty("loss.bulk", "false"); // its commit is not announced in the model file
-    }
     final Path directory = Path.of(args[1]);
     if (args[0].equals("beside")) {
       final List<Long> seeds = Arrays.stream(args).skip(2).map(Long::valueOf).toList();
@@ -193,6 +191,37 @@ public final class LossSearch {
     return new Random(mixed ^ mixed >>> 31);
   }
 
+  /** All steps of all resources, each resource in a thread of its own. */
+  private static void apart(final Scenario plan, final List<Story<?, ?>> stories, final BitSet keep) {
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final List<Thread> threads = new ArrayList<>();
+    for (int i = 0; i < stories.size(); i++) {
+      final Story<?, ?> story = stories.get(i);
+      final long salt = (i + 1) * 10_000_000_000L;
+      threads.add(Thread.ofPlatform().name("writer-" + i).start(() -> {
+        try {
+          for (int step = FIRST_STEP; step < FIRST_STEP + plan.steps && failure.get() == null; step++) {
+            if (keep == null || keep.get(step - FIRST_STEP)) {
+              story.step(random(plan, salt + step));
+            }
+          }
+        } catch (final Throwable e) {
+          failure.compareAndSet(null, e);
+        }
+      }));
+    }
+    for (final Thread thread : threads) {
+      try {
+        thread.join();
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+    if (failure.get() != null) {
+      throw new IllegalStateException("a writer beside another one failed", failure.get());
+    }
+  }
+
   // --------------------------------------------------------------------------------- one history
 
   private static Database<?> database(final Scenario plan, final Path store) {
@@ -225,7 +254,10 @@ public final class LossSearch {
       if (Scenario.READERS > 0) {
         readers = new Readers(stories, plan.seed);
       }
-      for (int step = FIRST_STEP; step < FIRST_STEP + plan.steps; step++) {
+      if (Scenario.APART) {
+        apart(plan, stories, keep);
+      }
+      for (int step = FIRST_STEP; step < FIRST_STEP + plan.steps && !Scenario.APART; step++) {
         if (keep != null && !keep.get(step - FIRST_STEP)) {
           continue;
         }
@@ -475,7 +507,10 @@ public final class LossSearch {
       }
       System.out.println("writing");
       System.out.flush();
-      for (int step = FIRST_STEP; step < FIRST_STEP + plan.steps; step++) {
+      if (Scenario.APART) {
+        apart(plan, stories, null);
+      }
+      for (int step = FIRST_STEP; step < FIRST_STEP + plan.steps && !Scenario.APART; step++) {
         final Random random = random(plan, step);
         stories.get(random.nextInt(stories.size())).step(random);
       }
