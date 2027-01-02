@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -115,7 +116,21 @@ final class PowerLoss {
 
   /** Replaces the store by what a power loss at a random moment leaves of it. */
   void lose(final Random random) throws IOException {
-    final int end = created + 1 + random.nextInt(steps.size() - created);
+    lose(random, created + 1 + random.nextInt(steps.size() - created));
+  }
+
+  /** The same right after a random one of the files that the writer makes when a call has returned. */
+  void loseAfterACall(final Random random, final String prefix) throws IOException {
+    final int[] returned = IntStream.range(created + 1, steps.size()).filter(i -> steps.get(i).kind == 'C'
+        && Path.of(steps.get(i).path).getFileName().toString().startsWith(prefix) && own(steps.get(i).path)).toArray();
+    if (returned.length == 0) {
+      lose(random);
+    } else {
+      lose(random, returned[random.nextInt(returned.length)] + 1);
+    }
+  }
+
+  private void lose(final Random random, final int end) throws IOException {
     final Lost lost = Lost.values()[random.nextInt(Lost.values().length)];
     final List<Integer> changes = new ArrayList<>();
     int lastForce = -1;

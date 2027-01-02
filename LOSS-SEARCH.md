@@ -778,7 +778,8 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
 - `ResourceLossSearch`: whole resources are replaced, created several at once, given up half way, removed and written to, some with the hidden
   companion that keeps the temporal aggregates. The writer runs below the recorder, and each state that a power loss may leave is
   opened, compared and written to again. What a call did has to be there once it returned; of a call in which the power failed, all or
-  nothing (TXN-405, TXN-407). The model of the power loss now moves a directory with all that is in it.
+  nothing (TXN-405, TXN-407). The model of the power loss now moves a directory with all that is in it. One state in
+  three lies right after a call returned. With the barriers on directories taken out, each of three histories failed within 40 states.
 - In every JSON history, one step in ten tries to give a node the key that a node of a committed revision has or had. The call has to
   be refused, and cursor, keys and revision stay as they were (case 27).
 - `XmlUpdateQuerySearch`: updating queries over an XML document, each change made in a plain tree as well; every revision is
@@ -794,6 +795,23 @@ From 2 January 2027 on. New in the histories, each by its own option, so that th
   was written after case 28, and found case 29.
 
 The first 50 XML histories with forms found cases 19 and 20.
+
+### Mutants of the repairs of cases 12 to 17
+
+The script of the repository ran PIT over the changed lines. Two runs were needed, since the first one ended after three of eight classes.
+
+| Run | Mutants | Killed | Timed out | Survived | Not covered |
+| --- | --- | --- | --- | --- | --- |
+| first, three classes | 44 | 32 | 6 | 2 | 4 |
+| second, the other classes | 34 | 21 | 0 | 10 | 3 |
+
+- The two survivors of the first run, and two of the second in `KeyValueLeafPage`, were gaps. Tests made from the rules close them
+  (`SymbolTableSamplesOfAPageTest` for the page).
+- The other eleven of the second run are in `ProjectionIndexChangeListener`. The run did not know the tests of cases 19 and 20. Put in by
+  hand, each of the eleven makes at least seven of their tests fail. The list which tells the run about tests names them now.
+- The four not covered in the first run are copies, made by the compiler, of one release of a slot in
+  `AbstractNodeTrxImpl.runBackgroundPart`. Two are reached when something fails at the very end of a part, and a test does that now
+  (`BackgroundCommitTest`). The other two need a failure of the method that catches every failure. Nothing reaches them.
 
 ## What the search does not reach
 
@@ -843,6 +861,12 @@ it loses or falsifies data. No. 7 needs another machine, No. 6 a larger one. Nos
 
 ### Smaller gaps
 
+- **A companion that is left alone**: a resource with temporal aggregates is removed in two steps, first the resource and then its hidden
+  companion `<name>$derived`. A power loss in between leaves the companion, and the next opening does not take it away. No answer becomes
+  wrong: a new resource of the same name takes the companion over, and each revision in it is held against the time and the identity of the
+  new one before it answers (tried with other records, with and without the index). Space stays in use, and sums of removed records
+  stay on the disk until the name is used again or the database goes. No rule asks for more than that today; removing companions without a
+  resource when a database opens would close it. No stored byte would change.
 - **Not compared**: seed 6300075, a history of 4,111 commits. The writer ended without a failure, the comparison ran out of memory and time.
 - **Encryption with LZ4** is accepted when a resource is created and refused by the first commit. Nothing is lost, but the refusal
   belongs to the creation.

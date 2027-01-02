@@ -105,7 +105,11 @@ public final class ResourceLossSearch {
     int alone = 0;
     for (int state = Math.max(0, Integer.getInteger("loss.state", 0)); state < states; state++) {
       final Random random = new Random(seed * 1_000_003 + state);
-      losses.lose(random);
+      if (state % 3 == 0) {
+        losses.loseAfterACall(random, "d");
+      } else {
+        losses.lose(random);
+      }
       Databases.clearGlobalCaches();
       try {
         final ResourceLossSearch search = new ResourceLossSearch(store, random.nextLong());
