@@ -2372,6 +2372,7 @@ fields in this order:
 | link lanes | 3 descriptors | parent, right sibling and left sibling of the root of each row |
 | revision lanes | 2 descriptors | previous and last-modified revision of each row |
 | listed values | see below | only with flag `0x04` |
+| hashes | 8 each | only with flag `0x20`: the stored hash of each record whose kind stores one |
 | text width | 1 | only with flag `0x08`: the width H of a text start, bits(S) but at least 1, where S is the number of bytes of *own texts* |
 | columns | descriptor each | one per column, in the order of FMT-264 |
 | row words | groups | the five lanes, packed per row (FMT-264) |
@@ -2379,8 +2380,8 @@ fields in this order:
 | dictionaries | see below | for each column with a page dictionary or with letters in bits, in column order |
 | own texts | S | the texts that rows keep themselves: row by row, within a row in the order of the shape |
 
-Flags: `0x01` gaps as a lane, `0x02` gaps as a list, `0x04` listed values, `0x08` own texts. Flags
-`0x01` and `0x02` exclude each other. `0x10` to `0x80` are free.
+Flags: `0x01` gaps as a lane, `0x02` gaps as a list, `0x04` listed values, `0x08` own texts, `0x20` hashes. Flags
+`0x01` and `0x02` exclude each other. `0x10` is reserved for labels (FMT-269), `0x40` and `0x80` are free.
 
 *Gaps.* Without a gap each row starts at the slot behind the row in front. A *gap* is a row that does
 not. With G gaps, G > 0, the page has either a list, u16 G and a lane of G values of 20 bits, the
@@ -2417,6 +2418,11 @@ child, 4 last child, 5 child count, 6 descendant count, 7 the key of a namespace
 with code 7, which stand in the order of its shape; any other key stands once. Then the L values in 2^lg bytes each, lg being
 the smallest that holds all: a link as the distance from the record's own key, a count as it is. There
 is one entry for each *listed* of a shape and each of its rows, and no other.
+
+*Hashes.* These kinds store a hash (TXN-909): `24`, `25`, `31`, `52` and `53` in JSON, `1`, `9` and `13` in XML. Every other
+kind derives its hash from its fields when it is asked for, and has none here. The section has the hashes as u64, for each of the T shapes in turn, for
+its rows in the order of the page, within a row in the order of the shape. So its length follows from the shapes and the rows. The writer
+MUST set the flag if a hash of the page is not 0 and MUST NOT otherwise: without the flag every hash is 0, as in a resource without node hashes.
 
 *Columns.* The values of the page with the same path node key and the same value class form a *column*. A text and a comment of
 XML have no path node key of their own. They count with that of their parent when it is a record of the row in front of them, and with 0
@@ -2578,7 +2584,7 @@ the smallest one that was measured had 0.42 bytes for each.
 
 | Limit | At the limit |
 |---|---|
-| a resource with DeweyIDs or stored node hashes; a page of another index | slotted form |
+| a resource with DeweyIDs; a page of another index | slotted form |
 | more than 8,000 namespaces and attributes that the elements of the page name | slotted form |
 | a processing instruction with a child or a child count other than 0 | slotted form |
 | a page without a record in it. It may name overflow pages that have whole records | slotted form |
@@ -2593,7 +2599,7 @@ the smallest one that was measured had 0.42 bytes for each.
 | a text compressed with FSST (string payload flag 1) | the row form has the text as it was before; with more than 1,023 bytes then, or without its symbol table: slotted form |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |
 | a record in the general form, without a field table and with kind 0 in the slot directory. The writer gives it to a record that fits into 1,023 bytes only so, such as a text of 1,009 to 1,014 bytes | slotted form |
-| a record whose image is not the one the 1.0 record writer gives: a varint that is not minimal, a field that is not where the field table says, a kind, tag or flag that is not listed in FMT-261 and FMT-263, a stored hash other than 0 | slotted form |
+| a record whose image is not the one the 1.0 record writer gives: a varint that is not minimal, a field that is not where the field table says, a kind, tag or flag that is not listed in FMT-261 and FMT-263 | slotted form |
 
 *When a page is asked.* The choice is made where the image of a record page is made, and nowhere else. Every
 way that writes document pages makes its images there, so a page is asked once for each image:
@@ -2844,7 +2850,8 @@ page when one does not hold:
    0, do not descend and end at the number of its bytes; a packed column keeps every rule that FMT-278 lists for opening;
 7. overflow references ascend and agree with the rows (FMT-260);
 8. the target of every link is a node key, that is not negative: of each link of a root, whether it is a code of
-   its lane or an outlier, of each listed link, and of each link inside a shape at the place where the row has it.
+   its lane or an outlier, of each listed link, and of each link inside a shape at the place where the row has it;
+9. a page with flag `0x20` has a hash other than 0.
 
 *When a value is read.* A reader MUST check at the latest then that a code is within its dictionary,
 that a text lies within *own texts* and does not end before it starts,
@@ -2881,7 +2888,7 @@ exception, no access outside the image and no allocation beyond that of the unda
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java)
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`rowFormReservationsArePinned`; [RowPageDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageDamageConformanceTest.java); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Until 2026-12-29 bits 48–63 of the body header were reserved for the dictionary number. They are inside of what would be compressed, so a reader would have needed the dictionary to read its number. No writer had emitted a row page. The flags for labels and hashes were reserved by name on 2027-01-02. Until then they were refused as unknown, so no image changes.
+- **Gap/note:** Until 2026-12-29 bits 48–63 of the body header were reserved for the dictionary number. They are inside of what would be compressed, so a reader would have needed the dictionary to read its number. No writer had emitted a row page. The flag for labels was reserved by name on 2027-01-02. Until then they were refused as unknown, so no image changes.
 
 A 1.0 writer MUST NOT emit any of these values, and a 1.0 reader MUST refuse each with an error that
 says what it is reserved for:
@@ -2894,7 +2901,6 @@ says what it is reserved for:
 | value class `15` | shapes | a time with a zone offset |
 | value class `16` | shapes | a field whose class is stated for each value |
 | flag `0x10` | header of a row page | labels: the DeweyIDs of the records |
-| flag `0x20` | header of a row page | stored node hashes |
 
 A reader MUST refuse flag `0x04` before it reads any byte behind the flags, an extension block
 included: it knows neither the codec nor the dictionary. Of flag `0x04` the layout is fixed, so that a later release
