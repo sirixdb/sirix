@@ -44,6 +44,7 @@ import io.sirix.exception.SecondRootElementException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.index.ChangeListener;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
@@ -248,6 +249,7 @@ final class XmlNodeTrxImpl extends
             // Adapt path summary.
             if (buildPathSummary && originalParentKey != nodeAnchor.getNodeKey() && toMove instanceof NameNode) {
               pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
+              notifyPathClassesChanged();
             }
 
             // Adapt index-structures (after move).
@@ -322,6 +324,13 @@ final class XmlNodeTrxImpl extends
       notifyPrimitiveIndexChange(type, currentNode, pathNodeKey);
     }
     moveTo(beforeNodeKey);
+  }
+
+  /** A path class can keep its key and get another name or place, so listeners look at them again. */
+  private void notifyPathClassesChanged() {
+    for (final ChangeListener listener : indexController.getChangeListenerSnapshot()) {
+      listener.pathSummaryImported(true);
+    }
   }
 
   private long valuePathNodeKey() {
@@ -493,6 +502,7 @@ final class XmlNodeTrxImpl extends
             // Adapt path summary.
             if (buildPathSummary && originalParentKey != parentKey && toMove instanceof NameNode) {
               pathSummaryWriter.adaptPathForMovedSubtree(movedNodeKey);
+              notifyPathClassesChanged();
             }
 
             // Re-attribute the complete subtree under its NEW ancestry after path-summary
@@ -2153,6 +2163,7 @@ final class XmlNodeTrxImpl extends
                 PathSummaryWriter.OPType.SETNAME, maintainDescendantIndexes
                     ? indexController
                     : null);
+            notifyPathClassesChanged();
           }
 
           // Re-acquire the record: adaptPathForChangedNode may have rebound the write

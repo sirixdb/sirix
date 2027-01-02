@@ -891,7 +891,73 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     arrayRootInstances = null;
   }
 
+  /**
+   * The records around and in a moved or renamed XML subtree, in document order.
+   */
+  private StructuralRange collectXmlStructuralRange(final long movedNodeKey) {
+    final ImmutableNode moved = readNode(movedNodeKey);
+    if (!(moved instanceof StructNode)) {
+      throw new IllegalStateException(
+          "Projection index " + indexDef.getID() + " cannot read moved subtree node " + movedNodeKey);
+    }
+    final long enclosingRecordKey = rootPcrs.isEmpty()
+        ? NO_RECORD_KEY
+        : xmlRecordAround(moved.getParentKey());
+    long firstContainedRecordKey = NO_RECORD_KEY;
+    long lastContainedRecordKey = NO_RECORD_KEY;
+    long containedRecordCount = 0L;
+    long currentKey = movedNodeKey;
+    while (currentKey >= 0) {
+      final ImmutableNode node = readNode(currentKey);
+      if (!(node instanceof final StructNode structural)) {
+        throw new IllegalStateException(
+            "Projection index " + indexDef.getID() + " cannot read moved subtree node " + currentKey);
+      }
+      final long pathNodeKey = pathNodeKeyOf(node);
+      if (pathNodeKey > 0 && !relevantPcrs.contains(pathNodeKey) && !irrelevantPcrs.contains(pathNodeKey)) {
+        classifyUnseenPcr(pathNodeKey);
+      }
+      final boolean record = node.getKind() == NodeKind.ELEMENT && rootPcrs.contains(pathNodeKey);
+      if (record) {
+        if (firstContainedRecordKey < 0) {
+          firstContainedRecordKey = currentKey;
+        }
+        lastContainedRecordKey = currentKey;
+        containedRecordCount++;
+      }
+      // There is no record below a record, and a class that the record path cannot pass through has
+      // none either.
+      final boolean descend =
+          structural.hasFirstChild() && !record && enclosingRecordKey < 0 && relevantPcrs.contains(pathNodeKey);
+      currentKey = descend
+          ? structural.getFirstChildKey()
+          : nextNodeAfterSubtreeWithin(currentKey, movedNodeKey);
+    }
+    return new StructuralRange(enclosingRecordKey, firstContainedRecordKey, lastContainedRecordKey,
+        containedRecordCount);
+  }
+
+  /** The innermost XML record that the node is or lies in, or {@link #NO_RECORD_KEY}. */
+  private long xmlRecordAround(final long nodeKey) {
+    long currentKey = nodeKey;
+    while (currentKey > 0) {
+      final ImmutableNode node = readNode(currentKey);
+      if (node == null) {
+        throw new IllegalStateException(
+            "Projection index " + indexDef.getID() + " cannot read the ancestor " + currentKey);
+      }
+      if (node.getKind() == NodeKind.ELEMENT && rootPcrs.contains(pathNodeKeyOf(node))) {
+        return currentKey;
+      }
+      currentKey = node.getParentKey();
+    }
+    return NO_RECORD_KEY;
+  }
+
   private StructuralRange collectStructuralRange(final long movedNodeKey) {
+    if (xml) {
+      return collectXmlStructuralRange(movedNodeKey);
+    }
     long enclosingRecordKey = NO_RECORD_KEY;
     long firstContainedRecordKey = NO_RECORD_KEY;
     long lastContainedRecordKey = NO_RECORD_KEY;

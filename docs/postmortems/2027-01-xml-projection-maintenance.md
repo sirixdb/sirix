@@ -20,3 +20,9 @@ bug with a repair of its own; the rule is
 - Symptom: the old text stayed in the cell after an element was inserted in the field, and a comment took the value away.
 - Root cause: a JSON field has no children that matter to it, so the class of an element below a field touched no column.
 - Regression test: `CHILD_IN_FIELD`, `COMMENT_IN_FIELD`, `aCommentInAFieldLeavesItsValue`.
+
+## A rename or move that keeps a path class
+
+- Symptom: renaming an attribute to a field name left the cell absent; renaming the only record or an element above the records failed the edit.
+- Root cause: the listener sorts path classes once into records, fields and others. An XML rename or move can keep the key of a class and change its name or place. The JSON writer announces this; the XML writer did not.
+- Regression test: `RENAME_ATTRIBUTE`, `RENAME_ONLY_RECORD`, `RENAME_ANCESTOR`.
