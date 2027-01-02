@@ -166,8 +166,13 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
     }
   }
 
-  /** The record path selects elements, and every field path goes on from it. */
-  private static void requireXmlProjection(final IndexDef indexDef) {
+  /**
+   * Refuse a projection definition that is not for XML, whose record path selects attributes, or with a
+   * field path that does not go on from the record path.
+   *
+   * @throws IllegalArgumentException if the definition is refused
+   */
+  public static void requireXmlProjection(final IndexDef indexDef) {
     if (indexDef.getDbType() != IndexDef.DbType.XML) {
       throw new IllegalArgumentException("Projection index " + indexDef.getID() + " is not declared for XML");
     }

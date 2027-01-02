@@ -934,6 +934,42 @@ result window (REST-219), and be refused by the read-only MCP tool, whose list a
 A query answered by the index MUST NOT read a record that its postings exclude, and MUST NOT read the
 bounds of a record whose interval the index holds exactly.
 
+### QRY-911 — Creating, finding and dropping an XML projection index
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionIndexDdl.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/projection/ProjectionIndexDdl.java); [XmlProjectionDialect.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/projection/XmlProjectionDialect.java); [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java); [ReadOnlyQuery.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ReadOnlyQuery.java)
+- **Verified by:** [XmlProjectionIndexFunctionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlProjectionIndexFunctionTest.java); [ProjectionAccessPolicyTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/ProjectionAccessPolicyTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The prefix is `xn:`, as for every other XML function, because XML reserves `xml`.
+
+These functions MUST exist and do for an XML document what the `jn:` function of the same name does
+for a JSON document, with the same arguments in the same order:
+
+| Function | Result |
+|---|---|
+| `xn:create-projection-index($doc, $records, $fields[, $types[, $sort]])` | the definition; an index of the same shape is reused |
+| `xn:find-projection-index($doc, $records, $fields)` | the number of the index, or -1 |
+| `xn:drop-projection-index($doc[, $number])` | the document; without a number all projection indexes go |
+
+1. **Paths.** `$records` is an absolute path to elements. Each of `$fields` begins with it and ends at an
+   element or an attribute (`/orders/order`, `/orders/order/@id`, `/orders/order/customer/name`). A path
+   with a parent step, a record path to attributes, a field path that does not begin with the record path
+   and a field named twice MUST be refused before a write transaction is opened or reverted.
+2. **Names.** A prefix is resolved as in the calling query, and an element name without a prefix takes
+   the default element namespace of the query. A prefix that is not declared MUST be refused. Two paths
+   are the same when their axes, namespace URIs and local names are; the prefix does not count, neither
+   for finding an index nor for reusing one.
+3. **Types.** The type names are those of the JSON function. XML text has no type, so a call without
+   types gives every field the type string.
+4. **Writes.** Creating and dropping MUST pass the mutation authorization before they have any effect, MUST
+   NOT commit, and MUST be refused by the read-only MCP tool. A refused or failed call MUST leave neither a
+   write transaction it opened itself nor a changed one of the caller.
+5. **Index at load.** The XML store MUST accept the declaration of a projection index for a resource it
+   creates, as the JSON store does, and build the index in the pass that loads the document. The result
+   MUST equal that of a creation after the load.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -988,6 +1024,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
+| QRY-911 | `XmlProjectionIndexFunctionTest`; `ProjectionAccessPolicyTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

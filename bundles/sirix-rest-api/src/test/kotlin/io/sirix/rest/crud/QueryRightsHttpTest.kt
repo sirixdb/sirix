@@ -529,6 +529,7 @@ class QueryRightsHttpTest {
                 "xn:store('$XML','n',<n/>)", "xn:store('n','n',<n/>)", "xn:load('$XML','n','<n/>')", "xn:import('$XML','r','<n/>')",
                 "xn:replace-resource('$XML','r',<n/>)", "xn:replace-resource-from('$XML','r','<n/>')", "xn:drop-resource('$XML','r')",
                 "xn:create-name-index($xml,())", "xn:create-path-index($xml,'/a')", "xn:create-cas-index($xml,'xs:string','/a')",
+                "xn:create-projection-index($xml,'/a','/a/b')", "xn:drop-projection-index($xml)",
                 "bit:create('n')", "bit:drop('$XML')", "bit:store('n',<n/>)", "bit:store('$XML',<n/>,false())",
                 "bit:eval(\"xn:drop-resource('$XML','r')\")", "bit:eval(\"bit:drop('$XML')\")",
                 "replace json value of $json[0].a with 9", "delete json $json[0]", "append json 3 into $json",

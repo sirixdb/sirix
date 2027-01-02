@@ -8,6 +8,7 @@ import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.FragmentHelper;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
+import io.sirix.index.projection.XmlProjectionFields;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -466,7 +467,7 @@ public final class Indexes implements Materializable {
 
   private static boolean sameProjectionShape(final IndexDef index, final Path<QNm> rootPath,
       final List<Path<QNm>> fieldPaths, final @Nullable List<Type> fieldTypesOrNull) {
-    if (!index.isProjectionIndex() || !rootPath.toString().equals(index.getProjectionRootPath().toString())) {
+    if (!index.isProjectionIndex() || !samePath(index, rootPath, index.getProjectionRootPath())) {
       return false;
     }
     final List<Path<QNm>> indexedFields = index.getProjectionFields();
@@ -475,11 +476,18 @@ public final class Indexes implements Materializable {
       return false;
     }
     for (int i = 0; i < indexedFields.size(); i++) {
-      if (!indexedFields.get(i).toString().equals(fieldPaths.get(i).toString())) {
+      if (!samePath(index, indexedFields.get(i), fieldPaths.get(i))) {
         return false;
       }
     }
     return true;
+  }
+
+  /** The text of an XML path names a prefix and not the namespace, so XML paths are compared by step. */
+  private static boolean samePath(final IndexDef index, final Path<QNm> first, final Path<QNm> second) {
+    return index.getDbType() == IndexDef.DbType.XML
+        ? XmlProjectionFields.samePath(first, second)
+        : first.toString().equals(second.toString());
   }
 
   public int getNrOfIndexDefsWithType(final IndexType type) {

@@ -207,7 +207,9 @@ class QueryMutationAuthorizationTest {
         "sdb:rollback(xn:doc('tenant-b/orders','resource1'))",
         "xn:create-name-index(xn:doc('tenant-b/orders','resource1'),())",
         "xn:create-path-index(xn:doc('tenant-b/orders','resource1'),'/root')",
-        "xn:create-cas-index(xn:doc('tenant-b/orders','resource1'),'xs:string','/root')"
+        "xn:create-cas-index(xn:doc('tenant-b/orders','resource1'),'xs:string','/root')",
+        "xn:create-projection-index(xn:doc('tenant-b/orders','resource1'),'/root','/root/@id')",
+        "xn:drop-projection-index(xn:doc('tenant-b/orders','resource1'))"
     ])
     fun basenameModifyRoleCannotMutateNestedXmlDatabase(query: String) {
         val user = userWith("view", "orders-modify")

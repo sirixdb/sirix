@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-911](QRY-query-execution.md#qry-911--creating-finding-and-dropping-an-xml-projection-index):
+  `xn:create-projection-index`, `xn:find-projection-index` and `xn:drop-projection-index`, and the
+  declaration of a projection index for an XML resource that the store creates. No stored byte changes.
 - Add [TXN-916](TXN-transactions-durability.md#txn-916--rows-and-cells-of-an-xml-projection): which rows
   an XML projection has, and what a field that is missing, empty, repeated, mixed, namespaced or not
   of the declared type gives. Add

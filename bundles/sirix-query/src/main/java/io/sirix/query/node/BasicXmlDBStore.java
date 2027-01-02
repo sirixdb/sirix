@@ -4,6 +4,10 @@ import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import org.jspecify.annotations.Nullable;
+import io.sirix.query.json.ProjectionSpec;
+import io.sirix.index.projection.ProjectionBulkLoad;
+import io.sirix.index.IndexDef;
+import io.sirix.access.trx.node.xml.XmlIndexController;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
@@ -426,8 +430,30 @@ public final class BasicXmlDBStore implements XmlDBStore {
     return createCollection(collName, optResName, parser, requireNonNull(options));
   }
 
+  /**
+   * As {@link #create(String, String, NodeSubtreeParser)}, and build a projection index in the same
+   * pass. It is readable once the load has committed, and equals one that
+   * {@code xn:create-projection-index} creates afterwards (QRY-911).
+   *
+   * @throws IllegalArgumentException if the declaration does not fit an XML document
+   */
+  public XmlDBCollection create(final String collName, final String resourceName, final NodeSubtreeParser parser,
+      final ProjectionSpec projection) {
+    return createCollection(collName, requireNonNull(resourceName), parser, XmlStoreOptions.none(),
+        requireNonNull(projection));
+  }
+
   private XmlDBCollection createCollection(final String collName, final @Nullable String optResName,
       final NodeSubtreeParser parser, final XmlStoreOptions options) {
+    return createCollection(collName, optResName, parser, options, null);
+  }
+
+  private XmlDBCollection createCollection(final String collName, final @Nullable String optResName,
+      final NodeSubtreeParser parser, final XmlStoreOptions options, final @Nullable ProjectionSpec projection) {
+    // A declaration that is refused creates nothing.
+    final IndexDef projectionDef = projection == null
+        ? null
+        : projection.toXmlIndexDef();
     // The call's choices apply to the resource it creates; the collection keeps the store's.
     final XmlResourceOptions settings = resourceOptions.with(options);
     final String commitMessage = options.commitMessage();
@@ -447,14 +473,40 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
       try (final XmlResourceSession resourceSession = database.beginResourceSession(resName);
           final XmlNodeTrx wtx = settings.beginImportTrx(resourceSession)) {
-        new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()).build(parser);
-        wtx.commit(commitMessage, commitTimestamp);
+        final ProjectionBulkLoad load = projectionDef == null
+            ? null
+            : armProjection(resourceSession, wtx, projectionDef, projection.expectedRows());
+        try {
+          new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()).build(parser);
+          wtx.commit(commitMessage, commitTimestamp);
+        } catch (final Throwable failure) {
+          abort(load, failure);
+          throw failure;
+        }
       }
       return created.keep(collection);
     } catch (final CommitOutcomeUnknownException | DocumentException e) {
       throw rollback.keep(e);
     } catch (final SirixException e) {
       throw rollback.translate(e);
+    }
+  }
+
+  private static ProjectionBulkLoad armProjection(final XmlResourceSession session, final XmlNodeTrx wtx,
+      final IndexDef definition, final long expectedRows) {
+    final XmlIndexController controller = session.getWtxIndexController(wtx.getRevisionNumber());
+    return controller.createProjectionIndexAtLoadStart(definition, wtx, expectedRows);
+  }
+
+  /** A failed load also gives up the index it was building. */
+  private static void abort(final @Nullable ProjectionBulkLoad load, final Throwable failure) {
+    if (load == null) {
+      return;
+    }
+    try {
+      load.abort();
+    } catch (final RuntimeException | Error cleanupFailure) {
+      failure.addSuppressed(cleanupFailure);
     }
   }
 

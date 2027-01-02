@@ -29,7 +29,7 @@ import java.util.Objects;
  * So the classes are kept per record class: a class belongs to the field of a record when the rest
  * of the field path, after the record path, leads from that record to it.
  */
-final class XmlProjectionFields {
+public final class XmlProjectionFields {
 
   /** The field classes of one record class, as two parallel arrays. */
   record Classes(long[] keys, int[] columns) {
@@ -56,13 +56,24 @@ final class XmlProjectionFields {
     }
   }
 
+  /** Whether two paths have the same axes, namespace URIs and local names. Prefixes do not count. */
+  public static boolean samePath(final Path<QNm> first, final Path<QNm> second) {
+    final List<Step<QNm>> steps = first.steps();
+    final List<Step<QNm>> others = second.steps();
+    return steps.size() == others.size() && sameSteps(steps, others, steps.size());
+  }
+
   private static boolean beginsWith(final List<Step<QNm>> steps, final List<Step<QNm>> root) {
     if (steps.size() <= root.size()) {
       return false;
     }
-    for (int index = 0; index < root.size(); index++) {
-      if (steps.get(index).getAxis() != root.get(index).getAxis()
-          || !Objects.equals(steps.get(index).getValue(), root.get(index).getValue())) {
+    return sameSteps(steps, root, root.size());
+  }
+
+  private static boolean sameSteps(final List<Step<QNm>> first, final List<Step<QNm>> second, final int count) {
+    for (int index = 0; index < count; index++) {
+      if (first.get(index).getAxis() != second.get(index).getAxis()
+          || !Objects.equals(first.get(index).getValue(), second.get(index).getValue())) {
         return false;
       }
     }

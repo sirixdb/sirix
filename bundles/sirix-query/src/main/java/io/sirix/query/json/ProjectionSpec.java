@@ -2,17 +2,21 @@ package io.sirix.query.json;
 
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
+import io.brackit.query.module.Namespaces;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathParser;
+import io.sirix.access.trx.node.xml.XmlIndexController;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.ProjectionSortedSpec;
 import io.sirix.index.projection.ProjectionTemporalCodec;
+import io.sirix.query.function.projection.XmlProjectionDialect;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Function;
 
 import static java.util.Objects.requireNonNull;
 
@@ -76,17 +80,32 @@ public record ProjectionSpec(String rootPath, List<String> fieldPaths, List<Stri
    * on a fresh resource, where no other projection can already hold that id.
    */
   public IndexDef toIndexDef() {
+    return toIndexDef(IndexDef.DbType.JSON, path -> Path.parse(path, PathParser.Type.JSON));
+  }
+
+  /**
+   * As {@link #toIndexDef()}, for an XML resource. A prefix in a path is declared in the path itself,
+   * as in {@code namespace o="urn:orders"; /o:orders/o:order}.
+   */
+  public IndexDef toXmlIndexDef() {
+    final Namespaces namespaces = new Namespaces();
+    final IndexDef definition =
+        toIndexDef(IndexDef.DbType.XML, path -> XmlProjectionDialect.path(namespaces, path));
+    XmlIndexController.requireXmlProjection(definition);
+    return definition;
+  }
+
+  private IndexDef toIndexDef(final IndexDef.DbType dbType, final Function<String, Path<QNm>> parser) {
     final List<Path<QNm>> paths = new ArrayList<>(fieldPaths.size());
     final List<Type> types = new ArrayList<>(fieldTypes.size());
     for (int i = 0; i < fieldPaths.size(); i++) {
-      paths.add(Path.parse(fieldPaths.get(i), PathParser.Type.JSON));
+      paths.add(parser.apply(fieldPaths.get(i)));
       types.add(projectionType(fieldTypes.get(i)));
     }
+    final Path<QNm> root = parser.apply(rootPath);
     return sortedSpec == null
-        ? IndexDefs.createProjectionIdxDef(Path.parse(rootPath, PathParser.Type.JSON), paths, types, 0,
-            IndexDef.DbType.JSON)
-        : IndexDefs.createProjectionIdxDef(Path.parse(rootPath, PathParser.Type.JSON), paths, types, 0,
-            IndexDef.DbType.JSON, sortedSpec);
+        ? IndexDefs.createProjectionIdxDef(root, paths, types, 0, dbType)
+        : IndexDefs.createProjectionIdxDef(root, paths, types, 0, dbType, sortedSpec);
   }
 
   private static Type projectionType(final String type) {

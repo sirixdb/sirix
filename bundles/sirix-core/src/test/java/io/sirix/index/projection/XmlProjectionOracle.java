@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The rows and cells of TXN-916 computed from a document alone: a plain walk over its elements that
  * knows neither path classes nor the extraction code.
  */
-final class XmlProjectionOracle {
+public final class XmlProjectionOracle {
 
   private static final Pattern NUMBER = Pattern.compile("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?");
   private static final Pattern SPACE_AT_THE_ENDS = Pattern.compile("^[ \\t\\r\\n]+|[ \\t\\r\\n]+$");
@@ -205,7 +205,7 @@ final class XmlProjectionOracle {
         && text.replaceAll("[-.]", "").replaceFirst("^0+", "").length() <= 15;
   }
 
-  static void assertIndex(final XmlResourceSession session, final int revision, final IndexDef definition,
+  public static void assertIndex(final XmlResourceSession session, final int revision, final IndexDef definition,
       final String history) {
     ProjectionIndexCatalog.clearCache();
     final List<Row> expected;

@@ -6,9 +6,12 @@ import io.sirix.query.function.xml.index.SortByDocOrder;
 import io.sirix.query.function.xml.index.create.CreateCASIndex;
 import io.sirix.query.function.xml.index.create.CreateNameIndex;
 import io.sirix.query.function.xml.index.create.CreatePathIndex;
+import io.sirix.query.function.xml.index.create.CreateProjectionIndex;
+import io.sirix.query.function.xml.index.drop.DropProjectionIndex;
 import io.sirix.query.function.xml.index.find.FindCASIndex;
 import io.sirix.query.function.xml.index.find.FindNameIndex;
 import io.sirix.query.function.xml.index.find.FindPathIndex;
+import io.sirix.query.function.xml.index.find.FindProjectionIndex;
 import io.sirix.query.function.xml.index.scan.ScanCASIndex;
 import io.sirix.query.function.xml.index.scan.ScanCASIndexRange;
 import io.sirix.query.function.xml.index.scan.ScanNameIndex;
@@ -38,6 +41,9 @@ import io.brackit.query.jdm.type.SequenceType;
 import io.brackit.query.module.Functions;
 import io.brackit.query.module.Namespaces;
 
+import static io.sirix.query.function.xml.index.create.CreateProjectionIndex.CREATE_PROJECTION_INDEX;
+import static io.sirix.query.function.xml.index.drop.DropProjectionIndex.DROP_PROJECTION_INDEX;
+import static io.sirix.query.function.xml.index.find.FindProjectionIndex.FIND_PROJECTION_INDEX;
 import static io.sirix.query.function.xml.index.create.CreateCASIndex.CREATE_CAS_INDEX;
 import static io.sirix.query.function.xml.index.create.CreateNameIndex.CREATE_NAME_INDEX;
 import static io.sirix.query.function.xml.index.create.CreatePathIndex.CREATE_PATH_INDEX;
@@ -208,6 +214,22 @@ public final class XMLFun {
     Functions.predefine(new CreatePathIndex(CREATE_PATH_INDEX,
         new Signature(SequenceType.NODE, SequenceType.NODE, new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany))));
     Functions.predefine(new CreatePathIndex(CREATE_PATH_INDEX, new Signature(SequenceType.NODE, SequenceType.NODE)));
+
+    // projection indexes
+    final SequenceType string = new SequenceType(AtomicType.STR, Cardinality.One);
+    final SequenceType strings = new SequenceType(AtomicType.STR, Cardinality.ZeroOrMany);
+    Functions.predefine(new CreateProjectionIndex(CREATE_PROJECTION_INDEX,
+        new Signature(SequenceType.NODE, SequenceType.NODE, string, strings, strings, strings)));
+    Functions.predefine(new CreateProjectionIndex(CREATE_PROJECTION_INDEX,
+        new Signature(SequenceType.NODE, SequenceType.NODE, string, strings, strings)));
+    Functions.predefine(new CreateProjectionIndex(CREATE_PROJECTION_INDEX,
+        new Signature(SequenceType.NODE, SequenceType.NODE, string, strings)));
+    Functions.predefine(new FindProjectionIndex(FIND_PROJECTION_INDEX,
+        new Signature(new SequenceType(AtomicType.INR, Cardinality.One), SequenceType.NODE, string, strings)));
+    Functions.predefine(
+        new DropProjectionIndex(DROP_PROJECTION_INDEX, new Signature(SequenceType.NODE, SequenceType.NODE)));
+    Functions.predefine(new DropProjectionIndex(DROP_PROJECTION_INDEX,
+        new Signature(SequenceType.NODE, SequenceType.NODE, new SequenceType(AtomicType.INR, Cardinality.One))));
 
     // create-cas-index
     Functions.predefine(new CreateCASIndex(CREATE_CAS_INDEX,

@@ -69,12 +69,23 @@ One case stops an index: an edit, in the same transaction as an armed load, of a
 already built. The commit succeeds, the index is marked unavailable, and queries read the document until it is
 dropped and created again.
 
-No function creates or finds such an index, and no XML query reads one:
+## Creating and finding
 
-- `jn:create-projection-index` needs a JSON resource. XML functions have the prefix `xn:`, because XML reserves the
-  prefix `xml`. The new ones are therefore called `xn:create-projection-index` and
-  `xn:find-projection-index`, next to `xn:create-path-index` and `xn:find-path-index`.
-- the executor that serves projections is bound to a JSON resource session.
+`xn:create-projection-index`, `xn:find-projection-index` and `xn:drop-projection-index` take the arguments of
+the `jn:` functions ([QRY-911](../spec/QRY-query-execution.md#qry-911--creating-finding-and-dropping-an-xml-projection-index)).
+The prefix is `xn:` and not `xml:`, because XML reserves that prefix; all XML functions have it.
+
+```xquery
+declare namespace o = "urn:orders";
+let $doc := xn:doc('shop', 'orders')
+let $index := xn:create-projection-index($doc, '/o:orders/o:order',
+    ('/o:orders/o:order/@id', '/o:orders/o:order/o:total'), ('long', 'double'))
+return sdb:commit($doc)
+```
+
+To build the index during the load, give `BasicXmlDBStore.create` a `ProjectionSpec`. REST, the command line and MCP
+have no calls of their own for projection indexes, for JSON either: they run these functions as queries, with the
+rights of a write.
 
 ## Which rows exist, and what a cell holds
 

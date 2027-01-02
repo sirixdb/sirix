@@ -13,6 +13,7 @@ import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
+import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.scan.SirixVectorizedExecutor;
 import java.io.PrintWriter;
@@ -191,5 +192,14 @@ class ProjectionAccessPolicyTest {
       query.serialize(ctx, out);
     }
     return buffer.toString();
+  }
+
+  @Test
+  void onlyFindingAnXmlProjectionIndexIsARead() {
+    XMLFun.register();
+    final String document = "(xn:doc('db','r')";
+    assertThat(ReadOnlyQuery.updating("xn:find-projection-index" + document + ",'/a/b','/a/b/c')")).isFalse();
+    assertThat(ReadOnlyQuery.updating("xn:create-projection-index" + document + ",'/a/b','/a/b/c')")).isTrue();
+    assertThat(ReadOnlyQuery.updating("xn:drop-projection-index" + document + ")")).isTrue();
   }
 }
