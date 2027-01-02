@@ -219,7 +219,8 @@ who adds, removes, renames or moves a stage changes the table in the same pull r
 | 27 | `ComputedAggregateDetectionStage` | Sirix | no | Detects aggregates over arithmetic on projected fields |
 | 28 | `IndexMatching` | Sirix | no | Rewrites the tree to use CAS, PATH and NAME indexes ([section 11](#11-index-matching-physical-rewrite)) |
 | 29 | `CheapFirstConjunctStage` | Sirix | no | Puts the cheap conjuncts of the remaining predicates first |
-| 30 | `LetMaterializationStage` | Sirix | no | Marks pure `let` initializers that are used repeatedly, to be computed once per tuple |
+| 30 | `XmlProjectionStage` | Sirix | no | Plans loops and paths over XML records that a projection can answer ([QRY-912](../spec/QRY-query-execution.md#qry-912--xml-queries-answered-from-a-projection-index)) |
+| 31 | `LetMaterializationStage` | Sirix | no | Marks pure `let` initializers that are used repeatedly, to be computed once per tuple |
 
 The join budget is `sirix.optimizer.maxJoinRelations`, default 12; see
 [Deterministic Work Budgets](#deterministic-work-budgets). Some stages are only installed while a
