@@ -19,11 +19,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
+import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /** FMT-260 to FMT-264 for arbitrary pages: what is stored is what the specification says. */
 @Verifies("FMT-260")
@@ -78,9 +81,28 @@ final class RowPagePropertyTest {
       final byte[] image = RowPageRoundTrip.encode(page, shapes);
       new RowPageRoundTrip().requireSame(page, image, shapes.table());
       assertEquals(beside, requireAsSpecified(image, shapes.table(), pageKey, records).labelsBeside);
+      if (isTree(pageKey, records)) {
+        // FMT-266: a later transaction finds each shape in the table that it reads, and adds none a second time.
+        final ShapeAppender later = new ShapeAppender(shapes.hasNewShapes()
+            ? ShapeFixture.stored(shapes).complete()
+            : ShapeTable.EMPTY);
+        assertArrayEquals(image, RowPageRoundTrip.encode(page, later));
+        assertFalse(later.hasNewShapes());
+      }
     } finally {
       page.close();
     }
+  }
+
+  /** Random links make pages that no document has: a text or a comment has no children, and the path of its parent is that of an element. */
+  private static boolean isTree(final long pageKey, final List<RowRecordFixture> records) {
+    final Set<Long> leaves = records.stream().filter(RowPagePropertyTest::isTextOrComment)
+                                   .map(fixture -> (pageKey << 10) + fixture.slot()).collect(Collectors.toSet());
+    return records.stream().noneMatch(fixture -> isTextOrComment(fixture) && leaves.contains(fixture.links()[0]));
+  }
+
+  private static boolean isTextOrComment(final RowRecordFixture fixture) {
+    return fixture.kind() == 3 || fixture.kind() == 8;
   }
 
   /** Compare with the slow reader and with the rules for rows, neither of which uses product code. */
