@@ -108,6 +108,11 @@ final class XmlProjectionReaderTest {
       // A number column holds no texts to compare.
       "plain | count(R[?n = 2]) | -1", "plain | count(R[?s = '2']) | -1", "plain | sum(R/n) | 1",
       "plain | count(R[?b = 'true']) | -1", "plain | count(R[?missing = 1]) | -1",
+      "plain | count(R[?contains(n, 'a')]) | 0", "plain | count(R[?contains(s, '1')]) | -1",
+      "plain | count(R[?s > 1 or s = '2']) | -1", 
+      // The kernel that counts under `or` and `not` takes whole numbers only.
+      "plain | count(R[?n = 'a' or n = 'b']) | -1", "plain | count(R[?d > 1 or s > 1]) | -1",
+      "plain | count(R[?not(s > 1)]) | 0", "plain | sum(for $r in R where $r/s > 1 or $r/@id > 1 return $r/s) | 0",
       // Groups.
       "plain | for $r in R let $k := $r/n group by $k return <g k='{$k}'>{count($r), sum($r/s), max($r/s)}</g> | 0",
       "plain | for $r in R let $k := $r/s group by $k return <g k='{$k}'>{count($r)}</g> | 0",
