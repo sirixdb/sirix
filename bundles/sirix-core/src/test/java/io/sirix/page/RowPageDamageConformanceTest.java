@@ -471,6 +471,44 @@ final class RowPageDamageConformanceTest {
     }
   }
 
+  /** The same for the keys of the namespaces and attributes of an element, which lead to nodes as a link does (FMT-262). */
+  @ParameterizedTest
+  @CsvSource({"5, -5", "5, -6", "5, -7", "62, -62", "62, -63", "62, -64", "63, -64", "64, -64", "64, -65", "200, -201",
+      "290, 3"})
+  void aKeyOfAnElementInFrontOfTheFirstNodeIsFoundWhenThePageIsOpened(final int slot, final int distance) {
+    for (int which = 0; which < 4; which++) {
+      final long key = 1_024L + slot + distance;
+      final long[] keys = which % 2 == 0
+          ? new long[] {key, 1_024L + slot + 1}
+          : new long[] {1_024L + slot + 1, key};
+      final boolean namespaces = which < 2;
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = image(1, List.of(new RowRecordFixture(slot, 1, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          null, new RowRecordFixture.Xml(-1, -1, namespaces
+              ? keys
+              : new long[0], namespaces
+                  ? new long[0]
+                  : keys), 0, null)), shapes);
+      RowPageReaderPropertyTest.open(image, shapes.table()).close();
+      assertEquals(1, image[3], "the page key");
+      image[3] = 0;
+      final long target = (long) slot + distance;
+      final String what = "key " + which;
+      if (target < 0) {
+        assertEquals("Damaged row page 0: a link leads to node key " + target, assertThrows(SirixIOException.class,
+            () -> RowPageReaderPropertyTest.open(image, shapes.table()), what).getMessage(), what);
+      } else {
+        try (final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table())) {
+          final RowRecord reader = new RowRecord();
+          assertTrue(reader.moveTo(page.rows(), slot) > 0);
+          assertEquals(target, namespaces
+              ? reader.namespaceKey(which % 2)
+              : reader.attributeKey(which % 2), what);
+        }
+      }
+    }
+  }
+
   private static long link(final RowRecord rowRecord, final int link) {
     return switch (link) {
       case 0 -> rowRecord.parentKey();

@@ -24,14 +24,17 @@ import io.sirix.utils.FSSTCompressor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
 import java.util.stream.IntStream;
@@ -54,6 +57,7 @@ final class RowFormChoiceConformanceTest {
   private static final String TOO_LARGE = "the row form takes more than the slotted one";
   private static final String NOT_EXACT = "a record is not in the form that the row form gives back";
   private static final String NO_ROW_FORM = "the index has no row form";
+  private static final String NO_LABELS_OF_ROWS = "the page has labels that no row page has";
 
   private static RowRecordFixture field(final int slot, final long parent, final int kind, final byte[] value) {
     return new RowRecordFixture(slot, kind, new long[] {parent, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, value);
@@ -783,7 +787,6 @@ final class RowFormChoiceConformanceTest {
   void aLabelBesideTheHeapGoesBesideTheRows() {
     final RowRecordFixture labelled = text(RowRecordFixture.text("a")).withLabel(17, 33);
     final RowRecordFixture without = RowRecordFixture.removed(5);
-    final String refused = "the page has labels that no row page has";
     for (final RowRecordFixture fixture : List.of(labelled, without)) {
       final boolean hasLabel = fixture == labelled;
       for (final int division : new int[] {270_549_118, 270_549_119}) {
@@ -791,9 +794,78 @@ final class RowFormChoiceConformanceTest {
         RowPageFixture.addRecordInOverflowPage(page, 7, 4_096, new int[] {17, division});
         assertEquals(hasLabel && division == 270_549_118
             ? "row form"
-            : refused, choose(page));
+            : NO_LABELS_OF_ROWS, choose(page));
       }
     }
+  }
+
+  /**
+   * FMT-265: on a page with labels every record has one, the document root and removed markers aside, which have none. It is
+   * the same whether the record starts a row or is in the row of the record in front of it.
+   */
+  @ParameterizedTest
+  @CsvSource(textBlock = """
+      the document root has a label       | 0
+      a removed marker in front has one   | 1
+      a record that starts a row has none | 2
+      a record in a row has none          | 3
+      a removed marker behind has one     | 4
+      all is as it has to be              | -1
+      """, delimiter = '|')
+  void everyRecordButTheDocumentRootAndRemovedMarkersHasALabel(final String what, final int wrong) {
+    final List<RowRecordFixture> records = new ArrayList<>(List.of(
+        new RowRecordFixture(0, 31, new long[] {-1, -1, -1, 2, 2}, 1, 2, 0, 0, -1, 1, null),
+        RowRecordFixture.removed(1),
+        new RowRecordFixture(2, 24, new long[] {0, -1, -1, 3, 3}, 1, 1, 0, 0, -1, 1, null).withLabel(17),
+        field(3, 2, 50, RowRecordFixture.text("a")).withLabel(17, 17),
+        RowRecordFixture.removed(4)));
+    if (wrong >= 0) {
+      final RowRecordFixture record = records.get(wrong);
+      records.set(wrong, record.label() == null
+          ? record.withLabel(17, 33)
+          : record.withLabel((int[]) null));
+    }
+    assertEquals(wrong < 0
+        ? "row form"
+        : NO_LABELS_OF_ROWS, choose(RowPageFixture.page(RowPageFixture.LABELLED, 0, 1, records)), what);
+  }
+
+  /** FMT-265: a label whose bytes are not the encoding of its divisions, here one that ends inside a division. */
+  @ParameterizedTest
+  @ValueSource(strings = {"80", "1280", "12c001", "12e00102", "12f0010203"})
+  void aLabelThatEndsInsideADivisionKeepsTheSlottedForm(final String label) {
+    final byte[] bytes = HexFormat.of().parseHex(label);
+    for (final boolean inARow : new boolean[] {false, true}) {
+      final KeyValueLeafPage page = RowPageFixture.page(RowPageFixture.LABELLED, 0, 1, inARow
+          ? List.of(new RowRecordFixture(4, 24, new long[] {0, -1, -1, 5, 5}, 1, 1, 0, 0, -1, 1, null).withLabel(17))
+          : List.of());
+      final byte[] image = text(RowRecordFixture.text("a")).image(0);
+      final long at = page.prepareHeapForDirectWrite(image.length, bytes.length);
+      MemorySegment.copy(image, 0, page.getSlottedPage(), ValueLayout.JAVA_BYTE, at, image.length);
+      page.completeDirectWrite(50, 5, 5, image.length, bytes);
+      assertEquals(NO_LABELS_OF_ROWS, choose(page), label + ", " + inARow);
+    }
+  }
+
+  /**
+   * A page whose labels have nothing in common in front has the bytes of each of them, here 200 KB. The thread has written no
+   * larger page before.
+   */
+  @Test
+  void aPageThatIsNearlyAllLabelsHasTheRowForm() throws InterruptedException {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 1_024; slot++) {
+      final int first = slot;
+      records.add(field(slot, 5_000 + slot, 50, RowRecordFixture.text("a")).withLabel(
+          IntStream.range(0, 200).map(place -> place == 0
+              ? first
+              : 17).toArray()));
+    }
+    final List<String> chosen = new ArrayList<>();
+    final Thread thread = new Thread(() -> chosen.add(choose(RowPageFixture.page(0, 1, records))));
+    thread.start();
+    thread.join();
+    assertEquals(List.of("row form"), chosen);
   }
 
   @Test

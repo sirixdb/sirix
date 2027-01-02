@@ -121,7 +121,7 @@ final class RowReadWorkBudgetTest {
   }
 
   /** The newest page of the table and the older segments that it names: FMT-266, the field after the head. */
-  private static int segmentsOfTheShapeTable(final Path store) throws IOException {
+  static int segmentsOfTheShapeTable(final Path store) throws IOException {
     StoredPage newest = null;
     for (final StoredPage page : ParentPageStores.pages(store)) {
       if (page.kind() == PageKind.SHAPE_TABLE_PAGE && (newest == null || page.revision() > newest.revision())) {

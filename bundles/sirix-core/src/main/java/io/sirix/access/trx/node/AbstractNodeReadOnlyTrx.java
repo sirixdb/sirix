@@ -1655,11 +1655,19 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (SINGLETON_ENABLED && singletonMode) {
       return currentSingleton != null
           ? currentSingleton.getHash()
-          : bindViewOfRow().getHash();
+          : hashOfRow();
     }
     return currentNode != null
         ? currentNode.getHash()
         : 0L;
+  }
+
+  /** A stored hash needs no view. What has none, or 0 as in a resource without hashes, is the view's to answer. */
+  private long hashOfRow() {
+    final long stored = rowRecord.hash();
+    return stored == 0
+        ? bindViewOfRow().getHash()
+        : stored;
   }
 
   @Override

@@ -202,16 +202,14 @@ public final class XmlNodeReadOnlyTrxImpl extends
   @Override
   public boolean moveToLastChild() {
     assertNotClosed();
-    if (getStructuralNodeView().hasFirstChild()) {
-      moveToFirstChild();
-
-      while (getStructuralNodeView().hasRightSibling()) {
-        moveToRightSibling();
-      }
-
-      return true;
+    if (!moveToFirstChild()) {
+      return false;
     }
-    return false;
+    boolean moved;
+    do {
+      moved = moveToRightSibling();
+    } while (moved);
+    return true;
   }
 
   @Override
