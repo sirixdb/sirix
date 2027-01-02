@@ -184,7 +184,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
       truncate(random);
     } else if (plan.summary && random.nextInt(plan.indexRate) == 0) {
       indexes(random);
-    } else if (EMPTYING > 0 && !model.document.children.isEmpty() && random.nextInt(EMPTYING) == 0) {
+    } else if (EMPTYING > 0 && hasOneRoot() && !model.document.children.isEmpty() && random.nextInt(EMPTYING) == 0) {
       changed(this::empty);
     } else if (model.document.children.isEmpty()) {
       changed(() -> begin(random));
@@ -195,6 +195,11 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
 
   /** One of so many steps removes the whole document, so that it is loaded again. */
   private static final int EMPTYING = Integer.getInteger("loss.emptying", 0);
+
+  /** Whether {@link #empty()} can remove the document: one subtree is all of it. */
+  boolean hasOneRoot() {
+    return false;
+  }
 
   /** Removes the whole document. */
   void empty() {

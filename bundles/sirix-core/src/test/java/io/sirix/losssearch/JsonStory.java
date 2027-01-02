@@ -546,6 +546,11 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
   }
 
   @Override
+  boolean hasOneRoot() {
+    return true;
+  }
+
+  @Override
   void empty() {
     final Node root = model.document.children.getFirst();
     trace("remove all " + root.key);
