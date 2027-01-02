@@ -34,6 +34,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -410,7 +411,7 @@ final class RowFormChoiceConformanceTest {
     assertEquals(5, pages.pages);
   }
 
-  /** The page ends in its record, so that a read behind it is an access outside the page. */
+  /** The page ends in its record, so that a read behind it is an access outside the page or its copy. */
   private static void assertNoByteBehindTheRecordIsRead(final byte[] image, final int kind) {
     final KeyValueLeafPage page = raw(new byte[] {(byte) kind}, 5, kind);
     final MemorySegment slotted = page.getSlottedPage();
@@ -420,9 +421,13 @@ final class RowFormChoiceConformanceTest {
     System.arraycopy(image, 0, ending, (int) start, image.length);
     page.close();
     PageLayout.setDirEntry(MemorySegment.ofArray(ending), 5, 0, image.length, kind);
-    final String reason = RowPageEncoder.current().encode(MemorySegment.ofArray(ending), 0);
+    PageLayout.setHeapEnd(MemorySegment.ofArray(ending), image.length);
+    // A new thread has a new encoder, and its copy of the page ends in the record as well.
+    final String reason =
+        CompletableFuture.supplyAsync(() -> String.valueOf(RowPageEncoder.current().encode(MemorySegment.ofArray(ending), 0)),
+            task -> new Thread(task).start()).join();
     if (image.length > 0) {
-      assertTrue(reason == null || reason.equals(NOT_EXACT), reason);
+      assertTrue(reason.equals("null") || reason.equals(NOT_EXACT), reason);
     } else {
       assertEquals(NOT_EXACT, reason, "a record without a byte");
     }

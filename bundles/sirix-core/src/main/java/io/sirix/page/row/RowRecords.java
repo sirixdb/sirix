@@ -3,7 +3,6 @@
  */
 package io.sirix.page.row;
 
-import io.sirix.node.LE;
 import io.sirix.page.PageConstants;
 import io.sirix.page.PageLayout;
 import io.sirix.page.pax.VarInt;
@@ -13,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
+import java.util.Objects;
 
 import static io.sirix.page.row.RowRecordKinds.BOOLEAN;
 import static io.sirix.page.row.RowRecordKinds.CONTAINER;
@@ -104,11 +104,21 @@ final class RowRecords {
   private int word;
   private long slotsLeft;
 
-  // The record image being read. After an image that is not in the expected form nothing is read.
+  /** The memory the records are read from. */
   private MemorySegment source = MemorySegment.NULL;
-  private long start;
-  private long at;
-  private long end;
+  /**
+   * The record images of {@link #source}, copied in one go, as far as {@link #imagesEnd}. A record is read byte by byte, and
+   * from memory each byte costs several times as much as from an array.
+   */
+  private byte[] images = new byte[0];
+  private int imagesEnd;
+  /** Where in {@link #source} the first byte of {@link #images} is. */
+  private long imagesStart;
+
+  // The record image being read, as places in the images. After one that is not in the expected form nothing is read.
+  private int start;
+  private int at;
+  private int end;
   private boolean exact;
 
   /** The node key of a record. */
@@ -124,7 +134,8 @@ final class RowRecords {
    */
   void start(final MemorySegment page, final long pageKey, final byte @Nullable [][] parsedSymbols) {
     symbols = parsedSymbols;
-    source = page;
+    // The directory as well: its entries are read one by one too.
+    copyImages(page, 0, Math.toIntExact(PageLayout.heapAbsoluteOffset(PageLayout.getHeapEnd(page))));
     texts = page;
     plainTexts.size = 0;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
@@ -155,7 +166,7 @@ final class RowRecords {
       }
       final int found = at << 6 | Long.numberOfTrailingZeros(slots);
       slots &= slots - 1;
-      final long entry = PageLayout.getDirEntry(page, found);
+      final long entry = RowBytes.longAt(images, (int) PageLayout.dirEntryOffset(found));
       final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
       if (!parse(recordIndex, found, image, PageLayout.dirEntryDataLength(entry), firstKey + found)
           || directoryKind(recordIndex) != PageLayout.dirEntryNodeKindId(entry)) {
@@ -168,6 +179,16 @@ final class RowRecords {
     slotsLeft = slots;
     count = recordIndex;
     return true;
+  }
+
+  private void copyImages(final MemorySegment memory, final long from, final int length) {
+    if (images.length < length) {
+      images = new byte[Math.max(length, 2 * images.length)];
+    }
+    MemorySegment.copy(memory, ValueLayout.JAVA_BYTE, from, images, 0, length);
+    source = memory;
+    imagesStart = from;
+    imagesEnd = length;
   }
 
   /** Whether the page has records that are not read yet. */
@@ -195,11 +216,12 @@ final class RowRecords {
    */
   boolean parse(final MemorySegment page, final long pageKey, final int only) {
     texts = page;
-    source = page;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
     final long entry = PageLayout.getDirEntry(page, only);
-    count = parse(0, only, PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry)),
-        PageLayout.dirEntryDataLength(entry), firstKey + only)
+    final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
+    final int length = PageLayout.dirEntryDataLength(entry);
+    copyImages(page, image, length);
+    count = parse(0, only, image, length, firstKey + only)
             ? 1
             : 0;
     return count == 1;
@@ -215,12 +237,12 @@ final class RowRecords {
   /**
    * Read the images of the records of another page.
    *
-   * @param starts where the image of each record starts in {@code images}, and the end of the last one
+   * @param starts where the image of each record starts in {@code memory}, and the end of the last one
    */
-  boolean parse(final RowRecords others, final MemorySegment images, final int[] starts) {
+  boolean parse(final RowRecords others, final MemorySegment memory, final int[] starts) {
     symbols = null;
-    texts = images;
-    source = images;
+    texts = memory;
+    copyImages(memory, 0, starts[others.count]);
     firstKey = others.firstKey;
     count = others.count;
     boolean all = true;
@@ -240,7 +262,8 @@ final class RowRecords {
     if (length < 1) {
       return false;
     }
-    final int recordKind = source.get(ValueLayout.JAVA_BYTE, image) & 0xFF;
+    start = Objects.checkFromIndexSize(Math.toIntExact(image - imagesStart), length, imagesEnd);
+    final int recordKind = images[start] & 0xFF;
     final int fields = RowRecordKinds.fields(recordKind);
     reset(recordIndex, recordSlot, recordKind);
     if (recordKind == REMOVED) {
@@ -251,10 +274,9 @@ final class RowRecords {
       return false;
     }
     exact = true;
-    start = image;
-    end = image + length;
-    final long table = image + 1;
-    final long data = table + fieldCount;
+    end = start + length;
+    final int table = start + 1;
+    final int data = table + fieldCount;
     at = data;
     int field = 0;
     if ((fields & SIBLINGS) != 0) {
@@ -273,8 +295,7 @@ final class RowRecords {
         children[recordIndex] = readCount();
         requireField(table, data, field);
         // The field is empty in a resource without descendant counts: the next one starts there too.
-        final int next = source.get(ValueLayout.JAVA_BYTE, table + field + 1);
-        descendants[recordIndex] = next == (byte) (at - data)
+        descendants[recordIndex] = images[table + field + 1] == (byte) (at - data)
             ? COUNT_ABSENT
             : readUnsigned();
         field++;
@@ -329,15 +350,15 @@ final class RowRecords {
     lastRevision[recordIndex] = 0;
   }
 
-  private void requireField(final long table, final long data, final int field) {
-    exact &= source.get(ValueLayout.JAVA_BYTE, table + field) == (byte) (at - data);
+  private void requireField(final int table, final int data, final int field) {
+    exact &= images[table + field] == (byte) (at - data);
   }
 
   /** A varint of minimal length, 0 and not {@link #exact} for anything else. */
   private long readUnsigned() {
     long value = 0;
     for (int shift = 0; shift < Long.SIZE && at < end; shift += 7) {
-      final int octet = source.get(ValueLayout.JAVA_BYTE, at++);
+      final int octet = images[at++];
       value |= (octet & 0x7FL) << shift;
       if (octet >= 0) {
         // Nothing behind a full group, and in the tenth only the one bit that is left.
@@ -386,7 +407,7 @@ final class RowRecords {
       exact = false;
       return;
     }
-    exact &= source.get(LE.LONG, at) == 0;
+    exact &= RowBytes.longAt(images, at) == 0;
     at += HASH_BYTES;
   }
 
@@ -395,7 +416,7 @@ final class RowRecords {
       exact = false;
       return;
     }
-    final int first = source.get(ValueLayout.JAVA_BYTE, at++);
+    final int first = images[at++];
     if ((fields & BOOLEAN) != 0) {
       exact &= first == 0 || first == 1;
       valueClass[recordIndex] = ValueClass.BOOLEAN;
@@ -421,19 +442,20 @@ final class RowRecords {
         valueClass[recordIndex] = ValueClass.DOUBLE;
         exact &= end - at == Double.BYTES;
         if (exact) {
-          number[recordIndex] = source.get(LE.LONG, at);
+          number[recordIndex] = RowBytes.longAt(images, at);
           at = end;
         }
       }
       case NUMBER_FLOAT, NUMBER_BIG_INTEGER, NUMBER_BIG_DECIMAL -> {
         valueClass[recordIndex] = ValueClass.NUMBER_BYTES;
-        final int length = (int) (end - at + 1);
+        final int length = end - at + 1;
+        final long bytes = imagesStart + at - 1;
         // Behind the texts without their compression, if there are any: all bytes of a page are in one memory.
         textAt[recordIndex] = symbols == null
-            ? at - 1
-            : keepBytes(at - 1, length);
+            ? bytes
+            : keepBytes(bytes, length);
         textLength[recordIndex] = length;
-        exact &= isNumberOfBytes(source, at - 1, length);
+        exact &= isNumberOfBytes(source, bytes, length);
         at = end;
       }
       case NUMBER_OVERFLOW -> valueClass[recordIndex] = ValueClass.OVERFLOW_NUMBER;
@@ -493,7 +515,7 @@ final class RowRecords {
       readPlainText(recordIndex, form, length, symbols);
       return;
     }
-    readText(recordIndex, source, at, length);
+    readText(recordIndex, source, imagesStart + at, length);
     at = end;
   }
 
@@ -505,11 +527,11 @@ final class RowRecords {
       if (storedText.length == 0) {
         storedText = new byte[PageConstants.MAX_RECORD_SIZE];
       }
-      MemorySegment.copy(source, ValueLayout.JAVA_BYTE, at, storedText, 0, length);
+      System.arraycopy(images, at, storedText, 0, length);
       plainTexts.reserve(FSSTCompressor.maxDecodedLength(length));
       textEnd = FSSTCompressor.decodeInto(storedText, 0, length, table, plainTexts.bytes, text);
     } else {
-      keepBytes(at, length);
+      keepBytes(imagesStart + at, length);
     }
     final int plainLength = textEnd - text;
     // A reader gives the record back in the slotted form, where it has to have a place.

@@ -39,6 +39,11 @@ final class RowBytes {
     size += count;
   }
 
+  /** Eight bytes, the lowest first. */
+  static long longAt(final byte[] bytes, final int offset) {
+    return (long) LONG_LE.get(bytes, offset);
+  }
+
   /** Overwrite the low {@code count} bytes of a value, 1 to 8, in front of the end. */
   void set(final int offset, final long value, final int count) {
     long rest = value;

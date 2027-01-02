@@ -4121,6 +4121,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return exact required/copied length, or {@code -1} when the slot has no payload
    */
   int copyFusedObjectNamedStringStoredBytes(final int slotNumber, final byte[] destination) {
+    final int stored = copyStoredText(slotNumber, destination);
+    return stored < 0
+        ? -1
+        : stored >>> 1;
+  }
+
+  /**
+   * As {@link #copyFusedObjectNamedStringStoredBytes}, and whether the bytes are encoded with FSST, for the encoder of a page,
+   * which needs both of every text.
+   *
+   * @return twice the length, and 1 more if they are encoded; {@code -1} when the slot has no payload
+   */
+  int copyStoredText(final int slotNumber, final byte[] destination) {
     if (destination == null) {
       throw new NullPointerException("destination");
     }
@@ -4132,12 +4145,13 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       final RowLeaf rows = rowsAsSlots();
       return rows == null
           ? -1
-          : rows.copyStoredBytes(slotNumber, destination);
+          : storedText(rows.copyStoredBytes(slotNumber, destination), rows.isCompressed(slotNumber));
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF;
     final long payloadStart = recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT + fieldOff;
-    if (sp.get(ValueLayout.JAVA_BYTE, payloadStart) == ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW) {
+    final byte form = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
+    if (form == ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW) {
       return -1;
     }
     final long lenOff = payloadStart + 1;
@@ -4145,14 +4159,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (length < 0) {
       return -1;
     }
-    if (length > destination.length) {
-      return length;
-    }
-    if (length > 0) {
+    if (length > 0 && length <= destination.length) {
       final int lenBytes = DeltaVarIntCodec.readSignedVarintWidth(sp, lenOff);
       MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, lenOff + lenBytes, destination, 0, length);
     }
-    return length;
+    return storedText(length, form == ObjectNamedStringNode.PAYLOAD_FLAG_FSST);
+  }
+
+  private static int storedText(final int length, final boolean isEncoded) {
+    return length < 0
+        ? -1
+        : length << 1 | (isEncoded
+            ? 1
+            : 0);
   }
 
   /**
