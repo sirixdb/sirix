@@ -73,6 +73,10 @@ final class XmlProjectionQueryTest {
       <rs><r id="1"><s>2</s><d>0.5</d><t>2027-01-02T00:00:00Z</t></r>\
       <r id="2"><s>2</s><d>0.25</d><t>2027-01-01T00:00:00Z</t></r><r id="3"><s>3</s></r></rs>""";
 
+  /** The only name below the first record belongs to the record inside it. */
+  private static final String INNER_ONLY = """
+      <rs><r id="1"><r id="2"><n>b</n><s>2</s></r></r><r id="3"><n>c</n><s>3</s></r></rs>""";
+
   private static final String FIELDS = "'/rs/r/@id','/rs/r/@k','/rs/r/n','/rs/r/s','/rs/r/d','/rs/r/b','/rs/r/in/z'";
   private static final String TYPED = "xn:create-projection-index($doc,'/rs/r',(" + FIELDS
       + "),('long','string','string','long','double','boolean','long'))";
@@ -463,6 +467,24 @@ final class XmlProjectionQueryTest {
           ? for $r in DOC/rs/r let $x := 1 let $k := $r/n group by $x, $k return <g k="{$k}">{$x, count($r)}</g>
           ? for $r in DOC/rs/r let $s := $r/s let $n := $r/n where $s > 1 return <x>{count($s), count($n), string($n)}</x>
           ? for $r in DOC/rs/r let $x := 5 where $r/s > 1 return <x>{count($x), exists($x), string($r/n)}</x>
+          ? count(DOC/rs/r[?s > 1 and s != "3"])
+          ? count(DOC/rs/r[?s = "010" or s > 100])
+          ? count(DOC/rs/r[?s > 1 and s = "010"])
+          ? count(DOC/rs/r[?s > 1 and s = "+2"])
+          ? count(DOC/rs/r[?s = "10" or s = 2])
+          ? count(DOC/rs/r[?d > 1 and d = "1.50"])
+          ? count(DOC/rs/r[?d = "2" or d = "1.5"])
+          ? sum(for $r in DOC/rs/r where $r/s > 1 and $r/s = "010" return $r/s)
+          ? for $r in DOC/rs/r where $r/s > 1 and $r/s != "10" return string($r/@id)
+          ? count(DOC//r[?s > 1 and s != "010"])
+          ? count(DOC//r//n)
+          ? count(DOC//r[?s > 1]//n)
+          ? min(DOC//r//n)
+          ? max(for $r in DOC//r return $r//n)
+          ? count(for $r in DOC//r return $r//n)
+          ? for $r in DOC/rs/r let $q := $r/n * 2 where $r/s > 100 return $q
+          ? for $r in DOC/rs/r let $q := $r/n * 2 where $r/s > 100 return <x>{$q, string($r/@id)}</x>
+          ? for $r in DOC/rs/r order by $r/n * 1 where $r/s > 100 return string($r/@id)
           ? declare function local:count($x) { 7 }; local:count(DOC/rs/r)
           ? declare function local:sum($x) { 7 }; local:sum(DOC/rs/r/s)
           ? declare function local:string($x) { <f>{$x}</f> }; for $r in DOC/rs/r return local:string($r/n)
@@ -490,6 +512,7 @@ final class XmlProjectionQueryTest {
           new Resource("odd", ODD, List.of(TYPED)), new Resource("odd-both", ODD, List.of(BELOW, TEXT, TYPED)),
           new Resource("padded", PADDED, List.of(TYPED)), new Resource("padded-text", PADDED, List.of(TEXT, BELOW)),
           new Resource("nested", NESTED, List.of(TYPED, BELOW)), new Resource("nested-below", NESTED, List.of(BELOW)),
+          new Resource("inner-only", INNER_ONLY, List.of(BELOW)),
           new Resource("ordered", ORDERED, List.of(BELOW)), new Resource("instants", INSTANTS, List.of(INSTANT)),
           new Resource("clean-shared", CLEAN, List.of(TYPED)), new Resource("odd-shared", ODD, List.of(TEXT, BELOW)));
 
@@ -577,7 +600,8 @@ final class XmlProjectionQueryTest {
   private static Stream<String> queriesWithoutALimit() {
     return queries().map(line -> line.substring(2))
                     .filter(
-                        query -> !query.contains("subsequence") && !query.contains("order by xs:double($r/n) where"));
+                        query -> !query.contains("subsequence") && !query.contains("order by xs:double($r/n) where")
+                            && !query.contains("order by $r/n * 1 where"));
   }
 
   private static char[] sortedText(final String answer) {
